@@ -133,6 +133,7 @@ public sealed partial class CharStore
 			if (_file.Accounts == null || _file.Characters == null)
 				throw new InvalidDataException("存档内容不完整。" + _filePath);
 		}
+		EnsureDefaultMaxGuildOnStartup();
 	}
 
     // Publish only after the flushed temporary file has replaced store.json.
@@ -180,12 +181,14 @@ public sealed partial class CharStore
         if (_file.Characters.Count(c => c.Id == row.Id) != 1 ||
             GuildMemberDeleteBlocked(row.Id) || BladeSongDeleteBlocked(row.AccountId, row.Id, row.StateJson)) return false;
         var next = _file.StageRoster();
+        next.GuildRegistry = CloneGuildBook();
         next.AdventureAccounts = new(_file.AdventureAccounts)
         {
             [row.AccountId] = RetainedAdventureContribution(row)
         };
         DropCharacterOptions(next,row);
         next.Characters.RemoveAt(index);
+        DetachDeletedCharacterFromGuilds(next, row.Id);
         SaveFile(next);
         return true;
     }
@@ -2785,7 +2788,8 @@ public sealed partial class CharStore
             next.NextCharId = id + 1;
             next.Characters.Add(charRow);
             SaveFile(next);
-			return charRow;
+            EnsureCharacterDefaultGuild(charRow.Id);
+            return FindCharacter(charRow.Id) ?? charRow;
 		}
 	}
 
