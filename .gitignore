@@ -45,6 +45,7 @@ fmodex64.dll
 # 本機設定、存檔與資料庫
 local.json
 *.local.json
+launcher-settings.json
 .env
 .env.*
 /服务端/config.json
