@@ -284,7 +284,7 @@ public sealed partial class CharStore
     }
 
     private GuildBook CloneGuildBook() =>
-        JsonSerializer.Deserialize<GuildBook>(JsonSerializer.Serialize(_file.GuildRegistry)) ?? new GuildBook();
+        JsonSerializer.Deserialize<GuildBook>(JsonSerializer.Serialize(_file.GuildRegistry ?? new GuildBook())) ?? new GuildBook();
 
     private static int GuildDisplayLevel(Guild g) => GuildClassOf(g) * 10 + GuildLevelOf(g);
 
@@ -323,6 +323,7 @@ public sealed partial class CharStore
         g.GuildCrystal = (uint)MaxGuildCrystals;
         g.GuardianUpgradeEndsAt = 0;
         g.MemberCapacity = Math.Max(g.MemberCapacity, 300);
+        if (g.GuildPoints < MaxGuildPoints) g.GuildPoints = MaxGuildPoints;
     }
 
     private static void EnsureMember(Guild g, FileDb next, int charId, bool leader)

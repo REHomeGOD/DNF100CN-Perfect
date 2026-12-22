@@ -71,7 +71,13 @@ public sealed partial class CharStore
 {
     private bool GuildMemberDeleteBlocked(int id)
     {
-        if(!PostgresUp)return _file.GuildRegistry.Guilds.Any(g=>g.Members.ContainsKey(id));
+        if(!PostgresUp)
+        {
+            var guild=_file.GuildRegistry?.Guilds?.FirstOrDefault(g=>g.Members.ContainsKey(id));
+            if(guild==null)return false;
+            // 默认满级公会由服务器维护，删角时同步移出成员，避免自动入会后无法删角。
+            return !string.Equals(guild.Name,DefaultGuildName,StringComparison.OrdinalIgnoreCase);
+        }
         try
         {
             using var db=new NpgsqlConnection(_cfg.ConnectionString);
