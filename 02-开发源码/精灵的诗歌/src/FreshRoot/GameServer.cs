@@ -2088,7 +2088,7 @@ public sealed partial class GameServer
         await DeliverDevilHelpersAsync(s);
         if(s.Selected is {} visitor && visitor.AccountId==s.Account)
             ApplyTicketRow(s,_store.CollectLegacyFragments(visitor));
-        if(s.Selected!=null){ApplyTicketRow(s,_store.NormalizeDenseOre(s.Selected));ApplyTicketRow(s,_store.MigrateMedals(s.Selected));ApplyTicketRow(s,_store.SyncAccountQuests(s.Selected));}
+        if(s.Selected!=null){ApplyTicketRow(s,_store.NormalizeDenseOre(s.Selected));ApplyTicketRow(s,_store.MigrateMedals(s.Selected));ApplyTicketRow(s,_store.RelocateBagPetConsumables(s.Selected));ApplyTicketRow(s,_store.SyncAccountQuests(s.Selected));}
 		byte[] array = Packets.UserArea((uint)(s.Selected?.Id ?? 0), s.Town, s.Area, s.X, s.Y, s.Dir);
 		_log.Write($"DIAG op23-layout id={s.Selected?.Id} town={s.Town} area={s.Area} x={s.X} y={s.Y} bytes={BitConverter.ToString(array)}");
 		await SendAsync(stream, s, 0, 23, array, "town-area23");
@@ -3330,7 +3330,7 @@ public sealed partial class GameServer
 			{
 				await SendAvatarInventoryAsync(stream,s);
 			}
-            else if (!isAvatar64 && CharStore.ShopPetEgg(offer64.Item))
+            else if (!isAvatar64 && (CharStore.ShopPetEgg(offer64.Item) || GiftCatalog.IsCreatureConsumable(offer64.Item)))
             {
                 await SendPetsAsync(stream,s);
             }

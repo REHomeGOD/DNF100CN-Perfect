@@ -8267,6 +8267,8 @@ public sealed partial class GameServer
             if (teamChanged) await UpdateAdventureProgressAsync(stream,s);
             if(prior!=null && after!=null)
                 await MailReceiptAsync(stream,s,prior,after,received);
+            if(received.Any(r=>GiftCatalog.IsCreatureConsumable(r.Item)))
+                await SendPetsAsync(stream,s);
             _log.Write($"DIAG fix3b-mail-refresh char={charId} claimed={claimed.Count}");
         }
     }
