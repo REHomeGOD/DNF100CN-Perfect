@@ -1,8 +1,11 @@
 <Project>
   <PropertyGroup>
+    <!-- 统一使用仓库内离线 NuGet 源，避免依赖开发机全局缓存。 -->
     <RestoreConfigFile>$(MSBuildThisFileDirectory)NuGet.Config</RestoreConfigFile>
     <NuGetAudit>false</NuGetAudit>
-    <RestorePackagesPath>$(MSBuildThisFileDirectory)构建输出\缓存\packages</RestorePackagesPath>
-    <DefaultItemExcludes>$(DefaultItemExcludes);bin\**;obj\**</DefaultItemExcludes>
+    <!-- 服务端是单一大型编译单元，串行构建避免 Roslyn 与内置资源打包并行时的 CLR 内存压力。 -->
+    <BuildInParallel>false</BuildInParallel>
+    <RestorePackagesPath>$(MSBuildThisFileDirectory)artifacts/cache/packages</RestorePackagesPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);bin\**;obj\**;artifacts\**;runtime\**;Work\**</DefaultItemExcludes>
   </PropertyGroup>
 </Project>
