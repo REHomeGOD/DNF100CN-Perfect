@@ -125,6 +125,7 @@ public sealed partial class CharStore
             else
             {
                 if(!_file.Characters.Contains(actor))throw new InvalidOperationException("角色状态已变化");
+                EnsureGuildRegistry();
                 book=JsonSerializer.Deserialize<GuildBook>(JsonSerializer.Serialize(_file.GuildRegistry))!;
             }
             NormalizeGuildRanks(book);
@@ -275,6 +276,18 @@ public sealed partial class CharStore
     }
     public GuildBook ReadGuildBook()
     {
+        // local-file / PostgresUp=false 时公会权威数据在 store.json 的 GuildRegistry。
+        // 这里若仍连 PostgreSQL，会记 NpgsqlException 并返回空书，客户端就会显示「尚未加入公会」。
+        if(!PostgresUp)
+        {
+            lock(_gate)
+            {
+                EnsureGuildRegistry();
+                var local=CloneGuildBook();
+                NormalizeGuildRanks(local);
+                return local;
+            }
+        }
         try
         {
             using var db=new NpgsqlConnection(_cfg.ConnectionString);
@@ -282,7 +295,10 @@ public sealed partial class CharStore
             using var cmd=new NpgsqlCommand("SELECT to_regclass('fresh_guilds')::text",db);
             if(cmd.ExecuteScalar() is not string)return new GuildBook();
             cmd.CommandText="SELECT registry FROM fresh_guilds WHERE world=1";
-            return cmd.ExecuteScalar() is string s?JsonSerializer.Deserialize<GuildBook>(s)??new GuildBook():new GuildBook();
+            var book=cmd.ExecuteScalar() is string s?JsonSerializer.Deserialize<GuildBook>(s)??new GuildBook():new GuildBook();
+            book.Guilds??=new();
+            NormalizeGuildRanks(book);
+            return book;
         }
         catch(Exception e){_log.Write("Guild book read failed: "+e.GetType().Name);return new GuildBook();}
     }

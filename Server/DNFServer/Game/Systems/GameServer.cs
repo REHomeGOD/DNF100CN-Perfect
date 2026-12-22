@@ -808,6 +808,7 @@ public sealed partial class GameServer
 		List<byte> list = new List<byte>();
 		Wire.PutU32(list, (uint)(s.Selected?.Id ?? 0));
 		await SendAsync(stream, s, 0, 124, list.ToArray(), "select-complete124");
+		await RestoreGuildOnSelectAsync(stream, s);
 		// Fixed horn announcement disabled at user request.
 		s.Phase = "Selected";
 	}

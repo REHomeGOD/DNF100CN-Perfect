@@ -561,13 +561,38 @@ public sealed partial class GameServer
         await SendAsync(stream, s, 0, 13, bag, what + "-13");
     }
 
+    private void PublishSelectedGuildMembership(GameSession s, string what)
+    {
+        if (s.Selected == null) return;
+        _store.EnsureCharacterDefaultGuild(s.Selected.Id);
+        var g = _store.GuildMembership(s.Selected.Id);
+        if (g == null)
+        {
+            _log.Write($"DIAG {what} id={s.Selected.Id} guild=none");
+            return;
+        }
+        byte grade = g.GradeOf(s.Selected.Id);
+        int display = CharStore.GuildClassOf(g) * 10 + CharStore.GuildLevelOf(g);
+        _log.Write($"DIAG {what} id={s.Selected.Id} guild={g.Id} name={g.Name} grade={grade} mark={g.Mark} class={CharStore.GuildClassOf(g)} level={CharStore.GuildLevelOf(g)} display={display}");
+    }
+
+    private async Task RestoreGuildOnSelectAsync(Stream stream, GameSession s)
+    {
+        if (s.Selected == null || s.Account == null) return;
+        PublishSelectedGuildMembership(s, "select-guild");
+        var g = _store.GuildMembership(s.Selected.Id);
+        if (g == null) return;
+        await SendGuildInfoAsync(stream, s, g, g.GradeOf(s.Selected.Id), "select-guild-restore", hall: false);
+    }
+
     private async Task RestoreGuildInTownAsync(Stream stream, GameSession s)
     {
         if (s.Selected == null || s.Account == null) return;
         var g = _store.GuildMembership(s.Selected.Id);
         if (g == null) return;
         byte grade = g.GradeOf(s.Selected.Id);
-        _log.Write($"DIAG guild-restore id={s.Selected.Id} guild={g.Id} master={g.Master} storedGrade={(g.Members.TryGetValue(s.Selected.Id, out var mem) ? mem.Grade : (byte)255)} grade={grade}");
+        int display = CharStore.GuildClassOf(g) * 10 + CharStore.GuildLevelOf(g);
+        _log.Write($"DIAG guild-restore id={s.Selected.Id} guild={g.Id} name={g.Name} master={g.Master} storedGrade={(g.Members.TryGetValue(s.Selected.Id, out var mem) ? mem.Grade : (byte)255)} grade={grade} mark={g.Mark} display={display}");
         await SendGuildInfoAsync(stream, s, g, grade, "town-guild-restore");
     }
 
