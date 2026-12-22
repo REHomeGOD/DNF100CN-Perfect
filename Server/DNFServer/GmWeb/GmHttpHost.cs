@@ -1085,7 +1085,7 @@ window.saveEvents = async () => {
 
 refreshAll();
 setTimeout(refreshAll, 2500);
-<\/script>
+</script>
 </body>
 </html>
 """;
