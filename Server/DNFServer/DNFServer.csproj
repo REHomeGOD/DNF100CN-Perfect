@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- 保持 FreshRoot 程序集名与根命名空间，确保嵌入式资源逻辑名和发行布局不变。 -->
+    <AssemblyName>FreshRoot</AssemblyName>
+    <RootNamespace>FreshRoot</RootNamespace>
+    <Version>1.0</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>14.0</LangVersion>
+    <Nullable>annotations</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <CheckForOverflowUnderflow>false</CheckForOverflowUnderflow>
+    <PlatformTarget>x64</PlatformTarget>
+    <!-- Roslyn 5.9 的 AnalyzerDriver / NullableWalker 在大型初始化器上偶发 CLR 崩溃，关闭内置分析器避开该路径。 -->
+    <EnableNETAnalyzers>false</EnableNETAnalyzers>
+    <RunAnalyzersDuringBuild>false</RunAnalyzersDuringBuild>
+  </PropertyGroup>
+
+  <!-- 与客户端配套的快捷键能力：默认开启，-p:CN100Shortcuts=false 可生成基础版。 -->
+  <PropertyGroup Condition="'$(CN100Shortcuts)' == ''">
+    <CN100Shortcuts>true</CN100Shortcuts>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(CN100Shortcuts)' == 'true'">
+    <DefineConstants>$(DefineConstants);CN100_SHORTCUTS</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Npgsql" Version="9.0.3" />
+  </ItemGroup>
+
+  <!-- 静态资源表统一从 Resources/ 加载，逻辑名保持 FreshRoot.<文件名> 与原版一致。 -->
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\*.json" LogicalName="FreshRoot.%(Filename)%(Extension)"
+                      Exclude="Resources\config.json;Resources\account-cargo-policy.json;Resources\past-quest-texts.json;Resources\shortcut-rules.json" />
+    <EmbeddedResource Include="Resources\shortcut-rules.json" LogicalName="FreshRoot.shortcut-rules.json"
+                      Condition="'$(CN100Shortcuts)' == 'true'" />
+    <EmbeddedResource Include="Resources\*.json.gz" LogicalName="FreshRoot.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- 运行期读取的配置文件随程序输出，不嵌入。 -->
+  <ItemGroup>
+    <Content Include="Resources\config.json;Resources\account-cargo-policy.json;Resources\past-quest-texts.json"
+             CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- 按 README 约定保留运行期数据目录说明与 PVF 输入位置。 -->
+  <ItemGroup>
+    <None Include="Data\Pvf\README.md" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Data\Pvf\Script.pvf;Data\Pvf\sk.dat;Data\Pvf\Client100Profile.json"
+             CopyToOutputDirectory="PreserveNewest" Condition="Exists('Data\Pvf\Script.pvf')" />
+  </ItemGroup>
+</Project>

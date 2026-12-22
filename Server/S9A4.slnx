@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="DNFServer/DNFServer.csproj" />
+  <Project Path="../ClientLauncher/Client100Launcher.csproj" />
+</Solution>

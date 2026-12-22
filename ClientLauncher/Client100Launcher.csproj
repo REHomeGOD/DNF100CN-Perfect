@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>100CN启动器</AssemblyName>
+    <Product>100CN 典藏端 · 本地单机</Product>
+    <Version>1.0</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>Launcher.ico</ApplicationIcon>
+    <DebugType>embedded</DebugType>
+    <!-- 构建期由 Directory.Build.targets 调用PrepareEmbeddedResources.ps1 生成/核对以下内嵌组件。 -->
+    <ModBuildRoot Condition="'$(ModBuildRoot)' == ''">$([System.IO.Path]::GetFullPath('$(BaseIntermediateOutputPath)内置合并组件\$(Configuration)', '$(MSBuildProjectDirectory)'))</ModBuildRoot>
+  </PropertyGroup>
+
+  <!-- 独立 .NET Framework 启动入口由 build.ps1 单独用 csc 编译，不参与启动器编译。 -->
+  <ItemGroup>
+    <Compile Remove="StartupEntry\**" />
+    <None Include="StartupEntry\LaunchSingle.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3179.45" />
+    <EmbeddedResource Include="ActivityPeriods.json" LogicalName="CN100.ActivityPeriods.json" />
+    <EmbeddedResource Include="..\ClientPatchs\Mods\WideRoomBorders.zip" LogicalName="CN100.WideRoomBorders.zip" />
+    <EmbeddedResource Include="$(ModBuildRoot)\CN100.ModRuntime.zip" LogicalName="CN100.ModRuntime.zip" Condition="'$(DesignTimeBuild)' != 'true'" />
+    <EmbeddedResource Include="$(ModBuildRoot)\CN100.Repairs.zip" LogicalName="CN100.Repairs.zip" Condition="'$(DesignTimeBuild)' != 'true'" />
+    <EmbeddedResource Include="$(ModBuildRoot)\CN100.Items.gz" LogicalName="CN100.Items.gz" Condition="'$(DesignTimeBuild)' != 'true'" />
+    <Content Include="UI\**\*" Exclude="UI\FrameworkSettings.*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- WebView2 的 NuGet 包还添加了 WPF 引用，本窗口只用 WinForms。 -->
+  <Target Name="KeepWinFormsWebView" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+</Project>

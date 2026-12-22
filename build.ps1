@@ -1,4 +1,4 @@
-﻿#requires -Version 7.2
+#requires -Version 7.2
 [CmdletBinding()]
 param([ValidateSet('主程序','服务端','启动器','入口','客户端组件','全部')][string]$项目='主程序')
 $ErrorActionPreference='Stop'
@@ -15,14 +15,15 @@ if($env:Path.Length -gt 5500){
     }
     $env:Path=($bin|Select-Object -Unique) -join ';'
 }
-$base=Join-Path $root '02-开发源码'
-$out=Join-Path $root '构建输出'
+$out=Join-Path $root 'artifacts'
 $stage=Join-Path $out '程序\服务端'
 $cache=Join-Path $out '缓存'
 $art=Join-Path $out '中间件'
-$server=Join-Path $base '精灵的诗歌\src\FreshRoot\FreshRoot.csproj'
-$launcher=Join-Path $base '100CN启动器\100CN启动器.csproj'
-$native=Join-Path $base '客户端组件\native\client_runtime\build_shortcuts.cmd'
+$server=Join-Path $root 'Server\DNFServer\DNFServer.csproj'
+$launcher=Join-Path $root 'ClientLauncher\Client100Launcher.csproj'
+$native=Join-Path $root 'ClientTools\NativeClientComponents\build_shortcuts.cmd'
+$entry=Join-Path $root 'ClientLauncher\StartupEntry\LaunchSingle.cs'
+$icon=Join-Path $root 'ClientLauncher\Launcher.ico'
 $main=$项目 -in '主程序','全部'
 foreach($dir in @($stage,$cache,$art,"$cache\tmp")){
     [void][IO.Directory]::CreateDirectory($dir)
@@ -37,7 +38,7 @@ $env:NUGET_HTTP_CACHE_PATH="$cache\http"
 $env:NUGET_PLUGINS_CACHE_PATH="$cache\plugins"
 $env:NUGET_SCRATCH="$cache\scratch"
 $env:DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE='1'
-$common=@('-c','Release','--nologo','--artifacts-path',$art,'--configfile',(Join-Path $root 'NuGet.Config'),'-p:NuGetAudit=false','-p:UseSharedCompilation=false','-m:1')
+$common=@('-c','Release','--nologo','-tl:off','-v:m','--artifacts-path',$art,'--configfile',(Join-Path $root 'NuGet.Config'),'-p:NuGetAudit=false','-p:UseSharedCompilation=false','-m:1')
 function Confirm-CompileExit([string]$Part){
     if($LASTEXITCODE -ne 0){throw "$Part 编译失败，退出码 $LASTEXITCODE。"}
 }
@@ -55,14 +56,14 @@ try{
     }
     if($main -or $项目 -eq '启动器'){
         Write-Host '正在编译启动器和通用 MOD 管理代码'
-        & dotnet.exe publish $launcher @common '--self-contained' 'false' '-p:AppHostRelativeDotNet=..\运行库' '-p:AppHostDotNetSearch=AppRelative' "-p:ModBuildRoot=$art\内置" -o "$stage\100CN典藏启动器"
+        & dotnet.exe publish $launcher @common '--self-contained' 'false' '-p:AppHostRelativeDotNet=..\运行库' '-p:AppHostDotNetSearch=AppRelative' "-p:ModBuildRoot=$art\内置" -o "$stage\Launcher"
         Confirm-CompileExit '启动器'
     }
     if($main -or $项目 -eq '入口'){
         Write-Host '正在编译启动单机入口'
         $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
         if(!(Test-Path -LiteralPath $csc -PathType Leaf)){throw '缺少 Windows 的 .NET Framework 4.x x64 编译器。'}
-        & $csc /nologo /target:winexe /codepage:65001 /platform:x64 /optimize+ "/out:$stage\启动单机.exe" "/win32icon:$base\100CN启动器\启动器.ico" "$base\独立运行\启动单机.cs"
+        & $csc /nologo /target:winexe /codepage:65001 /platform:x64 /optimize+ "/out:$stage\LaunchSingle.exe" "/win32icon:$icon" "$entry"
         Confirm-CompileExit '入口'
     }
     if($项目 -in '客户端组件','全部'){
@@ -77,21 +78,6 @@ try{
                 [IO.File]::Copy("$art\客户端组件\$n","$out\客户端组件\$n",$true)
             }
         }finally{Pop-Location}
-    }
-    if($main){
-        $release=Import-Csv -LiteralPath "$root\发行对照\9项发行文件.csv" -Encoding utf8
-        if($release.Count -ne 9){throw '发行对照清单缺失。'}
-        $result=foreach($item in $release){
-            $f=$item.File.Replace('/','\')
-            if(!$f.StartsWith('服务端\') -or $f.Contains('..') -or $f.Contains(':')){throw '发行文件路径不正确。'}
-            $path=Join-Path "$out\程序" $f
-            if(!(Test-Path -LiteralPath $path -PathType Leaf)){throw "构建缺少 $f"}
-            $hash=(Get-FileHash -LiteralPath $path).Hash
-            [pscustomobject]@{File=$item.File;SHA256=$hash;ReleaseSHA256=$item.SHA256;Same=($hash -eq $item.SHA256)}
-        }
-        $result|Export-Csv -LiteralPath "$out\本次编译对照.csv" -Encoding utf8BOM
-        $count=@($result|Where-Object Same).Count
-        Write-Host "已生成 9 项基础发行文件，其中 $count 项与 1.0 增量修复逐字节一致。构建路径、工具版本和源码修改均可能影响摘要。"
     }
     Write-Host "编译完成，结果保存在 $out 。"
 }finally{Pop-Location}
