@@ -109,11 +109,19 @@ internal static class ModCatalog
 
     private static ModRules Read()
     {
+        if (TryReadStandaloneManifest(out var standalone))
+            return standalone;
         string client=SoloLogin.ClientDirectory;
         string home=Path.Combine(client,"extend","100CN管理");
         if(File.Exists(Path.Combine(home,"待提交.json")))throw new InvalidDataException("上次作品切换中断，请先在 MOD 管理中恢复。");
         string path=Path.Combine(home,"清单.json");
-        if(!File.Exists(path))return new();
+        if(!File.Exists(path))
+        {
+            // Live Linux hosts have no Windows MOD manager tree. Keep storm week
+            // available unless an explicit standalone manifest turns it off.
+            _stormWeek = true;
+            return new();
+        }
         using var handle=File.OpenRead(path);
         using var doc=JsonDocument.Parse(handle);
         var root=doc.RootElement;
@@ -163,5 +171,64 @@ internal static class ModCatalog
                 p.GetProperty("Files").EnumerateArray().Any(f=>f.GetProperty("Kind").GetString() is "pvf" or "merge"))
                 Repairs.Add(name);
         return result;
+    }
+
+    // Live servers can ship MOD-0002 / MOD-0012 without the Windows client
+    // extend/100CN管理/清单.json layout. Prefer state/mod-manifest.json.
+    private static bool TryReadStandaloneManifest(out ModRules rules)
+    {
+        rules = new();
+        string[] candidates =
+        {
+            Path.Combine(Directory.GetCurrentDirectory(), "state", "mod-manifest.json"),
+            Path.Combine(AppContext.BaseDirectory, "state", "mod-manifest.json"),
+            Path.Combine(Directory.GetCurrentDirectory(), "mod-manifest.json")
+        };
+        string? path = candidates.FirstOrDefault(File.Exists);
+        if (path == null) return false;
+        using var handle = File.OpenRead(path);
+        using var doc = JsonDocument.Parse(handle);
+        var root = doc.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("state/mod-manifest.json 格式无效。");
+
+        if (root.TryGetProperty("ServerRules", out var blob) && blob.ValueKind == JsonValueKind.String &&
+            blob.TryGetBytesFromBase64(out var bytes) && bytes.Length is > 0 and <= 16777216)
+        {
+            rules = JsonSerializer.Deserialize<ModRules>(bytes) ?? new();
+        }
+        else if (root.TryGetProperty("Version", out _) || root.TryGetProperty("Gifts", out _) ||
+                 root.TryGetProperty("Pvf", out _) || root.TryGetProperty("Shop", out _))
+        {
+            rules = JsonSerializer.Deserialize<ModRules>(root.GetRawText()) ?? new();
+        }
+
+        bool Flag(string key, bool fallback = false)
+        {
+            if (root.TryGetProperty(key, out var direct) &&
+                direct.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                return direct.GetBoolean();
+            if (root.TryGetProperty("CollectionOptions", out var flags) && flags.ValueKind == JsonValueKind.Object &&
+                flags.TryGetProperty(key, out var bit) && bit.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                return bit.GetBoolean();
+            return fallback;
+        }
+
+        bool stormPack = false;
+        if (root.TryGetProperty("Packs", out var packs) && packs.ValueKind == JsonValueKind.Array)
+        {
+            try { stormPack = StormWeekly.Included(root); } catch { }
+            foreach (var p in packs.EnumerateArray())
+                if (p.TryGetProperty("RepairKey", out var key) && key.ValueKind == JsonValueKind.String &&
+                    key.GetString() is { Length: > 0 } name &&
+                    (!p.TryGetProperty("Enabled", out var en) || en.ValueKind != JsonValueKind.False))
+                    Repairs.Add(name);
+        }
+
+        _stormWeek = Flag("Storm", Flag("MOD-0012", Flag("StormWeek", true)));
+        if (stormPack) _stormWeek = true;
+        _gallery = Flag("Gallery", true);
+        _outfitTiers = Flag("OutfitTiers", Flag("MOD-0002", rules.Gifts.Count > 0 || rules.Shop.Count > 0));
+        return true;
     }
 }

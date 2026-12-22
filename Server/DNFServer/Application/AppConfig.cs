@@ -28,6 +28,11 @@ public sealed class AppConfig
 
 	public int GmPort { get; set; } = 18081;
 
+	public int GmHttpPort { get; set; } = 18081;
+
+	[System.Text.Json.Serialization.JsonIgnore]
+	internal int ResolvedGmHttpPort => GmHttpPort > 0 ? GmHttpPort : (GmPort > 0 ? GmPort : 18081);
+
 	public string ChannelScriptPath { get; set; } = "channel_info.etc";
 
 	public string PvfPath { get; set; } = "";

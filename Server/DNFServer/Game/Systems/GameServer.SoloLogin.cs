@@ -24,7 +24,9 @@ public sealed partial class GameServer
     // bridge/child relationship are two ways to locate that same pending login.
     private bool BindSolo(GameSession s, string? report = null, string? requested = null)
     {
-        if (s.LoginRejected || !s.IsLoopback || s.Authed || s.Account != null || s.Selected != null ||
+        // Remote/LAN: no bridge process identity exists, so only the legacy MAC
+        // report path (report != null) may bind a non-loopback connection.
+        if (s.LoginRejected || (!s.IsLoopback && (report == null || s.LoginClient != null)) || s.Authed || s.Account != null || s.Selected != null ||
             _pending == null || !_pending.Take(s.LoginClient, report, requested, out var account, out var mac))
             return false;
         s.Mac = mac;
@@ -40,7 +42,8 @@ public sealed partial class GameServer
     // three must consume the same one-use ticket for this game instance.
     private bool BindChannel(GameSession s, string remote, string? report = null)
     {
-        if (!s.IsLoopback || s.LoginRejected || s.Authed || s.Account != null || s.Selected != null ||
+        // Remote/LAN channel switches resume only through the MAC ticket.
+        if ((!s.IsLoopback && string.IsNullOrEmpty(report)) || s.LoginRejected || s.Authed || s.Account != null || s.Selected != null ||
             _handoff == null) return false;
         bool local = _handoff.TryTakeLocal(remote, s.LoginClient, out var account);
         if (!local && (string.IsNullOrEmpty(report) ||

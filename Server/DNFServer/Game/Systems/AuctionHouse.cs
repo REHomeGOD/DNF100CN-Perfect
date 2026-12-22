@@ -20,7 +20,7 @@ public sealed partial class GameServer
 {
     // MOD-0005: both services are closed in the standalone server. The shared
     // mailbox, festival ledger and crash recovery must remain available.
-    internal static bool AuctionServicesEnabled => false;
+    internal static bool AuctionServicesEnabled => true;
 
     private async Task PublishAuctionServicesAsync(Stream stream, GameSession s)
     {
@@ -7110,6 +7110,34 @@ public sealed partial class GameServer
         };
     }
 
+    // GM 工作台：清空该角色全部信件并落盘，在线时补发邮箱提醒。
+    public async Task<int> GmClearInboxAsync(int charId)
+    {
+        var st = await EnsureAuctionStateAsync();
+        int removed;
+        await _auctionLock.WaitAsync();
+        try
+        {
+            var before = st.Mails.ToArray();
+            removed = st.Mails.RemoveAll(m => m.ToCharId == charId);
+            if (removed > 0 && !SaveAuctionState(st))
+            {
+                st.Mails.Clear();
+                st.Mails.AddRange(before);
+                throw new IOException("清空邮箱未能写入。");
+            }
+        }
+        finally { _auctionLock.Release(); }
+        _log.Write($"DIAG gm-inbox-clear char={charId} removed={removed}");
+        await AlarmMailboxAsync(charId);
+        if (_online.TryGetValue(charId, out var sess) && sess.Stream != null && sess.Selected?.Id == charId)
+        {
+            try { await SelectMailboxAlarmAsync(sess.Stream, sess); }
+            catch { }
+        }
+        return removed;
+    }
+
     // noti 99 MAILBOX_ALARM：U16 未读数（2 字节），每次都发。
     private async Task SendMailboxAlarmAsync(Stream stream, GameSession s, int unread)
     {
@@ -8267,6 +8295,8 @@ public sealed partial class GameServer
             if (teamChanged) await UpdateAdventureProgressAsync(stream,s);
             if(prior!=null && after!=null)
                 await MailReceiptAsync(stream,s,prior,after,received);
+            if(received.Any(r=>GiftCatalog.IsCreatureConsumable(r.Item)))
+                await SendPetsAsync(stream,s);
             _log.Write($"DIAG fix3b-mail-refresh char={charId} claimed={claimed.Count}");
         }
     }

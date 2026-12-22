@@ -1952,6 +1952,20 @@ public sealed partial class CharStore
 		if (row == null || row.AccountId != accountId || count is <= 0 or > int.MaxValue)
 			return (null,-1,0,false);
 		if (MedalDaphne.Dedicated(itemId)) return AddMedal(row,itemId,count);
+		if (GiftCatalog.IsCreatureConsumable(itemId))
+		{
+			var pets = PetInventory.Read(row);
+			if (TryPlacePetConsumable(pets,itemId,count,out var petGrant))
+			{
+				try
+				{
+					var petState = PetInventory.Write(row.StateJson,pets);
+					var petSaved = CommitCharacterState(row,petState);
+					return petSaved == null ? (null,-1,0,false) : (petSaved,petGrant.Slot,petGrant.Count,petGrant.IsNew);
+				}
+				catch (InvalidDataException) { return (null,-1,0,false); }
+			}
+		}
 		var inv = GetInventory(row);
 		if (!PlaceInBag(row,inv,itemId,count,out var grant,
 			quickFirst:preferQuickbar || CategoryRange(itemId).Start == 65)) return (null,-1,0,false);

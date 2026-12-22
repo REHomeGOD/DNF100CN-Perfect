@@ -2194,7 +2194,7 @@ public sealed partial class GameServer
         await DeliverDevilHelpersAsync(s);
         if(s.Selected is {} visitor && visitor.AccountId==s.Account)
             ApplyTicketRow(s,_store.CollectLegacyFragments(visitor));
-        if(s.Selected!=null){ApplyTicketRow(s,_store.NormalizeDenseOre(s.Selected));ApplyTicketRow(s,_store.MigrateMedals(s.Selected));ApplyTicketRow(s,_store.SyncAccountQuests(s.Selected));}
+        if(s.Selected!=null){ApplyTicketRow(s,_store.NormalizeDenseOre(s.Selected));ApplyTicketRow(s,_store.MigrateMedals(s.Selected));ApplyTicketRow(s,_store.RelocateBagPetConsumables(s.Selected));ApplyTicketRow(s,_store.SyncAccountQuests(s.Selected));}
 		byte[] array = Packets.UserArea((uint)(s.Selected?.Id ?? 0), s.Town, s.Area, s.X, s.Y, s.Dir);
 		_log.Write($"DIAG op23-layout id={s.Selected?.Id} town={s.Town} area={s.Area} x={s.X} y={s.Y} bytes={BitConverter.ToString(array)}");
 		await SendAsync(stream, s, 0, 23, array, "town-area23");
@@ -2315,6 +2315,7 @@ public sealed partial class GameServer
         if (await HandleCareerPreviewAsync(stream,s,op,body)) return;
         await ObserveTownTitleAsync(stream,s);
         var before=s.Selected;
+        string phaseBefore=s.Phase;
         if (op is 4 or 7) { s.SeriaEntryTown=0; s.SeriaDoorSentUntil=0; }
         await DispatchCoreAsync(stream,s,remote,op,body,rubyFrom72);
         await ObserveTownTitleAsync(stream,s);
@@ -2327,6 +2328,11 @@ public sealed partial class GameServer
             await RecoverStoryCardsAsync(stream,s);
         }
         await MaybeAutomaticCardAsync(stream,s,DateTimeOffset.UtcNow);await MaybePublishOculusAsync(s,DateTimeOffset.UtcNow);await MaybePublishExileAsync(s,DateTimeOffset.UtcNow);
+        // Native leave (op42), settlement return (op72 -> 42) and timed forest
+        // retreat (op1715 -> 42) all finish as Dungeon -> Town. Login, town
+        // walking and wisdom retry never take this edge.
+        if (phaseBefore=="Dungeon" && s.Phase=="Town")
+            await AutoCleanupAfterDungeonAsync(stream,s);
         // Track actual fatigue spent on this entry even when there is no pet.
         if(op is 16 or 45 or 1858 && before!=null && s.Selected?.Id==before.Id &&
            s.Phase is "DungeonSelect" or "Dungeon" && (GmPanelRates.FreeFatigue || CharStore.GetFatigue(before)>CharStore.GetFatigue(s.Selected)))
@@ -3478,7 +3484,7 @@ public sealed partial class GameServer
 			{
 				await SendAvatarInventoryAsync(stream,s);
 			}
-            else if (!isAvatar64 && CharStore.ShopPetEgg(offer64.Item))
+            else if (!isAvatar64 && (CharStore.ShopPetEgg(offer64.Item) || GiftCatalog.IsCreatureConsumable(offer64.Item)))
             {
                 await SendPetsAsync(stream,s);
             }

@@ -345,20 +345,8 @@ public static partial class GiftCatalog
             }
             if(reward.Kind=="creature_food")
             {
-                int existingFood=pets.FindIndex(p=>PetInventory.IsFoodSlot(p.Slot)&&p.Item==(uint)reward.Item);
-                if(existingFood>=0)
-                {
-                    var oldFood=pets[existingFood];
-                    long total=checked((long)oldFood.Serial+reward.Count);
-                    if(total>int.MaxValue)throw new InvalidDataException("Pet food stack capacity exceeded");
-                    pets[existingFood]=oldFood with{Serial=(uint)total};
-                }
-                else
-                {
-                    int free=CharStore.FirstFreeSlot(pets.Where(p=>PetInventory.IsFoodSlot(p.Slot)).Select(p=>p.Slot).ToHashSet(),216,271);
-                    if(free<0)throw new InvalidDataException("Pet food inventory is full");
-                    pets.Add(new PetItem(free,(uint)reward.Item,(uint)reward.Count));
-                }
+                if(!CharStore.TryPlacePetConsumable(pets,reward.Item,reward.Count,out _))
+                    throw new InvalidDataException("Pet food inventory is full");
                 continue;
             }
             if(reward.Kind=="avatar")

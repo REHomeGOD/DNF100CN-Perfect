@@ -130,7 +130,14 @@ public sealed partial class GameServer
 {
     private async System.Threading.Tasks.Task SendPetsAsync(Stream stream, GameSession s)
     {
-        if(s.Selected==null)return;var pets=PetInventory.Read(s.Selected);
+        if(s.Selected==null)return;
+        var relocated=_store.RelocateBagPetConsumables(s.Selected);
+        if(relocated.StateJson!=s.Selected.StateJson)
+        {
+            ApplyTicketRow(s,relocated);
+            if(s.BackpackInitSent)await SendItemMain13Async(stream,s);
+        }
+        var pets=PetInventory.Read(s.Selected);
         await SendAsync(stream,s,0,105,PetInventory.Details(pets),"pet-details");
         await SendAsync(stream,s,0,13,PetInventory.Bag(pets),"pet-bag");
         await SendAsync(stream,s,0,13,Packets.WornSnapshot13(s.Selected),"equipment-pet-worn13");

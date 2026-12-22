@@ -36,7 +36,7 @@ public sealed class AuthHttpHost
 	// Bind synchronously. Do not mark the server ready while another app owns the login port.
 	public Task RunAsync(CancellationToken ct)
 	{
-		_listener = new TcpListener(IPAddress.Loopback, Port);
+		_listener = new TcpListener(IPAddress.Any, Port);
 		_listener.Start();
 		_log.Write($"auth-http listening {_listener.LocalEndpoint}");
 		return AcceptAsync(ct);

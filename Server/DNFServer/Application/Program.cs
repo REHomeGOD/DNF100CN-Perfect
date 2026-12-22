@@ -34,9 +34,10 @@ public static class Program
 			string text = args.FirstOrDefault() ?? "status";
 			AppConfig appConfig = AppConfig.Load(root, fileLog);
 			int ipArg = Array.IndexOf(args, "--game-ip");
-			if (ipArg >= 0 && args.ElementAtOrDefault(ipArg + 1) != "127.0.0.1")
-				throw new ArgumentException("本地单机版只支持 127.0.0.1");
-			appConfig.PublicAddress = IPAddress.Loopback.ToString();
+			if (ipArg >= 0 && !string.IsNullOrWhiteSpace(args.ElementAtOrDefault(ipArg + 1)))
+				appConfig.PublicAddress = args[ipArg + 1].Trim();
+			if (string.IsNullOrWhiteSpace(appConfig.PublicAddress))
+				appConfig.PublicAddress = IPAddress.Loopback.ToString();
 			switch (text)
 			{
 			case "run":
@@ -114,7 +115,7 @@ public static class Program
 
 	private static TcpListener Listen(int port, List<TcpListener> listeners)
 	{
-		var listener = new TcpListener(IPAddress.Loopback, port);
+		var listener = new TcpListener(IPAddress.Any, port);
 		try { listener.Start(); }
 		catch (SocketException e)
 		{
@@ -131,7 +132,7 @@ public static class Program
 		AppConfig cfg, ChannelTable table, FileLog log, List<TcpListener> listeners)
 	{
 		var ports = GamePorts(cfg, table);
-		var reserved = new HashSet<int> { cfg.ChannelPort, cfg.RelayPort, cfg.GmPort, AuthHttpHost.Port };
+		var reserved = new HashSet<int> { cfg.ChannelPort, cfg.RelayPort, cfg.GmPort, cfg.ResolvedGmHttpPort, AuthHttpHost.Port };
 		var unavailable = new HashSet<int>(ports);
 		unavailable.UnionWith(reserved);
 		var moved = new Dictionary<int, int>();
@@ -214,11 +215,14 @@ public static class Program
 			var game = new GameServer(cfg, store, log, pending, table, new ChannelHandoff(log));
 			var auth = new AuthHttpHost(store, log, pending);
 			workers.Add(auth.RunAsync(cts.Token));
-			gm = new GmPipeHost(root, new GmApplication(store, game, log, root), log)
+			var gmApp = new GmApplication(store, game, log, root);
+			gm = new GmPipeHost(root, gmApp, log)
 			{
 				ProfileLogin = (pipe, payload) => SoloLogin.AuthorizeProfile(pipe, payload, store, pending)
 			};
 			gm.Start();
+			var gmHttp = new GmHttpHost(cfg.ResolvedGmHttpPort, store, gmApp, log);
+			workers.Add(gmHttp.RunAsync(cts.Token));
 			workers.Add(new ChannelServer(cfg, table, log, _ => 0u).RunAsync(channel, cts.Token));
 			workers.Add(game.RunRelayAsync(relay, cts.Token));
 			workers.AddRange(games.Select(listener => game.RunAsync(listener, cts.Token)));

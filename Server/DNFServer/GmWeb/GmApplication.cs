@@ -89,6 +89,8 @@ public sealed class GmApplication
 			return await MailAsync(payload);
 		case "inbox":
 			return await InboxAsync(payload);
+		case "inbox-clear":
+			return await InboxClearAsync(payload);
 #if CN100_SHORTCUTS
 		case "convenience-shortcut":
 			return await _game.HandleShortcutAsync(payload, Path.Combine(_root, "state", "shortcut-sale.json"));
@@ -256,8 +258,15 @@ public sealed class GmApplication
 	{
 		CharRow charRow = RequireCharacter(RequireCharacterId(payload));
 		bool flag = payload.TryGetProperty("full", out var value) && value.ValueKind == JsonValueKind.True;
+		bool set = payload.TryGetProperty("set", out var setEl) && setEl.ValueKind == JsonValueKind.True;
 		int value2 = 0;
-		if (!flag && (!payload.TryGetProperty("amount", out var value3) || !value3.TryGetInt32(out value2) || value2 <= 0))
+		if (set)
+		{
+			if (!payload.TryGetProperty("amount", out var setAmt) && !payload.TryGetProperty("fatigue", out setAmt) ||
+				!setAmt.TryGetInt32(out value2) || value2 < 0)
+				throw new InvalidDataException("set 的 amount/fatigue 必须是 0 以上的整数。");
+		}
+		else if (!flag && (!payload.TryGetProperty("amount", out var value3) || !value3.TryGetInt32(out value2) || value2 <= 0))
 		{
 			throw new InvalidDataException("amount 必须是正数，或用 full=true 回满。");
 		}
@@ -268,7 +277,7 @@ public sealed class GmApplication
 		int fatigueLimit = CharStore.GetFatigueLimit(charRow);
 		int fatigue = CharStore.GetFatigue(charRow);
 		int num = fatigueLimit - fatigue;
-		if (num == 0)
+		if (!set && num == 0)
 		{
 			return new
 			{
@@ -281,8 +290,9 @@ public sealed class GmApplication
 				note = "疲劳已满，不用恢复。"
 			};
 		}
-		int num2 = (flag ? num : Math.Min(value2, num));
-		int fatigue2 = CharStore.GetFatigue(_store.SetFatigue(charRow.AccountId, charRow.Id, fatigue + num2) ?? throw new InvalidDataException("疲劳恢复没有生效，什么都没改。"));
+		int target = set ? Math.Clamp(value2, 0, fatigueLimit) : fatigue + (flag ? num : Math.Min(value2, num));
+		int num2 = target - fatigue;
+		int fatigue2 = CharStore.GetFatigue(_store.SetFatigue(charRow.AccountId, charRow.Id, target) ?? throw new InvalidDataException("疲劳恢复没有生效，什么都没改。"));
 		return new
 		{
 			characterId = charRow.Id,
@@ -584,6 +594,8 @@ public sealed class GmApplication
 			throw new InvalidDataException("强化/增幅发放暂不支持：服务端背包没有装备强化/增幅实例模型（背包只存 slot/itemId/count，邮件附件只存 itemId/count），带强化/增幅的装备发到邮箱、领取后会丢属性；请先发 +0 装备（enhance=0），等装备实例模型实现后再发强化/增幅装。");
 		}
 		string text = payload.TryGetProperty("text", out var textEl) && textEl.ValueKind == JsonValueKind.String ? textEl.GetString() ?? "" : "";
+		if (string.IsNullOrWhiteSpace(text) && payload.TryGetProperty("subject", out var subEl) && subEl.ValueKind == JsonValueKind.String)
+			text = subEl.GetString() ?? "";
 		string requestId = payload.TryGetProperty("requestId", out var reqEl) && reqEl.ValueKind == JsonValueKind.String ? reqEl.GetString() ?? "" : "";
 		string title = string.IsNullOrWhiteSpace(text) ? "GM发放" : text;
 		string body = $"GM发放：物品 {itemId}×{count}。" + (gold > 0 ? $"金币 {gold}。" : "") + (requestId.Length > 0 ? $"（requestId={requestId}）" : "") + "请在邮箱领取。";
@@ -616,6 +628,20 @@ public sealed class GmApplication
 			name = row.Name,
 			level = row.Level,
 			inbox = inbox
+		};
+	}
+
+	private async Task<object> InboxClearAsync(JsonElement payload)
+	{
+		CharRow row = RequireCharacter(RequireCharacterId(payload));
+		int removed = await _game.GmClearInboxAsync(row.Id);
+		_log.Write($"DIAG gm-inbox-clear char={row.Id} removed={removed}");
+		return new
+		{
+			characterId = row.Id,
+			accountId = row.AccountId,
+			removed,
+			note = "已清空该角色邮箱并保存。"
 		};
 	}
 

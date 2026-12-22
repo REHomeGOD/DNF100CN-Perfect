@@ -42,6 +42,7 @@
   <ItemGroup>
     <Content Include="Resources\config.json;Resources\account-cargo-policy.json;Resources\past-quest-texts.json"
              CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\Tools\EmbeddedResources\CN100.Items.gz" CopyToOutputDirectory="PreserveNewest" Link="CN100.Items.gz" />
   </ItemGroup>
 
   <!-- 按 README 约定保留运行期数据目录说明与 PVF 输入位置。 -->
