@@ -2208,6 +2208,7 @@ public sealed partial class GameServer
         if (await HandleCareerPreviewAsync(stream,s,op,body)) return;
         await ObserveTownTitleAsync(stream,s);
         var before=s.Selected;
+        string phaseBefore=s.Phase;
         if (op is 4 or 7) { s.SeriaEntryTown=0; s.SeriaDoorSentUntil=0; }
         await DispatchCoreAsync(stream,s,remote,op,body,rubyFrom72);
         await ObserveTownTitleAsync(stream,s);
@@ -2220,6 +2221,11 @@ public sealed partial class GameServer
             await RecoverStoryCardsAsync(stream,s);
         }
         await MaybeAutomaticCardAsync(stream,s,DateTimeOffset.UtcNow);await MaybePublishOculusAsync(s,DateTimeOffset.UtcNow);await MaybePublishExileAsync(s,DateTimeOffset.UtcNow);
+        // Native leave (op42), settlement return (op72 -> 42) and timed forest
+        // retreat (op1715 -> 42) all finish as Dungeon -> Town. Login, town
+        // walking and wisdom retry never take this edge.
+        if (phaseBefore=="Dungeon" && s.Phase=="Town")
+            await AutoCleanupAfterDungeonAsync(stream,s);
         // Track actual fatigue spent on this entry even when there is no pet.
         if(op is 16 or 45 or 1858 && before!=null && s.Selected?.Id==before.Id &&
            s.Phase is "DungeonSelect" or "Dungeon" && (GmPanelRates.FreeFatigue || CharStore.GetFatigue(before)>CharStore.GetFatigue(s.Selected)))
