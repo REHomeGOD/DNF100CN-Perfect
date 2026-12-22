@@ -95,6 +95,22 @@ public sealed partial class CharStore
                 if (plan.State==null) { issue=(item,0,"请检查勋章或守护珠栏的空位与叠加上限"); return null; }
                 state = plan.State;
             }
+            else if (GiftCatalog.IsCreatureConsumable(item))
+            {
+                var pending = row with { StateJson = state };
+                var pets = PetInventory.Read(pending);
+                if (TryPlacePetConsumable(pets, item, count, out _))
+                {
+                    try { state = PetInventory.Write(state, pets); }
+                    catch (InvalidDataException) { return null; }
+                }
+                else if (!PlaceInBag(row,inv,item,count,out _,quickFirst:true))
+                {
+                    issue=(item,0,"请检查宠物消耗品栏和背包空位、锁定格及叠加上限");
+                    return null;
+                }
+                else bagChanged = true;
+            }
             else
             {
                 if(mailGear!=null&&(mailGear.Item!=item||!EditableGear(item)||count!=1||gearSlot!=-1))return null;
@@ -205,6 +221,16 @@ public sealed partial class CharStore
             }
             try { state=PetInventory.Write(state,pets); }
             catch(InvalidDataException) { return null; }
+        }
+        else if (GiftCatalog.IsCreatureConsumable(offer.Item))
+        {
+            // Cera pet food and rename cards belong in pet_inventory 216..271.
+            if (offer.Count <= 0 || offer.Count > int.MaxValue/quantity) return null;
+            long count = offer.Count * quantity;
+            var pets = PetInventory.Read(row);
+            if (!TryPlacePetConsumable(pets, offer.Item, count, out grant)) return null;
+            try { state = PetInventory.Write(state, pets); }
+            catch (InvalidDataException) { return null; }
         }
         else
         {
