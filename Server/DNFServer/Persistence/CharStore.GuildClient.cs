@@ -56,10 +56,12 @@ public sealed partial class CharStore
         {
             if (!PostgresUp)
             {
+                EnsureGuildRegistry();
                 var previous = _file.GuildRegistry;
                 int index = _file.Characters.IndexOf(actor);
                 if (index < 0) throw new GuildOpException("角色数据已变化，请重试");
                 var local = JsonSerializer.Deserialize<GuildBook>(JsonSerializer.Serialize(previous)) ?? new GuildBook();
+                local.Guilds ??= new List<Guild>();
                 NormalizeGuildRanks(local);
                 var localOwn = local.Guilds.SingleOrDefault(g => g.Members.ContainsKey(actor.Id));
                 var (nextRow, nextValue) = mutate(local, localOwn);

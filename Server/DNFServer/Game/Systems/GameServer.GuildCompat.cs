@@ -35,6 +35,7 @@ public sealed partial class GameServer
         _guildIntents.Remove(s);
         if (!CurrentPlayer(s) || s.Selected is not { } row) return;
         _store.EnsureCharacterDefaultGuild(row.Id);
+        PublishSelectedGuildMembership(s, "town-guild");
         if (_store.GuildMembership(row.Id) == null)
         {
             if (GuildCN.Solo && row.Level >= GuildCN.Minimum)

@@ -147,6 +147,7 @@ A 独有 32 个资源文件需同步迁入 B 的 `Resources/` 并补 `EmbeddedRe
 | **P6 其余部分** | ⏳ 待办 | 11 个前置路由入口：`RouteRaidLinkAsync`、`RouteStoryEntryAsync`、`HandleClientGuildAsync`、`SendShopUsageAsync`、`SpecialObjectiveAsync`（含练习模式 1262-1264/403 与 `SpecialObjectives.Practice`）、`HandlePendingMiangAsync`、`RouteMiangPartyAsync`、`HandleAdventureBattleAsync`、`HandleRaidApplicationAsync`、`HandleRaidMarkerAsync`、`RaidSearchAsync`；以及 `316,326,327,814,825,1634,1793,1794,1876` 等团本/剧情 opcode 与 `GuildDungeon` 接入 |
 | **P7 同名 opcode 对齐** | ⏳ 待办 | 重点 18 项逐项对照：`21,202,254,256,272,549,680,681,780,1409-1412,1421,1551,1565,1788,1895,1920,1921,1953-1955` |
 | **默认满级公会自动入会** | ✅ 完成 | 启动加载 `store.json`、创建角色与进城登录时，确保默认公会「阿拉德公会」存在并提升到 S9A4 上限（守护石 5 阶、阶内 10 级、显示等级 50、经验 `GuildCN.Goals[^1]`、资金/晶体上限、公会点 100 万）。仅 `GuildId` 语义上的无公会角色（未出现在任何 `Guild.Members`）自动加入；已有其他公会的角色不强制转会。不改公会 opcode、仓库、聊天与大厅协议。默认公会成员删角时同步移出，避免自动入会后无法删除角色。 |
+| **local-file 公会登记读取** | ✅ 完成 | `ReadGuildBook` 在 `PostgresUp=false` / `backend=local-file` 时改为读取 `store.json` 的 `GuildRegistry`，不再连接 PostgreSQL。公会目录 1445、账号公会目录 1446、待处理申请 308、按角色查会、选角与进城 N70 均走同一登记表，避免空书导致客户端显示「尚未加入公会」。公会写入仍经既有 `GuildMutate`/`GuildAction` 落盘 `store.json`。 |
 
 ### 已迁入但为适配 B 做的兼容处理（后续 P7 需复核）
 
