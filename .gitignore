@@ -1,0 +1,72 @@
+/构建输出/
+**/bin/
+**/obj/
+**/.vs/
+*.user
+*.suo
+
+# ---- 以下為上傳 GitHub 用的補充規則（原作者規則保留在上方）----
+
+# .NET / C# 建置產物
+**/artifacts/
+**/publish/
+[Dd]ebug/
+[Rr]elease/
+*.pdb
+*.cache
+project.lock.json
+*.nupkg.metadata
+构建输出/
+
+# C++ 建置產物
+*.obj
+*.ilk
+*.exp
+*.lib
+*.ipch
+*.aps
+x64/
+Win32/
+
+# 遊戲客戶端 / PVF 等專有執行檔（請勿上傳 GitHub）
+*.pvf
+Script.pvf
+sk.dat
+SK.DAT
+dnf.exe
+DNF.exe
+dstr.dat
+D3DX9_43.dll
+fmodex64.dll
+/pvf/
+/客户端/
+/Client/
+
+# 本機設定、存檔與資料庫
+local.json
+*.local.json
+.env
+.env.*
+/服务端/config.json
+/存档/
+*.db
+*.sqlite
+
+# 日誌與暫存
+*.log
+logs/
+runtime/logs/
+*.tmp
+*.bak
+*.swp
+
+# 作業系統雜檔
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
+
+# 編輯器
+.idea/
+.vscode/
