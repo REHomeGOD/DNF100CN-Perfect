@@ -833,6 +833,9 @@ public sealed partial class GameServer
         await MaybeWorldTreeQuestTeleportAsync(stream,s);
         if (VisibleTogether(322))
             await ActivityFeedbackAsync(stream,s,"消暑果汁机已开启 · 在线每30分钟一档水果礼盒寄邮箱；城镇聊天输入「榨果汁 草莓/金苹果/甜瓜/神奇」即可榨汁。");
+        if (QuestCatalog.ThirdAwakeningEntry(s.Selected, CharStore.EnlightenmentQuest)
+            && !s.AcceptedQuests.Contains(CharStore.EnlightenmentQuest))
+            await ActivityFeedbackAsync(stream,s,"三次觉醒 · 任务手册角色类已开放领悟者卷轴任务，接取后按指引完成即可三觉。");
     }
 
 	private async Task CompleteInitialTownAppearanceAsync(Stream stream, GameSession session, ushort readiness, byte[] body)

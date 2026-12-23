@@ -163,8 +163,15 @@ public static partial class QuestCatalog
             || (q.OtherPrevious?.Any(group => group.Length != 0 && group.All(completed.Contains)) ?? false);
     }
 
+    // 三觉入口 12313 原前置是希洛克剧情 12301。加速角色跳过剧情链，
+    // Lv100 且已二觉时直接开放领悟者卷轴，不再卡在剧情前置后看不到三觉任务。
+    internal static bool ThirdAwakeningEntry(CharRow row, uint id) =>
+        id == 12313 && row != null && row.Level >= 100 && (CharStore.GetGrowType(row) >> 4) == 2
+        && !EffectiveCompleted(row).Contains(12313u) && !EffectiveCompleted(row).Contains(6413u);
+
     internal static bool RequirementsMet(CharRow row, uint id) =>
-        !ById.Value.TryGetValue(id, out var q) || RequirementsMet(q, EffectiveCompleted(row).ToHashSet());
+        ThirdAwakeningEntry(row, id)
+        || !ById.Value.TryGetValue(id, out var q) || RequirementsMet(q, EffectiveCompleted(row).ToHashSet());
 
     // This gate only controls new offers. Expiration must not erase a quest
     // that the player had accepted, or add it to their completed list.
@@ -235,7 +242,7 @@ public static partial class QuestCatalog
             !OpenForOffer(q, activities.VisibleEventIds().ToHashSet(), CharStore.UnlockedStoryBooks(row), dungeonEntry))) return false;
         return EpicQuests.CanUseStep(id,active,completed) && EpicQuests.DailyAvailable(id,active,completed)
             && (active.Contains(id)
-            || (InOfferRange(row.Level, q, completed, dungeonEntry) && RequirementsMet(q, completed)));
+            || (InOfferRange(row.Level, q, completed, dungeonEntry) && RequirementsMet(row, q.Id)));
     }
     public static byte[] Completed(CharRow row, IEnumerable<uint>? extraUnlocks = null)
     {
@@ -262,7 +269,7 @@ public static partial class QuestCatalog
             && (accepted.Contains(q.Id) || (InOfferRange(row.Level, q, complete, false)
                 && OpenForOffer(q, events, books, false) && !q.Excluded.Any(accepted.Contains)
                 && !(NorthmyreChoice(q.Id) && accepted.Any(NorthmyreChoice))
-                && q.Grade != "`[invisible]`" && q.Grade != "`[system]`" && RequirementsMet(q, complete)))
+                && q.Grade != "`[invisible]`" && q.Grade != "`[system]`" && RequirementsMet(row, q.Id)))
             && CharacterEligible(row, q, grow) && FactionQuests.Visible(row, q.Id)
             && BladeSongRestrictions.AllowsQuest(blade,row.Level,q.Id))
             .Select(q=>q.Id).Distinct().Order().ToArray();

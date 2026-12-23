@@ -23,7 +23,7 @@ public sealed class ChannelTable
 		102u, 115u, 114u, 113u, 109u
 	};
 
-	private static readonly HashSet<int> SpecialTypes = new HashSet<int> { 45, 50, 63, 67, 68, 69, 71, 72, 73, 74, 75, 76, 78 };
+	private static readonly HashSet<int> SpecialTypes = new HashSet<int> { 8, 13, 45, 50, 63, 67, 68, 69, 71, 72, 73, 74, 75, 76, 78 };
 
 	private const string Group111Block = "[server]\n111\n1 `魔界大战` 54 `[evildom_war]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.95~100`\n[/server]\n";
 
@@ -81,6 +81,21 @@ public sealed class ChannelTable
         // 只给已存在的团本补独立入口，不改本机脚本或占用用户已定义的频道号。
         text = WithSquadChannel(text,113,67,68,"希洛克小队","siroco_squad",100000447,30);
         text = WithSquadChannel(text,109,76,78,"奥兹玛小队","ozma_squad",400001556,5);
+		// 决斗场页按频道类型筛选：自由决斗 13、排位决斗 8（110cn 同型）。
+		// 本地脚本缺失时在内存补齐，不改磁盘脚本；已有同型行不重复注入。
+		if (!Regex.IsMatch(text, @"(?m)^\s*\d+\s+`[^`]+`\s+13\s+") ||
+			!Regex.IsMatch(text, @"(?m)^\s*\d+\s+`[^`]+`\s+8\s+"))
+		{
+			if (!text.Contains("`[pvp]`", StringComparison.OrdinalIgnoreCase))
+				text = text.TrimEnd() + "\n\n[dungeon]\n`[pvp]` `决斗场`\n[/dungeon]\n";
+			var duel = new List<string>();
+			if (!Regex.IsMatch(text, @"(?m)^\s*251\s+`") && !Regex.IsMatch(text, @"(?m)^\s*\d+\s+`[^`]+`\s+13\s+"))
+				duel.Add("251 `自由决斗场` 13 `[pvp]` 0 0 0 0 0 50 100 0 0 0 0 `Lv.50~100`");
+			if (!Regex.IsMatch(text, @"(?m)^\s*252\s+`") && !Regex.IsMatch(text, @"(?m)^\s*\d+\s+`[^`]+`\s+8\s+"))
+				duel.Add("252 `排位决斗场` 8 `[pvp]` 0 0 0 0 0 50 100 0 0 0 0 `Lv.50~100`");
+			if (duel.Count > 0)
+				text = text.TrimEnd() + "\n\n[server]\n1\n" + string.Join("\n", duel) + "\n[/server]\n";
+		}
 		ScriptText = BuildScriptText(text);
 		List<ChanDef> list = new List<ChanDef>();
 		foreach (Match item in Regex.Matches(text, "\\[server\\](.*?)\\[/server\\]", RegexOptions.IgnoreCase | RegexOptions.Singleline))

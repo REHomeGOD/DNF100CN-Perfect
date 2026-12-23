@@ -5,7 +5,7 @@ namespace FreshRoot;
 public sealed partial class CharStore {
  public const uint EnlightenmentQuest=12313;
  public const long EnlightenmentItem=10313702;
- public static bool EnlightenmentEligible(CharRow row)=>row!=null&&row.Level>=100&&(GetGrowType(row)>>4)==2&&QuestCatalog.CharacterEligible(row,EnlightenmentQuest)&&GetCompletedQuests(row).Contains(12301u)&&QuestCatalog.RequirementsMet(row,EnlightenmentQuest)&&GetAcceptedQuests(row).Contains(EnlightenmentQuest)&&!GetCompletedQuests(row).Contains(EnlightenmentQuest);
+ public static bool EnlightenmentEligible(CharRow row)=>row!=null&&row.Level>=100&&(GetGrowType(row)>>4)==2&&QuestCatalog.CharacterEligible(row,EnlightenmentQuest)&&QuestCatalog.RequirementsMet(row,EnlightenmentQuest)&&GetAcceptedQuests(row).Contains(EnlightenmentQuest)&&!GetCompletedQuests(row).Contains(EnlightenmentQuest);
  public static bool EnlightenmentReady(CharRow row){try{return JsonNode.Parse(row.StateJson)?["npc_quest_ready"]?["12313"]?.GetValue<bool>()==true;}catch{return false;}}
  public CharRow MeetEnlightenmentNpc(CharRow expected){
   if(!EnlightenmentEligible(expected))return null;if(EnlightenmentReady(expected))return expected;

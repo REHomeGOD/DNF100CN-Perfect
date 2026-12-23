@@ -95,7 +95,6 @@ public sealed partial class GameServer
 
         var row = result.Row;
         ApplyTicketRow(s, row);
-        await SendQuestInventoryChangesAsync(stream, s, before, row);
         if (result.Experience > 0)
             await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)row.Level, CharStore.GetExp(row),
                 (ushort)AvailableSp(s, row.Level)), "quest-exp37");
@@ -122,6 +121,13 @@ public sealed partial class GameServer
         else ack.AddRange(new byte[3]);
 
         await SendAsync(stream, s, 1, 34, ack.ToArray(), "quest-finish34");
+        // Wallet/items after ACK34, matching the native projection order;
+        // sending the gold wallet first let the completion handler repaint
+        // the pre-quest balance, so quest gold looked like it never arrived.
+        await SendQuestInventoryChangesAsync(stream, s, before, row);
+        int questGold = CharStore.GetGold(row) - CharStore.GetGold(before);
+        if (questGold > 0)
+            await ActivityFeedbackAsync(stream, s, $"任务奖励 · 金币 +{questGold}，当前 {CharStore.GetGold(row)}。");
         if (learned) await SendAsync(stream, s, 0, 205, ExpertJobs.Details(row), "expert-learn205");
         await SendQuestSnapshotAsync(stream, s, row, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row, s.AcceptedQuests), row),
             "quest-finish561", "quest-finish342");
