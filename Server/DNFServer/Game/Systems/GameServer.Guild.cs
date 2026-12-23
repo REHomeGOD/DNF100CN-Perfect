@@ -78,10 +78,10 @@ public static class GuildClientPackets
         (byte)Math.Min(Math.Max(1, (int)g.GuardianLevel) * 10,
             CharStore.GuildClassOf(g) * 10 + CharStore.GuildLevelOf(g));
 
-    // N70：100 客户端原版结构。注意与 1.1 Packets.GuildInfo 逐字段等长但语义不同：
-    // 头字节=是否会长、公告后首字节=职级、中段 mark/Funds/介绍/会长名/容量/宣传、
-    // 职级行按 grade 索引（0 行空名）、尾部成长段 Class/Level/Exp/PublicFunds/Crystal。
-    // 按 1.1 语义写会让信息窗口显示 Lv5（Tier 槽被读作 Level）、结晶显示公会点等错位。
+    // N70：整套移植 110cn LocalGuildPackets.Info 的 native100 佈局（用戶實測公會正常），
+    // 數據適配 B 版 Guild 存檔。與舊倉庫版差異：公告後三字節恆 0（舊版首字節寫職級）、
+    // 中段 webpage/unk17 恆空串、unk U16 恆 0（舊版誤寫介紹/會長名/容量，客戶端不填左欄）；
+    // 尾段 Tags/Recruitment 後 U32 寫創建時間（110cn 110 分支 CreateTime 槽，修 GUILDBIRTH）。
     public static byte[] Info(Guild g, byte grade, int characterId = 0)
     {
         var w = new List<byte>();
@@ -91,13 +91,13 @@ public static class GuildClientPackets
         Wire.PutU16(w, (ushort)Math.Min(ushort.MaxValue, g.Members.Count));
         w.Add(0);
         PutBlockText(w, g.Notice ?? "", 256, true);
-        w.Add(grade is >= 1 and <= 5 ? grade : (byte)4); w.Add(0); w.Add(0);
+        w.Add(0); w.Add(0); w.Add(0);
         uint mark = g.Mark is > 0 and <= 15 ? g.Mark : 1u;
         Wire.PutU32(w, mark);
         Wire.PutU32(w, (uint)Math.Clamp(g.Funds, 0, uint.MaxValue));
-        PutText(w, string.IsNullOrWhiteSpace(g.Introduction) ? (g.Notice ?? "") : g.Introduction, 1024);
-        PutText(w, MasterName(g), 17);
-        Wire.PutU16(w, (ushort)Math.Clamp(g.EffectiveMemberCapacity, 0, ushort.MaxValue));
+        PutText(w, "", 1024);
+        PutText(w, "", 17);
+        Wire.PutU16(w, 0);
         PutBlockText(w, string.IsNullOrWhiteSpace(g.Promotion) ? (string.IsNullOrWhiteSpace(g.Introduction) ? (g.Notice ?? "") : g.Introduction) : g.Promotion, 256, true);
         string[] gradeNames = { "", "会长", "副会长", "高级会员", "普通会员", "新进会员" };
         for (int i = 0; i < 6; i++)
@@ -119,7 +119,7 @@ public static class GuildClientPackets
         w.Add(0); w.Add(0);
         Wire.PutU32(w, g.Tags);
         w.Add(g.RecruitmentMode);
-        Wire.PutU32(w, 0);
+        Wire.PutU32(w, (uint)Math.Clamp(g.CreatedAt, 0, uint.MaxValue));
         // 29B 成长/资金段：Class/Level/Experience/TodayExp/PublicFunds/GuildCrystal/Mode
         Wire.PutU32(w, CharStore.GuildClassOf(g));
         Wire.PutU32(w, CharStore.GuildLevelOf(g));
@@ -151,6 +151,30 @@ public static class GuildClientPackets
             Wire.PutU32(w, i == 0 ? (uint)Math.Clamp(until, 0, uint.MaxValue) : 0u);
             Wire.PutU32(w, 0);
         }
+        return w.ToArray();
+    }
+
+    // ACK1498 本公會排名（移植 110cn Client110GuildSocialExtPackets.JoinedGuildRankingAck）：
+    // U8(1) + 116B 結構體（U32 本期名次 + U32 上期名次 + 108B 0）。未回此包時
+    // 公會窗口左欄排名/數值停留在 999 佔位符。
+    public static byte[] JoinedGuildRanking(uint rank)
+    {
+        var w = new List<byte>(117) { 1 };
+        Wire.PutU32(w, rank);
+        Wire.PutU32(w, rank);
+        w.AddRange(new byte[108]);
+        return w.ToArray();
+    }
+
+    // ACK1294 公會紅包列表（移植 110cn HongbaoListAck）：空列表 15B。
+    // 失敗分支必須 7B（U8(0)+U16+U32），見 HongbaoListFailed。
+    public static byte[] HongbaoListEmpty()
+    {
+        var w = new List<byte>(15) { 1 };
+        Wire.PutU16(w, 5);
+        Wire.PutU32(w, 0);
+        Wire.PutU32(w, 0);
+        Wire.PutU32(w, 0);
         return w.ToArray();
     }
 
@@ -546,14 +570,19 @@ public sealed partial class GameServer
         if (entered && s.Selected != null)
             await SendAsync(stream, s, 0, 58, GuildClientPackets.MemberJoined(g, s.Selected.Id, s.Selected.Name), what + "-58");
         await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(g, grade, s.Selected?.Id ?? 0), what + "-70");
-        // 不发 N127：1.1 登录序只有 58→70，仓库自创的单字节 127 会干扰客户端入会状态。
-        // 不发 N1819：1.1 从不下发此 noti，仓库自创 Hall 包紧跟 N70 会干扰公会信息窗口。
+        // 移植 110cn LocalGuildModule 下发序：N70 → N127[grade] → N1819 大厅快照。
+        // 缺 N127 时左栏不刷新（占位符 abcdefghi/000/999），缺 N1819 时大厅页全 Static Text。
+        await SendAsync(stream, s, 0, 127, new[] { grade }, what + "-127");
+        if (hall)
+            await SendAsync(stream, s, 0, 1819, GuildClientPackets.Hall(g), what + "-1819");
     }
 
     private async Task SendGuildInfoToSessionAsync(GameSession target, Guild g, byte grade, string what)
     {
         if (target.Stream == null) return;
         await SendToSessionAsync(target, 0, 70, GuildClientPackets.Info(g, grade, target.Selected?.Id ?? 0), what + "-70");
+        await SendToSessionAsync(target, 0, 127, new[] { grade }, what + "-127");
+        await SendToSessionAsync(target, 0, 1819, GuildClientPackets.Hall(g), what + "-1819");
     }
 
     private async Task SendGuildActor2Async(GameSession target, string what)
@@ -596,7 +625,7 @@ public sealed partial class GameServer
         if (s.Selected == null) return;
         var g = _store.GuildMembership(s.Selected.Id);
         if (g == null) return;
-        await SendGuildInfoAsync(stream, s, g, g.GradeOf(s.Selected.Id), what, hall: false, entered: true);
+        await SendGuildInfoAsync(stream, s, g, g.GradeOf(s.Selected.Id), what, hall: true, entered: true);
     }
 
     private async Task RestoreGuildOnSelectAsync(Stream stream, GameSession s)
@@ -718,6 +747,21 @@ public sealed partial class GameServer
                     await SendGuildActor2Async(s, "guild-created-actor2");
                     await SendGuildBagAsync(stream, s, "guild-created-bag");
                     _log.Write($"DIAG guild-created id={s.Selected.Id} guild={g.Id} name={g.Name} master={g.Master} display={GuildClientPackets.DisplayLevel(g)} gold={CharStore.GetGold(s.Selected)}");
+                    break;
+                }
+                case 1498:
+                {
+                    // 本公会排名（110cn ACK1498 117B）：按经验在全服公会中的名次。
+                    var g = _store.GuildMembership(s.Selected.Id);
+                    if (g == null) { await SendAsync(stream, s, 1, 1498, GuildClientPackets.Rejected(0), "guild-rank1498-noguild"); break; }
+                    uint rank = (uint)(1 + _store.ReadGuildBook().Guilds.Count(x => x.Id != g.Id && x.Experience > g.Experience));
+                    await SendAsync(stream, s, 1, 1498, GuildClientPackets.JoinedGuildRanking(rank), "guild-rank1498");
+                    break;
+                }
+                case 1294:
+                {
+                    // 公会红包列表（110cn ACK1294）：B 版无红包数据，回空列表成功包。
+                    await SendAsync(stream, s, 1, 1294, GuildClientPackets.HongbaoListEmpty(), "guild-hongbao1294");
                     break;
                 }
                 case 339:

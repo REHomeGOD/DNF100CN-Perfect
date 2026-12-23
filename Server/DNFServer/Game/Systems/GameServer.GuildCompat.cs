@@ -109,7 +109,7 @@ public sealed partial class GameServer
         }
         if (op is 67 or 68 or 73 or 126 or 140 or 151 or 152 or 153 or 154 or 155 or 156 or 158 or 224
             or 247 or 248 or 249 or 261 or 265 or 303 or 339 or 346 or 348 or 349 or 350 or 351 or 352
-            or 365 or 731 or 732 or 733 or 734 or 735 or 736 or 737 or 753 or 1445 or 1446 or 1447 or 1761 or 1762)
+            or 365 or 1294 or 1498 or 731 or 732 or 733 or 734 or 735 or 736 or 737 or 753 or 1445 or 1446 or 1447 or 1761 or 1762)
         {
             _guildIntents.Remove(s);
             await HandleClientGuildAsync(stream, s, op, body);
