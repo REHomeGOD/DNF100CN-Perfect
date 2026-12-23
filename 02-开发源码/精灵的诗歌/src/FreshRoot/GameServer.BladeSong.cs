@@ -106,29 +106,54 @@ public sealed partial class GameServer
     // + U16 指定时初始等级 + U8 0。
     // 活动关着时发旧的未参加空包（与改动前一致，不惊动客户端）；
     // 开着时填真实状态，下标按 CharId 在当前名单里重算。
-    private byte[] BladeSongRosterBody(GameSession s, int focusId = 0)
+    // 选角（focusId=0）必须下发已绑定的活动角色，否则重登后标记消失、
+    // 客户端又允许重复指定，看起来像没绑定。N1588 只有一个下标：
+    // 优先主绑定角色，其次名单内最早报名的典藏额外角色；进城聚焦实际角色。
+    internal static CharStore.BladeSongState ChooseBladeSongRosterState(
+        CharStore.BladeSongState account, IReadOnlyCollection<int> rosterIds, int focusId, bool collectionEnabled)
+    {
+        if (focusId != 0) return account.ForCharacter(focusId);
+        if (account.CharId != 0 && rosterIds.Contains(account.CharId)) return account;
+        if (collectionEnabled && account.AdditionalCharacters is { Count: > 0 })
+        {
+            var member = account.AdditionalCharacters.Values
+                .Where(m => m != null && m.CharId != 0 && rosterIds.Contains(m.CharId))
+                .OrderBy(m => m.RegisteredAt).ThenBy(m => m.CharId)
+                .FirstOrDefault();
+            if (member != null) return account.ForCharacter(member.CharId);
+        }
+        return account;
+    }
+
+    internal static byte[] BladeSongRosterBodyFor(CharStore.BladeSongState state, int index)
     {
         var body = new byte[9];
         BitConverter.GetBytes(0xFFFFFFFFu).CopyTo(body, 2);
-        if (string.IsNullOrEmpty(s.Account) || !BladeSongOpen())
+        if (state.CharId != 0 && index >= 0)
         {
-            _log.Write($"DIAG blade-song roster1588 account={s.Account ?? "-"} open={BladeSongOpen()} state=hidden");
-            return body;
-        }
-        // N1588 只有一个下标。典藏选角页保留报名入口，报名回执和进城时聚焦实际角色。
-        if (focusId == 0 && ModCatalog.CollectionEnabled) return body;
-        var state = _store.GetBladeSong(s.Account, focusId);
-        if (focusId != 0 && state.CharId != focusId) return body;
-        int index = state.CharId == 0 ? -1 : s.Roster.FindIndex(c => c.Id == state.CharId);
-        body[0] = (byte)(state.FirstRewardSent ? 1 : 0);
-        if (index >= 0)
-        {
+            body[0] = (byte)(state.FirstRewardSent ? 1 : 0);
             body[1] = 1;
             BitConverter.GetBytes((uint)index).CopyTo(body, 2);
             BitConverter.GetBytes((ushort)state.InitialLevel).CopyTo(body, 6);
         }
-        _log.Write($"DIAG blade-song roster1588 account={s.Account} open=True events=368,851 char={state.CharId} index={index} initialLevel={state.InitialLevel} firstReward={state.FirstRewardSent}");
         return body;
+    }
+
+    private byte[] BladeSongRosterBody(GameSession s, int focusId = 0)
+    {
+        if (string.IsNullOrEmpty(s.Account) || !BladeSongOpen())
+        {
+            _log.Write($"DIAG blade-song roster1588 account={s.Account ?? "-"} open={BladeSongOpen()} state=hidden");
+            return BladeSongRosterBodyFor(new CharStore.BladeSongState(), -1);
+        }
+        var account = _store.GetBladeSong(s.Account);
+        var state = ChooseBladeSongRosterState(account,
+            s.Roster.Select(c => c.Id).ToArray(), focusId, ModCatalog.CollectionEnabled);
+        if (focusId != 0 && state.CharId != focusId)
+            state = new CharStore.BladeSongState { AccountId = s.Account };
+        int index = state.CharId == 0 ? -1 : s.Roster.FindIndex(c => c.Id == state.CharId);
+        _log.Write($"DIAG blade-song roster1588 account={s.Account} open=True events=368,851 focus={focusId} char={state.CharId} index={index} initialLevel={state.InitialLevel} firstReward={state.FirstRewardSent}");
+        return BladeSongRosterBodyFor(state, index);
     }
 
     // ---- noti1589 进城（43B）+ noti2085 任务（808B）成对发 ----
