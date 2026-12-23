@@ -62,7 +62,7 @@ public sealed partial class GameServer {
   }
   s.MapId=target;s.Room=index;s.RoomKills.Clear();s.Phase="DungeonSelect";s.KilledByMap.TryGetValue(target,out var killed);
   var packet=Packets.StartMap(target,523124044u,killed);packet[2]=transition;
-  await SendAsync(stream,s,1,45,new byte[]{1},"extended-move45");await SendAsync(stream,s,0,29,packet,"extended-map29");
+  await SendAsync(stream,s,1,45,new byte[]{1},"extended-move45");await SendAsync(stream,s,0,29,RoomVisitPacket(s,packet),"extended-map29");
   _log.Write($"DIAG extended-room char={s.Selected.Id} dungeon={s.DungeonId} map={target} transition={transition}");return true;
  }
 }

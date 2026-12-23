@@ -57,7 +57,8 @@ public sealed partial class CharStore
             if (MayRewardsCN.PandaOutfit(selected.ItemId))
             { error="胖萌熊猫装扮和美味竹子武器装扮不能合成。";return null; }
             if (slot<0 || slot>last || selected.ItemId!=items[i] || selected.Count!=1 ||
-                ForestAvatarCards.Source(toolItem,row.Job,selected.ItemId) is not {} entry ||
+                (ForestAvatarCards.Source(toolItem,row.Job,selected.ItemId) ??
+                    (tool.Need>1 ? AvatarServices.Material(row.Job,selected.ItemId) : null)) is not {} entry ||
                 selected.Ability is <0 or >ushort.MaxValue) return null;
             if (AvatarCraftLocked(root,slot))
             { error="选中的装扮已锁定。";return null; }

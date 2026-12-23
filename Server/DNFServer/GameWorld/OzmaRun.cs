@@ -54,7 +54,7 @@ public sealed partial class OzmaRun {
  public DateTimeOffset ExpiresAt;
  public DateTimeOffset BreakEndsAt;
  public readonly HashSet<uint> Cleared = new();
- public readonly HashSet<uint> Unlocked = new();
+ public HashSet<uint> Unlocked { get; private set; } = new();
  public int ChaosLevel;
  public int Deaths;
  public readonly Dictionary<uint, byte> Symbols = new();
@@ -89,7 +89,8 @@ public sealed partial class OzmaRun {
     {
         if (Admission!=null && !Admission.Allows(id)) return false;
   Tick(now);
-  if (Finished || Failed || !StageOpen(id,now)) return false;
+  if (Finished || Failed || !StageOpen(id,now) ||
+      SoloNormal && id is >=100000608 and <=100000612 && now<SoloRetry) return false;
   if (InBreak && IsPhase2(id)) { InBreak = false; Phase = 2; PhaseStartedAt = now; ExpiresAt = now.AddSeconds(Phase2Seconds); Unlocked.Clear(); foreach (var d in new uint[] { 100000610u, 100000609u, 400001555u, 400001560u }) Unlocked.Add(d); }
   if (InBreak) return false;
   if (!IsOzmaDungeon(id) || !Unlocked.Contains(id) ||
@@ -122,7 +123,10 @@ public sealed partial class OzmaRun {
   if (Phase == 2) {
    if (id == 100000610u) Unlocked.Add(100000611u);
    if (id == 100000611u) Unlocked.Add(100000608u);
-   if (id == 100000608u) Unlocked.Add(100000612u);
+   // 单人达到王座伤害阈值后可先转战 608，但不提前跳过两侧王座。
+   if (id is 100000608u or 100000611u && Cleared.Contains(100000608u) &&
+       (!SoloThrone || Cleared.Contains(100000610u) && Cleared.Contains(100000611u)))
+       Unlocked.Add(100000612u);
    if (IsPhase2Final(id)) { LastExit=id; Finished = true; return true; }
   }
   return true;

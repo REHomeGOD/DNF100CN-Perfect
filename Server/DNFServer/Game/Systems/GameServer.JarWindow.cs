@@ -113,7 +113,8 @@ public sealed partial class GameServer
                 await SendAsync(stream,s,1,680,JarReply(2,outcome.Energy.Length,outcome.Energy),"jarshop-tiers680");
             string cost=outcome.Coins==0 ? "今日免费木罐已用，不增加能量，再开需要特制金币" : $"已用特制金币 ×{outcome.Coins}";
             string stock=outcome.Left<0 ? "" : outcome.Left==0 ? "，该罐已售罄" : $"，该罐还剩{outcome.Left}种";
-            await ActivityTextAsync(stream,s,$"土罐商店 · {cost}，累计付费开罐{outcome.Paid}次{stock}。");
+            int shared=s.Account is {} account ? _store.AdventureMaterials(account).Festival.DanjinCoin : 0;
+            await ActivityTextAsync(stream,s,$"土罐商店 · {cost}，公共仓库特制金币余 {shared}，累计付费开罐 {outcome.Paid} 次{stock}。");
         }
         await PublishJarsAsync(stream,s);
     }

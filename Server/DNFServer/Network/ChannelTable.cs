@@ -28,7 +28,7 @@ public sealed class ChannelTable
 		102u, 115u, 114u, 113u, 109u
 	};
 
-	private static readonly HashSet<int> SpecialTypes = new HashSet<int> { 45, 50, 63, 67, 69, 71, 72, 73, 74, 75, 76 };
+	private static readonly HashSet<int> SpecialTypes = new HashSet<int> { 45, 50, 63, 67, 68, 69, 71, 72, 73, 74, 75, 76, 78 };
 
 	private const string Group111Block = "[server]\n111\n1 `魔界大战` 54 `[evildom_war]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.95~100`\n[/server]\n";
 
@@ -91,6 +91,10 @@ public sealed class ChannelTable
 			}
 			text=text.TrimEnd()+"\n\n[server]\n117\n1 `永恒大陆` 75 `[ilrustrea]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.100~100`\n[/server]\n";
 		}
+        // 00CFF670 按频道类型取精锐组。普通攻坚 67/76 不进入小队组 2。
+        // 只给已存在的团本补独立入口，不改本机脚本或占用用户已定义的频道号。
+        text = WithSquadChannel(text,113,67,68,"希洛克小队","siroco_squad",100000447,30);
+        text = WithSquadChannel(text,109,76,78,"奥兹玛小队","ozma_squad",400001556,5);
 		ScriptText = BuildScriptText(text);
 		List<ChanDef> list = new List<ChanDef>();
 		foreach (Match item in Regex.Matches(text, "\\[server\\](.*?)\\[/server\\]", RegexOptions.IgnoreCase | RegexOptions.Singleline))
@@ -175,6 +179,23 @@ public sealed class ChannelTable
 			return result3;
 		}
 	}
+
+    private static string WithSquadChannel(string text,int group,int ordinary,int squad,string name,
+        string key,int first,int count)
+    {
+        if (Regex.IsMatch(text,$@"(?m)^\s*\d+\s+`[^`]+`\s+{squad}\s+")) return text;
+        var block=Regex.Match(text,$@"(?is)\[server\]\s*{group}\s*\r?\n(.*?)\[/server\]");
+        if (!block.Success || !Regex.IsMatch(block.Groups[1].Value,$@"(?m)^\s*\d+\s+`[^`]+`\s+{ordinary}\s+"))
+            return text;
+        var taken=Regex.Matches(block.Groups[1].Value,@"(?m)^\s*(\d+)\s+`")
+            .Select(m=>int.Parse(m.Groups[1].Value,CultureInfo.InvariantCulture)).ToHashSet();
+        int id=Enumerable.Range(2,254).FirstOrDefault(i=>!taken.Contains(i));
+        if (id==0) return text;
+        string row=$"{id} `{name}` {squad} `[{key}]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.100~100`\n";
+        string maps=text.Contains($"`[{key}]`",StringComparison.OrdinalIgnoreCase) ? "" :
+            $"[dungeon]\n`[{key}]` `{name}` {string.Join(" ",Enumerable.Range(first,count))}\n[/dungeon]\n";
+        return text.Insert(block.Groups[1].Index+block.Groups[1].Length,row).Insert(block.Index,maps);
+    }
 
 	public static string BuildScriptText(string raw)
 	{

@@ -50,6 +50,7 @@ public sealed partial class PreyRun {
  public bool Finished;
  public bool Failed;
  public DateTimeOffset StartedAt;
+ internal DateTimeOffset SecondPhaseStartedAt { get; private set; }
  public DateTimeOffset ExpiresAt;
  public bool NestEntered;
  public readonly HashSet<uint> Cleared = new();
@@ -83,7 +84,7 @@ public sealed partial class PreyRun {
  // FIX-0011 8921. The solo raid has three native defence maps. Reuse a
  // cleared one for a new tower force without counting the original defenders,
  // granting an extra sanctuary or adding a second first-clear receipt.
- private readonly DateTimeOffset[] nextForce=new DateTimeOffset[2];
+ private DateTimeOffset[] nextForce=new DateTimeOffset[2];
  private int pendingForces,encounters,intercepts;
  private uint defending;
  private bool SoloTowers => Phase==1 && !Finished && !Failed && Path==Route.Raid &&
@@ -105,6 +106,8 @@ public sealed partial class PreyRun {
  public bool CanEnter(uint id, DateTimeOffset now) {
   Tick(now);
   if (Finished || Failed || !IsPreyDungeon(id) || defending!=0 && defending!=id) return false;
+  if (SoloPrey && Phase==2 && PathFor(id)==Path && IsPhase2(id))
+   return CanVisitSky(id,now);
   if (Cleared.Contains(id)) {
    if (id is <4988 or >4990 || !SoloTowers) return false;
    AdvanceTowers(now);
@@ -118,7 +121,8 @@ public sealed partial class PreyRun {
  }
  public bool Enter(uint id, uint character, DateTimeOffset now) {
   if (character==0 || !CanEnter(id,now)) return false;
-  if (Cleared.Contains(id)) {
+  if (SoloPrey && (Admission.Members[0].Id!=character || entered.TryGetValue(character,out uint prior) && prior!=id)) return false;
+  if (Cleared.Contains(id) && !SoloSkyVisit(id)) {
    if (Admission.Members[0].Id!=character) return false;
    if (defending!=0) return defending==id && Inside(id,character);
    if (!Credited(id,character)) return false;
@@ -139,7 +143,10 @@ public sealed partial class PreyRun {
   if (repeat) defending=0;
   if (!cleared && (repeat || !Cleared.Contains(dungeon)) && !entered.ContainsValue(dungeon))
    FailedDefence(dungeon,DateTimeOffset.UtcNow);
-  if (IsSkyNest(dungeon) && !entered.Values.Any(IsSkyNest)) NestEntered=false;
+  if (IsSkyNest(dungeon) && !entered.Values.Any(IsSkyNest)) {
+   NestEntered=false;
+   if (SoloPrey) FinishNestVisit(cleared);
+  }
  }
  public bool Inside(uint id, uint character) => entered.TryGetValue(character,out uint current) && current==id;
  public bool Credited(uint id, uint character) =>
@@ -152,6 +159,14 @@ public sealed partial class PreyRun {
    ++intercepts;
    Leave(charId,cleared:true);
    CoinsUsed=0;
+   return true;
+  }
+  if (SoloSkyVisit(id) && Cleared.Contains(id)) {
+   if (Admission.Members[0].Id!=charId || !CanEnter(id,now)) return false;
+   Leave(charId,cleared:true);
+   CoinsUsed=0;
+   StoreSkySupport(id,now);
+   FlightOnClear(id,now);
    return true;
   }
   if (Credited(id,charId)) return false;
@@ -172,7 +187,8 @@ public sealed partial class PreyRun {
   Cleared.Add(id);
   CoinsUsed=0;
   if (Courtyards.Contains(id)) CourtyardsCleared++;
-  if (PhaseComplete) Phase=2;
+  if (PhaseComplete) { Phase=2; SecondPhaseStartedAt=now; }
+  if (SoloSkyVisit(id)) StoreSkySupport(id,now);
   if (IsSkyNest(id)) Finished=true;
   FlightOnClear(id,now);
   return true;

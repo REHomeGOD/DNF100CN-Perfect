@@ -4,20 +4,8 @@ using System.Text.Json;
 
 namespace FreshRoot;
 
-// Sirocco raid guide/squad mode (希洛克团本引导/小队模式) DATA ONLY.
-// Kind 10 (kind 8 is Ozma, kind 9 is Prey). Guide dungeons 100000231-246 (phase 1) and
-// 100000261-275 (phase 2), layouts/rooms from PVF guide .dgn
-// [map specification] (dungeon/kcontents2/siroco_raid_guide/phase1|2/),
-// boss codes from monster.lst guide dirs (109011xxx/109012xxx).
-// Normal rooms are empty (Oculus mode-3 precedent: only the boss room
-// carries monsters); boss-room codes flagged 未证实/推断 in the JSON
-// BossNote fields are NOT verified — see sirocco-flow-20261207.md §8.
-// NOT WIRED: the guide-mode start op is unverified (no START_SIROCCO op
-// exists in S100 or in the S4 client handler table; the semi-raid start
-// ops 1644/1736/1816 are Fiend/Oculus/Exile-specific), and there is no
-// Sirocco raid channel in channel_info_s100.etc (only the conquest
-// channel group 110). Entry()/Allows() below are the data layer only;
-// no create/start path sets SpecialRunKind=9 yet.
+// 希洛克攻坚 113 频道，四种模式由 RaidAdmission 分开准入。
+// 普通房沿用同版地图配置，随机领主和起点由 SiroccoRandom 按战局选取。
 public static class SiroccoDungeons
 {
     public const byte Kind = 10;
@@ -65,7 +53,14 @@ public static class SiroccoDungeons
     internal static void LoadRooms()
     {
         using var f = typeof(SiroccoDungeons).Assembly.GetManifestResourceStream("FreshRoot.sirocco-raid-rooms.json")!;
+        var randomRooms=Layouts.Value.Where(l=>SiroccoRandom.Applies(l.Id))
+            .SelectMany(l=>l.Rooms).Select(r=>r.Id).ToHashSet();
         foreach (var r in JsonSerializer.Deserialize<SiroccoChallengeDungeons.SpecialRoom[]>(f)!)
+        {
+            // 对照 102 个原 MAP 均无固定 [boss]。撤销旧表按占位终点给首只小怪补的 3。
+            if (randomRooms.Contains(r.Id))
+                foreach (var m in r.Monsters) if (m[3]==3) m[3]=0;
             Packets.RegisterStartMapRoom(r.Id, r.X, r.Y, r.Monsters);
+        }
     }
 }

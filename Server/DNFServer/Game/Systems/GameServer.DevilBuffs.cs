@@ -110,7 +110,8 @@ public sealed partial class GameServer
             BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(2)) is not (3 or 4) ||
             body.AsSpan(4).IndexOfAnyExcept((byte)0)>=0)
         {
-            await SendAsync(stream,s,1,897,Packets.Fail(20),"service-invalid897");
+            // 02FF00F2 在错误码之后仍会读取一字节服务标识。
+            await SendAsync(stream,s,1,897,[..Packets.Fail(20),body.Length>=4?body[2]:(byte)0],"service-invalid897");
             return;
         }
         var run=NativeRun(s,row);

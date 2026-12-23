@@ -18,17 +18,67 @@ public sealed partial class GameServer
 
     private bool BladeSongOpen() => BladeSongCatalog.IsOpen(Activities.Read());
 
-    // 诞生于活动前的角色也可指定。已绑定的同一角色升满 100 级后仍保留绑定。
-    private static bool CanRegisterGrowthCharacter(CharRow target, int boundId) =>
-        target != null && target.Id > 0 &&
-        (boundId != 0 ? target.Id == boundId : target.Level is >= 1 and < 100);
+    // 以名单里的稳定 ID 再查本账号。重复指定只回显，不能重置等级、领奖或投递。
+    private bool RegisterGrowthCharacter(GameSession s, int index)
+    {
+        if (index < 0 || index >= s.Roster.Count || !s.Authed || !BladeSongOpen()) return false;
+        int id = s.Roster[index].Id;
+        if (id <= 0 || !(s.Phase == "CharacterList" && s.Selected == null ||
+            s.Phase == "Town" && CurrentPlayer(s) && s.Selected.Id == id && s.PartyId == 0 &&
+            s.SpecialRunKind == 0 && s.GrowthRun == null && s.AccelerationRun == null && s.MiangRun == null))
+            return false;
+        var target = _store.ListCharacters(s.Account).FirstOrDefault(c => c.Id == id && c.AccountId == s.Account);
+        if (target == null) return false;
+        var account = _store.GetBladeSong(s.Account);
+        if (account.ForCharacter(id).CharId == id) return true;
+        if (target.Level is < 1 or >= 100 || account.CharId != 0 && !ModCatalog.CollectionEnabled) return false;
+        var member = account.RegisterCharacter(target,index);
+        return _store.SaveBladeSong(member) || _store.GetBladeSong(s.Account,id).CharId == id;
+    }
+
+    // 本版选角只能标一个位置。典藏额外提供对当前角色的明确报名，仍经过同一校验。
+    private async Task<bool> TryGrowthRegistrationAsync(Stream stream, GameSession s, byte[] body)
+    {
+        if (body.Length != 23 || body[0] is not (2 or 3) || s.Phase != "Town" ||
+            !CurrentPlayer(s) || !ModCatalog.CollectionEnabled) return false;
+        int at = 7;
+        if (!NativeSocialText.Read(body,ref at,12,out string text) || at != body.Length ||
+            text is not ("参加成长加速" or "转换成长加速")) return false;
+        int id = s.Selected.Id;
+        if (text == "转换成长加速")
+        {
+            var member = AccelerationParticipant(s);
+            string reason = !BladeSongOpen() ? "活动未开启。" :
+                s.Selected.Level >= 100 ? "已满级，请查看提升任务。" :
+                member == null ? "请先指定本角色，或输入「参加成长加速」报名。" :
+                member.HasAcceleration(id) ? "本角色已经转换，无需再次确认。" :
+                !CanOfferAcceleration(s) ? "请单人回到支持转换的普通城镇后重试。" : "";
+            if (reason.Length != 0) await ActivityFeedbackAsync(stream,s,"成长加速 · "+reason);
+            else await PublishAccelerationEntryAsync(stream,s,reopen:true);
+            return true;
+        }
+        if (!BladeSongOpen() || !RegisterGrowthCharacter(s,s.Roster.FindIndex(c => c.Id == id)))
+        {
+            await ActivityFeedbackAsync(stream,s,!BladeSongOpen() ? "成长加速 · 活动未开启。" :
+                "成长加速 · 请用 1 至 99 级角色在普通城镇单人报名。");
+            return true;
+        }
+        if (Clock03(s,id).AccelerationOffered || s.Selected.Level >= 100)
+        {
+            await ActivityFeedbackAsync(stream,s,"成长加速 · 本角色已参加，无需重复指定。");
+            return true;
+        }
+        await PublishAccelerationEntryAsync(stream,s,refreshActor:true);
+        await PublishBladeSongAsync(stream,s);
+        return true;
+    }
 
     // ---- noti1588 选角（9B）----
     // U8 首奖已发 + U8 已指定 + U32 角色下标（未参加 0xFFFFFFFF）
     // + U16 指定时初始等级 + U8 0。
     // 活动关着时发旧的未参加空包（与改动前一致，不惊动客户端）；
     // 开着时填真实状态，下标按 CharId 在当前名单里重算。
-    private byte[] BladeSongRosterBody(GameSession s)
+    private byte[] BladeSongRosterBody(GameSession s, int focusId = 0)
     {
         var body = new byte[9];
         BitConverter.GetBytes(0xFFFFFFFFu).CopyTo(body, 2);
@@ -37,7 +87,10 @@ public sealed partial class GameServer
             _log.Write($"DIAG blade-song roster1588 account={s.Account ?? "-"} open={BladeSongOpen()} state=hidden");
             return body;
         }
-        var state = _store.GetBladeSong(s.Account);
+        // N1588 只有一个下标。典藏选角页保留报名入口，报名回执和进城时聚焦实际角色。
+        if (focusId == 0 && ModCatalog.CollectionEnabled) return body;
+        var state = _store.GetBladeSong(s.Account, focusId);
+        if (focusId != 0 && state.CharId != focusId) return body;
         int index = state.CharId == 0 ? -1 : s.Roster.FindIndex(c => c.Id == state.CharId);
         body[0] = (byte)(state.FirstRewardSent ? 1 : 0);
         if (index >= 0)
@@ -62,7 +115,7 @@ public sealed partial class GameServer
         info[0] = (byte)(participating ? 1 : 0);
         BitConverter.GetBytes((ushort)(participating ? state.ClaimedLevelReward : 0)).CopyTo(info, 1);
         info[4] = (byte)(participating && state.InfoFirstPending ? 0 : 1);
-        info[10] = (byte)(state.GuidePreference ? 1 : 0);
+        info[10] = (byte)(participating && state.GuidePreference ? 1 : 0);
         await SendAsync(stream, s, 0, 1589, info, "blade-song-info1589");
 
         var missions = new byte[808];
@@ -84,7 +137,9 @@ public sealed partial class GameServer
     private async Task PublishBladeSongAsync(Stream stream, GameSession s)
     {
         if (!CurrentPlayer(s) || !BladeSongOpen()) return;
-        var state = _store.GetBladeSong(s.Account);
+        if (ModCatalog.CollectionEnabled)
+            await SendAsync(stream,s,0,1588,BladeSongRosterBody(s,s.Selected.Id),"growth-current1588");
+        var state = _store.GetBladeSong(s.Account, s.Selected.Id);
         if (s.Selected.Id == state.CharId && state.CharId != 0)
         {
             // levelupandspecevent.evt 的 [first login reward] 在指定角色首次进城时发。
@@ -114,7 +169,7 @@ public sealed partial class GameServer
     private async Task RefreshGrowthWindowAsync(Stream stream, GameSession s)
     {
         if (!CurrentPlayer(s) || s.Phase != "Town" || !BladeSongOpen()) return;
-        var state = _store.GetBladeSong(s.Account);
+        var state = _store.GetBladeSong(s.Account, s.Selected?.Id ?? 0);
         if (s.Selected.Id == state.CharId && state.CharId > 0 && s.Selected.Level >= 100)
         {
             bool changed = RefreshBladeSongProgress(state, s.Selected);
@@ -122,7 +177,7 @@ public sealed partial class GameServer
             if (changed && !_store.SaveBladeSong(state))
             {
                 _log.Write($"DIAG growth-window refresh deferred char={state.CharId}");
-                state = _store.GetBladeSong(s.Account);
+                state = _store.GetBladeSong(s.Account, s.Selected?.Id ?? 0);
             }
         }
         if (CurrentPlayer(s) && s.Phase == "Town" && state.AccountId == s.Account && BladeSongOpen())
@@ -149,7 +204,7 @@ public sealed partial class GameServer
                 auction.BladeSongDeliveries is not { Count: > 0 } sent) return false;
             bool changed = false;
             while (BladeSongCatalog.NextLevelReward(state.InitialLevel, state.ClaimedLevelReward, s.Selected.Level)
-                   is { } tier && sent.TryGetValue($"{state.AccountId}/level/{tier.Level}", out var stamp) && stamp == "")
+                   is { } tier && sent.TryGetValue($"{state.DeliveryScope}/level/{tier.Level}", out var stamp) && stamp == "")
             {
                 state.ClaimedLevelReward = tier.Level;
                 changed = true;
@@ -267,7 +322,7 @@ public sealed partial class GameServer
     {
         if (missionId is not (13 or 15 or 22) || !CurrentPlayer(s) || s.Selected.Level < 100 ||
             !BladeSongOpen()) return;
-        var state = _store.GetBladeSong(s.Account);
+        var state = _store.GetBladeSong(s.Account, s.Selected?.Id ?? 0);
         if (!RefreshBladeSongProgress(state, s.Selected, actionMission: missionId)) return;
         if (!_store.SaveBladeSong(state))
         {
@@ -291,7 +346,7 @@ public sealed partial class GameServer
         if (!s.SettlementStarted || s.SettlementPublished || !CurrentPlayer(s) ||
             s.Selected.Level < 100 || !BladeSongOpen()) return true;
         if (CharStore.RaidProgressSaved(s)) return true;
-        var state=_store.GetBladeSong(s.Account);
+        var state=_store.GetBladeSong(s.Account, s.Selected?.Id ?? 0);
         if (!PlanGrowthClear(state,s) || _store.SaveBladeSong(state)) return true;
         _log.Write($"DIAG blade-song clear-save-failed char={s.Selected.Id} dungeon={s.DungeonId}");
         return false;
@@ -304,7 +359,7 @@ public sealed partial class GameServer
             (before.StateJson == s.Selected.StateJson && before.Level == s.Selected.Level) ||
             s.Phase != "Town" || !CurrentPlayer(s) || s.Selected.Level < 100 || !BladeSongOpen()) return;
         if (op == 19 && !CharStore.GetEquipment(s.Selected).Any(e => e.EquipSlot == 32 && e.ItemId > 0)) return;
-        var state = _store.GetBladeSong(s.Account);
+        var state = _store.GetBladeSong(s.Account, s.Selected?.Id ?? 0);
         if (!RefreshBladeSongProgress(state, s.Selected)) return;
         if (_store.SaveBladeSong(state)) await SendBladeSongInfoAsync(stream, s, state);
         else _log.Write($"DIAG blade-song mission-save-failed char={s.Selected.Id} op={op}");
@@ -345,70 +400,51 @@ public sealed partial class GameServer
     }
 
     // ---- cmd681 EVENT_REQUEST ----
-    // [2107,1,角色下标,0] 16B 指定参加角色；[2107,2,0/1] 12B 引导偏好；
-    // [2107,0,16] 12B 查询任务（回 1589+2085）。形状按 protocol-evidence
-    // §3，活动号字段待实测（见文件头）。
+    // 本版 012AEB54 指定角色 [368,1,下标,0]，012AEADD 引导 [368,2,偏好]。
+    // 0059120F 查询提升任务 [851,0,16]。2107 只作本地开关键，不能串写绑定。
     private async Task HandleBladeSongRequestAsync(Stream stream, GameSession s, byte[] body)
     {
         var f = BladeSongFields(body);
         _log.Write($"DIAG blade-song cmd681 account={s.Account ?? "-"} phase={s.Phase} len={body.Length} fields=[{string.Join(",", f)}] hex={Convert.ToHexString(body)}");
         if (f.Length == 0 || (f[0] != 368 && f[0] != 851 && f[0] != BladeSongActivityId)) return;
-        uint replyEvent = f[0] == 368 ? 368u : 851u;
+        uint replyEvent = f[0];
         if (!s.Authed || string.IsNullOrEmpty(s.Account) || !BladeSongOpen())
         {
             await SendBladeSongReplyAsync(stream, s, 681, false, eventId: replyEvent);
             return;
         }
 
-        if (body.Length == 16 && f[1] == 1 && f[3] == 0)
+        if (replyEvent == 368 && body.Length == 16 && f[1] == 1 && f[3] == 0)
         {
-            // 从界面下标拿角色 ID，再按本账号的最新名单核对归属和等级。
-            // 只写已有账号级指定记录，不能把本版成长角色转入旧刃影路线。
-            if (s.Roster.Count == 0) s.Roster = _store.ListCharacters(s.Account);
             int index = f[2] <= int.MaxValue ? (int)f[2] : -1;
-            int targetId = index >= 0 && index < s.Roster.Count ? s.Roster[index].Id : 0;
-            var target = targetId == 0 ? null : _store.ListCharacters(s.Account)
-                .FirstOrDefault(c => c.Id == targetId && c.AccountId == s.Account);
-            var state = _store.GetBladeSong(s.Account);
-            bool ok = CanRegisterGrowthCharacter(target, state.CharId);
-            if (ok && state.CharId == 0)
-            {
-                state.CharId = target.Id;
-                state.RosterIndex = index;
-                state.InitialLevel = target.Level;
-                state.RegisteredAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                state.InfoFirstPending = true;
-                state.GrowthWelcomePending = !state.FirstRewardSent;
-                ok = _store.SaveBladeSong(state);
-                if (!ok)
-                {
-                    state = _store.GetBladeSong(s.Account);
-                    ok = state.CharId == target.Id;
-                }
-            }
-            _log.Write($"DIAG blade-song register account={s.Account} index={index} char={target?.Id} job={target?.Job} grow={(target == null ? -1 : CharStore.GetGrowType(target))} existing={state.CharId} ok={ok}");
+            bool ok = RegisterGrowthCharacter(s,index);
+            int targetId = ok ? s.Roster[index].Id : 0;
+            _log.Write($"DIAG growth register index={index} char={targetId} ok={ok}");
             if (ok)
+                await SendAsync(stream,s,0,1588,BladeSongRosterBody(s,targetId),"blade-song-register1588");
+            await SendBladeSongReplyAsync(stream,s,681,ok,eventId:replyEvent);
+            if (ok && CurrentPlayer(s) && s.Phase == "Town" && s.Selected.Id == targetId &&
+                !Clock03(s,targetId).AccelerationOffered)
             {
-                // 顺序按证据：先发 noti1588 更新，再回 cmd681 应答。
-                await SendAsync(stream, s, 0, 1588, BladeSongRosterBody(s), "blade-song-register1588");
+                await PublishAccelerationEntryAsync(stream,s,refreshActor:true);
+                await PublishBladeSongAsync(stream,s);
             }
-            await SendBladeSongReplyAsync(stream, s, 681, ok, eventId: replyEvent);
             return;
         }
 
-        if (body.Length == 12 && f[1] == 2 && f[2] <= 1)
+        if (replyEvent == 368 && body.Length == 12 && f[1] == 2 && f[2] <= 1)
         {
-            var state = _store.GetBladeSong(s.Account);
+            var state = _store.GetBladeSong(s.Account, s.Selected?.Id ?? 0);
             state.GuidePreference = f[2] == 1;
-            bool ok = _store.SaveBladeSong(state);
+            bool ok = CurrentPlayer(s) && state.CharId == s.Selected.Id && _store.SaveBladeSong(state);
             _log.Write($"DIAG blade-song preference account={s.Account} value={f[2]} ok={ok}");
             await SendBladeSongReplyAsync(stream, s, 681, ok, preferenceAction: true, preferenceValue: f[2], eventId: replyEvent);
             return;
         }
 
-        if (body.Length == 12 && f[1] == 0 && f[2] == 16)
+        if (replyEvent == 851 && body.Length == 12 && f[1] == 0 && f[2] == 16)
         {
-            var state = _store.GetBladeSong(s.Account);
+            var state = _store.GetBladeSong(s.Account, s.Selected?.Id ?? 0);
             if (CurrentPlayer(s) && RefreshBladeSongProgress(state, s.Selected) && !_store.SaveBladeSong(state))
             {
                 _log.Write($"DIAG blade-song query-save-failed char={s.Selected.Id}");
@@ -472,7 +508,7 @@ public sealed partial class GameServer
         {
             if (!CurrentPlayer(s) || s.Selected.Id != state.CharId ||
                 s.Account != state.AccountId || !BladeSongOpen()) return;
-            persisted=TryDeliverGrowthMail(auction, state, $"{state.AccountId}/welcome", "",
+            persisted=TryDeliverGrowthMail(auction, state, $"{state.DeliveryScope}/welcome", "",
                 BladeSongCatalog.GrowthWelcomeBox, 1, "", out alreadySent);
         }
         finally { _auctionLock.Release(); }
@@ -568,7 +604,7 @@ public sealed partial class GameServer
                 await SendBladeSongReplyAsync(stream, s, 680, false, eventId: 368);
                 return;
             }
-            var state = _store.GetBladeSong(s.Account);
+            var state = _store.GetBladeSong(s.Account, s.Selected?.Id ?? 0);
             var reward = state.CharId != 0 && s.Selected.Id == state.CharId
                 ? BladeSongCatalog.NextLevelReward(state.InitialLevel, state.ClaimedLevelReward, s.Selected.Level)
                 : null;
@@ -591,7 +627,7 @@ public sealed partial class GameServer
             {
                 persisted = CurrentPlayer(s) && s.Selected.Id == state.CharId && s.Account == state.AccountId &&
                     s.Selected.Level >= reward.Level && BladeSongOpen() &&
-                    TryDeliverGrowthMail(auction, state, $"{state.AccountId}/level/{reward.Level}", "",
+                    TryDeliverGrowthMail(auction, state, $"{state.DeliveryScope}/level/{reward.Level}", "",
                         reward.Item, reward.Count, "", out alreadySent);
             }
             finally { _auctionLock.Release(); }
@@ -618,28 +654,21 @@ public sealed partial class GameServer
 
     // ---- cmd680 EVENT_REWARD ----
     // 原生 851 任务行 1 是每日登录，不能与 368 的等级奖励混用。
-    // 旧兼容字段 [2107,1] 语义未证实，保留拒绝行为。
+    // 012AEBD6 领取等级档 [368,1]，0059119C 领取任务 [851,任务号]。
     private async Task HandleBladeSongRewardAsync(Stream stream, GameSession s, byte[] body)
     {
         var f = BladeSongFields(body);
         _log.Write($"DIAG blade-song cmd680 account={s.Account ?? "-"} phase={s.Phase} len={body.Length} fields=[{string.Join(",", f)}] hex={Convert.ToHexString(body)}");
         if (f.Length == 0 || (f[0] != 368 && f[0] != 851 && f[0] != BladeSongActivityId)) return;
-        if (body.Length != 8 || !CurrentPlayer(s) || !BladeSongOpen())
+        if (f[0] == BladeSongActivityId || body.Length != 8 || !CurrentPlayer(s) || !BladeSongOpen())
         {
-            await SendBladeSongReplyAsync(stream, s, 680, false, eventId: f[0] == 368 ? 368u : 851u);
+            await SendBladeSongReplyAsync(stream, s, 680, false, eventId: f[0]);
             return;
         }
         if (f[0] == 368)
         {
             if (f[1] == 1) await HandleGrowthLevelRewardAsync(stream, s);
             else await SendBladeSongReplyAsync(stream, s, 680, false, eventId: 368);
-            return;
-        }
-
-        if (f[0] == BladeSongActivityId && f[1] == 1)
-        {
-            _log.Write($"DIAG growth-reward ambiguous-2107 char={s.Selected.Id}");
-            await SendBladeSongReplyAsync(stream, s, 680, false);
             return;
         }
 
@@ -660,7 +689,7 @@ public sealed partial class GameServer
                 await SendBladeSongReplyAsync(stream, s, 680, false);
                 return;
             }
-            var state = _store.GetBladeSong(s.Account);
+            var state = _store.GetBladeSong(s.Account, s.Selected?.Id ?? 0);
             bool participating = state.CharId != 0 && s.Selected.Id == state.CharId && s.Selected.Level >= 100;
             bool changed = participating && RefreshBladeSongProgress(state, s.Selected);
             var row = state.Mission(missionId);

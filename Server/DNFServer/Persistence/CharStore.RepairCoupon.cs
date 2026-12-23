@@ -64,7 +64,11 @@ public sealed partial class GameServer
     private async Task RepairWithToolAsync(Stream stream,GameSession s,byte list,ushort slot,ushort tool)
     {
         var saved=_store.RepairWithTool(s.Selected!,list,slot,tool,s.Phase,s.DungeonId);
-        if (saved==null) return;
+        if (saved==null)
+        {
+            await DenyRepairAsync(stream,s,"修理券未消耗。请检查装备耐久度、锁定状态和修理券的使用地点。");
+            return;
+        }
         ApplyTicketRow(s,saved);
         var bag=CharStore.GetInventory(saved);
         var left=bag.SingleOrDefault(p=>p.Slot==tool);

@@ -20,7 +20,7 @@ public sealed partial class GameServer
 {
     // MOD-0005: both services are closed in the standalone server. The shared
     // mailbox, festival ledger and crash recovery must remain available.
-    internal static bool AuctionServicesEnabled => true;
+    internal static bool AuctionServicesEnabled => false;
 
     private async Task PublishAuctionServicesAsync(Stream stream, GameSession s)
     {
@@ -33,14 +33,9 @@ public sealed partial class GameServer
     private Task RejectClosedAuctionAsync(Stream stream, GameSession s, ushort op, byte[] body)
     {
         s.AuctionSearchRequest = null;
-        // The native bid and search handlers also read the mode on failure.
+        // 38.9.12.0 询价、上架、撤单、竞价、搜索及两份清单在错误 20 时仍按首字节选窗口。
         byte mode = body.Length > 0 && body[0] == 1 ? (byte)1 : (byte)0;
-        byte[] reply = op switch
-        {
-            185 => AuctionBidResponse(mode, false),
-            186 or 187 => new byte[] { 0, 20, 0, mode },
-            _ => Packets.Fail(20)
-        };
+        byte[] reply = op is >=182 and <=189 ? AuctionBidResponse(mode,false) : Packets.Fail(20);
         return SendAsync(stream, s, 1, op, reply, "auction-service-closed");
     }
 
@@ -7328,7 +7323,7 @@ public sealed partial class GameServer
     private async Task HandleDeleteItemAsync(Stream stream, GameSession s, byte[] body)
     {
         s.PaidSkillCubes=null;
-        if (!CurrentPlayer(s)) { await SendAsync(stream, s, 1, 18, Packets.Fail(20), "delete-unauth"); return; }
+        if (!CurrentPlayer(s)) { await SendAsync(stream, s, 1, 18, BuildDeleteItemFail(0,20), "delete-unauth"); return; }
         if (!TryParseDeleteItem(body, out int container, out var rows, out string err))
         {
             _log.Write($"DIAG fix3-delete-badbody char={s.Selected?.Id} err={err}");
@@ -7384,6 +7379,13 @@ public sealed partial class GameServer
         if (soul != 0) rewards.Add((soul, 1u));
     }
 
+    private async Task RejectDisassemblyAsync(Stream stream,GameSession s,ushort op,string reason,string mark)
+    {
+        // 本版两个失败分支都只取原错误码，原因另用已支持的城镇提示。
+        await SendAsync(stream,s,1,op,Packets.Fail(20),mark);
+        await ActivityFeedbackAsync(stream,s,reason);
+    }
+
     // C26  [list][tool][npc][count][slots...]
     // C235 [shop owner][list][count][slots...] for the native player machine.
     private async Task HandleDisassembleAsync(Stream stream, GameSession s, byte[] body, ushort op = 26)
@@ -7398,9 +7400,12 @@ public sealed partial class GameServer
         ushort reference = BitConverter.ToUInt16(body, self ? 0 : 1);
         int extractor = !self && reference != ushort.MaxValue ? reference : -1;
         var row = s.Selected!;
-        if (list != 0 || count is < 1 or > 56 || body.Length != start + 2 * count ||
-            (self && (s.Phase != "Town" || reference != (ushort)row.Id || ExpertJobs.Current(row) != 3)))
-        { await SendAsync(stream, s, 1, op, Packets.Fail(20), "disjoint-invalid-selection"); return; }
+        if (list != 0 || count is < 1 or > 56 || body.Length != start + 2 * count)
+        { await RejectDisassemblyAsync(stream,s,op,"请重新选择装备栏中要分解的物品。","disjoint-invalid-selection"); return; }
+        if (self && (s.Phase != "Town" || reference != (ushort)row.Id))
+        { await RejectDisassemblyAsync(stream,s,op,"请在城镇使用自己的分解机。","disjoint-owner"); return; }
+        if (self && ExpertJobs.Current(row)!=3)
+        { await RejectDisassemblyAsync(stream,s,op,"需先就职分解师才能使用自己的分解机。","disjoint-job"); return; }
 
         var inv = CharStore.GetInventory(row);
         long tool = 0;
@@ -7408,7 +7413,7 @@ public sealed partial class GameServer
         {
             tool = inv.FirstOrDefault(i => i.Slot == extractor && i.Count == 1).ItemId;
             if (!ExpertJobs.CanExtract(row,tool))
-            { await SendAsync(stream, s, 1, op, Packets.Fail(20), "disjoint-tool"); return; }
+            { await RejectDisassemblyAsync(stream,s,op,"提取器不存在或与当前副职业不符。","disjoint-tool"); return; }
         }
         int machine = self ? ExpertJobs.State(row)?["machine_level"]?.GetValue<int>() ?? 0 : 0;
         var slots = new List<ushort>();
@@ -7418,14 +7423,16 @@ public sealed partial class GameServer
         {
             ushort slot = BitConverter.ToUInt16(body, start + 2*i);
             var item = inv.FirstOrDefault(v => v.Slot == slot);
-            if (slot is < 9 or > 64 || slots.Contains(slot) || item.ItemId is <= 0 or > uint.MaxValue || item.Count != 1)
-            { await SendAsync(stream, s, 1, op, Packets.Fail(20), "disjoint-badslot"); return; }
+            if (slots.Contains(slot))
+            { await RejectDisassemblyAsync(stream,s,op,"同一件装备不能重复选择。","disjoint-repeated"); return; }
+            if (slot is < 9 or > 64 || item.ItemId is <= 0 or > uint.MaxValue || item.Count != 1)
+            { await RejectDisassemblyAsync(stream,s,op,"该位置没有可用装备，请刷新背包后重选。","disjoint-badslot"); return; }
             slots.Add(slot);
             if (self || extractor >= 0)
             {
                 var result = ExpertJobs.Recover(item.ItemId,tool,machine);
                 if (result.Count == 0)
-                { await SendAsync(stream, s, 1, op, Packets.Fail(20), "disjoint-no-rule"); return; }
+                { await RejectDisassemblyAsync(stream,s,op,self ? "当前分解机不能分解这件装备。" : "所选提取器无法处理这件装备。","disjoint-no-rule"); return; }
                 planned.Add((result.Product,result.Count));
                 gain += result.Exp;
                 if (self) AppendDisassemblyMaterials(planned, (uint)item.ItemId,
@@ -7434,12 +7441,12 @@ public sealed partial class GameServer
             }
             var ordinary = DisassemblyRewards((uint)item.ItemId, Random.Shared, out bool known);
             if (!known || ordinary.Count == 0)
-            { await SendAsync(stream, s, 1, op, Packets.Fail(20), "disjoint-unknown"); return; }
+            { await RejectDisassemblyAsync(stream,s,op,"这件装备没有可用的分解规则。","disjoint-unknown"); return; }
             planned.AddRange(ordinary);
         }
-        var committed = _store.CommitDisassemblyWithPieces(row,slots,planned,out var epicPieces,self,extractor,gain);
+        var committed = _store.CommitDisassemblyWithPieces(row,slots,planned,out var epicPieces,out var reason,self,extractor,gain);
         if (committed.Row == null)
-        { await SendAsync(stream, s, 1, op, Packets.Fail(20), "disjoint-transaction-rejected"); return; }
+        { await RejectDisassemblyAsync(stream,s,op,reason,"disjoint-transaction-rejected"); return; }
         ApplyTicketRow(s, committed.Row);
         // The local equipment transaction already owns both accepted counts.
         if(_store.PostgresUp && extractor<0)await BattlePassFactAsync(stream,s,17,slots.Count);
@@ -7580,13 +7587,13 @@ public sealed partial class GameServer
         return w.ToArray();
     }
 
-    private static byte[] BuildDeleteItemFail(int container)
+    private static byte[] BuildDeleteItemFail(int container,ushort error=19)
     {
         var proto = new List<byte>();
         PutProtoTag(proto, 1, 0); PutVarint(proto, (uint)container);
-        PutProtoTag(proto, 3, 0); PutVarint(proto, 19);
+        PutProtoTag(proto, 3, 0); PutVarint(proto, error);
         var w = new List<byte> { 0 };
-        Wire.PutU16(w, 19);
+        Wire.PutU16(w, error);
         Wire.PutU32(w, (uint)proto.Count);
         w.AddRange(proto);
         return w.ToArray();
@@ -7630,7 +7637,7 @@ public sealed partial class GameServer
 
     // noti 97 邮箱列表：每件未领附件各一条摘要（S9A1 规则；之前只列 Items[0]，
     // 多附件信其余附件在列表里不可见）。ClaimId：附件 i = MailId*1000+(i+1)；
-    // 金币挂第一条摘要；无附件纯金币信用 MailId；已领完的信列一条无附件摘要。
+    // 金币挂第一条摘要；无附件纯金币信用 MailId；已领完的信仅保留正文。
     // 摘要数上限 255，超了只截摘要段（信体段照常全列）。
     private static byte[] BuildMailboxList97(List<AuctionMail> mails, long now)
     {
@@ -7649,12 +7656,10 @@ public sealed partial class GameServer
                 gold = 0;
                 firstSummary = false;
             }
-            if (firstSummary)
-            {
-                // 没有未领附件：有未领金币则补一条纯金币摘要，否则列一条无附件摘要。
-                if (goldLeft) summaries.Add((m.Id, 0, 0, (uint)Math.Max(0L, m.Gold > 0 ? m.Gold : m.Cera), m));
-                else summaries.Add((m.Id, 0, 0, 0, m));
-            }
+            // N97 前段为可领取行，后段独立存放所有信件。已收完时不能
+            // 再用整封信的 ID 和 0 号物品制造一行可点击的附件。
+            if (firstSummary && goldLeft)
+                summaries.Add((m.Id, 0, 0, (uint)Math.Max(0L, m.Gold > 0 ? m.Gold : m.Cera), m));
             if (summaries.Count >= 255) break;
         }
         if (summaries.Count > 255) summaries = summaries.Take(255).ToList();
@@ -7888,10 +7893,11 @@ public sealed partial class GameServer
     // ---- op184 取消挂单（物品退回背包 / 寄售退回金币或点券，走邮件） ----
     private async Task HandleAuctionCancelAsync(Stream stream, GameSession s, byte[] body)
     {
-        if (!CurrentPlayer(s)) { await SendAsync(stream, s, 1, 184, Packets.Fail(20), "auction-cancel-unauth"); return; }
-        int off = 0;
-        if (!TryParseU64(body, ref off, out ulong listingId))
-        { await SendAsync(stream, s, 1, 184, Packets.Fail(20), "auction-cancel-badbody"); return; }
+        byte mode = body.Length>0 && body[0]==1 ? (byte)1 : (byte)0;
+        if (!CurrentPlayer(s)) { await SendAsync(stream, s, 1, 184, AuctionBidResponse(mode,false), "auction-cancel-unauth"); return; }
+        int off = 1;
+        if (body.Length!=9 || body[0]>1 || !TryParseU64(body, ref off, out ulong listingId))
+        { await SendAsync(stream, s, 1, 184, AuctionBidResponse(mode,false), "auction-cancel-badbody"); return; }
         var st = await EnsureAuctionStateAsync();
         int charId = s.Selected!.Id;
         string account = s.Account!;
@@ -7899,16 +7905,17 @@ public sealed partial class GameServer
         AuctionClose? closed;
         try
         {
-            var lot=st.Listings.FirstOrDefault(x=>x.Id==listingId && x.SellerCharId==charId && x.SellerAccount==account);
+            var lot=st.Listings.FirstOrDefault(x=>x.Id==listingId && x.IsConsignment==(mode==1) &&
+                x.SellerCharId==charId && x.SellerAccount==account);
             closed=lot==null ? null : PlanAuctionClose(st,[lot],true,AuctionNow(),_store.FindCharacter);
             if(closed==null || !CommitAuctionChange(st,closed.Change,closed.Returns))
             {
-                await SendAsync(stream,s,1,184,Packets.Fail(20),"auction-cancel-rejected");return;
+                await SendAsync(stream,s,1,184,AuctionBidResponse(mode,false),"auction-cancel-rejected");return;
             }
             if(closed.Returns.Length>0)RefreshAuctionSelected(s,closed.Returns[0].After);
         }
         finally { _auctionLock.Release(); }
-        await SendAsync(stream,s,1,184,new byte[]{1},"auction-cancel");
+        await SendAsync(stream,s,1,184,AuctionBidResponse(mode,true),"auction-cancel");
         if(closed.Returns.Length>0)await SendItemMain13Async(stream,s);
         foreach(int who in closed.Change.Added.Mails.Select(m=>m.ToCharId).Distinct())await AlarmMailboxAsync(who);
         _log.Write($"DIAG auction-cancelled char={charId} listing={listingId}");

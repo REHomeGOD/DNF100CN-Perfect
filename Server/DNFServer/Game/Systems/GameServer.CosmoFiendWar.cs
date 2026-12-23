@@ -7,91 +7,7 @@ namespace FreshRoot;
 
 public sealed partial class GameServer
 {
-    // 超时空漩涡 / 超时空之战 (kind 12) — 共用 S4 团本协议 (667/668/669/670/662/663/696/867/1353).
-    // 入场门票: 微型粒子加速器 (10306760) x1, Lv95+, 1-8 人, 日 1 / 周 2, 限时 60 分钟, 单图 4 复活币.
-    // 翻牌奖励 (手动 op71):
-    //   团本 (291100339 / 291100364): 不渝之咏 (10308807) x100 + 反物质粒子 (10306750) x11-13 (10% 暴击 x20)
-    //   引导/单人 (5356 / 5346): 不渝之咏 (10308807) x75 + 反物质粒子 (10306750) x6-9 (10% 暴击 x12)
-    //   超时空之战普通 (400000016): 反物质粒子 (10306750) x4-6 + 不渝之咏 (10308807) x50
-    private async Task<bool> HandleCosmoFiendWarAsync(Stream stream, GameSession s, string remote, ushort op, byte[] body)
-    {
-        if (op == 667) return await StartCosmoFiendWarAsync(stream, s, body);
-        if (s.CosmoFiend == null) return false;
-        var now = DateTimeOffset.UtcNow;
-        s.CosmoFiend.Tick(now);
-        switch (op)
-        {
-            case 668:
-                await SendAsync(stream, s, 1, op, Packets.Ack(), "cosmofiend-waiting-ack668");
-                await SendAsync(stream, s, 0, 580, new byte[2], "cosmofiend-waiting-modify594");
-                _log.Write($"DIAG cosmofiend-waiting id={s.Selected?.Id} raid={s.CosmoFiend.Id}");
-                return true;
-            case 669:
-            {
-                if (body.Length < 4 || BitConverter.ToUInt32(body, 0) != s.CosmoFiend.Id)
-                {
-                    await SendAsync(stream, s, 1, op, Packets.Fail(20), "cosmofiend-rejoin-mismatch669");
-                    return true;
-                }
-                await SendAsync(stream, s, 1, op, Packets.Ack(), "cosmofiend-rejoin-ack669");
-                await SendAsync(stream, s, 0, 581, Array.Empty<byte>(), "cosmofiend-rejoin-prepare595");
-                await SendAsync(stream, s, 0, 583, s.CosmoFiend.TimerPacket(now), "cosmofiend-rejoin-timer597");
-                _log.Write($"DIAG cosmofiend-rejoin id={s.Selected?.Id} raid={s.CosmoFiend.Id}");
-                return true;
-            }
-            case 670:
-            {
-                if (body.Length < 12 || BitConverter.ToUInt32(body, 0) != 0 || BitConverter.ToUInt32(body, 4) != (uint)(s.Selected?.Id ?? 0) || BitConverter.ToUInt32(body, 8) != 0)
-                {
-                    await SendAsync(stream, s, 1, op, Packets.Fail(20), "cosmofiend-manager-invalid670");
-                    return true;
-                }
-                await SendAsync(stream, s, 1, op, Packets.Ack(), "cosmofiend-manager-ack670");
-                return true;
-            }
-            case 662:
-            {
-                if (s.Phase != "Dungeon")
-                {
-                    await SendAsync(stream, s, 1, op, Packets.Fail(20), "cosmofiend-behavior-outside662");
-                    return true;
-                }
-                await SendAsync(stream, s, 1, op, Packets.Ack(), "cosmofiend-behavior-ack662");
-                _log.Write($"DIAG cosmofiend-behavior id={s.Selected?.Id} dungeon={s.DungeonId} bytes={Convert.ToHexString(body)}");
-                return true;
-            }
-            case 663:
-            {
-                if (s.Phase != "Dungeon" || body.Length < 12)
-                {
-                    await SendAsync(stream, s, 1, op, Packets.Fail(20), "cosmofiend-symbol-outside663");
-                    return true;
-                }
-                s.CosmoFiend.Symbols[BitConverter.ToUInt32(body, 4)] = body[8];
-                await SendAsync(stream, s, 1, op, Packets.Ack(), "cosmofiend-symbol-ack663");
-                _log.Write($"DIAG cosmofiend-symbol id={s.Selected?.Id} key={BitConverter.ToUInt32(body, 4)} value={body[8]}");
-                return true;
-            }
-            case 696:
-            {
-                if (s.Phase != "Dungeon")
-                {
-                    await SendAsync(stream, s, 1, op, Packets.Fail(20), "cosmofiend-monsterhp-outside696");
-                    return true;
-                }
-                await SendAsync(stream, s, 1, op, Packets.Ack(), "cosmofiend-monsterhp-ack696");
-                return true;
-            }
-            case 867:
-                await SendAsync(stream, s, 1, op, Packets.Ack(), "cosmofiend-members-ack867");
-                return true;
-            case 1353:
-                await SendAsync(stream, s, 1, op, Packets.Ack(), "cosmofiend-info-ack1353");
-                return true;
-        }
-        return false;
-    }
-
+    // 本版 C656 建队、C658 开团、C660 刷新、C1353 查成员。四团只负责各自的准入与战局。
     private async Task<bool> StartCosmoFiendWarAsync(Stream stream, GameSession s, byte[] body, ushort ackOp=667)
     {
         if (!CurrentPlayer(s) || s.Phase != "Town")
@@ -108,8 +24,7 @@ public sealed partial class GameServer
         await _partyGate.WaitAsync();
         try
         {
-            if (s.PartyId == 0) s.PartyId = _parties.Join(0, s.Account, (uint)s.Selected.Id).PartyId;
-            var party = RaidStartMembers(s);
+            var party = s.PartyId == 0 && s.Anton == null ? new[]{s} : RaidStartMembers(s);
             bool leader = party.Length > 0 && party[0] == s;
             bool waiting = party.All(p => p.Phase == "Town");
             if (!leader || !waiting || party.Length < 1 || party.Length > CosmoFiendWarRun.MemberMax)
@@ -128,6 +43,7 @@ public sealed partial class GameServer
             // does not switch layouts, and every member shares one layout per run.
             int guide=CharStore.GetDungeonCounts(s.Selected,now).CosmoFiendWeekly;
             var run=new CosmoFiendWarRun((uint)s.Selected.Id,now,guide) { Admission=admission };
+            if (s.PartyId == 0) s.PartyId = _parties.Join(0, s.Account, (uint)s.Selected.Id).PartyId;
             RaidTitleProgress.Begin(run, s, party);
             for (int i = 0; i < party.Length; i++)
             {
@@ -188,15 +104,18 @@ public sealed partial class GameServer
         if (!CurrentPlayer(s) || !FiendWarBossDefeated(s)) return;
         bool alerted=run.BaseAlert;
         bool changed = run.MarkCleared(s.DungeonId,(uint)s.Selected.Id,now);
+        if (changed && run.Finished)
+            run.Admission?.RecordResult(s.DungeonId,0,run.StartedAt,now);
         ReserveCompletedStage(s);
         _log.Write($"DIAG cosmofiend-clear id={s.Selected?.Id} raid={run.Id} dungeon={s.DungeonId} changed={changed} finished={run.Finished} cleared=[{string.Join(",", run.Cleared)}]");
         if (!changed) return;
+        if (run.SoloPlanets && run.PlanetVisit!=null)
+            await SendPlanetsAsync(s,run,cleared:true);
         foreach (var member in SpecialMembers(s))
         {
             if (!alerted && run.BaseAlert && member.AcceptedQuests.Contains(7004u))
                 await ActivityFeedbackAsync(member.Stream,member,"我军基地有危险！本轮不计入称号 7004，仍可继续攻坚。");
             await SendAsync(member.Stream, member, 0, 583, run.TimerPacket(now), "cosmofiend-clear-timer597");
-            if (run.Finished) await SendAsync(member.Stream, member, 0, 588, run.ResultPacket(true), "cosmofiend-clear-result602");
         }
     }
 

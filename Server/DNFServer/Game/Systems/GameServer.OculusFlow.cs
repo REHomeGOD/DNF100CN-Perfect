@@ -16,7 +16,8 @@ public sealed partial class GameServer {
   if (RubyFloor03.Find(s) is {} ruby && ruby.Actors.TryGetValue(s.MapId,out var actors)) return actors;
   if (s.MiangRun!=null && s.MiangRun.RoomMonsters.TryGetValue(s.Room,out var mm)) return mm;
   if (s.SpecialRunKind==6 && s.Oculus!=null) return s.Oculus.Monsters(s.MapId);
-  return CrowVisitActors(s) ?? FiendSharedRoom(s,s.MapId) ?? Packets.BaseRoomMonsters(s.MapId);
+  return CrowVisitActors(s) ?? FiendSharedRoom(s,s.MapId) ?? SiroccoRandom.Current(s)?.Guards(s.MapId)
+      ?? Packets.BaseRoomMonsters(s.MapId);
  }
  private bool TryGetRoomMonsterFor(GameSession s,ushort actor,out uint code,out byte level,out byte special){
   foreach(var m in RoomMonstersFor(s))if(m.Item1==actor){code=m.Item2;level=m.Item3;special=m.Item5;return true;}code=0;level=special=0;return false;
@@ -38,7 +39,10 @@ public sealed partial class GameServer {
   var custom=s.MiangRun!=null && s.MiangRun.RoomMonsters.TryGetValue(s.Room,out var mm)
       ? mm : s.SpecialRunKind==6 && s.Oculus!=null ? s.Oculus.Monsters(map) :
         s.SpecialRunKind==11 ? Packets.BaseRoomMonsters(map) : FiendSharedRoom(s,map);
-  var pkt=Packets.StartMap(map,523124044u,dead,wisdomType,custom,visitor:CrowVisitFor(s,map,dead));
+  var random=SiroccoRandom.Current(s);
+  if (random?.Boss.Id==map) custom=random.Guards(map);
+  var pkt=Packets.StartMap(map,523124044u,dead,wisdomType,custom,visitor:CrowVisitFor(s,map,dead),
+      raidBossPlacement:random?.Boss.Id==map ? random.Anchor : null);
   if (s.MiangRun!=null)
   {
    var r=s.MiangRun.Template.Rooms.FirstOrDefault(rm=>rm.Index==s.Room && (uint)rm.MapId==map);
@@ -105,15 +109,16 @@ public sealed partial class GameServer {
   await SendOculusStateAsync(s,DateTimeOffset.UtcNow,"oculus-reward-state1771");
  }
  private async Task<bool> FinishOculusPartyAsync(Stream stream,GameSession s,string remote,ushort op,byte[] body){
+  byte[] Reject(byte code) => op==72 ? [..Packets.Fail(code),body.Length>1?body[1]:(byte)0] : Packets.Fail(code);
   await _partyGate.WaitAsync();try{
    var party=SpecialMembers(s);bool shape=op==72?body.Length is 2 or 3&&body[0] is 1 or 2&&body[1] is 1 or 2&&(body[0]!=2||body.Length==3&&body[2]==1):body.Length==0;
    if(!shape||party.Length==0||party[0]!=s||party.Length!=s.SpecialRunMembers||
       party.Any(p=>p.SpecialRunKind!=6||!ReferenceEquals(p.Oculus,s.Oculus)||!p.SettlementStarted||
                    !p.OculusMovieDone||!ClearedPaidRaidRoom(p))){
-    await SendAsync(stream,s,1,op,Packets.Fail(20),"oculus-complete-return-denied");return true;
+    await SendAsync(stream,s,1,op,Reject(20),"oculus-complete-return-denied");return true;
    }
    if(op==72&&body[0]==2){await SendAsync(stream,s,1,72,new byte[]{1,2,body[1]},"oculus-complete-preview72");return true;}
-   if(!await FinishEvildomRewardsAsync(party)){await SendAsync(stream,s,1,op,Packets.Fail(22),"oculus-complete-reward-full");return true;}
+   if(!await FinishEvildomRewardsAsync(party)){await SendAsync(stream,s,1,op,Reject(22),"oculus-complete-reward-full");return true;}
    if(op==1735)await SendAsync(stream,s,1,op,new byte[]{1},"oculus-complete-finish1735");
    foreach(var p in party){
     if(op==72)await SendAsync(p.Stream,p,1,72,new byte[]{1,1,body[1]},"oculus-complete-return72");

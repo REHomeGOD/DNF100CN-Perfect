@@ -18,15 +18,39 @@ internal sealed record NativeCharacterOptions(byte[]? Values = null, byte[]? Bin
     internal static bool ValidBindings(ReadOnlySpan<byte> text) =>
         text.Length is > 0 and < 0x578 && !text.Contains((byte)0);
 
+    // C198 writes one name, TAB, decimal key, LF per assigned action.
+    // A truncated final line is skipped by 032F06F3. Do not let a partial
+    // save replace a working profile, or echo it as a reset.
+    internal static bool CompleteBindingInput(ReadOnlySpan<byte> body)
+    {
+        if (body.Length < sizeof(int) ||
+            BinaryPrimitives.ReadInt32LittleEndian(body) != body.Length - sizeof(int))
+            return false;
+        var text = body[sizeof(int)..];
+        if (!ValidBindings(text)) return false;
+        while (!text.IsEmpty)
+        {
+            int end = text.IndexOf((byte)'\n');
+            if (end < 0) return false;
+            var line = text[..end];
+            int tab = line.IndexOf((byte)'\t');
+            if (tab <= 0 || tab == line.Length - 1 || line[(tab+1)..].Contains((byte)'\t'))
+                return false;
+            text = text[(end+1)..];
+        }
+        return true;
+    }
+
     internal byte[] CharacterMessage() => Values is {Length:Size}
         ? NativeGameOptions.Counted(Values) : S100LogBytes.Select376.ToArray();
 
-    internal byte[] BindingMessage()
+    internal byte[] BindingMessage(int job)
     {
-        if (!ValidBindings(Bindings)) return S100LogBytes.Select440.ToArray();
-        // Keep the edition's leading mode byte. Length excludes the terminator.
-        byte[] message = NativeGameOptions.Counted(Bindings!,1);
-        message[0] = S100LogBytes.Select440[0];
+        // 0237294E -> 032EB9C0: Creator uses map 1. All other jobs use
+        // map 0. Even an empty profile must initialize the correct map.
+        byte[] message = ValidBindings(Bindings)
+            ? NativeGameOptions.Counted(Bindings!,1) : S100LogBytes.Select440.ToArray();
+        message[0] = job == 10 ? (byte)1 : (byte)0;
         return message;
     }
 }
@@ -164,22 +188,23 @@ public sealed partial class CharStore
         lock(_gate) return _file.NativeOptions?.GetValueOrDefault(account) ?? new NativeGameOptions();
     }
 
-    internal void SaveNativeOptions(string account, int? character, ushort op,byte[] body)
+    internal bool SaveNativeOptions(string account, int? character, ushort op,byte[] body)
     {
-        if (PostgresUp || string.IsNullOrEmpty(account)) return;
+        if (PostgresUp || string.IsNullOrEmpty(account)) return false;
         lock(_gate)
         {
             if (character.HasValue
                 ? !_file.Characters.Any(r=>r.Id==character.Value && r.AccountId==account)
-                : !_file.Accounts.Any(a=>a.Id==account)) return;
+                : !_file.Accounts.Any(a=>a.Id==account)) return false;
             var old=_file.NativeOptions?.GetValueOrDefault(account) ?? new NativeGameOptions();
             var updated=old.WithInput(op,character,body);
-            if (ReferenceEquals(old,updated)) return;
+            if (ReferenceEquals(old,updated)) return false;
             var next=_file.Stage();
             next.NativeOptions=_file.NativeOptions==null ? new(StringComparer.Ordinal)
                 : new(_file.NativeOptions,StringComparer.Ordinal);
             next.NativeOptions[account]=updated;
             SaveFile(next);
+            return true;
         }
     }
 
@@ -216,7 +241,7 @@ public sealed partial class GameServer
         var saved=_store.PostgresUp ? new NativeCharacterOptions()
             : _store.ReadNativeOptions(row.AccountId).Character(row.Id);
         await SendAsync(stream,s,0,376,saved.CharacterMessage(),"select-376");
-        await SendAsync(stream,s,0,440,saved.BindingMessage(),"select-440");
+        await SendAsync(stream,s,0,440,saved.BindingMessage(row.Job),"select-440");
     }
 
     private async Task SaveNativeOptionsAsync(Stream stream,GameSession s,ushort op,byte[] body)
@@ -227,21 +252,37 @@ public sealed partial class GameServer
             if (!CurrentPlayer(s)) return;
         }
         else if (op is 198 or 439 || s.Phase!="CharacterList" || s.NativeOptionsAccount!=s.Account) return;
+        if (op == 198 && !NativeCharacterOptions.CompleteBindingInput(body))
+        {
+            await ActivityFeedbackAsync(stream,s,"快捷键设置未完整收到，已保留上次设置。请重新保存。");
+            return;
+        }
         bool mainUpload = op == 197 && s.Selected != null && NativeGameOptions.IsMainUpload(body);
         var before = mainUpload ? _store.ReadNativeOptions(s.Account) : null;
-        try { _store.SaveNativeOptions(s.Account,s.Selected?.Id,op,body); }
+        var selected = s.Selected;
+        bool changed;
+        try { changed = _store.SaveNativeOptions(s.Account,selected?.Id,op,body); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _log.Write($"settings not committed op={op}, {ex.GetType().Name}");
             if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,"游戏设置未能保存，请确认存档目录可写后再保存。");
             return;
         }
+        // 03062300 reloads the key map and refreshes the shortcut window.
+        // Only notify a changed, committed C198. The client can itself emit
+        // C198 while initializing bindings, so never reply to a duplicate.
+        if (op == 198 && changed && selected != null && CurrentPlayer(s) && s.Selected?.Id == selected.Id)
+        {
+            var saved = _store.ReadNativeOptions(selected.AccountId).Character(selected.Id);
+            await SendAsync(stream,s,0,440,saved.BindingMessage(selected.Job),"saved-bindings-440");
+        }
+        // B 版 N343：主选项上传后下发转职/觉醒动作偏好，并节流刷新账号选项。
         if (!mainUpload || s.Selected == null) return;
         var updated = _store.ReadNativeOptions(s.Account);
-        bool changed = !(before?.Main ?? Array.Empty<byte>()).AsSpan()
+        bool mainChanged = !(before?.Main ?? Array.Empty<byte>()).AsSpan()
             .SequenceEqual(updated.Main ?? Array.Empty<byte>());
         long now = Environment.TickCount64;
-        if (changed && (s.LastMenuApplyTick == 0 || now - s.LastMenuApplyTick >= 500))
+        if (mainChanged && (s.LastMenuApplyTick == 0 || now - s.LastMenuApplyTick >= 500))
         {
             s.LastMenuApplyTick = now;
             await SendAsync(stream, s, 0, 173, updated.AccountMessage(), "apply-options173");

@@ -1,4 +1,5 @@
 param([Parameter(Mandatory)][string]$Intermediate)
+$env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH='false'
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=$OutputEncoding=[Text.UTF8Encoding]::new($false)
 $root=[IO.Path]::GetFullPath("$PSScriptRoot\..\..\..")

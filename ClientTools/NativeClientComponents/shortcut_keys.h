@@ -7,18 +7,19 @@ struct Binding {
         return key == b.key && mods == b.mods && enabled == b.enabled;
     }
 };
-enum { OpenPanel, Pickup, Sell, Disjoint, MoveLeft, MoveRight, MoveUp, MoveDown, keyCount };
+enum { OpenPanel, Pickup, Sell, Disjoint, MoveLeft, MoveRight, MoveUp, MoveDown, ClearRoom, keyCount };
 enum { CtrlKey = 1, AltKey = 2, ShiftKey = 4 };
-constexpr const char* actions[] = {"settings","pickup","sell","disjoint","left","right","up","down"};
+constexpr const char* actions[] = {"settings","pickup","sell","disjoint","left","right","up","down","clearroom"};
 constexpr const wchar_t* labels[] = {
-    L"打开内辅", L"一键拾取", L"一键出售", L"一键分解", L"向左顺图", L"向右顺图", L"向上顺图", L"向下顺图"
+    L"打开内辅", L"一键拾取", L"一键出售", L"一键分解", L"向左顺图", L"向右顺图", L"向上顺图", L"向下顺图", L"一键清图"
 };
 using KeySet = std::array<Binding, keyCount>;
 constexpr KeySet defaults{{
     { VK_HOME, 0, true }, { VK_F5, CtrlKey, true }, { VK_F7, CtrlKey, true },
     { VK_F8, CtrlKey, true },
     { VK_LEFT, AltKey, true }, { VK_RIGHT, AltKey, true },
-    { VK_UP, AltKey, true }, { VK_DOWN, AltKey, true }
+    { VK_UP, AltKey, true }, { VK_DOWN, AltKey, true },
+    { VK_F6, CtrlKey, true }
 }};
 constexpr Binding recovery{VK_HOME, CtrlKey | ShiftKey, true};
 KeySet keys = defaults;
@@ -107,11 +108,11 @@ bool LoadKeys()
     };
     auto newline = [&]() { return consume("\r\n") || consume("\n"); };
     if (!consume("[Hotkeys]") || !newline()) return false;
-    bool previousFormat = consume("version=2");
-    if ((!previousFormat && !consume("version=3")) || !newline()) return false;
+    int version = consume("version=2") ? 2 : consume("version=3") ? 3 : consume("version=4") ? 4 : 0;
+    if (!version || !newline()) return false;
     KeySet loaded{};
     for (int i = 0; i < keyCount; ++i) {
-        if (previousFormat && i == Disjoint) continue;
+        if ((version == 2 && i == Disjoint) || (version < 4 && i == ClearRoom)) continue;
         auto& b = loaded[i];
         int enabled = 0;
         if (!consume(actions[i]) || !consume("=") || !integer(b.key) || !consume(",") ||
@@ -121,10 +122,14 @@ bool LoadKeys()
         if ((i == OpenPanel && !b.enabled) || Conflict(loaded, i, b) >= 0) return false;
     }
     if (p != end) return false;
-    if (previousFormat) {
+    if (version == 2) {
         // Preserve the existing 0.2 assignment, even if it already uses Ctrl+F8.
         loaded[Disjoint] = defaults[Disjoint];
         if (Conflict(loaded, Disjoint, loaded[Disjoint]) >= 0) loaded[Disjoint].enabled = false;
+    }
+    if (version < 4) {
+        loaded[ClearRoom] = defaults[ClearRoom];
+        if (Conflict(loaded, ClearRoom, loaded[ClearRoom]) >= 0) loaded[ClearRoom].enabled = false;
     }
     keys = loaded;
     return true;
@@ -134,7 +139,7 @@ bool SaveKeys(const KeySet& next)
 {
     auto path = KeyFile();
     if (path.empty()) return false;
-    std::string text = "[Hotkeys]\r\nversion=3\r\n";
+    std::string text = "[Hotkeys]\r\nversion=4\r\n";
     for (int i = 0; i < keyCount; ++i) {
         const auto& b = next[i];
         if (!Allowed(b) || (i == OpenPanel && !b.enabled) || Conflict(next, i, b) >= 0) return false;

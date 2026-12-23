@@ -244,7 +244,12 @@ public sealed partial class GameServer
         if (s.Selected==null || s.Selected.AccountId!=s.Account) return;
         var before=s.Selected;
         var saved=_store.AutoRepair(before,s.Phase,s.DungeonId,DateTimeOffset.UtcNow);
-        if (saved==null) return;
+        if (saved==null)
+        {
+            // A durability tick can already have repaired the broken gear before C23.
+            if (requested) await DenyRepairAsync(stream,s);
+            return;
+        }
         ApplyTicketRow(s,saved);
         if (requested)
             await SendAsync(stream,s,1,23,Packets.RepairSuccess((uint)CharStore.GetGold(saved),0,ushort.MaxValue),"auto-repair23");

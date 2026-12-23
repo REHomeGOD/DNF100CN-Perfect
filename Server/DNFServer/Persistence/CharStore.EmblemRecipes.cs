@@ -19,8 +19,13 @@ public sealed partial class CharStore
         if (rewards.Count is <1 or >10) return null;
         foreach(var (item,count) in rewards)
         {
-            if (count<1 || !PlaceInBag(row,bag,item,count,out var result,
-                emblem:item!=EmblemRecipesCN.Fragments)) return null;
+            bool emblem=item!=EmblemRecipesCN.Fragments;
+            if (count<1 || !PlaceInBag(row,bag,item,count,out var result,emblem:emblem))
+            {
+                error=emblem ? "徽章栏空间不足，请先整理徽章栏再重试。"
+                    : "材料栏空间不足，请给劣化的徽章碎片留出位置。";
+                return null;
+            }
             gains.Add(new(result.Slot,item,count));
         }
         error="物品已变化或保存没有完成，请重新打开窗口。";
@@ -42,21 +47,31 @@ public sealed partial class CharStore
         int index=avatars.FindIndex(a=>a.Slot==slot);
         if (index<0 || data[index] is not JsonArray {Count:6}) return null;
         var target=avatars[index];
-        if (target.ItemId!=item || target.Count!=1 || target.Period!=3) return null;
+        if (target.ItemId!=item || target.Count!=1) return null;
+        if (target.Period!=3)
+        { error="有期限的装扮不能分解，请选择永久装扮。";return null; }
         if (MayRewardsCN.PandaOutfit(item))
         { error="胖萌熊猫装扮和美味竹子武器装扮不能分解。";return null; }
 
-        error="此装扮已锁定、带有未识别的附加属性或不在本版可分解范围内。";
-        if (AvatarCraftLocked(root,slot) || root["avatar_emblems"]!=null ||
-            root["avatar_sockets"]!=null ||
-            AvatarCraftCatalog.Find(row.Job,item) is not {Grade:>=1 and <=3} entry ||
-            entry.Grade<=2 && !entry.Combinable) return null;
+        if (AvatarCraftLocked(root,slot))
+        { error="这件装扮已锁定，请先解锁。";return null; }
+        error="这件装扮的附加属性无法核对，未进行分解。";
+        if (root["avatar_emblems"]!=null || root["avatar_sockets"]!=null) return null;
+        int grade=AvatarServices.DisjointGrade(row,item,target.Ability);
+        if (grade==0)
+        {
+            error=GiftCatalog.AvatarSlot(item) is >=8 ?
+                "这个独立部位没有可用的分解配方。" :
+                "本件不在可分解范围，请选本职业允许分解的普通、高级或稀有装扮。";
+            return null;
+        }
         var tints=AvatarTints(row);
         if (tints.TryGetValue(slot,out var tint) && (tint==null || tint.Item!=item ||
             tint.Period!=target.Period || tint.Started!=target.PurchasedAt)) return null;
 
         var gains=new Dictionary<uint,int>();
-        if (!EmblemRecipesCN.Disjoint(row.Job,entry.Grade,0,gains)) return null;
+        if (!EmblemRecipesCN.Disjoint(row.Job,grade,0,gains))
+        { error="无法确定本职业的分解产物，未消耗装扮。";return null; }
         // Remove the exact selected row, retaining all other serialized fields
         // even if a different costume has extra metadata from an older build.
         data.RemoveAt(index);

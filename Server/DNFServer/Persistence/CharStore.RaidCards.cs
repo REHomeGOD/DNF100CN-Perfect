@@ -95,12 +95,13 @@ public sealed partial class CharStore
             CharRow? saved=null;
             try
             {
-                if (growthOpen && row.Level>=100 && previous?.CharId==row.Id)
+                if (growthOpen && row.Level>=100 && existed)
                 {
                     var state=GetBladeSong(row.AccountId);
-                    if (GameServer.PlanGrowthClear(state,s))
+                    var member=state.ForCharacter(row.Id);
+                    if (GameServer.PlanGrowthClear(member,s))
                     {
-                        NormalizeBladeSong(state);
+                        NormalizeBladeSong(member);
                         state.Revision=checked(state.Revision+1);
                         _file.BladeSong[row.AccountId]=state;
                         changed=true;
@@ -361,7 +362,8 @@ public sealed partial class GameServer
             12=>FiendWarBossDefeated(s) && s.CosmoFiend?.Credited(s.DungeonId,id)==true,
             8 when s.Ozma?.IsKhazanSupport(s.DungeonId)==true=>s.Ozma.KhazanSupportCredited(s),
             8=>SpecialDungeons.Find(s.DungeonId)?.Boss==s.MapId && s.Ozma?.Cleared.Contains(s.DungeonId)==true,
-            10=>SpecialDungeons.Find(s.DungeonId)?.Boss==s.MapId && s.Sirocco?.Cleared.Contains(s.DungeonId)==true,
+            10=>(SiroccoRandom.Current(s)?.Boss.Id ?? SpecialDungeons.Find(s.DungeonId)?.Boss)==s.MapId &&
+                s.Sirocco?.Cleared.Contains(s.DungeonId)==true,
             _=>false
         };
     }

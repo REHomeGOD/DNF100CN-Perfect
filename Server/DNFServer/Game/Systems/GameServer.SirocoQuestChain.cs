@@ -1,6 +1,35 @@
 using System;using System.IO;using System.Linq;using System.Threading.Tasks;using System.Collections.Generic;
 namespace FreshRoot;
 public sealed partial class GameServer {
+ // CN100 N29: 030453C9 reads a map and actors only in modes 1/2.
+ // Mode 0 reuses the loaded cell. After byte 13 only the two shared fields
+ // remain (03045AA2, 03045B6B). No new map script, actor or drop list.
+ private static byte[] RoomVisitPacket(GameSession s, byte[] packet)
+ {
+    s.PendingRoom = null;
+    if (s.SpecialRunKind != 0 || s.DungeonId == 7115 || s.Expedition != null ||
+        s.Land != null || s.Grave != null || s.SoulRush != null || s.ForestRun != null ||
+        packet.Length < 23 || packet[13] != 1 ||
+        BitConverter.ToUInt32(packet, 14) != s.MapId || s.MapId == 0)
+        return packet;
+    // 极昼 213 → 214 → 215。53501 退回已加载的 53480 时保留退层标志，
+    // 复用原格以保留 scene_53501，避免重新执行开场 213 和清零动作。
+    // N29 +2 负责层切换，+13 独立控制是否重建房间。未完成首载仍发全量。
+    bool whiteNightReturn = packet[2] == 2 && packet[0] == 2 && packet[1] == 2 &&
+        s.DungeonId == 24 && s.MapId == 53480 && s.ActiveDungeonRoute is { Quest:3204, Dungeon:24 };
+    if (packet[2] != 0 && !whiteNightReturn) return packet;
+    var cell = (packet[0], packet[1]);
+    if (!s.LoadedRooms.TryGetValue(cell, out uint loaded) || loaded != s.MapId)
+    {
+        s.PendingRoom = (packet[0], packet[1], s.MapId);
+        return packet;
+    }
+    byte[] revisit = new byte[16];
+    Array.Copy(packet, revisit, 13);
+    revisit[15] = byte.MaxValue;
+    return revisit;
+ }
+
  internal static bool StoryRoomCleared(GameSession s, uint map) {
   if(StoryBoss.Defeated(s,map))return true;
   // The raid and 8666 share two rooms. The loaded map uses room-local
@@ -205,6 +234,6 @@ public sealed partial class GameServer {
       : Packets.StartMap(target.Id,523124044u,killed);
   if(layout.Dungeon==GatheringRun.Dungeon || layout.Quest!=0 || DarkDimensionCN.Selectable(layout.Dungeon) || StormLane.Is(layout.Dungeon) || PalaceAndMines.Is(layout.Dungeon)){packet[0]=target.X;packet[1]=target.Y;}
   packet[2]=transition;
-  await SendAsync(stream,s,1,45,new byte[]{1},"siroco-chain-move45");await SendAsync(stream,s,0,29,packet,"siroco-chain-map29");return true;
+  await SendAsync(stream,s,1,45,new byte[]{1},"siroco-chain-move45");await SendAsync(stream,s,0,29,RoomVisitPacket(s,packet),"siroco-chain-map29");return true;
  }
 }

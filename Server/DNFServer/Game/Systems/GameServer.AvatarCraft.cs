@@ -30,6 +30,7 @@ public sealed partial class GameServer
     private async Task HandleAvatarCraftAsync(Stream stream,GameSession s,byte[] body)
     {
         CharStore.AvatarCraftChange? change=null;
+        string error="请重新选择合成器和两件同部位的装扮。";
         if (body.Length==22 && s.Selected is {} row && body[20]<=1)
         {
             int toolSlot=BitConverter.ToUInt16(body,0);
@@ -41,11 +42,12 @@ public sealed partial class GameServer
                 change=MakeAvatarCraft(s,toolSlot,
                     [BitConverter.ToUInt16(body,2),BitConverter.ToUInt16(body,8)],
                     -1,random ? 0 : chosen,ability==ushort.MaxValue ? -1 : ability,tool,
-                    [BitConverter.ToUInt32(body,4),BitConverter.ToUInt32(body,10)],out _);
+                    [BitConverter.ToUInt32(body,4),BitConverter.ToUInt32(body,10)],out error);
         }
         if (change==null)
         {
             await SendAsync(stream,s,1,99,Packets.Fail(17),"avatar-craft-rejected99");
+            if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,"装扮合成未消耗。"+error);
             return;
         }
         await PublishAvatarCraftAsync(stream,s,change,99);

@@ -30,6 +30,15 @@ public static partial class Packets
         bytes.AddRange(encoded[..count].ToArray());
     }
 
+    // CN100 N2 mode 0 角色块 +0x32 读零结尾的团名，+0x43 起是另一个整数。
+    // 固定 17 字节，账号命名时的上限为 16 字节。空名同样清掉样例内容。
+    internal static void WriteSceneAdventureName(byte[] packet,string? name)
+    {
+        var field = packet.AsSpan(5+0x32,17);
+        field.Clear();
+        PutName(field,name ?? "");
+    }
+
     internal static byte[] AdventureName(string name)
     {
         var packet = new List<byte>();

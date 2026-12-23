@@ -162,7 +162,7 @@ public sealed partial class GameServer
         bool skillChange = !reply && roleLevelChanged;
         if (subject == viewer)
         {
-            if (viewer.AdventureOwner == row.Id && viewer.Adventure.Materials != profile.Progress.Materials)
+            if (viewer.AdventureOwner != row.Id || viewer.Adventure.Materials != profile.Progress.Materials)
                 await SendAsync(stream, viewer, 0, 13, Packets.AradInventory(profile.Progress.Materials), "arad-materials13");
             RememberAdventure(viewer, row.Id, profile);
         }
@@ -462,8 +462,7 @@ public sealed partial class GameServer
         var row = s.Selected;
         await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)row.Level, CharStore.GetExp(row),
             (ushort)AvailableSp(s, row.Level)), "adventure-character37");
-        await SendAsync(stream, s, 0, 19, Packets.SkillInfoTown(AvailableSp(s, row.Level),
-            SkillList(s), CharStore.AvailableTp(row)), "adventure-skills19");
+        await SendAsync(stream, s, 0, 19, SkillPacketFor(s), "adventure-skills19");
         await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row, s.AcceptedQuests), row),
             "adventure-active-quests561");
         await SendAsync(stream, s, 0, 21, Packets.QuestList(row.Level, QuestCatalog.Available(row, Activities)),

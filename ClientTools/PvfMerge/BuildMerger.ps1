@@ -2,6 +2,7 @@ param(
     [Parameter(Mandatory)][string]$Intermediate,
     [Parameter(Mandatory)][string]$Output
 )
+$env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH='false'
 $ErrorActionPreference='Stop'
 $workspace=[System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
 $tool=Join-Path $workspace '07-工作区工具\制作工具\工具集\PVF-Utility-60-115-重建版'

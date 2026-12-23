@@ -263,6 +263,9 @@ public sealed partial class GameServer
         {
             await SendAsync(stream,s,1,op,page==null?Packets.Fail(1):KnightHistoryPacket03(page.Book),
                 "joust-history1287");
+            // 本版 01D75F62 在失败时直接返回，不显示服务端拒绝原因。
+            if (page==null && CurrentPlayer(s) && s.Phase=="Town")
+                await ActivityFeedbackAsync(stream,s,"骑士大竞猜 · "+reason);
             return true;
         }
         // 成功标志后附的 4 会被原窗解释为旧的“上午10点至次日凌晨2点”。

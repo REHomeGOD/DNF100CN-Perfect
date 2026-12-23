@@ -83,6 +83,28 @@ public static class AntonPackets
         Member(w, row, raid.Id);
     }
 
+    // 本版 02A4E7E0，名单跟在详情之后或单独返回。两个入口共用相同的成员布局。
+    private static void Members(List<byte> w, AntonRaid raid, IReadOnlyList<CharRow> members)
+    {
+        w.Add(checked((byte)members.Count));
+        foreach (var member in members) Member(w, member, raid.Id);
+    }
+
+    // 38.9.12.0, C1353, 02FF0D20. 0 = 团资料，1 = 名单，2 = 两者。
+    // 拒绝回调在错误码之后也会读取查询类型和团号。
+    public static byte[] Info(uint id, byte part, AntonRaid raid, CharRow leader, IReadOnlyList<CharRow> members)
+    {
+        bool found = id != 0 && part <= 2 && raid?.Id == id && leader != null &&
+            leader.Id == raid.CharacterId && members is { Count: > 0 and <= 255 } && members[0].Id == leader.Id;
+        var w = new List<byte>(found ? Packets.Ack() : Packets.Fail(21));
+        w.Add(part);
+        Wire.PutU32(w, id);
+        if (!found) return w.ToArray();
+        if (part is 0 or 2) Object(w, raid, leader);
+        if (part is 1 or 2) Members(w, raid, members);
+        return w.ToArray();
+    }
+
     // noti 577 RAID_LIST (directory): U32(count) + [Object + U8(1)] per raid.
     public static byte[] Directory(IEnumerable<(AntonRaid Raid, CharRow Row)> raids)
     {
@@ -106,9 +128,7 @@ public static class AntonPackets
         if (kind == 0)
         {
             Object(w, raid, row);
-            var roster=members??new[]{row};
-            w.Add((byte)roster.Count);
-            foreach(var member in roster)Member(w, member, raid.Id);
+            Members(w, raid, members ?? new[] { row });
         }
         else if (kind == 2)
         {
@@ -246,6 +266,37 @@ public static class AntonPackets
             Wire.PutU32(w, 0);
         }
         return w.ToArray();
+    }
+
+    // 02A56454 回到 02A56040，每件按 1+4+2+1+4+4 读取。外层按角色循环。
+    // 一次领取对应的物品已在 C46 后冻结，单个数量超出 U16 时分行展示。
+    public static byte[] RaidItems(CharRow actor,byte card,(uint Item,uint Count)[] items)
+    {
+        var data=new List<byte>{1,1};
+        Wire.PutU16(data,(ushort)actor.Id);
+        data.Add(card);
+        PutStr(data,actor.Name,30);
+        data.Add((byte)actor.Job);
+        int pos=data.Count;
+        data.Add(0);
+        foreach(var (item,count) in items)
+        {
+            if(item==0)continue;
+            uint left=count;
+            while(left>0 && data[pos]<byte.MaxValue)
+            {
+                ushort part=(ushort)Math.Min(left,ushort.MaxValue);
+                data.Add(0);
+                Wire.PutU32(data,item);
+                Wire.PutU16(data,part);
+                data.Add(0);
+                Wire.PutU32(data,0);
+                Wire.PutU32(data,0);
+                left-=part;
+                data[pos]++;
+            }
+        }
+        return data.ToArray();
     }
 
     // noti 575 RAID_MESSAGE style failure: U8(0) U16 code (used by

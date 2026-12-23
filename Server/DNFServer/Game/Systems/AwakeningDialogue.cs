@@ -58,8 +58,15 @@ public sealed partial class CharStore {
   var root=JsonNode.Parse(state)!.AsObject();
   if(slot>=0 && remaining==0 && !ClearBagPosition(root,expected,slot,false))return(null,-1,0);
   (root["npc_quest_ready"] as JsonObject)?.Remove(quest.ToString());
-  if(quest==6423){
+  if(quest==6423)ApplyThirdAwakening(expected,root);
+  return(CommitAwakeningHandIn(expected,quest,root),slot,remaining);
+ }
+ // 普通交付和明确勾选觉醒的 GM 预览、提交共用职业阶段与技能处理。
+ // 卷轴消耗、任务奖励和进度提交留在各自入口。
+ private static void ApplyThirdAwakening(CharRow expected,JsonObject root){
    byte oldGrow=GetGrowType(expected);
+   if(expected.Level<100 || (oldGrow>>4)!=2)
+    throw new InvalidOperationException("需先达到 100 级并完成二次觉醒。");
    var floors=StartingSkills(expected.Job,oldGrow,expected.Level);
    var skills=GetSkills(expected);
    bool discount=AwakeningSp.Enabled(expected);
@@ -74,7 +81,5 @@ public sealed partial class CharStore {
    byte grow=(byte)((oldGrow&15)|48);
    GrantGrowthSkills(root,expected.Job,oldGrow,expected.Level,grow,expected.Level);
    root["grow_type"]=grow;
-  }
-  return(CommitAwakeningHandIn(expected,quest,root),slot,remaining);
  }
 }

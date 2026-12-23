@@ -15,7 +15,7 @@ public sealed partial class GameServer {
   await SendAsync(stream,s,0,2,TownUserInfo549For(s),"ticket-state-details2");
   foreach(var wt in CharStore.GetWornTalismans(s.Selected))
    await SendAsync(stream,s,0,14,TalismanWorn14(wt),"ticket-talisman-worn14");
-  await SendAsync(stream,s,0,19,Packets.SkillInfoTown(AvailableSp(s,s.Selected.Level),SkillList(s),CharStore.AvailableTp(s.Selected)),"ticket-state-skills19");
+  await SendAsync(stream,s,0,19,SkillPacketFor(s),"ticket-state-skills19");
  }
  private void AppendAwakeningState(List<byte> ack, GameSession s, int stage) =>
   AppendSkillReward(ack, s, 2, (byte)stage);
@@ -41,12 +41,12 @@ public sealed partial class GameServer {
    AppendAwakeningState(ack, s, stage);
    await SendAsync(stream,s,1,34,ack.ToArray(),"ticket-awakening-skill-state34");
   }
-  await SendAsync(stream,s,0,342,QuestCatalog.Completed(s.Selected),"ticket-state-completed342",compressed:true);
   foreach(uint quest in completedEvents.Distinct().Where(q=>q!=terminal && CharStore.GetCompletedQuests(s.Selected).Contains(q))) {
    var ack=new List<byte>{1};Wire.PutU16(ack,(ushort)quest);ack.Add(0);Wire.PutU32(ack,0);ack.AddRange(new byte[3]);
    await SendAsync(stream,s,1,34,ack.ToArray(),"ticket-state-quest-clear34");
   }
-  await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"ticket-state-active561");
+  await SendQuestSnapshotAsync(stream, s, s.Selected, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),
+      "ticket-state-active561", "ticket-state-completed342");
   await SendAsync(stream,s,0,21,Packets.QuestList(s.Selected.Level,QuestCatalog.Available(s.Selected, Activities)),"ticket-state-available21");
   s.TicketProjectionCharacter=s.Selected.Id;
  }

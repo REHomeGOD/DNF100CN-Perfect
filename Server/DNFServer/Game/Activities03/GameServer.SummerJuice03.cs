@@ -49,7 +49,13 @@ public sealed partial class GameServer
             });
         }
         if (!ok)
+        {
             await SendBladeSongReplyAsync(stream,s,680,false,eventId:322);
+            string reason=!VisibleTogether(322) ? "活动未开启" : s.Phase!="Town" ? "请先回城" :
+                drink==0 || count is <1 or >1000 || failed!=0 ? "请重新选择每杯的三份水果" :
+                "请检查消耗栏内未锁定的水果数量及邮箱空间";
+            if(CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,"消暑果汁机 · 未扣水果，"+reason+"。");
+        }
         else
         {
             // 原窗成功回执消费两对成品号与数量。没有失败项时第二个物品号是 -1。
@@ -60,6 +66,7 @@ public sealed partial class GameServer
             BitConverter.GetBytes(count).CopyTo(response,9);
             BitConverter.GetBytes(-1).CopyTo(response,13);
             await SendAsync(stream,s,1,680,response,"summer-juice680");
+            await ActivityFeedbackAsync(stream,s,$"消暑果汁机 · 已用水果 ×{count*3}，成品 ×{count} 已寄到邮箱。");
         }
         return true;
     }

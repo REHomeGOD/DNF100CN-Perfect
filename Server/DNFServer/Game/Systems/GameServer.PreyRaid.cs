@@ -5,90 +5,15 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 namespace FreshRoot;
 public sealed partial class GameServer {
- // Prey-Isis raid (kind 9) — S4 client opcodes + S100 Anton protocol behavior.
- // The S4 raid ops are SHARED across raids (verified against the S4 client
- // handler table 2026-12-07, same numbers as Ozma kind 8):
- //   cmd 667 START_RAID, 668 SET_RAID_WAITING, 669 REJOIN_RAID,
- //   670 RAID_MANAGER_WORK, 662 RAID_DO_BEHAVIOR, 663 RAID_SET_SYMBOL,
- //   696 RAID_MONSTER_HP, 867 RAID_REQUEST_RAID_MEMBERS, 1353 REQUEST_RAID_INFO.
- //   noti 594 (waiting), 595 (PREPARE_START_RAID), 597 (TIMER),
- //   599 (ENTRY_COST_INFO), 601 (REWARD_LIST), 602 (RESULT).
- // Dispatch (GameServer.cs raid-op case) routes by active run: s.Prey != null
- // -> this handler; op 667 creation routes by channel (Ozma channel 109 ->
- // Ozma, otherwise Prey if the player holds the Prey ticket — the client
- // only sends 667 from a raid channel UI).
- // Entry cost is an item (10308560 team / 10309342 guide x1), NOT fatigue.
- // C16 charges a single matched ticket and records both entry limits together.
- // The raid has NO channel yet (Prey channel type: 没查到 — S100 and the S4
- // client PVF channel_info.etc have no Prey channel; do NOT guess a type).
- // Until the channel exists, the client cannot navigate to Prey through its
- // UI; the server side below is complete and ready for it. Single-player
- // (guide mode) is a 1-member raid: same flow, same dungeons.
- private async Task<bool> HandlePreyRaidAsync(Stream stream, GameSession s, string remote, ushort op, byte[] body) {
-  if (op == 667) return await StartPreyRaidAsync(stream, s, body);
-  if (s.Prey == null) return false;
-  var now = DateTimeOffset.UtcNow;
-  s.Prey.Tick(now);
-  switch (op) {
-   case 668:
-    await SendAsync(stream, s, 1, op, Packets.Ack(), "prey-waiting-ack668");
-    await SendAsync(stream, s, 0, 580, new byte[2], "prey-waiting-modify594");
-    _log.Write($"DIAG prey-waiting id={s.Selected?.Id} raid={s.Prey.Id}");
-    return true;
-   case 669: {
-    if (body.Length < 4 || BitConverter.ToUInt32(body, 0) != s.Prey.Id) { await SendAsync(stream, s, 1, op, Packets.Fail(20), "prey-rejoin-mismatch669"); return true; }
-    await SendAsync(stream, s, 1, op, Packets.Ack(), "prey-rejoin-ack669");
-    await SendAsync(stream, s, 0, 581, Array.Empty<byte>(), "prey-rejoin-prepare595");
-    await SendAsync(stream, s, 0, 583, s.Prey.TimerPacket(now), "prey-rejoin-timer597");
-    await PublishFlightAsync(s,force:true);
-    _log.Write($"DIAG prey-rejoin id={s.Selected?.Id} raid={s.Prey.Id}");
-    return true;
-   }
-   case 670: {
-    if (body.Length < 12 || BitConverter.ToUInt32(body, 0) != 0 || BitConverter.ToUInt32(body, 4) != (uint)(s.Selected?.Id ?? 0) || BitConverter.ToUInt32(body, 8) != 0) { await SendAsync(stream, s, 1, op, Packets.Fail(20), "prey-manager-invalid670"); return true; }
-    await SendAsync(stream, s, 1, op, Packets.Ack(), "prey-manager-ack670");
-    return true;
-   }
-   case 662: {
-    if (s.Phase != "Dungeon" || s.Prey == null) { await SendAsync(stream, s, 1, op, Packets.Fail(20), "prey-behavior-outside662"); return true; }
-    await SendAsync(stream, s, 1, op, Packets.Ack(), "prey-behavior-ack662");
-    _log.Write($"DIAG prey-behavior id={s.Selected?.Id} dungeon={s.DungeonId} bytes={Convert.ToHexString(body)}");
-    return true;
-   }
-   case 663: {
-    if (s.Phase != "Dungeon" || body.Length < 12) { await SendAsync(stream, s, 1, op, Packets.Fail(20), "prey-symbol-outside663"); return true; }
-    s.Prey.Symbols[BitConverter.ToUInt32(body, 4)] = body[8];
-    await SendAsync(stream, s, 1, op, Packets.Ack(), "prey-symbol-ack663");
-    _log.Write($"DIAG prey-symbol id={s.Selected?.Id} key={BitConverter.ToUInt32(body, 4)} value={body[8]}");
-    return true;
-   }
-   case 696: {
-    if (s.Phase != "Dungeon") { await SendAsync(stream, s, 1, op, Packets.Fail(20), "prey-monsterhp-outside696"); return true; }
-    await SendAsync(stream, s, 1, op, Packets.Ack(), "prey-monsterhp-ack696");
-    _log.Write($"DIAG prey-monsterhp id={s.Selected?.Id} dungeon={s.DungeonId} bytes={Convert.ToHexString(body)}");
-    return true;
-   }
-   case 867:
-    await SendAsync(stream, s, 1, op, Packets.Ack(), "prey-members-ack867");
-    return true;
-   case 1353:
-    await SendAsync(stream, s, 1, op, Packets.Ack(), "prey-info-ack1353");
-    return true;
-  }
-  return false;
- }
+ // 本版 C656 建队、C658 开团、C660 刷新、C1353 查成员。四团只负责各自的准入与战局。
  private async Task<bool> StartPreyRaidAsync(Stream stream, GameSession s, byte[] body, ushort ackOp=667) {
   if (!CurrentPlayer(s) || s.Phase != "Town") { await SendAsync(stream, s, 1, ackOp, Packets.Fail(20), "prey-start-phase667"); return true; }
   if (s.Prey != null) { await SendAsync(stream, s, 1, ackOp, Packets.Fail(20), "prey-start-active667"); return true; }
-  // No Prey ticket at all -> do not consume the op: let the dispatcher try
-  // Ozma (the client sends 667 from a raid channel UI; a player without a
-  // Prey ticket is not starting Prey).
+  // 缺本团门票时由入口返回失败，不切到另一团。
   if (RaidAdmission.CountFor(s.Selected,9)<1 && !(GmPanelRates.FreeTickets && IsSpecialChannel(s,114))) return false;
   await _partyGate.WaitAsync();
   try {
-   // Solo players have no party yet: create one (same Join as op12 special create).
-   if (s.PartyId == 0) s.PartyId = _parties.Join(0, s.Account, (uint)s.Selected.Id).PartyId;
-   var party = RaidStartMembers(s);
+   var party = s.PartyId == 0 && s.Anton == null ? new[]{s} : RaidStartMembers(s);
    bool leader = party.Length > 0 && party[0] == s;
    bool waiting = party.All(p => p.Phase == "Town");
    if (!leader || !waiting || party.Length < 1 || party.Length > PreyRun.MemberMax) { await SendAsync(stream, s, 1, ackOp, Packets.Fail(20), "prey-start-members667"); return true; }
@@ -99,6 +24,8 @@ public sealed partial class GameServer {
     return true;
    }
    var run=new PreyRun((uint)s.Selected.Id,now) { Admission=admission };
+   // 准入通过才建小队，避免失败后残留单人队伍。
+   if (s.PartyId == 0) s.PartyId = _parties.Join(0, s.Account, (uint)s.Selected.Id).PartyId;
    RaidTitleProgress.Begin(run, s, party);
    for (int i = 0; i < party.Length; i++) {
     party[i].Prey = run;
@@ -146,6 +73,8 @@ public sealed partial class GameServer {
   var now = DateTimeOffset.UtcNow;
   var run = s.Prey;
   bool changed = run.MarkCleared(s.DungeonId, (uint)(s.Selected?.Id ?? 0), now);
+  if (changed && run.Finished)
+   run.Admission?.RecordResult(s.DungeonId,RaidPhase(s),run.SecondPhaseStartedAt,now);
   ReserveCompletedStage(s);
   _log.Write($"DIAG prey-clear id={s.Selected?.Id} raid={run.Id} dungeon={s.DungeonId} phase={run.Phase} changed={changed} cleared=[{string.Join(",", run.Cleared)}] p1credit={(run.ClearedP1ByChar.TryGetValue((uint)(s.Selected?.Id ?? 0), out int n) ? n : 0)}");
   if (!changed) return;

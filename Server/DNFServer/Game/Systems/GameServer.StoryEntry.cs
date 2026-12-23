@@ -55,6 +55,15 @@ internal static partial class StoryEntry
     // interpreting either 100000325 or 100000175 as the 12313 scene.
     internal static Door? ForSelection(CharRow? row, uint requested)
     {
+        // 3188 从 22 级起接取，任务目标是 15 的剧情迷宫 57962。
+        // 客户端 DGN 共用入口放行至 22，普通路线和其他任务仍按原表 23 级。
+        if (requested == 15 && row is { Level:22 } &&
+            CharStore.GetAcceptedQuests(row).Contains(3188u) &&
+            !QuestCatalog.EffectiveCompleted(row).Contains(3188u) &&
+            QuestCatalog.RequirementsMet(row,3188) &&
+            SirocoQuestChain.ForDungeon(15,CharStore.GetAcceptedQuests(row),row) is { Quest:3188 } &&
+            Find(15) is { Level:23 } palace)
+            return palace with { Level=22 };
         if (requested is 100000325 or EnlightenmentScene.Dungeon &&
             row != null && CharStore.EnlightenmentEligible(row) &&
             Find(EnlightenmentScene.Dungeon) is { } scroll)
@@ -113,17 +122,17 @@ public sealed partial class GameServer
     // No synthetic quest ids, no writes, no guessed bytes in N27.
     private async Task SyncStoryGateAsync(Stream stream, GameSession s)
     {
-        // SkyCastle already sent N342, N21 and N561 for 40/7.
+        // SkyCastle already sent N561, N342 and N21 for 40/7.
         if (s.Town == 40 && s.Area == 7) return;
         if (s.Phase != "Town" || s.SpecialRunKind != 0 || s.Selected is not { } row ||
             row.AccountId != s.Account || StoryEntry.At(s.Town, s.Area) is not { } gate) return;
         var accepted = CharStore.GetAcceptedQuests(row);
         var active = QuestCatalog.EffectiveAccepted(row, accepted);
         s.AcceptedQuests = accepted;
-        await SendAsync(stream, s, 0, 342, QuestCatalog.Completed(row), "story-gate342", compressed:true);
+        await SendQuestSnapshotAsync(stream, s, row, Packets.ActiveQuestList(active, row),
+            "story-gate561", "story-gate342");
         await SendAsync(stream, s, 0, 21, Packets.QuestList(row.Level,
             QuestCatalog.Available(row, Activities)), "story-gate21");
-        await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(active, row), "story-gate561");
         _log.Write($"DIAG story-gate gate={gate.Id} area={s.Town}/{s.Area} level={row.Level} active=[{string.Join(",",active)}]");
     }
 }

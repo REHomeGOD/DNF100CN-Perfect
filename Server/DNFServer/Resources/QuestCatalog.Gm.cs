@@ -46,10 +46,18 @@ public static partial class QuestCatalog
         {
             var id=q.Id;
             if(done.Contains(id))return "已完成";
+            // 称号簿依赖实绩和领取记录。按等级只标完成会使尚未领取的称号永久失去入口。
+            if(q.Grade=="`[title]`")return "称号簿保留实绩与领奖";
             if(row.Level<q.Min||!active.Contains(id)&&row.Level>q.Max)return "不在等级范围";
             if(Sanctuary.Quest(id)||q.Event==2646||q.Event!=0&&!events.Contains(q.Event)||q.EventOnly&&!active.Contains(id))return "活动未开放或未接取";
             if(q.Grade is "\x60[invisible]\x60" or "\x60[system]\x60")return "系统标记";
-            if(q.Awakening>0&&(!awaken||q.Awakening!=(grow>>4)+1||((grow&15)==0&&row.Job is not (9 or 10)))||q.Grade=="\x60[realization]\x60"||id==999||q.Chain is 10 or 20||PetProgress.Evolves(id))
+            // 本版 6423 的 [reward type] 为 [awakening type] 3，正常交付用
+            // AwakeningDialogue。未勾选时必须保留 12313 的卷轴和完整四步任务。
+            int stage=id==6423 ? 3 : q.Awakening;
+            bool selfAwakening=q.Grade=="\x60[realization]\x60" && q.Chain==3 && row.Job is 9 or 10;
+            if(stage>0&&(!awaken||stage!=(grow>>4)+1||((grow&15)==0&&row.Job is not (9 or 10)))||
+               !awaken&&q.Chain is 3 or 4 || q.Grade=="\x60[realization]\x60"&&!selfAwakening ||
+               id==999||q.Chain is 10 or 20||PetProgress.Evolves(id))
                 return "请在游戏内完成转职、觉醒或专属选择";
             if(Shared(id))return "账号共用，保留其他角色进度";
             if(!CharacterEligible(row,q,grow)||!BladeSongRestrictions.CanAcceptQuest(row,id)||
@@ -142,6 +150,7 @@ public sealed partial class CharStore
         foreach(var id in ids)
         {
             completed.Add(id);
+            if(id==EnlightenmentQuest)completed.Add(6413u);
             if(FactionQuests.Handles(id))root["faction_choice"]=id;
             if(id is 12384 or 12401)
             {
@@ -155,17 +164,28 @@ public sealed partial class CharStore
                 (root[key] as JsonObject)?.Remove(id.ToString());
         }
         var accepted=GetAcceptedQuests(row).Where(x=>!completed.Contains(x)&&!EpicQuests.IsSubOfCompletedParent(x,completed)).ToArray();
-        root["completed_quests"]=JsonSerializer.SerializeToNode(completed);
+        bool discount=ids.Any(id=>id is EnlightenmentQuest or 6413)&&!AwakeningSp.Enabled(row);
+        // 先按原费率处理一、二觉学习，再按卷轴的正常顺序折算已投入 SP。
+        root["completed_quests"]=discount
+            ? JsonSerializer.SerializeToNode(completed.Where(id=>id is not (EnlightenmentQuest or 6413)))
+            : JsonSerializer.SerializeToNode(completed);
         root["accepted_quests"]=JsonSerializer.SerializeToNode(accepted);
         if(slots!=GetEquipSlotStat(row))root["ex_equip_slot_stat"]=slots;
         byte grow=GetGrowType(row);
-        foreach(var stage in ids.Select(QuestCatalog.Awakening).Where(x=>x>0).Distinct().Order())
+        foreach(var stage in ids.Where(id=>id!=6423).Select(QuestCatalog.Awakening).Where(x=>x>0).Distinct().Order())
         {
             if(stage!=(grow>>4)+1)throw new InvalidDataException("觉醒顺序发生变化，请重新预览。");
             byte next=(byte)((grow&15)|(stage<<4));
             GrantGrowthSkills(root,row.Job,grow,row.Level,next,row.Level);
             root["grow_type"]=grow=next;
         }
+        if(discount)
+        {
+            root["sp_spent"]=AwakeningSp.Reprice(row with{StateJson=root.ToJsonString()});
+            root["completed_quests"]=JsonSerializer.SerializeToNode(completed);
+        }
+        if(ids.Contains(6423u))
+            ApplyThirdAwakening(row with{StateJson=root.ToJsonString()},root);
         if(ids.Any(EpicQuests.IsDaily))root["quest_daily_day"]=FatigueDay(DateTimeOffset.UtcNow);
         return root;
     }

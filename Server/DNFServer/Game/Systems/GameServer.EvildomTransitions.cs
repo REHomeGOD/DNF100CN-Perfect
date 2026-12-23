@@ -7,10 +7,15 @@ public sealed partial class GameServer {
  private static bool EvildomPartyCleared(GameSession s,GameSession[] party)=>
   party.Length>0&&party.Length==s.SpecialRunMembers&&s.Evildom!=null&&s.Evildom.Cleared.Contains(s.DungeonId)&&
   party.All(p=>p.Phase=="Dungeon"&&p.DungeonId==s.DungeonId&&p.SettlementStarted&&ReferenceEquals(p.Evildom,s.Evildom));
- private async Task<bool> FinishEvildomRewardsAsync(GameSession[] party){
-  foreach(var p in party){
+ private async Task<bool> FinishEvildomRewardsAsync(GameSession[] party) =>
+  await SettleEvildomRewardsAsync(party) == null;
+ // SpecialMembers supplies the same ordered roster as the dungeon's eight player slots.
+ // Return the first blocked member's index. A successful settlement has no blocked slot.
+ private async Task<byte?> SettleEvildomRewardsAsync(GameSession[] party){
+  for(int index=0;index<party.Length;index++){
+   var p=party[index];
    if(!p.SettlementPublished)await SpecialDispatchAsync(p,"evildom-transition",46,Array.Empty<byte>());
-   if (CharStore.UsesSavedRaidCard(p) && !p.SettlementPublished) return false;
+   if (CharStore.UsesSavedRaidCard(p) && !p.SettlementPublished) return (byte)index;
    if (!p.FreeCardClaimed) {
     p.CardLayoutReady=true;
     if (!await ClaimFreeCardAsync(p.Stream,p,"evildom-transition")) {
@@ -18,12 +23,12 @@ public sealed partial class GameServer {
      // The normal town transfer is safe only after the exact card was saved.
      if (CharStore.UsesSavedRaidCard(p) && CurrentPlayer(p) &&
          CharStore.RaidCardSaved(p.Selected,p.DungeonEnteredAt)) continue;
-     return false;
+     return (byte)index;
     }
     await SendCardOwnersAsync(p.Stream,p);
     _log.Write($"DIAG evildom-transition-71 char={p.Selected.Id} slot={CardMemberSlot(p)} card={p.FreeCardIndex} item={p.CardEquipment} reason=evildom-transition-71");
    }
-  }return true;
+  }return null;
  }
  // All callers hold the party gate; use internal dispatch to avoid routing the same action twice.
  private async Task ReturnEvildomPartyAsync(GameSession[] party,string remote){
@@ -44,7 +49,15 @@ public sealed partial class GameServer {
    bool cleared=valid&&EvildomPartyCleared(s,party);
    valid=valid&&(party.All(p=>p.Phase=="Town")||cleared);
    if(!valid){await SendAsync(stream,s,1,15,Packets.Fail(20),"evildom-selector-denied15");return true;}
-   if(cleared){if(!await FinishEvildomRewardsAsync(party)){await SendAsync(stream,s,1,15,Packets.Fail(22),"evildom-selector-reward-full");return true;}await ReturnEvildomPartyAsync(party,remote);}
+   if(cleared){
+    byte? blocked=await SettleEvildomRewardsAsync(party);
+    if(blocked.HasValue){
+     // C15 error 22 reads the zero-based member slot before showing the failure.
+     await SendAsync(stream,s,1,15,new byte[]{0,22,0,blocked.Value},"evildom-selector-reward-full");
+     return true;
+    }
+    await ReturnEvildomPartyAsync(party,remote);
+   }
    await SendAsync(stream,s,1,15,new byte[]{1,1,0},"evildom-selector15");
    foreach(var p in party){await SendAsync(p.Stream,p,0,27,new byte[47],"evildom-selector27");await SendSpecialRunningAsync(p.Stream,p);}
    return true;

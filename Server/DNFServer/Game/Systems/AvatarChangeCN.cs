@@ -54,8 +54,23 @@ internal static partial class AvatarChangeCN
             reason="请选择本职业装扮可用的属性。";
             return AvatarOptionRules.HasGiftOptions(avatar) && AvatarOptionRules.CanWear(row,avatar,option);
         }
-        if (!Rules.Value.TryGetValue(avatar,out var group) || GiftCatalog.AvatarSlot(avatar)!=group.Part ||
-            MayRewardsCN.PandaOutfit(avatar)) return false;
+        if (MayRewardsCN.PandaOutfit(avatar))return false;
+        bool available;
+        int tier;
+        if (Rules.Value.TryGetValue(avatar,out var group))
+        {
+            if (GiftCatalog.AvatarSlot(avatar)!=group.Part)return false;
+            tier=group.Grade;
+            available=row.Job is >=0 and <16 && (group.Jobs & (1<<row.Job))!=0 &&
+                group.Options.Contains(option);
+        }
+        else
+        {
+            // Additional native entries carry only their own confirmed ability selections.
+            if (ModCatalog.Data.Avatars.ContainsKey(avatar))return false;
+            tier=AvatarServices.Adjustment(row.Job,avatar,option,out available);
+            if (tier==0)return false;
+        }
         int kind=Tool(ticket);
         reason=kind switch
         {
@@ -64,10 +79,9 @@ internal static partial class AvatarChangeCN
             4=>"神器调整箱仅适用于神器装扮。",
             _=>"请使用装扮属性调整箱。"
         };
-        if (kind!=group.Grade && !(kind==2 && group.Grade==1)) return false;
+        if (kind!=tier && !(kind==2 && tier==1)) return false;
         reason="请选择本职业装扮可用的属性。";
-        return row.Job is >=0 and <16 && (group.Jobs & (1<<row.Job))!=0 &&
-            group.Options.Contains(option) && AvatarOptionRules.CanWear(row,avatar,option);
+        return available && AvatarOptionRules.CanWear(row,avatar,option);
     }
 }
 

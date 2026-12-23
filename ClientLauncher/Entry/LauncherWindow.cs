@@ -65,7 +65,7 @@ internal sealed partial class LauncherWindow : Form
         try
         {
             string ui=Path.Combine(AppContext.BaseDirectory,"UI");
-            foreach(string file in new[]{"Launcher.html","启动器.js","冒险工具.js","冒险工具.css","内置窗口.js","日志阅读.js","作品选择.js","ModManagement.js","GmPanel.html","GmPanel.js","GmOperations.js"})
+            foreach(string file in new[]{"Launcher.html","启动器.js","冒险工具.js","冒险工具.css","内置窗口.js","日志阅读.js","作品选择.js","ModManagement.js","GmPanel.html","GmPanel.js","GmOperations.js","GmConsole.js","GmActivities.js","QuestNames.js"})
                 if(!File.Exists(Path.Combine(ui,file)))throw new FileNotFoundException("缺少界面文件 "+file);
             string profile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "100CN典藏端","启动器","本地界面");

@@ -99,6 +99,8 @@ public sealed partial class GameServer
                 return;
             }
         }
-        await SendAsync(stream,s,1,op,Packets.Fail(7),"tournament-cards-unavailable");
+        // 02FE50AF..02FE50D3 无条件读八个牌位，450 的失败路径不读。
+        byte[] rejection=op==449 ? [..Packets.Fail(7),..new byte[8]] : Packets.Fail(7);
+        await SendAsync(stream,s,1,op,rejection,"tournament-cards-unavailable");
     }
 }

@@ -34,9 +34,19 @@ public sealed partial class GameServer
     // client specifies item IDs, prices, destination coordinates or a target player.
     private sealed record ShortcutPlan(string Ticket, long Deadline, int Peer, int Character,
         string Action, string Phase, uint Dungeon, long Run, uint Map, int Room,
-        DungeonGroundDrop[] Drops, uint[] TutorialGold, CharRow GearRow, int GearMask);
+        DungeonGroundDrop[] Drops, uint[] TutorialGold, CharRow GearRow, int GearMask, ClearTarget[] Targets, long Pressed);
     private ShortcutPlan _shortcut;
     private long _nextShortcut;
+    private long _lastRoomLoad;
+
+    // Invalidate even a return to the same map and tile. A key pressed during
+    // loading must never be turned into a kill in the destination room.
+    private void NoteShortcutRoomLoad(GameSession s)
+    {
+        if (!s.IsLoopback || !CurrentPlayer(s)) return;
+        _lastRoomLoad = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (_shortcut?.Action == "clearroom") _shortcut = null;
+    }
 
     // Each operation has its own per-role file. Keep the 0.2 sale file compatible.
     private static Dictionary<int, int> ReadGearPreferences(string path)
@@ -65,9 +75,32 @@ public sealed partial class GameServer
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
+    private sealed record RosterReturn(WeakReference<GameSession> Source,byte PreviousType);
+    private volatile RosterReturn? _rosterReturn;
+
     internal async Task<object> HandleShortcutAsync(JsonElement payload, string preferencesPath)
     {
         string action = payload.GetProperty("action").GetString();
+        // 仅回报本机当前角色已下发的提示轮次。不开关活动，不代替客户端作出选择。
+        if (action == "roster-channel")
+        {
+            if (_rosterReturn is { } notice && notice.Source.TryGetTarget(out var peer) &&
+                peer is { Authed: true, IsLoopback: true, Stream: not null, Selected: null, Phase: "CharacterList" }
+                && _online.IsEmpty && LoginChannelType(peer)==22)
+                return new { previous=(int)notice.PreviousType, channel=22 };
+            return new { previous=0, channel=0 };
+        }
+        if (action == "growth-offer")
+        {
+            int cid = payload.GetProperty("cid").GetInt32();
+            if (_online.Count == 1 && _online.TryGetValue(cid, out var player) && player.IsLoopback &&
+                CurrentPlayer(player) && player.Phase == "Town" && player.Selected is { } actor && actor.Id == cid &&
+                _clocks03.TryGetValue(player,out var clock) && clock.Character == cid &&
+                clock.AccelerationPending && clock.AccelerationEligible && !clock.AccelerationDismissed &&
+                CanOfferAcceleration(player) && BladeSongOpen())
+                return new { cid, offer = clock.AccelerationOfferId, initial = actor.Level == 1 ? 1 : 0 };
+            return new { cid = 0, offer = 0, initial = 0 };
+        }
         if (action == "current")
         {
             var online = _online.ToArray();
@@ -75,14 +108,15 @@ public sealed partial class GameServer
                 ? online[0].Key : 0;
             return new { cid = id };
         }
-        if (action is not ("pickup" or "sell" or "disjoint" or "left" or "right" or "up" or "down"
+        if (action is not ("pickup" or "sell" or "disjoint" or "clearroom" or "left" or "right" or "up" or "down"
                            or "settings" or "disjointsettings"))
             return new { status = "invalid" };
         if (!await _testCommandGate.WaitAsync(350)) return new { status = "busy" };
         _testCommandContext.Value = true; // Shared serialization with DispatchAsync and the settlement timer.
         try
         {
-            long age = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - payload.GetProperty("pressed").GetInt64();
+            long pressed = payload.GetProperty("pressed").GetInt64();
+            long age = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - pressed;
             if (age is < -100 or > 1500) return new { status = "changed" };
             var live = _online.ToArray();
             if (live.Length != 1) return new { status = "character" };
@@ -91,6 +125,17 @@ public sealed partial class GameServer
                 return new { status = "character" };
             int cid = s.Selected.Id;
             if (payload.GetProperty("cid").GetInt32() != cid) return new { status = "character" };
+            bool clear = action == "clearroom";
+            if (clear)
+            {
+                if (!payload.TryGetProperty("v", out var v) || v.ValueKind != JsonValueKind.Number ||
+                    !v.TryGetInt32(out var format) || format != 4) return new { status = "version" };
+                if (!ModCatalog.CollectionEnabled) return new { status = "disabled" };
+                if (!ClearSolo(s)) return new { status = "solo" };
+                if (s.Phase != "Dungeon" || s.PendingRoom != null || s.PlayerDead || s.DungeonId == 0 ||
+                    s.MapId == 0 || pressed <= _lastRoomLoad) return new { status = "dungeon" };
+                if (s.SettlementStarted || s.SettlementPublished || s.Op31Sent) return new { status = "finished" };
+            }
             bool disjoint = action is "disjoint" or "disjointsettings";
             bool gearAction = action is "sell" or "disjoint";
             int gearMask = 0;
@@ -143,6 +188,8 @@ public sealed partial class GameServer
             if (!payload.TryGetProperty("ticket", out var ticket))
             {
                 if (now < _nextShortcut) return new { status = "busy" };
+                var targets = clear ? RoomTargets(s) : Array.Empty<ClearTarget>();
+                if (clear && targets.Length == 0) return new { status = "noenemies" };
                 var drops = action == "pickup"
                     ? s.GroundDrops.Values.Where(d => !d.Picked && d.Map == s.MapId && d.Count > 0)
                         .OrderBy(d => d.Key).ToArray()
@@ -155,18 +202,19 @@ public sealed partial class GameServer
                     !CharStore.GetInventory(gear).SequenceEqual(CharStore.GetInventory(s.Selected))))
                     return new { status = "changed" };
                 _shortcut = new ShortcutPlan(Guid.NewGuid().ToString("N"), now + 1200, s.Peer, cid,
-                    action, s.Phase, s.DungeonId, s.DungeonEnteredAt.UtcTicks, s.MapId, s.Room, drops, tutorialGold, gear, gearMask);
-                return new { status = "ready", ticket = _shortcut.Ticket, cid, v = disjoint ? 3 : 2 };
+                    action, s.Phase, s.DungeonId, s.DungeonEnteredAt.UtcTicks, s.MapId, s.Room, drops, tutorialGold, gear, gearMask, targets, pressed);
+                return new { status = "ready", ticket = _shortcut.Ticket, cid, v = clear ? 4 : disjoint ? 3 : 2 };
             }
 
             var plan = _shortcut;
             if (plan == null || ticket.GetString() != plan.Ticket) return new { status = "changed" };
             _shortcut = null;
-            if (now > plan.Deadline || plan.Action != action || plan.Peer != s.Peer ||
+            if (now > plan.Deadline || (clear && pressed != plan.Pressed) || plan.Action != action || plan.Peer != s.Peer ||
                 plan.Character != cid || plan.GearMask != gearMask || plan.Phase != s.Phase || plan.Dungeon != s.DungeonId ||
                 plan.Run != s.DungeonEnteredAt.UtcTicks || plan.Map != s.MapId || plan.Room != s.Room)
                 return new { status = "changed" };
             _nextShortcut = now + 400;
+            if (clear) return await ClearRoomAsync(s.Stream, s, plan);
             if (action == "pickup") return await PickupRoomAsync(s.Stream, s, plan);
             if (gearAction) return await ProcessSelectedGearAsync(s.Stream, s, plan.GearRow, gearMask, disjoint);
             return await MoveAdjacentAsync(s.Stream, s, action);
@@ -176,6 +224,82 @@ public sealed partial class GameServer
             _testCommandContext.Value = false;
             _testCommandGate.Release();
         }
+    }
+
+    private readonly record struct ClearTarget(ushort Actor, uint Code, bool Boss);
+
+    private bool ClearSolo(GameSession s)
+    {
+        if (s.SpecialRunMembers > 1) return false;
+        if (s.PartyId == 0) return true;
+        var members = _parties.Members(s.PartyId);
+        return members.Count == 1 && members[0].Item1 == s.Account && members[0].Item2 == s.Selected.Id;
+    }
+
+    private static bool DefeatedHere(GameSession s, uint actor) =>
+        s.KilledByMap.TryGetValue(s.MapId, out var dead) && dead.Contains(actor);
+
+    // Use the same placements as N29. Fixed tutorials and event rooms have
+    // separate rosters. Do not infer targets from consecutive object numbers.
+    private ClearTarget[] RoomTargets(GameSession s)
+    {
+        if (s.Altar != null || s.SoulTournament != null || s.DungeonId is CareerPreview.Dungeon or
+            GatheringRun.Dungeon or DestinyCN.Dungeon || EnlightenmentScene.IsCurrent(s) ||
+            s.DungeonId == SirocoStory.Dungeon && s.MapId == SirocoStory.Map) return [];
+        if (s.DungeonId == 7115)
+            return Enumerable.Range(402, 19).Where(a => SwordTutorialEnemy(s.Room,(uint)a) && !DefeatedHere(s,(uint)a))
+                .Select(a => new ClearTarget((ushort)a,0,false)).ToArray();
+        if (s.ForestRun is {} forest && forest.Matches(s))
+        {
+            var room = forest.Stage.Rooms[s.Room];
+            ushort actor = ElfForest.Actor(s.Room);
+            return room.Monster == 0 || DefeatedHere(s,actor) ? [] : [new(actor,room.Monster,room.Goal)];
+        }
+        if (s.SoulRush is {} rush)
+            return rush.Matches(s) && rush.Loaded && rush.Alive && !rush.Ended
+                ? [new(rush.Actor,rush.Here.Mob,false)] : [];
+
+        var scene = StoryScene.For(s.SirocoChainQuest);
+        var result = new List<ClearTarget>();
+        foreach (var (actor,code,_,type,special,_) in RoomMonstersFor(s))
+        {
+            if (actor == 0 || code is 0 or 56718 || special == 1 || DefeatedHere(s,actor) ||
+                Packets.IsExtendedFriend(s.MapId,actor) || StoryBoss.NoReward(s,actor) ||
+                PreyRun.IsScenery(code) || s.BlackCrow?.IsRescueTrigger(code) == true ||
+                scene != null && scene.ActorRoom(s) && (code == scene.Terminal || scene.Quest == 12421) ||
+                IsOzmaMechanismRoom(s) && code is >=107002249 and <=107002254 or 109012896 ||
+                s.DungeonId == AwakeningTrial.Dungeon && (s.MapId != AwakeningTrial.Battle || actor is <403 or >405))
+                continue;
+            result.Add(new(actor,code,Packets.RoomBossPlacement(s.MapId,actor,code,type) || type == 8));
+        }
+        // The last boss can open settlement immediately. Kill eligible adds first.
+        return result.Distinct().OrderBy(t => t.Boss).ThenBy(t => t.Actor).ToArray();
+    }
+
+    private async Task<object> ClearRoomAsync(Stream stream, GameSession s, ShortcutPlan plan)
+    {
+        int count = 0, skipped = 0;
+        foreach (var target in plan.Targets)
+        {
+            if (!CurrentPlayer(s) || s.Stream != stream || s.Peer != plan.Peer || !s.IsLoopback ||
+                s.Selected.Id != plan.Character || s.Phase != "Dungeon" || s.DungeonId != plan.Dungeon ||
+                s.DungeonEnteredAt.UtcTicks != plan.Run || s.MapId != plan.Map || s.Room != plan.Room ||
+                s.PendingRoom != null || s.PlayerDead || !ClearSolo(s) ||
+                s.SettlementStarted || s.SettlementPublished || s.Op31Sent) break;
+            if (!RoomTargets(s).Contains(target)) continue;
+
+            // C39, no damage history, reason 0. The existing command handler
+            // owns phase gates, N38, quest credit, drops, EXP and any N31.
+            var body = new byte[74];
+            BitConverter.TryWriteBytes(body.AsSpan(0), (uint)target.Actor);
+            BitConverter.TryWriteBytes(body.AsSpan(4), (ushort)plan.Character);
+            await DispatchAsync(stream, s, "local-shortcut", 39, body);
+            if (s.KilledByMap.TryGetValue(plan.Map,out var dead) && dead.Contains(target.Actor)) count++;
+            else skipped++;
+        }
+        _log.Write($"MOD-0001 clearroom cid={plan.Character} dungeon={plan.Dungeon} map={plan.Map} count={count} skipped={skipped}");
+        if (count == 0) return new { status = skipped > 0 ? "mechanism" : "noenemies" };
+        return new { status = "cleared", count, skipped };
     }
 
     // 7115 uses two fixed Op38_Clear170 notifications instead of GroundDrops.

@@ -59,6 +59,8 @@ public sealed partial class GameServer
             if (!_online.TryGetValue(owner.Id,out var peer) || peer.Account!=owner.Owner ||
                 peer.Selected?.Id!=owner.Id || peer.Ozma!=run || peer.Stream==null || !CurrentPlayer(peer)) continue;
             await SendKhazanTimersAsync(peer,run,now);
+            if (run.SoloNormal && SoloRaidMember(peer,run.Admission))
+                await ActivityFeedbackAsync(peer.Stream,peer,"祭坛支援已就绪。进入卡赞领主房后解除不死 30 秒，祭坛 90 秒后重生。");
             // A member leaving the raid must not prevent the support party
             // from receiving its own clear. The next pulse can retry.
             try { await RefreshKhazanJewelAsync(peer.Stream,peer); }
@@ -107,10 +109,22 @@ public sealed partial class GameServer
         _khazanViews.Remove(s);
         if (s.Ozma is not {} run || s.Selected is not {} viewer || !KhazanBattle(s,run,DateTimeOffset.UtcNow) ||
             s.KilledByMap.TryGetValue(KhazanRoom,out var killed) && killed.Contains(KhazanActor)) return;
+        var now=DateTimeOffset.UtcNow;
+        bool solo=run.SoloNormal && SoloScriptRoom(s,run.Admission);
+        if (solo) run.BindSoloKhazan(s.DungeonEnteredAt,now);
         var view=new KhazanView(run,s.DungeonEnteredAt.UtcTicks,viewer.Id);
         _khazanViews.Add(s,view);
         _=Clock03(s,viewer.Id);
         await RefreshKhazanJewelAsync(stream,s);
+        if (!solo) return;
+        await SendKhazanTimersAsync(s,run,now);
+        if (run.SoloKhazanWindow(s.DungeonEnteredAt,now)) {
+            // 59 是赤红乐园祭坛，不是卡赞血条。proc.act 717~770 监听 59=1，显示解锁动作。
+            await SendAsync(stream,s,0,570,RaidSymbols((59,1)),"ozma-khazan-altar59");
+            await ActivityFeedbackAsync(stream,s,"赤红乐园祭坛支援已生效，卡赞的不死状态解除 30 秒。");
+        }
+        else if (!view.AppliedRevision.HasValue)
+            await ActivityFeedbackAsync(stream,s,"卡赞处于不死状态。请撤退并通关赤红乐园祭坛，再回到卡赞房间。");
     }
 
     // The projection is local to the loaded room. Closing #4181, changing the
@@ -148,6 +162,10 @@ public sealed partial class GameServer
         if (view.Run.NaturalKhazanRelease(now)) return;
         await SendAsync(stream,s,0,570,KhazanSymbol(true),"ozma-khazan-jewel-restore207");
         view.RestoreAfterSupport=false;
+        if (view.Run.SoloNormal) {
+            await SendAsync(stream,s,0,570,RaidSymbols((59,0)),"ozma-khazan-altar-reset59");
+            await ActivityFeedbackAsync(stream,s,"卡赞的不死状态已恢复。祭坛自上次通关起 90 秒后可再次挑战。");
+        }
     }
 
     // C39, after the existing room/actor checks and kill book. No new clear,

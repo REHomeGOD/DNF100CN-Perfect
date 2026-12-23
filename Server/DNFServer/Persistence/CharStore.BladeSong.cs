@@ -44,13 +44,60 @@ public sealed partial class CharStore
     {
         public string AccountId { get; set; } = "";
         public long Revision { get; set; }
-        // 参加角色：每账号 1 个。CharId=0 表示未指定；
+        // 首位参加角色保存在账号原字段中。其余角色按稳定 ID 独立记录。
         // RosterIndex 是指定时在角色列表中的下标（noti1588 用，
         // 下发时按 CharId 在当前名单里重算，下标只作记录）。
         public int CharId { get; set; }
         public int RosterIndex { get; set; } = -1;
         public int InitialLevel { get; set; }
         public long RegisteredAt { get; set; }
+        // 034639 已直接开放加速的角色不再弹窗。仅新登记需要本人选择，不回退已有进度。
+        public bool RequiresAccelerationChoice { get; set; }
+        public bool AccelerationConfirmed { get; set; }
+        public byte AccelerationPrompt { get; set; }
+        public bool AccelerationGuideManual { get; set; }
+        public bool HasAcceleration(int id) => id > 0 && id == CharId &&
+            (!RequiresAccelerationChoice || AccelerationConfirmed);
+
+        // 典藏启用时允许逐个报名。根记录唯一持有账号次数和并发版本。
+        // Owner 只存在于一次读出的工作副本，永不写入 JSON。
+        public Dictionary<int, BladeSongState>? AdditionalCharacters { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore]
+        internal BladeSongState? Owner { get; private set; }
+        internal string DeliveryScope => Owner == null ? AccountId : $"{AccountId}/{CharId}";
+
+        internal BladeSongState ForCharacter(int id)
+        {
+            if (id <= 0 || id == CharId || AdditionalCharacters == null || !ModCatalog.CollectionEnabled ||
+                !AdditionalCharacters.TryGetValue(id,out var member) || member?.CharId != id) return this;
+            member.AccountId = AccountId;
+            member.Owner = this;
+            NormalizeBladeSong(member);
+            return member;
+        }
+
+        internal BladeSongState RegisterCharacter(CharRow target, int index)
+        {
+            if (CharId != 0 && !ModCatalog.CollectionEnabled)
+                throw new InvalidOperationException("当前账号已有活动角色");
+            var member = this;
+            if (CharId != 0)
+            {
+                member = new BladeSongState { AccountId = AccountId, Owner = this };
+                (AdditionalCharacters ??= new()).Add(target.Id, member);
+            }
+            member.CharId = target.Id;
+            member.RosterIndex = index;
+            member.InitialLevel = target.Level;
+            member.RegisteredAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            member.RequiresAccelerationChoice = true;
+            member.AccelerationConfirmed = false;
+            member.AccelerationPrompt = 0;
+            member.InfoFirstPending = true;
+            member.GrowthWelcomePending = !member.FirstRewardSent;
+            NormalizeBladeSong(member);
+            return member;
+        }
         // 首奖是否已发（noti1588 字节 0）。仅新指定时写入待发位，避免给不明历史档重复补发。
         public bool FirstRewardSent { get; set; }
         public bool GrowthWelcomePending { get; set; }
@@ -122,7 +169,7 @@ public sealed partial class CharStore
         try
         {
             if (!BladeSongCatalog.IsOpen(new ActivityControl(StateDir).Read()) ||
-                GetBladeSong(accountId).CharId != charId) return false;
+                GetBladeSong(accountId, charId).CharId != charId) return false;
             _log.Write($"DIAG growth-delete-blocked char={charId}");
             return true;
         }
@@ -162,15 +209,23 @@ public sealed partial class CharStore
         return state;
     }
 
+    internal BladeSongState GetBladeSong(string account, int charId) => GetBladeSong(account).ForCharacter(charId);
+
     public bool SaveBladeSong(BladeSongState state) => CommitBladeSong(state, null, null);
 
     // 入场时，账号次数与当前角色的卡放在同一事务内。其他活动操作仅写账号。
-    private bool CommitBladeSong(BladeSongState state, CharRow expected, CharRow paid)
+    private bool CommitBladeSong(BladeSongState state, CharRow expected, CharRow paid, int boundId = 0)
     {
         if (state == null || string.IsNullOrEmpty(state.AccountId)) return false;
+        if (state.Owner is { } owner)
+        {
+            if (state.AccountId != owner.AccountId || !ReferenceEquals(owner.ForCharacter(state.CharId),state))
+                return false;
+            state = owner;
+        }
         if (expected != null && (paid == null || expected.Id != paid.Id ||
             expected.AccountId != state.AccountId || paid.AccountId != state.AccountId ||
-            expected.StateJson == paid.StateJson || state.CharId <= 0)) return false;
+            expected.StateJson == paid.StateJson || boundId <= 0 || state.ForCharacter(boundId).CharId != boundId)) return false;
         NormalizeBladeSong(state);
         var saved = CopyBladeSong(state);
         saved.Revision = checked(saved.Revision + 1);
@@ -203,7 +258,7 @@ public sealed partial class CharStore
                         "SELECT state_json FROM characters WHERE account_id=@a AND id=@id FOR SHARE", c);
                     ((DbCommand)bound).Transaction = tx;
                     bound.Parameters.AddWithValue("a", state.AccountId);
-                    bound.Parameters.AddWithValue("id", state.CharId);
+                    bound.Parameters.AddWithValue("id", boundId);
                     if (((DbCommand)bound).ExecuteScalar() is not string json || ParseState(json).Level < 100)
                     { tx.Rollback(); return false; }
                     using var update = new NpgsqlCommand(
@@ -243,7 +298,7 @@ public sealed partial class CharStore
             {
                 index = _file.Characters.FindIndex(c => c == expected);
                 if (index < 0 || !_file.Characters.Any(c => c.AccountId == state.AccountId &&
-                    c.Id == state.CharId && c.Level >= 100)) return false;
+                    c.Id == boundId && c.Level >= 100)) return false;
             }
             string temp = _filePath + ".bladesong-" + Guid.NewGuid().ToString("N") + ".tmp";
             try

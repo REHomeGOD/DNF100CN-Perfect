@@ -10,10 +10,7 @@ public sealed partial class GameServer
     {
         var row = s.Selected;
         if (row == null) return;
-        int sp = (int)CharStore.AvailableSp(row);
-        int tp = CharStore.AvailableTp(row);
-        var skills = SkillList(s);
-        byte[] packet = s.Phase == "Town" ? Packets.SkillInfoTown(sp,skills,tp) : Packets.SkillInfo(sp,skills,tp);
+        byte[] packet = SkillPacketFor(s);
         await SendAsync(stream,s,0,19,packet,"level-skills19");
     }
 
@@ -131,7 +128,7 @@ public sealed partial class GameServer
         bool valid=s.Selected!=null&&s.Account==s.Selected.AccountId&&s.Phase=="Town"&&body.Length==2&&body[0]<=1&&body[1]<=1;
         var updated=valid?_store.ResetLearnedSkills(s.Selected):null;
         if(updated!=null)ApplyTicketRow(s,updated);
-        if(s.Selected!=null)await SendAsync(stream,s,0,19,Packets.SkillInfoTown(AvailableSp(s,s.Selected.Level),SkillList(s),CharStore.AvailableTp(s.Selected)),"skill483-snapshot19");
+        if(s.Selected!=null)await SendAsync(stream,s,0,19,SkillPacketFor(s),"skill483-snapshot19");
         await SendAsync(stream,s,1,483,updated!=null?new byte[]{1,body[0],body[1]}:Packets.BuySkillFail(19),"skill483-reset");
         _log.Write($"DIAG skill483 reset id={s.Selected?.Id} accepted={updated!=null} request={Convert.ToHexString(body)} sp={(s.Selected==null?0:CharStore.AvailableSp(s.Selected))}");
     }
@@ -190,7 +187,6 @@ public sealed partial class GameServer
         s.Selected=updated;int index=s.Roster.FindIndex(c=>c.Id==row.Id);if(index>=0)s.Roster[index]=updated;
         int sp=(int)CharStore.AvailableSp(updated),tp=CharStore.AvailableTp(updated);
         await SendAsync(stream,s,1,29,Packets.BuySkillAck(tree,sp,tp,changed,mode),"skill29-ack");
-        await SendAsync(stream,s,0,19,Packets.SkillInfoTown(sp,SkillList(s),tp),"skill29-sync");
+        await SendAsync(stream,s,0,19,SkillPacketFor(s),"skill29-sync");
     }
 }
-

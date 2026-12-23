@@ -123,8 +123,8 @@ public sealed partial class GameServer
 
         await SendAsync(stream, s, 1, 34, ack.ToArray(), "quest-finish34");
         if (learned) await SendAsync(stream, s, 0, 205, ExpertJobs.Details(row), "expert-learn205");
-        await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row, s.AcceptedQuests), row), "quest-finish561");
-        await SendAsync(stream, s, 0, 342, QuestCatalog.Completed(row), "quest-finish342", compressed:true);
+        await SendQuestSnapshotAsync(stream, s, row, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row, s.AcceptedQuests), row),
+            "quest-finish561", "quest-finish342");
         await SendAsync(stream, s, 0, 21, Packets.QuestList(row.Level, QuestCatalog.Available(row, Activities)), "quest-next21");
         if (id is 12121 or 12122 or 12143) await ExplainLateStoryAsync(stream,s,row,id);
         if (WorldTreeStory.Handles(id) && !_store.PostgresUp && CurrentPlayer(s) && s.Selected?.Id==row.Id)

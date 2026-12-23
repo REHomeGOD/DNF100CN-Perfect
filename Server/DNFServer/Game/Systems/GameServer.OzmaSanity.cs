@@ -42,17 +42,24 @@ public sealed partial class GameServer
         if (s.Ozma is not {Finished:false,Failed:false} run || !OzmaMember(s,run) ||
             s.Phase!="Dungeon" || s.SettlementStarted || run.Admission.Paid==0 ||
             !run.Admission.Allows(s.DungeonId) || !OzmaRun.IsOzmaDungeon(s.DungeonId)) return;
+        // 首帧 proc.act 只执行一次。N30 允许动作开始前先交付本房状态。
+        if (run.SoloThrone && SoloRaidMember(s,run.Admission) && s.MapId!=0)
+            await LoadSoloOzmaAsync(s,DateTimeOffset.UtcNow);
         run.LoadSanity(s.Selected!.Id,s.DungeonEnteredAt,DateTimeOffset.UtcNow);
         await PublishSanityAsync(run,s);
     }
 
     private async Task CampSanityAsync(GameSession s,bool arriving=false)
     {
+        if (!arriving && s.Phase=="Dungeon" && s.Ozma is {SoloThrone:true} battle)
+            await TickSoloOzmaAsync(s,battle,DateTimeOffset.UtcNow);
         if (s.Ozma is not {Finished:false,Failed:false} run || !OzmaMember(s,run) ||
             s.Phase!="Town" || s.DungeonId!=0 || run.Admission.Paid==0) return;
         var now=DateTimeOffset.UtcNow;
         run.Tick(now);
         if (run.Failed) return;
+        if (run.SoloNormal && (arriving || run.RetryReady(now) || run.SoloAltarReopened(now)))
+            await UpdateSoloOzmaAsync(s,run,arriving);
         var ring=RaidBenefit(s,camp:true);
         bool boost=ring is {Set:44,Buff:1391};
         if (arriving) run.ArriveCamp(s.Selected!.Id,boost,now);

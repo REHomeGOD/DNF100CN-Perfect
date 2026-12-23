@@ -16,11 +16,12 @@ internal static class AvatarDyes
 
     internal static bool IsMaterial(long item) => item is >=490704668 and <=490704737;
 
-    internal static int Color(long material, long avatar, ushort old)
+    internal static int Color(long material, long avatar, ushort old, int job)
     {
         if (!IsMaterial(material) || avatar is <= 0 or > int.MaxValue) return -1;
         if (material == 490704668) return old != 0 ? 0 : -1;
-        if (!Contains(material >= 490704716 ? Rare : Ordinary, (int)avatar)) return -1;
+        bool rare=material>=490704716;
+        if (!Contains(rare ? Rare : Ordinary, (int)avatar) && !AvatarServices.CanDye(job,avatar,rare)) return -1;
         int color = Colors[(int)(material-490704668)];
         return old == color ? -1 : color;
     }

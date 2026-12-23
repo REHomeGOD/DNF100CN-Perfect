@@ -25,9 +25,83 @@ public sealed partial class CharStore
                 level=bag?gear?.Upgrade:null};
         }).ToArray();
         return new{bag=Items(GetInventory(row),true),worn=GetEquipment(row).Where(x=>x.ItemId>0).Select(x=>new{slot=x.EquipSlot,item=x.ItemId}),
+            medals=cargo?[]:PanelMedals(row,root,craft),
             personal=cargo?Items(GetPersonalCargo(row),false):[],size=GetCargoCapacity(row),
             shared=cargo?Items(GetPersonalCargo(AccountCargoVirtual(row,vault)),false):[],
             capacity=vault["Capacity"],gold=GetGold(row),saved=vault["Gold"]};
+    }
+
+    // 穿戴位 32 与独立勋章栏第 32 格可以同时有物品。面板沿用装备键 65536+32，
+    // 专栏仅开放 0..55 的勋章，不将 56..111 的守护珠或普通背包格当成勋章。
+    private const int PanelWornMedal = 65536 + 32;
+    private sealed record PanelMedal(int slot,long item,int level,int[] gems,bool hidden,bool blocked,int free);
+
+    private static PanelMedal[] PanelMedals(CharRow row,JsonObject root,Dictionary<int,CraftState> craft)
+    {
+        var bag=GetMedals(row);
+        var worn=GetEquipment(row).Where(x=>x.EquipSlot==32).ToArray();
+        var result=new List<PanelMedal>();
+        bool unique=UniqueMedalSlots(bag);
+        int free=unique ? Enumerable.Range(0,56).FirstOrDefault(n=>bag.All(b=>b.Slot!=n),-1) : -1;
+        void Show(int slot,long item,int level,string sockets,bool blocked)
+        {
+            bool hidden=ModCatalog.HiddenFlag(item);
+            if(!hidden&&!MedalDaphne.Data.Value.Flags.ContainsKey(item))return;
+            byte[] bytes=MedalDaphne.HasSockets(sockets)?Convert.FromHexString(sockets):new byte[8];
+            int[] gems=Enumerable.Range(0,4).Select(n=>(int)BitConverter.ToUInt16(bytes,2*n))
+                .Where(id=>id>0).Select(id=>id+89999).ToArray();
+            result.Add(new(slot,item,level,gems,hidden,blocked||level is <0 or >20||!MedalDaphne.ValidSockets(sockets),free));
+        }
+        if(worn.Length==1)
+        {
+            long id=worn[0].ItemId;
+            var state=craft.GetValueOrDefault(PanelWornMedal)??new CraftState(id);
+            bool blocked=LockedForCraft(root,PanelWornMedal)||
+                state!=new CraftState(id,Upgrade:state.Upgrade,Gems:state.Gems);
+            Show(PanelWornMedal,id,state.Upgrade,state.Gems,blocked);
+        }
+        foreach(var m in bag.Where(m=>m.Slot is >=0 and <56).OrderBy(m=>m.Slot))
+            Show(m.Slot,m.Item,m.Upgrade,m.Gems,!unique||m.Count!=1);
+        return result.ToArray();
+    }
+
+    private object PanelMedalWrite(CharRow row,JsonElement edit)
+    {
+        int slot=edit.Number("slot",0,PanelWornMedal),id=edit.Number("item",1,int.MaxValue);
+        bool worn=slot==PanelWornMedal,unequip=edit.ActionName()=="unequipMedal";
+        var root=JsonNode.Parse(row.StateJson)!.AsObject();
+        var craft=GetCraftState(row);
+        var match=PanelMedals(row,root,craft).Where(m=>m.slot==slot&&m.item==id).ToArray();
+        if(match.Length!=1||match[0].blocked||(!worn&&unequip))
+            throw new InvalidDataException("勋章有保护或位置已变化，请重新核对。");
+        if(!unequip&&(!edit.TryGetProperty("confirmed",out var confirm)||confirm.ValueKind!=JsonValueKind.True))
+            throw new InvalidDataException("请确认删除所选勋章及其已镶嵌的守护珠。");
+
+        // 只改精确命中的行，保留同号物品、其他打造键及无关的原始字段。
+        if(worn)
+        {
+            var equipment=root["equipment"]!.AsArray();
+            var pairs=equipment.OfType<JsonArray>().Where(p=>p.Count==2&&p[0]?.GetValue<int>()==32).ToArray();
+            if(pairs.Length!=1||pairs[0][1]?.GetValue<long>()!=id)
+                throw new InvalidDataException("穿戴位不唯一或已变化，未处理。");
+            if(unequip)
+            {
+                int target=match[0].free;
+                if(target<0)throw new InvalidDataException("勋章栏已满或格位冲突，未卸下。");
+                var dest=(root["medal_inventory"]??=new JsonArray()).AsArray();
+                dest.Add(JsonSerializer.SerializeToNode(new MedalItem(target,id,1,
+                    craft.GetValueOrDefault(PanelWornMedal)?.Gems??"",match[0].level)));
+            }
+            equipment.Remove(pairs[0]);
+            root["equipment_craft"]?.AsObject().Remove(PanelWornMedal.ToString());
+        }
+        else
+        {
+            int index=GetMedals(row).FindIndex(m=>m.Slot==slot&&m.Item==id);
+            root["medal_inventory"]!.AsArray().RemoveAt(index);
+        }
+        string label=unequip?$"卸下勋章 #{id} 至勋章栏第 {match[0].free} 格":$"删除{(worn?"穿戴位":$"勋章栏第 {slot} 格")}勋章 #{id}";
+        return PanelSave(row,root.ToJsonString(),label,worn?PanelWornMedal:null);
     }
 
     private object PanelInventoryWrite(CharRow row,JsonElement edit,bool cargo)
@@ -36,6 +110,7 @@ public sealed partial class CharStore
         int N(string k,int max=int.MaxValue)=>edit.Number(k,1,max);
         if(!cargo)
         {
+            if(action is "unequipMedal" or "deleteMedal")return PanelMedalWrite(row,edit);
             if(action!="delete")throw new InvalidDataException("非法背包操作。");
             int slot=edit.Number("slot",3,65535),id=N("item"),n=N("count");
             if(GetCraftState(row).GetValueOrDefault(slot) is {GrowthUntil:>0} or {PrivilegeLease:>0}||
@@ -111,12 +186,17 @@ public sealed partial class CharStore
     {
         var registry=_file.GuildRegistry;
         var own=registry.Guilds.FirstOrDefault(g=>g.Members.ContainsKey(row.Id));
-        return new{own=own?.Id??0,groups=registry.Guilds.Select(g=>new{
+        // B 公会模型与 1.1 GM 控制台字段对齐：left/promotion/rank/max* 为兼容投影。
+        return new{own=own?.Id??0,left=-1,groups=registry.Guilds.Select(g=>new{
             g.Id,g.Name,xp=g.Experience,funds=g.Funds,crystals=g.GuildCrystal,
             guardian=(int)g.GuardianLevel,points=g.GuildPoints,publicFunds=g.PublicFunds,
             capacity=g.CargoCapacity,master=g.Master,level=CharStore.GuildLevelOf(g),classId=CharStore.GuildClassOf(g),
+            rank=CharStore.GuildLevelOf(g).ToString(),promotion=g.GuardianUpgradeEndsAt,
+            maxXp=int.MaxValue,maxFunds=int.MaxValue,
             members=g.Members.Select(m=>new{
-                id=m.Key,name=m.Value.Name,grade=g.GradeOf(m.Key),contribution=m.Value.Contribution,memo=m.Value.Memo
+                id=m.Key,name=m.Value.Name,grade=g.GradeOf(m.Key),contribution=m.Value.Contribution,memo=m.Value.Memo,
+                leader=g.Master==m.Key,level=_file.Characters.FirstOrDefault(c=>c.Id==m.Key)?.Level??0,
+                points=m.Value.Contribution,monthly=m.Value.MonthlyContribution
             })
         }).ToArray()};
     }
@@ -127,24 +207,27 @@ public sealed partial class CharStore
         var g=registry.Guilds.FirstOrDefault(x=>x.Id==id)??throw new InvalidDataException("公会已变化。");
         switch(edit.ActionName())
         {
-            case "update":
-                g.Experience=(ulong)Math.Max(0,edit.Number("xp",0,int.MaxValue));
-                g.Funds=edit.Number("funds",0,int.MaxValue);
-                g.GuildCrystal=(uint)edit.Number("crystals",0,int.MaxValue);
+            if(!b.People.TryGetValue(row.Id,out var m)||m.Guild>0||m.Left<0)throw new InvalidDataException("当前角色没有可清除的退会冷却。");
+            b.People[row.Id]=m with{Left=-1};
+        }
+        else
+        {
+            int id=edit.Number("id",1,int.MaxValue);
+            if(!b.Groups.TryGetValue(id,out var old))throw new InvalidDataException("公会已变化。");
+            var group=GuildCN.Roll(old,now.ToUnixTimeSeconds());
+            if(edit.ActionName()=="finish"&&group.Promotion>0&&group.Tier<5)
+                b.Groups[id]=group with{Promotion=0,Tier=group.Tier+1};
+            else if(edit.ActionName()=="update")
+            {
+                b.Groups[id]=group with{Xp=edit.Number("xp",0,GuildCN.Goals[^1]),Funds=edit.Number("funds",0,GuildCN.FundsCap[group.Tier]),Crystals=edit.Number("crystals",0,5000)};
                 if(edit.TryGetProperty("points",out _))
                 {
-                    int member=edit.Number("member",0,int.MaxValue);
-                    if(g.Members.TryGetValue(member,out var m))
-                        g.Members[member]=m with{Contribution=edit.Number("points",0,int.MaxValue)};
+                    int member=edit.Number("member",1,int.MaxValue);
+                    if(!b.People.TryGetValue(member,out var p)||p.Guild!=id)throw new InvalidDataException("成员不属于所选公会。");
+                    b.People[member]=GuildCN.Roll(p,now) with{Points=edit.Number("points",0,1000000)};
                 }
-                if(edit.TryGetProperty("guildPoints",out _))
-                    g.GuildPoints=edit.Number("guildPoints",0,int.MaxValue);
-                break;
-            case "finish":
-                if(g.GuardianLevel<5)g.GuardianLevel++;
-                g.GuardianUpgradeEndsAt=0;
-                break;
-            default: throw new InvalidDataException("当前没有进行中的守护石升级。");
+            }
+            else throw new InvalidDataException("当前没有进行中的升级。");
         }
         var next=_file.StageRoster();next.GuildRegistry=registry;SaveFile(next);
         return new{message="已更新公会记录。"};
