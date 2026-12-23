@@ -78,7 +78,7 @@ public sealed partial class GameServer
         }
         ApplyTicketRow(s,done.Row);
         await SendQuestInventoryChangesAsync(stream,s,before,done.Row);
-        await SendAsync(stream,s,0,342,QuestCatalog.Completed(done.Row),"story-event342",compressed:true);
+        await SendAsync(stream,s,0,342,QuestCatalog.Completed(done.Row, AccelerationAreaUnlocks(s, done.Row)),"story-event342",compressed:true);
         await SendAsync(stream,s,0,21,Packets.QuestList(done.Row.Level,QuestCatalog.Available(done.Row,Activities)),"story-event21");
         return true;
     }

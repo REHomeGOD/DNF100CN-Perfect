@@ -237,10 +237,12 @@ public static partial class QuestCatalog
             && (active.Contains(id)
             || (InOfferRange(row.Level, q, completed, dungeonEntry) && RequirementsMet(q, completed)));
     }
-    public static byte[] Completed(CharRow row)
+    public static byte[] Completed(CharRow row, IEnumerable<uint>? extraUnlocks = null)
     {
         var bytes=new byte[30004];BitConverter.GetBytes(30000u).CopyTo(bytes,0);
         if(row!=null)foreach(uint id in EffectiveCompleted(row))if(id>0&&id<30000)bytes[4+id]=1;
+        // 加速角色的区域通行标记只叠加在下发位图上，存档 completed_quests 不变。
+        if(extraUnlocks!=null)foreach(uint id in extraUnlocks)if(id>0&&id<30000)bytes[4+id]=1;
         return Wire.ZlibCompress(bytes);
     }
     public static IReadOnlyList<uint> Available(CharRow row, ActivityControl activities)

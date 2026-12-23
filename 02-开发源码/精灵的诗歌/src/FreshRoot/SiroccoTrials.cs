@@ -129,7 +129,7 @@ public sealed partial class GameServer
                 ApplyTicketRow(s, step.Row);
                 await SendQuestInventoryChangesAsync(stream,s,before,step.Row);
                 await NotifyTrialReceiptAsync(stream,s,before,step.Row,quest);
-                await SendAsync(stream,s,0,342,QuestCatalog.Completed(step.Row),"trial-step342",compressed:true);
+                await SendAsync(stream,s,0,342,QuestCatalog.Completed(step.Row, AccelerationAreaUnlocks(s, step.Row)),"trial-step342",compressed:true);
                 await SendAsync(stream,s,0,21,Packets.QuestList(step.Row.Level,QuestCatalog.Available(step.Row,Activities)),"trial-step21");
             }
         }

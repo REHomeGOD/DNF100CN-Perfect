@@ -94,6 +94,10 @@ public sealed partial class GameServer
         if (saved.Level > oldLevel)
         {
             await SendLevelUpSkillsAsync(stream, s);
+            // 跨区域门槛升级时同步补发完成位图，新区域通行标记立即生效。
+            await SendAsync(stream, s, 0, 342,
+                QuestCatalog.Completed(saved, AccelerationAreaUnlocks(s, saved)),
+                "level-acc-levelup342", compressed: true);
             await SendAsync(stream, s, 0, 21, Packets.QuestList(saved.Level,
                 QuestCatalog.Available(saved, Activities)), "level-acc-levelup21");
         }

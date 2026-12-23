@@ -27,6 +27,20 @@ public sealed partial class GameServer
         s.Town is not (18 or 10 or 55 or 71 or 72 or 73 or 74 or 75 or 107) &&
         !(s.Town == 17 && s.Area is 2 or 4 || s.Town == 35 && s.Area == 1);
 
+    // 已确认转换的加速角色跳过剧情，存档里没有城镇通行任务的完成标记，
+    // 客户端按完成位图锁传送门，指引指向下一区域却走不过去。按等级把
+    // 区域通行标记叠加到下发位图（不写存档），选角/进城/回城快照都带上。
+    private uint[] AccelerationAreaUnlocks(GameSession s, CharRow? row)
+    {
+        if (row == null || row.AccountId != s.Account || !BladeSongOpen() ||
+            !_store.GetBladeSong(s.Account, row.Id).HasAcceleration(row.Id))
+            return Array.Empty<uint>();
+        var unlocks = QuestCatalog.AccelerationAreaUnlocks(row);
+        if (unlocks.Length != 0)
+            _log.Write($"DIAG level-acc area-unlocks char={row.Id} level={row.Level} quests=[{string.Join(",", unlocks)}]");
+        return unlocks;
+    }
+
     private void WriteAccelerationLimit(byte[] packet, GameSession s)
     {
         // 03366BF9 从 N2 mode 0 的 +5 读取 140 字节。0336C048 取 +0x5A 写入

@@ -75,7 +75,7 @@ public sealed partial class GameServer
                     CharStore.GetDurability(updated)),"pcroom-daily-bag13");
         }
         if(questsChanged && s.Phase=="Town"){
-            await SendAsync(stream,s,0,342,QuestCatalog.Completed(updated),"daily-quests342",compressed:true);
+            await SendAsync(stream,s,0,342,QuestCatalog.Completed(updated, AccelerationAreaUnlocks(s, updated)),"daily-quests342",compressed:true);
             await SendAsync(stream,s,0,21,Packets.QuestList(updated.Level,QuestCatalog.Available(updated, Activities)),"daily-quests21");
         }
     }

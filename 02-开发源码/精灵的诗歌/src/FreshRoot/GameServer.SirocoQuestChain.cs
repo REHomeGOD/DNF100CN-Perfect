@@ -70,7 +70,7 @@ public sealed partial class GameServer {
    ApplyTicketRow(s,result.Row);
    await SendQuestInventoryChangesAsync(stream,s,before,result.Row);
    if(layout.Quest!=3692 || !await FinishStoryEventAsync(stream,s,3693)){
-    await SendAsync(stream,s,0,342,QuestCatalog.Completed(result.Row),"sub-clear-snapshot342",compressed:true);
+    await SendAsync(stream,s,0,342,QuestCatalog.Completed(result.Row, AccelerationAreaUnlocks(s, result.Row)),"sub-clear-snapshot342",compressed:true);
     await SendAsync(stream,s,0,21,Packets.QuestList(result.Row.Level,QuestCatalog.Available(result.Row, Activities)),"sub-clear-next21");
    }
   } else {

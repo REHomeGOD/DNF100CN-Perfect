@@ -105,7 +105,7 @@ public sealed partial class GameServer
             if (result == null) return true;
             s.DestroyedQuestObjects[key] = previous + 1;
             ApplyTicketRow(s, result.Row);
-            await SendAsync(stream, s, 0, 342, QuestCatalog.Completed(result.Row), "object-step342", compressed:true);
+            await SendAsync(stream, s, 0, 342, QuestCatalog.Completed(result.Row, AccelerationAreaUnlocks(s, result.Row)), "object-step342", compressed:true);
             await SendAsync(stream, s, 0, 21, Packets.QuestList(result.Row.Level, QuestCatalog.Available(result.Row, Activities)), "object-next21");
         }
         else if (point.Collection)

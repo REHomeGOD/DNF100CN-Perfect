@@ -263,7 +263,7 @@ public sealed partial class GameServer
     private Task SendQuestSnapshotAsync(Stream stream, GameSession s, CharRow row,
         byte[] active, string activeTag, string completedTag) =>
         SendPacketsAsync(stream, s, 0, 561, active, activeTag, false,
-            QuestCatalog.Completed(row), completedTag);
+            QuestCatalog.Completed(row, AccelerationAreaUnlocks(s, row)), completedTag);
 
     private Task SendAsync(Stream stream, GameSession s, byte cls, ushort op, byte[] body, string what, bool compressed = false)
     {

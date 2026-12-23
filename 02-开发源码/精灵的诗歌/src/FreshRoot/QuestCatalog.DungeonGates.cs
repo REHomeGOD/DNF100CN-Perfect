@@ -35,6 +35,44 @@ public static partial class QuestCatalog
         8709, 8717, 8718, 8719, 8720, 8721, 8884, 8891, 8895, 17000, 17001, 17002, 17003
     ];
 
+    // 成长加速角色跳过剧情，completed_quests 为空时客户端按完成位图
+    // 把下一区域的传送门锁死（Lv17 指引指向天空之城却离不开艾尔文）。
+    // 这里只列城镇/区域通行标记（TWN [permission] [need quest] 与
+    // TownResume Regions、StoryEntry 区域门），不含副本解锁、通行证
+    // 与剧情步。门槛取区域开放等级与任务 Min 的较晚者，个别区域
+    // （中央公园 4840）区域等级早于任务 Min，按区域等级开放。
+    private static readonly (int Level, uint Quest)[] AccelerationTownPass =
+    [
+        (15, 3155),                       // 艾尔文防线
+        (17, 3156), (17, 3159), (17, 3161), // 赫顿玛尔、西海岸、天空之城入口
+        (24, 3194),                       // 西海岸
+        (30, 3223),                       // 阿法利亚
+        (35, 3248),                       // 暗黑城
+        (40, 3280),                       // 斯顿雪域
+        (46, 3332),                       // 诺斯玛尔入口
+        (50, 3428), (54, 3449), (58, 3478), // 银色村庄、下水道、天帷巨兽
+        (63, 3515), (71, 3554),           // 根特、鲁夫特
+        (75, 3616), (75, 3622),           // 素喃
+        (81, 3697), (84, 3757), (85, 3779), // 斯洛、战舰、地轨中心
+        (87, 3944), (87, 4840),           // 时空之门、中央公园
+        (90, 5936), (90, 4872), (90, 2941), // 哈林
+        (94, 8664), (94, 6038), (94, 6201), // 超时空、哈林、魔界
+        (95, 6359), (95, 12102), (95, 6335),
+        (95, 6170), (95, 6301), (95, 6338), // 天界船、根特等待室、魔界大战、希望
+        (97, 12124), (97, 12126)          // 切斯特
+    ];
+
+    // 已确认转换的加速角色按等级补齐区域通行标记，只进下发的完成位图，
+    // 不写存档、不发奖励、不完成剧情链。满级后保留已开区域，
+    // 不虚报 100 级剧情标记。
+    internal static uint[] AccelerationAreaUnlocks(CharRow row)
+    {
+        if (row == null || row.Level < 1) return Array.Empty<uint>();
+        return AccelerationTownPass
+            .Where(pass => row.Level >= pass.Level)
+            .Select(pass => pass.Quest).Distinct().Order().ToArray();
+    }
+
     internal sealed record DungeonPlan(string Token, int Total, uint[] Ids, uint[] SharedIds, uint[] ActiveIds);
 
     internal static DungeonPlan PreviewDungeons(CharRow row)
