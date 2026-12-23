@@ -106,10 +106,24 @@ internal sealed record NativeGameOptions
     // The UI orders texture Low/High/Auto, effects Low/Medium/High/Auto.
     // Do not convert "high" to the same number for both. Other slots remain
     // in the native order, including the 0x7fff marker for unspecified values.
-    private static bool ValidMain(ReadOnlySpan<byte> data) =>
-        data.Length == MainSize &&
-        BinaryPrimitives.ReadUInt16LittleEndian(data[(41*2)..]) is <= 2 or 0x7fff &&
-        BinaryPrimitives.ReadUInt16LittleEndian(data[(3*2)..]) is <= 3 or 0x7fff;
+    private static bool ValidMain(ReadOnlySpan<byte> data)
+    {
+        if (data.Length != MainSize ||
+            BinaryPrimitives.ReadUInt16LittleEndian(data[(41*2)..]) is not (<= 2 or 0x7fff) ||
+            BinaryPrimitives.ReadUInt16LittleEndian(data[(3*2)..]) is not (<= 3 or 0x7fff))
+            return false;
+        // A table that is mostly the 0x7fff "unspecified" marker is the
+        // poisoned echo of our own former all-0x7fff first-login message,
+        // not a real profile (a real one carries only a handful). Saving
+        // or restoring it pins every option -- including the skill
+        // cooldown-reminder HUD layout words -- to "unspecified", and the
+        // reminder icons never appear. Treat it as absent so the client
+        // regenerates defaults and uploads a real table via C197.
+        int unspecified = 0;
+        for (int i = 0; i < data.Length; i += 2)
+            if (BinaryPrimitives.ReadUInt16LittleEndian(data[i..]) == 0x7fff) unspecified++;
+        return unspecified <= MainSize / 4;
+    }
 
     // Each of the five quick phrases is a terminated local-encoding string.
     // Discard the previous contents of a slot beyond its current terminator.
@@ -131,14 +145,17 @@ internal sealed record NativeGameOptions
     // A first login uses the client's own default path at 032EFCC8.
     internal byte[] AccountMessage()
     {
-        byte[] message=new byte[MainSize+2*PageSize+16];
+        // No saved profile: send an empty main block so the client takes
+        // its own default path (032EFCC8) and uploads the result via
+        // C197. Never send an all-0x7fff table: the client echoes it back
+        // and every option, cooldown-reminder HUD included, stays pinned
+        // to "unspecified" forever.
+        bool hasMain = ValidMain(Main);
+        byte[] message=new byte[(hasMain ? MainSize : 0)+2*PageSize+16];
         var dst=message.AsSpan();
-        BinaryPrimitives.WriteInt32LittleEndian(dst,MainSize);
-        if (ValidMain(Main)) Main!.CopyTo(dst[4..]);
-        else
-            for (int i=4;i<MainSize+4;i+=2)
-                BinaryPrimitives.WriteInt16LittleEndian(dst[i..],short.MaxValue);
-        int pos=4+MainSize;
+        BinaryPrimitives.WriteInt32LittleEndian(dst,hasMain ? MainSize : 0);
+        if (hasMain) Main!.CopyTo(dst[4..]);
+        int pos=4+(hasMain ? MainSize : 0);
         foreach(byte[]? bytes in new[]{FirstPage,SecondPage})
         {
             BinaryPrimitives.WriteInt32LittleEndian(dst[pos..],PageSize);
@@ -250,28 +267,26 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,440,saved.BindingMessage(row.Job),"select-440");
     }
 
-    // The client rebuilds its hotkey/option tables while creating the town
-    // scene, wiping what SelectBurst sent. Restore the committed settings
-    // after town entry (and after returning from a dungeon) so saved key
-    // bindings actually stick. Only resend blocks the player has saved;
-    // never push defaults over a fresh character's native profile.
+    // The client rebuilds its hotkey table while creating the town
+    // scene, wiping what SelectBurst sent, so resend the saved bindings
+    // after town entry (and after returning from a dungeon) or they do
+    // not stick. ONLY the bindings: native100 sends N173 once at login
+    // and N376 once before the skill sync, and never re-sends either
+    // mid-scene. Re-sending N173/N376 here (the earlier hotkey fix did)
+    // reinitializes the option manager and the character table after
+    // the scene is built, which kills the skill cooldown-reminder HUD:
+    // Alt+click in the skill window then registers nothing (the saved
+    // reminder list, character words 2..91, stayed all-0xffff) and no
+    // reminder icons appear above the skill bar. Same family as the
+    // N440-echo key-map poisoning below.
     internal async Task RestoreNativeOptionsAsync(Stream stream,GameSession s,string tag)
     {
         if (_store.PostgresUp || !s.Authed || string.IsNullOrEmpty(s.Account) ||
             !CurrentPlayer(s) || s.Selected is not {} row || row.AccountId != s.Account) return;
-        var options=_store.ReadNativeOptions(s.Account);
-        var saved=options.Character(row.Id);
-        bool hasMain=options.Main is {Length:NativeGameOptions.MainSize};
-        bool hasValues=saved.Values is {Length:NativeCharacterOptions.Size};
-        bool hasBindings=NativeCharacterOptions.UsableBindings(saved.Bindings);
-        if (!hasMain && !hasValues && !hasBindings) return;
-        if (hasMain)
-            await SendAsync(stream,s,0,173,options.AccountMessage(),tag+"-options173");
-        if (hasValues)
-            await SendAsync(stream,s,0,376,saved.CharacterMessage(),tag+"-376");
-        if (hasBindings)
-            await SendAsync(stream,s,0,440,saved.BindingMessage(row.Job),tag+"-440");
-        _log.Write($"DIAG native-options-restore tag={tag} char={row.Id} main={hasMain} values={hasValues} bindings={(hasBindings ? saved.Bindings!.Length : 0)}");
+        var saved=_store.ReadNativeOptions(s.Account).Character(row.Id);
+        if (!NativeCharacterOptions.UsableBindings(saved.Bindings)) return;
+        await SendAsync(stream,s,0,440,saved.BindingMessage(row.Job),tag+"-440");
+        _log.Write($"DIAG native-options-restore tag={tag} char={row.Id} bindings={saved.Bindings!.Length}");
     }
 
     private async Task SaveNativeOptionsAsync(Stream stream,GameSession s,ushort op,byte[] body)
@@ -288,6 +303,25 @@ public sealed partial class GameServer
             return;
         }
         var selected = s.Selected;
+        // Word-level diff for the option tables, so a cooldown-reminder
+        // Alt+click (character words 2..91) is visible in the log.
+        string diff = "";
+        if (op is 197 or 439 && body.Length > sizeof(int))
+        {
+            var before = _store.ReadNativeOptions(s.Account);
+            byte[]? old = op == 197 ? before.Main
+                : selected == null ? null : before.Character(selected.Id).Values;
+            var block = body.AsSpan(sizeof(int));
+            var changedWords = new List<int>();
+            for (int i = 0; i + 1 < block.Length; i += 2)
+            {
+                ushort now = BinaryPrimitives.ReadUInt16LittleEndian(block[i..]);
+                ushort was = old != null && i + 1 < old.Length
+                    ? BinaryPrimitives.ReadUInt16LittleEndian(old.AsSpan(i)) : (ushort)0xffff;
+                if (now != was) changedWords.Add(i / 2);
+            }
+            diff = " diff=[" + string.Join(",", changedWords.Take(40)) + "]";
+        }
         bool changed;
         try { changed = _store.SaveNativeOptions(s.Account,selected?.Id,op,body); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -298,7 +332,7 @@ public sealed partial class GameServer
         }
         int assigned = op == 198 && body.Length > sizeof(int)
             ? NativeCharacterOptions.AssignedBindings(body.AsSpan(sizeof(int))) : -1;
-        _log.Write($"DIAG native-options-save op={op} char={selected?.Id} body={body.Length} changed={changed} assigned={assigned}");
+        _log.Write($"DIAG native-options-save op={op} char={selected?.Id} body={body.Length} changed={changed} assigned={assigned}{diff}");
         // Do NOT echo N440 after a save. 110cn's native100 flow never
         // replies to C198; it only restores at login / after town entry.
         // Echoing N440 while the settings window is open reinitializes
