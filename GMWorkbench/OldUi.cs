@@ -101,7 +101,7 @@ th{background:#f8fafc;color:#475569;font-weight:600}
     </div>
     <input id="char-filter" type="search" placeholder="篩選角色名 / 帳號 / ID">
     <div id="char-list" class="char-list">載入角色中…</div>
-    <p class="hint">舊版工作台介面，改存檔文件生效：修改前請先停遊戲服（運行中寫入會跳確認，強制寫入後請立即重啟遊戲服）。</p>
+    <p class="hint">舊版工作台介面，改存檔文件生效：每次修改會自動重啟遊戲服（短暫斷線），改完重新登入即可。</p>
   </aside>
 
   <main>
@@ -172,7 +172,7 @@ th{background:#f8fafc;color:#475569;font-weight:600}
     </section>
 
     <section id="pane-role" class="pane">
-      <div class="notice">提醒：等級、金幣、點券、疲勞值修改前請先讓角色退回「選角畫面」，改完再重新進遊戲即可立即生效。</div>
+      <div class="notice">提醒：等級、金幣、點券、疲勞值修改時遊戲服會自動重啟，改完重新登入即可生效。</div>
       <div class="grid2">
         <div class="card">
           <h3>等級調整 (1–100)</h3>
@@ -332,14 +332,6 @@ async function api(url, body){
   const r = await fetch(url, opt);
   const j = await r.json();
   if(!j.ok){
-    // Standalone workbench: the game server holds saves in memory, so a
-    // write while it runs can be overwritten. Require explicit confirm.
-    if(body && String(j.error||'').startsWith('FORCE_REQUIRED:')){
-      if(!confirm('遊戲服務運行中：直接改存檔可能被服務端下一次存檔覆蓋。\n建議先停遊戲服再修改。\n\n仍要強制寫入嗎？（寫後請立即重啟遊戲服）'))
-        throw new Error('已取消：請先停遊戲服再修改。');
-      if(body.payload) body.payload.force = true; else body.force = true;
-      return api(url, body);
-    }
     throw new Error(j.error || '操作失敗');
   }
   return j;

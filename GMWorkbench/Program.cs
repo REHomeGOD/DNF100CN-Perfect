@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -14,9 +15,10 @@ namespace GMWorkbench
 {
     // Old B-version GM panel (GmHttpHost UI + API), ported to a standalone
     // service editing the 1.1 local-file saves. The old panel ran inside
-    // the game server with online hot-refresh; this one cannot, so writes
-    // while the game server runs are refused unless the UI confirms the
-    // force flag (the server holds saves in memory and would overwrite).
+    // the game server with online hot-refresh; this one cannot, and the
+    // game server holds saves in memory and overwrites external edits on
+    // its next save. So every write op automatically stops the game
+    // service, writes, and starts it again (RunWrite below).
     // BCL only (HttpListener), no NuGet, builds offline. No login password:
     // forced loopback bind, LAN access via nginx allow-list proxy.
     public static class Program
@@ -274,17 +276,88 @@ namespace GMWorkbench
             return ep == null ? "?" : ep.Address.ToString();
         }
 
-        // Writes while the game server runs can be overwritten by its next
-        // save. The old UI confirms and retries with force=true.
-        private static void RequireWritable(JsonElement body)
+        // ---- write serialization: stop game -> write -> start game --------
+        //
+        // The game server loads store.json into memory once and rewrites
+        // the whole file on every save, so an external edit made while it
+        // runs is silently overwritten (this is why granting cera from the
+        // panel appeared to do nothing). Wrap every write op: if the game
+        // service is running, stop it first (its shutdown save lands before
+        // our edit), apply the edit, then start it again so it reloads the
+        // edited save. Set GM_WORKBENCH_GAME_SERVICE=none to disable (tests
+        // / manual stop-start workflows).
+        private static readonly object _writeGate = new object();
+
+        private static string GameServiceName()
         {
-            bool force = GameStore.PBool(body, "force")
-                || (body.ValueKind == JsonValueKind.Object
-                    && body.TryGetProperty("payload", out JsonElement payload)
-                    && GameStore.PBool(payload, "force"));
-            if (_store.GameRunning() && !force)
-                throw new InvalidDataException(
-                    "FORCE_REQUIRED: 遊戲服務運行中，寫入可能被覆蓋。");
+            string name = Environment.GetEnvironmentVariable("GM_WORKBENCH_GAME_SERVICE");
+            if (name == null) return "dnf100.service";
+            name = name.Trim();
+            return (name.Length == 0 || name == "none") ? "" : name;
+        }
+
+        private static void Systemctl(string verb, string unit)
+        {
+            string exe = Environment.GetEnvironmentVariable("GM_WORKBENCH_SYSTEMCTL");
+            if (string.IsNullOrEmpty(exe)) exe = "systemctl";
+            ProcessStartInfo psi = new ProcessStartInfo(exe, verb + " " + unit)
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+            };
+            using (Process proc = Process.Start(psi))
+            {
+                string err = proc.StandardError.ReadToEnd();
+                proc.StandardOutput.ReadToEnd();
+                if (!proc.WaitForExit(60000))
+                {
+                    try { proc.Kill(); } catch { }
+                    throw new InvalidDataException(
+                        "systemctl " + verb + " " + unit + " 超時。");
+                }
+                if (proc.ExitCode != 0)
+                    throw new InvalidDataException(
+                        "systemctl " + verb + " " + unit + " 失敗：" + err.Trim());
+            }
+        }
+
+        private static object RunWrite(Func<object> op)
+        {
+            lock (_writeGate)
+            {
+                string unit = GameServiceName();
+                bool wasRunning = unit.Length > 0 && _store.GameRunning();
+                if (wasRunning)
+                {
+                    Console.WriteLine("[gm-write] stopping " + unit + " for save edit");
+                    Systemctl("stop", unit);
+                    for (int i = 0; i < 50 && _store.GameRunning(); i++)
+                        Thread.Sleep(200);
+                    if (_store.GameRunning())
+                        throw new InvalidDataException(
+                            "遊戲服務未能停止，已取消寫入以免存檔被覆蓋。");
+                }
+                try
+                {
+                    return op();
+                }
+                finally
+                {
+                    if (wasRunning)
+                    {
+                        Console.WriteLine("[gm-write] starting " + unit + " after save edit");
+                        try { Systemctl("start", unit); }
+                        catch (Exception ex)
+                        {
+                            Console.Error.WriteLine(
+                                "[gm-write] restart failed: " + ex.Message);
+                            throw new InvalidDataException(
+                                "存檔已寫入，但遊戲服務重啟失敗，請手動啟動 " + unit + "：" + ex.Message);
+                        }
+                    }
+                }
+            }
         }
 
         // ---- routing (old GmHttpHost paths) --------------------------------------
@@ -344,43 +417,35 @@ namespace GMWorkbench
                 {
                     JsonElement body = doc.RootElement;
                     object data;
-                    switch (path)
+                    if (path == "/api/gm")
                     {
-                        case "/api/create-account":
-                            RequireWritable(body);
-                            data = _store.CreateAccountOp(
-                                GameStore.PStr(body, "account"), GameStore.PStr(body, "password"), actor);
-                            break;
-                        case "/api/tutorial/finish":
-                            RequireWritable(body);
-                            data = _store.TutorialFinish(GameStore.PInt(body, "characterId", 0), actor);
-                            break;
-                        case "/api/guild/max":
-                            RequireWritable(body);
-                            data = _store.GuildMaxOp(body, actor);
-                            break;
-                        case "/api/guild/create":
-                            RequireWritable(body);
-                            data = _store.GuildCreateOp(body, actor);
-                            break;
-                        case "/api/guild/join":
-                            RequireWritable(body);
-                            data = _store.GuildJoinOp(body, actor);
-                            break;
-                        case "/api/guild/leave":
-                            RequireWritable(body);
-                            data = _store.GuildLeaveOp(body, actor);
-                            break;
-                        case "/api/inbox-clear":
-                            RequireWritable(body);
-                            data = _store.InboxClearOp(GameStore.RequireCharId(body), actor);
-                            break;
-                        case "/api/gm":
-                            data = DispatchGm(body, actor);
-                            break;
-                        default:
-                            WriteJson(ctx, 404, new { ok = false, error = "not found" });
-                            return;
+                        data = DispatchGm(body, actor);
+                    }
+                    else
+                    {
+                        data = RunWrite(() =>
+                        {
+                            switch (path)
+                            {
+                                case "/api/create-account":
+                                    return _store.CreateAccountOp(
+                                        GameStore.PStr(body, "account"), GameStore.PStr(body, "password"), actor);
+                                case "/api/tutorial/finish":
+                                    return _store.TutorialFinish(GameStore.PInt(body, "characterId", 0), actor);
+                                case "/api/guild/max":
+                                    return _store.GuildMaxOp(body, actor);
+                                case "/api/guild/create":
+                                    return _store.GuildCreateOp(body, actor);
+                                case "/api/guild/join":
+                                    return _store.GuildJoinOp(body, actor);
+                                case "/api/guild/leave":
+                                    return _store.GuildLeaveOp(body, actor);
+                                case "/api/inbox-clear":
+                                    return _store.InboxClearOp(GameStore.RequireCharId(body), actor);
+                                default:
+                                    throw new InvalidDataException("not found");
+                            }
+                        });
                     }
                     WriteJson(ctx, 200, new { ok = true, data });
                     return;
@@ -400,7 +465,12 @@ namespace GMWorkbench
             string op = (GameStore.PStr(body, "op") ?? "").Trim();
             if (op.Length == 0) throw new InvalidDataException("缺少 op 參數。");
             JsonElement payload = body.TryGetProperty("payload", out JsonElement p) ? p : body;
-            if (!ReadOnlyOps.Contains(op)) RequireWritable(body);
+            if (ReadOnlyOps.Contains(op)) return DispatchGmOp(op, payload, actor);
+            return RunWrite(() => DispatchGmOp(op, payload, actor));
+        }
+
+        private static object DispatchGmOp(string op, JsonElement payload, string actor)
+        {
             switch (op)
             {
                 case "status": return _store.StatusData();
