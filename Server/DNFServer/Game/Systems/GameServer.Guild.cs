@@ -182,7 +182,7 @@ public static class GuildClientPackets
             w.Add(ch == null ? (byte)0 : CharStore.GetGrowType(ch));
             w.Add((byte)Math.Clamp(ch?.Level ?? 1, 0, 255));
             w.Add(live ? (byte)1 : (byte)0);
-            w.Add(live ? region : (channel?.Invoke(kv.Key) ?? (byte)255));
+            w.Add(live ? (byte)1 : (byte)255); // CN100 读取器：本人=1，其余=255（对照 1.1 GuildMembers），写频道号会让本人行不被识别
             w.Add(GradeByte(g, kv.Key));
             w.Add(live ? (byte)1 : (byte)0);
             w.Add(region);
@@ -234,7 +234,9 @@ public static class GuildClientPackets
             PutText(w, g.Name, 256);
             PutText(w, MasterName(g), 256);
             PutBlockText(w, string.IsNullOrWhiteSpace(g.Promotion) ? (g.Introduction ?? "") : g.Promotion, 256, true);
-            if (accountMembers == null) Wire.PutU32(w, 0);
+            // 行尾 u32 在 1445/1446 两种目录包中必须一致；1446 省略会让后续
+            // 类别/等级与账号成员段整体错位，宣传栏因此判定尚未加入公会。
+            Wire.PutU32(w, 0);
             w.Add(CharStore.GuildClassOf(g)); w.Add(CharStore.GuildLevelOf(g));
         }
         if (accountMembers != null)
@@ -538,7 +540,7 @@ public sealed partial class GameServer
         if (entered && s.Selected != null)
             await SendAsync(stream, s, 0, 58, GuildClientPackets.MemberJoined(g, s.Selected.Id, s.Selected.Name), what + "-58");
         await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(g, grade, s.Selected?.Id ?? 0), what + "-70");
-        await SendAsync(stream, s, 0, 127, new byte[] { grade }, what + "-127");
+        // 不发 N127：1.1 登录序只有 58→70，仓库自创的单字节 127 会干扰客户端入会状态。
         if (hall) await SendAsync(stream, s, 0, 1819, GuildClientPackets.Hall(g), what + "-1819");
     }
 
@@ -546,7 +548,6 @@ public sealed partial class GameServer
     {
         if (target.Stream == null) return;
         await SendToSessionAsync(target, 0, 70, GuildClientPackets.Info(g, grade, target.Selected?.Id ?? 0), what + "-70");
-        await SendToSessionAsync(target, 0, 127, new byte[] { grade }, what + "-127");
         await SendToSessionAsync(target, 0, 1819, GuildClientPackets.Hall(g), what + "-1819");
     }
 
@@ -581,6 +582,16 @@ public sealed partial class GameServer
         byte grade = g.GradeOf(s.Selected.Id);
         int display = CharStore.GuildClassOf(g) * 10 + CharStore.GuildLevelOf(g);
         _log.Write($"DIAG {what} id={s.Selected.Id} guild={g.Id} name={g.Name} grade={grade} mark={g.Mark} class={CharStore.GuildClassOf(g)} level={CharStore.GuildLevelOf(g)} display={display}");
+    }
+
+    // 宣传栏打开时客户端依次请求 1445/1446/365；目录与待审回包之后重发
+    // 58→70 入会状态，确保顶部「已加入」以最后下发的状态为准。
+    private async Task RefreshGuildJoinStateAsync(Stream stream, GameSession s, string what)
+    {
+        if (s.Selected == null) return;
+        var g = _store.GuildMembership(s.Selected.Id);
+        if (g == null) return;
+        await SendGuildInfoAsync(stream, s, g, g.GradeOf(s.Selected.Id), what, hall: false, entered: true);
     }
 
     private async Task RestoreGuildOnSelectAsync(Stream stream, GameSession s)
@@ -775,6 +786,7 @@ public sealed partial class GameServer
                         if (own != null) members.Add(((uint)own.Id, ch.Name));
                     }
                     await SendAsync(stream, s, 1, 1446, GuildClientPackets.Directory(0, 0, guilds.Values.OrderBy(g => g.Id).ToList(), members), "guild-account-dir1446");
+                    await RefreshGuildJoinStateAsync(stream, s, "guild-board-join-state");
                     break;
                 }
                 case 737:
@@ -793,6 +805,7 @@ public sealed partial class GameServer
                 {
                     var pending = _store.FindPendingApplication(s.Selected.Id);
                     await SendAsync(stream, s, 0, 308, GuildClientPackets.PendingApplication(pending), "guild-pending308");
+                    await RefreshGuildJoinStateAsync(stream, s, "guild-board-join-state308");
                     break;
                 }
                 case 348:
