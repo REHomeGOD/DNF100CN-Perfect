@@ -588,6 +588,7 @@ public sealed partial class GameServer
         array[103]=(byte)(FestivalDiscount(s) ? 1 : 0); // N2 mode 0, profile +0x62 (personal entitlement)
         WriteBeastSummary(array,s,dungeon:false);
         SkinStorage.WriteAppearance(array,s.Selected);
+        array = WriteSceneGuild(array, s);
         array = FillTownAvatarSummary(array, s);
         if(s.Selected!=null)array=PetInventory.Scene(array,s.Selected);
         if(s.Selected!=null)array=AvatarTintRows.Scene(array,s.Selected);
@@ -622,6 +623,7 @@ public sealed partial class GameServer
         array[103]=(byte)(FestivalDiscount(s) ? 1 : 0); // N2 mode 0, profile +0x62 (personal entitlement)
         WriteBeastSummary(array,s,dungeon:true);
         SkinStorage.WriteAppearance(array,s.Selected);
+        array = WriteSceneGuild(array, s);
         array=FillTownAvatarSummary(array,s);
         if(s.Selected!=null)array=PetInventory.Scene(array,s.Selected);
         if(s.Selected!=null)array=AvatarTintRows.Scene(array,s.Selected);

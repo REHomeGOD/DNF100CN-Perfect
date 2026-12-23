@@ -564,6 +564,31 @@ public sealed partial class GameServer
         return peer;
     }
 
+    // 110cn LocalEntryPackets.Mode0 的角色公會投影：guildId 在名牌/FFFFFFFF 之後、
+    // 寵物段之前，公會名 DSTR + mark 在寵物段之後、U32(1)/專家職業之前。
+    // 637 模板錨點（名牌519、寵物545、專家577、U32(1)@570）推得 guildId@536、
+    // 公會名長度@562、mark@566。缺此投影時客戶端角色公會快取為空，公會窗口左欄
+    // （公會名/公告/成員數/在線/底部數值/創建日）停留在佔位符，N70 只能填右側信息頁。
+    // 在模板固定佈局階段寫入，後續光環/寵物名/角色名插入會整段平移。
+    private byte[] WriteSceneGuild(byte[] template, GameSession s)
+    {
+        if (template.Length != 637 || template[160] != 14 || s.Selected == null) return template;
+        var g = _store.ReadGuildBook().Guilds.FirstOrDefault(x => x.Members.ContainsKey(s.Selected.Id));
+        if (g == null || g.Id <= 0) return template;
+        byte[] name;
+        try { name = Encoding.GetEncoding(54936, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback).GetBytes(g.Name); }
+        catch (EncoderFallbackException) { return template; }
+        if (name.Length == 0 || name.Length > 14) return template;
+        BitConverter.GetBytes((uint)g.Id).CopyTo(template, 536);
+        BitConverter.GetBytes(g.Mark is > 0 and <= 15 ? g.Mark : 1u).CopyTo(template, 566);
+        byte[] result = new byte[template.Length + name.Length];
+        template.AsSpan(0, 562).CopyTo(result);
+        BitConverter.GetBytes(name.Length).CopyTo(result, 562);
+        name.CopyTo(result, 566);
+        template.AsSpan(566).CopyTo(result.AsSpan(566 + name.Length));
+        return result;
+    }
+
     private async Task SendGuildInfoAsync(Stream stream, GameSession s, Guild g, byte grade, string what = "guild-info", bool hall = true, bool entered = false)
     {
         // CN100 客户端靠 N58 建立「已入会」状态（1.1 登录序：58 → 70）；只发 70 会显示尚未加入。
