@@ -1,0 +1,655 @@
+namespace GMWorkbench
+{
+    // Old B-version GM panel UI, ported verbatim from
+    // Server/DNFServer/GmWeb/GmHttpHost.cs (HtmlUi) in the retired
+    // /opt/dnf100-src tree. Only changes: api() gained a confirm-retry for
+    // writes while the game server is running (standalone file editing can
+    // be overwritten by the server), and two hint lines describe the
+    // stop-server workflow instead of online hot-refresh.
+    internal static class OldUi
+    {
+        public const string Html = """
+
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DNF100 · GM 營運工作台</title>
+<style>
+:root{--bg:#f4f6fb;--card:#fff;--line:#e2e8f0;--ink:#0f172a;--muted:#64748b;--pri:#2563eb;--pri-d:#1d4ed8;--ok:#16a34a;--warn:#d97706;--err:#dc2626;--soft:#eff6ff;--r:10px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Microsoft JhengHei","PingFang TC",system-ui,-apple-system,sans-serif}
+header{position:sticky;top:0;z-index:20;background:#fff;border-bottom:1px solid var(--line);padding:10px 18px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:8px;font-weight:800;font-size:17px;color:var(--ink);text-decoration:none}
+.brand-mark{width:28px;height:28px;border-radius:8px;background:var(--pri);color:#fff;display:grid;place-items:center;font-weight:900}
+.brand small{font-weight:500;font-size:12px;color:var(--muted);margin-left:4px}
+.tag{background:var(--soft);color:var(--pri);padding:3px 9px;border-radius:99px;font-size:12px;font-weight:600}
+.pills{display:flex;gap:8px;margin-left:auto;align-items:center;flex-wrap:wrap}
+.pill{background:#f1f5f9;border:1px solid var(--line);padding:4px 10px;border-radius:99px;font-size:12px;color:#334155}
+.pill.ok{background:#dcfce7;border-color:#bbf7d0;color:#15803d}
+.shell{display:grid;grid-template-columns:300px 1fr;min-height:calc(100vh - 51px)}
+@media(max-width:900px){.shell{grid-template-columns:1fr}}
+aside{background:#fff;border-right:1px solid var(--line);padding:14px;display:flex;flex-direction:column;gap:12px}
+.focus{border:1px solid #bfdbfe;background:linear-gradient(180deg,#eff6ff,#fff);border-radius:var(--r);padding:12px}
+.focus-head{display:flex;justify-content:space-between;font-size:12px;color:var(--muted)}
+.focus-name{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:800;margin:4px 0}
+.dot{width:9px;height:9px;border-radius:50%;background:#94a3b8;display:inline-block}
+.dot.on{background:var(--ok);box-shadow:0 0 0 3px #dcfce7}
+.focus-meta{font-size:12px;color:#334155;display:grid;grid-template-columns:1fr 1fr;gap:4px 8px;margin-top:8px}
+.char-list{display:flex;flex-direction:column;gap:6px;max-height:calc(100vh - 330px);overflow:auto}
+.char-item{border:1px solid var(--line);border-radius:8px;padding:8px 10px;cursor:pointer;background:#fff;text-align:left;transition:.12s}
+.char-item:hover{border-color:#93c5fd;background:#f8fafc}
+.char-item.active{border-color:var(--pri);background:var(--soft)}
+.char-row1{display:flex;justify-content:space-between;align-items:center;font-weight:700}
+.char-row2{font-size:12px;color:var(--muted);margin-top:2px;display:flex;gap:6px;flex-wrap:wrap}
+main{padding:16px 20px;display:flex;flex-direction:column;gap:14px;max-width:1280px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:8px}
+.tab{border:1px solid transparent;background:transparent;padding:7px 14px;border-radius:8px;cursor:pointer;font-weight:600;color:#475569;font-size:14px}
+.tab:hover{background:#e2e8f0}
+.tab.active{background:var(--pri);color:#fff}
+.pane{display:none;flex-direction:column;gap:14px}
+.pane.active{display:flex}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px}
+.card h3{margin:0 0 10px;font-size:15px;display:flex;align-items:center;justify-content:space-between}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#475569;flex:1;min-width:120px}
+input,select{border:1px solid #cbd5e1;border-radius:7px;padding:7px 10px;font:14px inherit;background:#fff;color:var(--ink)}
+input:focus,select:focus{outline:2px solid #93c5fd;border-color:var(--pri)}
+button{border:1px solid #cbd5e1;background:#fff;color:var(--ink);border-radius:7px;padding:7px 12px;font:13px/1.2 inherit;font-weight:600;cursor:pointer}
+button:hover{background:#f1f5f9}
+button.pri{background:var(--pri);border-color:var(--pri);color:#fff}
+button.pri:hover{background:var(--pri-d)}
+button.ok{background:var(--ok);border-color:var(--ok);color:#fff}
+button.warn{background:#fef3c7;border-color:#fde68a;color:#92400e}
+button.err{background:#fee2e2;border-color:#fecaca;color:#b91c1c}
+button.sm{padding:4px 9px;font-size:12px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left}
+th{background:#f8fafc;color:#475569;font-weight:600}
+.scroll-box{max-height:360px;overflow:auto;border:1px solid var(--line);border-radius:8px}
+.badge{display:inline-block;padding:2px 7px;border-radius:99px;font-size:11px;font-weight:700;background:#e2e8f0;color:#334155}
+.badge.eq{background:#dbeafe;color:#1d4ed8}
+.badge.it{background:#dcfce7;color:#15803d}
+.badge.pet{background:#fce7f3;color:#be185d}
+.badge.sk{background:#fef3c7;color:#b45309}
+.toast{position:fixed;right:20px;bottom:20px;z-index:50;padding:10px 16px;border-radius:9px;color:#fff;font-weight:600;box-shadow:0 8px 24px rgba(15,23,42,.2);display:none;max-width:460px}
+.toast.ok{background:#15803d}.toast.err{background:#b91c1c}.toast.info{background:#1d4ed8}
+.hint{font-size:12px;color:var(--muted);margin:4px 0 0}
+.notice{background:#fffbeb;border:1px solid #fde68a;color:#92400e;padding:9px 12px;border-radius:8px;font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="/"><span class="brand-mark">D</span>DNF100 <small>GM 營運工作台</small></a>
+  <span class="tag">100級原生檔案模式 · 區網專用</span>
+  <div class="pills">
+    <span id="pill-online" class="pill">在線 — 人</span>
+    <span id="pill-cat" class="pill">PVF 索引載入中…</span>
+    <span id="pill-conn" class="pill ok">連線正常</span>
+    <button id="btn-refresh" type="button">重新整理</button>
+  </div>
+</header>
+
+<div class="shell">
+  <aside>
+    <div class="focus">
+      <div class="focus-head"><span>目前聚焦角色</span><span id="f-acc">未選擇</span></div>
+      <div class="focus-name"><span id="f-dot" class="dot"></span><span id="f-name">請點擊下方角色</span></div>
+      <div class="focus-meta" id="f-meta"></div>
+    </div>
+    <input id="char-filter" type="search" placeholder="篩選角色名 / 帳號 / ID">
+    <div id="char-list" class="char-list">載入角色中…</div>
+    <p class="hint">舊版工作台介面，改存檔文件生效：修改前請先停遊戲服（運行中寫入會跳確認，強制寫入後請立即重啟遊戲服）。</p>
+  </aside>
+
+  <main>
+    <nav class="tabs">
+      <button class="tab active" data-pane="pane-items">發送郵件與物品搜尋</button>
+      <button class="tab" data-pane="pane-role">角色屬性與貨幣</button>
+      <button class="tab" data-pane="pane-quest">任務與副本次數</button>
+      <button class="tab" data-pane="pane-gear">裝備強化打造</button>
+      <button class="tab" data-pane="pane-guild">滿級公會管理</button>
+      <button class="tab" data-pane="pane-sys">活動、帳號與系統</button>
+    </nav>
+
+    <section id="pane-items" class="pane active">
+      <div class="card">
+        <h3>100 級 Script.pvf 物品搜尋 <span id="search-stat" class="hint">支援繁體／簡體中文名稱或物品 ID</span></h3>
+        <div class="row">
+          <input id="q-text" type="search" style="flex:2;min-width:220px" placeholder="輸入物品名稱（如 疲勞、強化券、史詩、無色）或數字 ID">
+          <select id="q-kind">
+            <option value="">全部類別</option>
+            <option value="装备">裝備</option>
+            <option value="道具">道具</option>
+            <option value="宠物">寵物</option>
+            <option value="皮肤">皮膚</option>
+          </select>
+          <button id="btn-search" class="pri" type="button">搜尋物品</button>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <span class="hint">常用快搜：</span>
+          <button class="sm" data-q="疲劳">疲勞藥</button>
+          <button class="sm" data-q="强化券">強化券</button>
+          <button class="sm" data-q="增幅券">增幅券</button>
+          <button class="sm" data-q="无色小晶块">無色小晶塊</button>
+          <button class="sm" data-q="时间引导石">時間引導石</button>
+          <button class="sm" data-q="契约">契約</button>
+          <button class="sm" data-q="礼盒">禮盒</button>
+        </div>
+        <div class="scroll-box" style="margin-top:10px">
+          <table>
+            <thead><tr><th style="width:105px">物品 ID</th><th>物品名稱</th><th style="width:70px">類別</th><th style="width:150px">操作</th></tr></thead>
+            <tbody id="search-tbody"><tr><td colspan="4" class="hint">輸入關鍵字後按 Enter 或點「搜尋物品」</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="grid2">
+        <div class="card">
+          <h3>發送物品郵件（停服寄出，啟服後領取）</h3>
+          <div class="row">
+            <label class="field">物品 ID<input id="m-item" type="number" placeholder="點上方搜尋結果自動填入"></label>
+            <label class="field">數量<input id="m-count" type="number" value="1" min="1"></label>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <label class="field">隨信金幣<input id="m-gold" type="number" value="0" min="0"></label>
+            <label class="field">郵件標題<input id="m-subject" type="text" value="GM發放" maxlength="40"></label>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button class="sm" onclick="document.getElementById('m-gold').value=1000000">100萬</button>
+            <button class="sm" onclick="document.getElementById('m-gold').value=10000000">1000萬</button>
+            <button class="sm" onclick="document.getElementById('m-gold').value=100000000">1億</button>
+            <button id="btn-send-mail" class="pri" style="margin-left:auto" type="button">發送郵件</button>
+          </div>
+        </div>
+        <div class="card">
+          <h3>角色收件箱 <button id="btn-inbox" class="sm" type="button">重新載入</button> <button id="btn-inbox-clear" class="sm err" type="button">刪除所有信件</button></h3>
+          <div id="inbox-box" class="scroll-box" style="max-height:200px;padding:8px">選擇角色後點擊「重新載入」檢視郵件。</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="pane-role" class="pane">
+      <div class="notice">提醒：等級、金幣、點券、疲勞值修改前請先讓角色退回「選角畫面」，改完再重新進遊戲即可立即生效。</div>
+      <div class="grid2">
+        <div class="card">
+          <h3>等級調整 (1–100)</h3>
+          <div class="row">
+            <input id="r-level" type="number" min="1" max="100" value="100" style="width:110px">
+            <button id="btn-level" class="pri" type="button">設定等級</button>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button class="sm" onclick="setLevelQuick(50)">Lv.50</button>
+            <button class="sm" onclick="setLevelQuick(85)">Lv.85</button>
+            <button class="sm" onclick="setLevelQuick(95)">Lv.95</button>
+            <button class="sm" onclick="setLevelQuick(100)">Lv.100 滿級</button>
+          </div>
+        </div>
+        <div class="card">
+          <h3>金幣調整</h3>
+          <div class="row">
+            <input id="r-gold" type="number" value="100000000" min="0" style="flex:1">
+            <button id="btn-gold-add" class="pri" type="button">增加</button>
+            <button id="btn-gold-set" type="button">直接設為</button>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button class="sm" onclick="doGold(10000000,false)">+1000萬</button>
+            <button class="sm" onclick="doGold(100000000,false)">+1億</button>
+            <button class="sm" onclick="doGold(900000000,true)">設為 9億</button>
+          </div>
+        </div>
+        <div class="card">
+          <h3>點券調整 (Cera)</h3>
+          <div class="row">
+            <input id="r-cera" type="number" value="1000000" min="0" style="flex:1">
+            <button id="btn-cera-add" class="pri" type="button">增加</button>
+            <button id="btn-cera-set" type="button">直接設為</button>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button class="sm" onclick="doCera(100000,false)">+10萬</button>
+            <button class="sm" onclick="doCera(1000000,false)">+100萬</button>
+            <button class="sm" onclick="doCera(10000000,true)">設為 1000萬</button>
+          </div>
+        </div>
+        <div class="card">
+          <h3>疲勞值與新手教學</h3>
+          <div class="row">
+            <input id="r-ftg" type="number" value="156" min="0" max="9999" style="width:110px">
+            <button id="btn-ftg" class="pri" type="button">設定疲勞</button>
+            <button class="sm" onclick="doFtg(156)">回滿 156</button>
+            <button class="sm" onclick="doFtg(999)">設為 999</button>
+          </div>
+          <div class="row" style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px">
+            <button id="btn-tut-one" class="ok" type="button">標記此角色跳過新手教學</button>
+            <button id="btn-tut-all" type="button">全部角色跳過教學</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="pane-quest" class="pane">
+      <div class="grid2">
+        <div class="card">
+          <h3>任務管理 <button id="btn-q-load" class="sm" type="button">讀取任務狀態</button></h3>
+          <div id="q-summary" class="hint" style="margin-bottom:10px">點擊「讀取任務狀態」檢視進行中與已完成任務。</div>
+          <div class="row">
+            <button id="btn-q-level" class="pri" type="button">一鍵完成當前等級範圍主線任務</button>
+          </div>
+          <div class="row" style="margin-top:10px">
+            <input id="q-id" type="number" placeholder="輸入任務 ID" style="width:140px">
+            <button id="btn-q-comp" type="button">手動完成</button>
+            <button id="btn-q-uncomp" class="warn" type="button">取消完成</button>
+          </div>
+        </div>
+        <div class="card">
+          <h3>副本次數檢視與重置 <button id="btn-cnt-load" class="sm" type="button">讀取副本次數</button></h3>
+          <div id="cnt-box" class="scroll-box" style="max-height:260px;padding:8px">選擇角色後點擊「讀取副本次數」。</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="pane-gear" class="pane">
+      <div class="card">
+        <h3>裝備強化／增幅／鍛造 <button id="btn-gear-load" class="sm pri" type="button">讀取角色裝備</button></h3>
+        <div class="scroll-box">
+          <table>
+            <thead><tr><th>欄位</th><th>物品 ID</th><th>強化/增幅</th><th>鍛造</th><th>調整操作</th></tr></thead>
+            <tbody id="gear-tbody"><tr><td colspan="5" class="hint">點擊「讀取角色裝備」載入穿戴與背包可編輯裝備（需角色離線修改）。</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="pane-guild" class="pane">
+      <div class="card">
+        <h3>公會現況 <button id="btn-g-load" class="sm" type="button">重新整理</button></h3>
+        <div id="guild-list">載入中…</div>
+      </div>
+      <div class="grid2">
+        <div class="card">
+          <h3>滿級公會一鍵設定／改名／全員入會</h3>
+          <div class="row">
+            <label class="field">公會名稱（2~8中文字）<input id="g-name" type="text" placeholder="留空維持原名，預設 阿拉德公会"></label>
+            <label class="field">公會公告<input id="g-notice" type="text" placeholder="留空維持原公告"></label>
+          </div>
+          <div class="row" style="margin-top:10px">
+            <label><input id="g-joinall" type="checkbox" checked> 同時將所有角色加入此公會</label>
+            <button id="btn-g-max" class="pri" style="margin-left:auto" type="button">更新為 Lv.50 滿級公會</button>
+          </div>
+        </div>
+        <div class="card">
+          <h3>角色入會／退會與新建公會</h3>
+          <div class="row">
+            <button id="btn-g-join" class="ok" type="button">聚焦角色加入公會</button>
+            <button id="btn-g-leave" class="err" type="button">聚焦角色退出公會</button>
+          </div>
+          <div class="row" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px">
+            <input id="g-new-name" type="text" placeholder="新建滿級公會名稱（以聚焦角色為會長）" style="flex:1">
+            <button id="btn-g-create" type="button">新建滿級公會</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="pane-sys" class="pane">
+      <div class="grid2">
+        <div class="card">
+          <h3>快速建立遊戲帳號</h3>
+          <div class="row">
+            <label class="field">帳號<input id="acc-u" type="text" placeholder="英文或數字"></label>
+            <label class="field">密碼<input id="acc-p" type="password" placeholder="密碼"></label>
+            <button id="btn-acc" class="pri" style="align-self:flex-end" type="button">建立帳號</button>
+          </div>
+        </div>
+        <div class="card">
+          <h3>修改紀錄與撤銷 <button id="btn-hist" class="sm" type="button">讀取紀錄</button></h3>
+          <div id="hist-box" class="scroll-box" style="max-height:200px;padding:8px">點擊「讀取紀錄」檢視聚焦角色最近 GM 修改。</div>
+        </div>
+      </div>
+      <div class="card">
+        <h3>伺服器活動開關 <button id="btn-ev-load" class="sm" type="button">讀取活動清單</button></h3>
+        <div id="ev-box" class="scroll-box" style="max-height:260px;padding:8px">點擊「讀取活動清單」檢視目前活動設定。</div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+let chars=[], selId=0, evState=null;
+
+function toast(msg, kind){
+  kind = kind || 'ok';
+  const t=$('toast'); t.textContent=msg; t.className='toast '+kind; t.style.display='block';
+  clearTimeout(toast._tm); toast._tm=setTimeout(()=>t.style.display='none', 3800);
+}
+async function api(url, body){
+  const opt = body===undefined ? {method:'GET'} : {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)};
+  const r = await fetch(url, opt);
+  const j = await r.json();
+  if(!j.ok){
+    // Standalone workbench: the game server holds saves in memory, so a
+    // write while it runs can be overwritten. Require explicit confirm.
+    if(body && String(j.error||'').startsWith('FORCE_REQUIRED:')){
+      if(!confirm('遊戲服務運行中：直接改存檔可能被服務端下一次存檔覆蓋。\n建議先停遊戲服再修改。\n\n仍要強制寫入嗎？（寫後請立即重啟遊戲服）'))
+        throw new Error('已取消：請先停遊戲服再修改。');
+      if(body.payload) body.payload.force = true; else body.force = true;
+      return api(url, body);
+    }
+    throw new Error(j.error || '操作失敗');
+  }
+  return j;
+}
+const gm=(op, payload)=>api('/api/gm', {op, payload});
+function needChar(){
+  if(!selId) throw new Error('請先從左側點選一個角色');
+  return selId;
+}
+
+document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));
+  document.querySelectorAll('.pane').forEach(x=>x.classList.remove('active'));
+  b.classList.add('active'); $(b.dataset.pane).classList.add('active');
+  if(b.dataset.pane==='pane-guild') loadGuilds();
+});
+
+async function refreshAll(){
+  try{
+    const [st, ch] = await Promise.all([api('/api/health'), api('/api/characters')]);
+    const d = st.data || {};
+    chars = Array.isArray(ch.data) ? ch.data : ((ch.data && ch.data.characters) ? ch.data.characters : []);
+    const onCnt = chars.filter(c=>c.online).length;
+    $('pill-online').textContent = '在線 ' + onCnt + ' / ' + chars.length + ' 人';
+    $('pill-cat').textContent = d.catalogLoading ? 'PVF 索引載入中…' : (d.catalogSource || ('PVF ' + (d.catalogCount||0) + ' 筆'));
+    $('pill-conn').textContent = '連線正常 (' + (d.backend||'local-file') + ')';
+    if(!selId && chars.length) selId = chars[0].characterId;
+    renderChars();
+  }catch(e){
+    $('pill-conn').textContent = '連線異常';
+    toast(e.message, 'err');
+  }
+}
+
+function esc(s){ return String(s??'').replace(/[&<>"']/g, m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+function fmt(n){ return Number(n||0).toLocaleString('zh-TW'); }
+
+function renderChars(){
+  const kw = ($('char-filter').value||'').trim().toLowerCase();
+  const list = chars.filter(c=>!kw || (c.name||'').toLowerCase().includes(kw) || (c.accountId||'').toLowerCase().includes(kw) || String(c.characterId)===kw);
+  const box = $('char-list');
+  if(!list.length){ box.innerHTML='<div class="hint">尚無符合的角色</div>'; }
+  else{
+    box.innerHTML = list.map(c=>
+      '<button type="button" class="char-item '+(c.characterId===selId?'active':'')+'" onclick="selectChar('+c.characterId+')">'+
+      '<div class="char-row1"><span><span class="dot '+(c.online?'on':'')+'"></span> '+esc(c.name)+'</span><span>Lv.'+c.level+'</span></div>'+
+      '<div class="char-row2"><span>ID:'+c.characterId+'</span><span>帳號:'+esc(c.accountId)+'</span>'+(c.guildName?'<span>公會:'+esc(c.guildName)+'(Lv.'+c.guildLevel+')</span>':'')+'</div>'+
+      '</button>'
+    ).join('');
+  }
+  const cur = chars.find(c=>c.characterId===selId);
+  if(cur){
+    $('f-name').textContent = cur.name + ' · Lv.' + cur.level;
+    $('f-acc').textContent = '帳號 ' + cur.accountId + ' (ID:' + cur.characterId + ')';
+    $('f-dot').className = 'dot ' + (cur.online?'on':'');
+    $('f-meta').innerHTML =
+      '<div>金幣：<b>'+fmt(cur.gold)+'</b></div>'+
+      '<div>點券：<b>'+fmt(cur.cera)+'</b></div>'+
+      '<div>疲勞：<b>'+(cur.fatigue??0)+'/'+(cur.fatigueLimit??156)+'</b></div>'+
+      '<div>教學：<b>'+(cur.tutorialFinished?'已跳過':'未完成')+'</b></div>'+
+      '<div style="grid-column:1/-1">公會：<b>'+(cur.guildName?(esc(cur.guildName)+' (Lv.'+cur.guildLevel+')'):'未加入')+'</b></div>';
+  }
+}
+window.selectChar = id => { selId = id; renderChars(); };
+
+$('char-filter').oninput = renderChars;
+$('btn-refresh').onclick = refreshAll;
+
+async function doSearch(){
+  const q = $('q-text').value.trim();
+  const kind = $('q-kind').value;
+  $('search-stat').textContent = '搜尋中…';
+  try{
+    const r = await api('/api/items/search?q='+encodeURIComponent(q)+'&kind='+encodeURIComponent(kind)+'&limit=80');
+    $('search-stat').textContent = r.loading ? 'PVF 索引仍在背景載入，請稍後再試' : ('找到 '+fmt(r.total)+' 筆（顯示前 '+r.items.length+' 筆 · 來源 '+r.source+'）');
+    const tb = $('search-tbody');
+    if(!r.items.length){ tb.innerHTML='<tr><td colspan="4" class="hint">查無符合項目</td></tr>'; return; }
+    tb.innerHTML = r.items.map(it=>{
+      const cls = it.kind==='装备'?'eq':it.kind==='道具'?'it':it.kind==='宠物'?'pet':'sk';
+      const safeName = esc(it.name).replace(/'/g, '');
+      return '<tr>'+
+        '<td><code>'+it.id+'</code></td>'+
+        '<td><b>'+esc(it.name)+'</b></td>'+
+        '<td><span class="badge '+cls+'">'+esc(it.kind)+'</span></td>'+
+        '<td><button class="sm" onclick="pickItem('+it.id+')">填入</button> <button class="sm pri" onclick="quickMail('+it.id+',\''+safeName+'\')">直發×1</button></td>'+
+        '</tr>';
+    }).join('');
+  }catch(e){ toast(e.message,'err'); }
+}
+window.pickItem = id => { $('m-item').value = id; toast('已填入物品 ID: ' + id, 'info'); };
+window.quickMail = async (id, name) => {
+  try{
+    const cid = needChar();
+    await gm('mail', {characterId:cid, itemId:id, count:1, gold:0, subject:'GM發放'});
+    toast('已寄出 ' + name + ' (ID:' + id + ') ×1 至角色郵箱');
+  }catch(e){ toast(e.message,'err'); }
+};
+$('btn-search').onclick = doSearch;
+$('q-text').onkeydown = e => { if(e.key==='Enter') doSearch(); };
+document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{ $('q-text').value=b.dataset.q; doSearch(); });
+
+$('btn-send-mail').onclick = async () => {
+  try{
+    const cid = needChar();
+    const itemId = Number($('m-item').value);
+    const count = Number($('m-count').value||1);
+    const gold = Number($('m-gold').value||0);
+    const subject = $('m-subject').value.trim() || 'GM發放';
+    if(!itemId) throw new Error('請輸入或選取物品 ID');
+    await gm('mail', {characterId:cid, itemId, count, gold, subject});
+    toast('郵件已寄出：物品 ' + itemId + ' ×' + count + (gold ? (' + 金幣 ' + fmt(gold)) : ''));
+  }catch(e){ toast(e.message,'err'); }
+};
+
+$('btn-inbox-clear').onclick = async () => {
+  try{
+    const cid = needChar();
+    if(!confirm('確定刪除此角色的所有信件？此操作無法復原。')) return;
+    const r = await api('/api/inbox-clear', {characterId:cid});
+    toast('已刪除 ' + ((r.data && r.data.removed) || 0) + ' 封信件');
+    $('btn-inbox').click();
+  }catch(e){ toast(e.message,'err'); }
+};
+
+$('btn-inbox').onclick = async () => {
+  try{
+    const cid = needChar();
+    const r = await gm('inbox', {characterId:cid});
+    const d = (r.data && r.data.inbox) ? r.data.inbox : (r.data || {});
+    const mails = d.mails || [];
+    $('inbox-box').innerHTML = '<div class="hint">共 '+(d.total||mails.length)+' 封 · 未讀 '+(d.unread||0)+' 封</div>' +
+      (mails.length ? mails.slice(0,30).map(m=>'<div style="padding:5px 0;border-bottom:1px solid var(--line)"><b>'+esc(m.title||m.subject||'系統郵件')+'</b> · 來自 '+esc(m.sender||'系統')+(m.gold?' · 金幣 '+fmt(m.gold):'')+'</div>').join('') : '<div class="hint">收件箱為空</div>');
+  }catch(e){ toast(e.message,'err'); }
+};
+
+window.setLevelQuick = async lv => {
+  $('r-level').value = lv;
+  try{ const cid=needChar(); await gm('level',{characterId:cid, level:lv}); toast('等級已設為 Lv.'+lv); refreshAll(); }catch(e){ toast(e.message,'err'); }
+};
+$('btn-level').onclick = () => setLevelQuick(Number($('r-level').value));
+
+window.doGold = async (amt, isSet) => {
+  try{ const cid=needChar(); await gm('gold',{characterId:cid, amount:amt, set:isSet}); toast(isSet?('金幣已設為 '+fmt(amt)):('金幣已增加 '+fmt(amt))); refreshAll(); }catch(e){ toast(e.message,'err'); }
+};
+$('btn-gold-add').onclick = () => doGold(Number($('r-gold').value), false);
+$('btn-gold-set').onclick = () => doGold(Number($('r-gold').value), true);
+
+window.doCera = async (amt, isSet) => {
+  try{ const cid=needChar(); await gm('cera',{characterId:cid, amount:amt, set:isSet}); toast(isSet?('點券已設為 '+fmt(amt)):('點券已增加 '+fmt(amt))); refreshAll(); }catch(e){ toast(e.message,'err'); }
+};
+$('btn-cera-add').onclick = () => doCera(Number($('r-cera').value), false);
+$('btn-cera-set').onclick = () => doCera(Number($('r-cera').value), true);
+
+window.doFtg = async amt => {
+  $('r-ftg').value = amt;
+  try{ const cid=needChar(); await gm('fatigue',{characterId:cid, fatigue:amt, amount:amt, set:true}); toast('疲勞值已設為 '+amt); refreshAll(); }catch(e){ toast(e.message,'err'); }
+};
+$('btn-ftg').onclick = () => doFtg(Number($('r-ftg').value));
+
+$('btn-tut-one').onclick = async () => {
+  try{ const cid=needChar(); await api('/api/tutorial/finish',{characterId:cid}); toast('已標記此角色完成新手教學'); refreshAll(); }catch(e){ toast(e.message,'err'); }
+};
+$('btn-tut-all').onclick = async () => {
+  try{ const r=await api('/api/tutorial/finish',{characterId:0}); toast('已檢查 '+r.data.checkedCount+' 名角色，補標記 '+r.data.updatedCount+' 名'); refreshAll(); }catch(e){ toast(e.message,'err'); }
+};
+
+$('btn-q-load').onclick = async () => {
+  try{
+    const cid=needChar();
+    const r=await gm('quests',{characterId:cid});
+    const d=r.data||{};
+    $('q-summary').innerHTML = '進行中任務：<b>'+(d.active||[]).length+'</b> 個 · 已完成任務：<b>'+(d.completedCount||0)+'</b> 個';
+  }catch(e){ toast(e.message,'err'); }
+};
+$('btn-q-level').onclick = async () => {
+  try{
+    const cid=needChar();
+    const prev=await gm('quest-preview',{characterId:cid, awaken:false, faction:0});
+    const token = prev.data && prev.data.token;
+    if(!token) throw new Error('目前沒有可批次完成的等級範圍任務');
+    await gm('quest-level',{characterId:cid, token, awaken:false, faction:0});
+    toast('已完成等級範圍內主線任務，請重新登入查看');
+  }catch(e){ toast(e.message,'err'); }
+};
+$('btn-q-comp').onclick = async () => {
+  try{ const cid=needChar(); const qid=Number($('q-id').value); await gm('quest-complete',{characterId:cid, questId:qid}); toast('任務 '+qid+' 已標記完成'); }catch(e){ toast(e.message,'err'); }
+};
+$('btn-q-uncomp').onclick = async () => {
+  try{ const cid=needChar(); const qid=Number($('q-id').value); await gm('quest-uncomplete',{characterId:cid, questId:qid}); toast('任務 '+qid+' 已取消完成'); }catch(e){ toast(e.message,'err'); }
+};
+$('btn-cnt-load').onclick = async () => {
+  try{
+    const cid=needChar();
+    const r=await gm('gm-counts',{characterId:cid});
+    const list = (r.data && (r.data.items || r.data.counts)) || [];
+    $('cnt-box').innerHTML = list.length ? list.map(x=>'<div class="row" style="justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--line)"><span>'+esc(x.label||x.key)+' ('+(x.used??x.value??0)+'/'+(x.limit??'-')+')</span><button class="sm" onclick="resetCnt(\''+esc(x.key)+'\')">歸零</button></div>').join('') : '<div class="hint">目前無副本次數紀錄</div>';
+  }catch(e){ toast(e.message,'err'); }
+};
+window.resetCnt = async key => {
+  try{ const cid=needChar(); await gm('gm-count-set',{characterId:cid, key, value:0}); toast('副本次數已重置'); $('btn-cnt-load').click(); }catch(e){ toast(e.message,'err'); }
+};
+
+$('btn-gear-load').onclick = async () => {
+  try{
+    const cid=needChar();
+    const r=await gm('gm-gear',{characterId:cid});
+    const items=(r.data && r.data.items)||[];
+    $('gear-tbody').innerHTML = items.length ? items.map(g=>'<tr>'+
+      '<td>'+esc(g.location||g.slot)+'</td>'+
+      '<td><code>'+g.itemId+'</code></td>'+
+      '<td><input id="glv-'+g.slot+'" type="number" value="'+(g.level||0)+'" min="0" max="31" style="width:70px"></td>'+
+      '<td><input id="gfg-'+g.slot+'" type="number" value="'+(g.forge||0)+'" min="0" max="8" style="width:65px"></td>'+
+      '<td><button class="sm pri" onclick="saveGear('+g.slot+')">套用強化</button></td>'+
+      '</tr>').join('') : '<tr><td colspan="5" class="hint">此角色目前無可編輯裝備</td></tr>';
+  }catch(e){ toast(e.message,'err'); }
+};
+window.saveGear = async slot => {
+  try{
+    const cid=needChar();
+    const level=Number($('glv-'+slot).value||0);
+    const forge=Number($('gfg-'+slot).value||0);
+    await gm('gm-gear-set',{characterId:cid, slot, mode: level>0?'Upgrade':'None', level, forge, attribute:'None'});
+    toast('裝備強化已更新');
+  }catch(e){ toast(e.message,'err'); }
+};
+
+async function loadGuilds(){
+  try{
+    const r=await api('/api/guild/status');
+    const gs=(r.data && r.data.guilds)||[];
+    $('guild-list').innerHTML = gs.length ? gs.map(g=>
+      '<div style="border:1px solid var(--line);border-radius:8px;padding:12px;margin-bottom:8px;background:#f8fafc">'+
+      '<div class="row" style="justify-content:space-between"><div><b>'+esc(g.name)+'</b> <span class="badge eq">Lv.'+g.level+' · '+esc(g.tierName)+'</span></div><span class="hint">ID:'+g.id+' · 會長：'+esc(g.leaderName)+'</span></div>'+
+      '<div class="hint" style="margin-top:4px">經驗：'+fmt(g.xp)+' / '+fmt(g.maxXp)+' · 公會資金：'+fmt(g.funds)+' / '+fmt(g.maxFunds)+' · 晶體：'+fmt(g.crystals)+' / '+fmt(g.maxCrystals)+'</div>'+
+      '<div class="hint">公告：'+esc(g.notice||'（無）')+'</div>'+
+      '<div class="hint" style="margin-top:4px">成員 ('+g.memberCount+')：'+(g.members||[]).map(m=>esc(m.name)+(m.isLeader?'[會長]':'')).join('、')+'</div>'+
+      '</div>'
+    ).join('') : '<div class="hint">尚未建立公會，點擊下方按鈕可一鍵建立 Lv.50 滿級公會。</div>';
+  }catch(e){ toast(e.message,'err'); }
+}
+$('btn-g-load').onclick = loadGuilds;
+$('btn-g-max').onclick = async () => {
+  try{
+    const body = { joinAll: $('g-joinall').checked };
+    if($('g-name').value.trim()) body.name = $('g-name').value.trim();
+    if($('g-notice').value.trim()) body.notice = $('g-notice').value.trim();
+    const r = await api('/api/guild/max', body);
+    toast('公會「'+r.data.name+'」已更新為 Lv.'+r.data.level+' 滿級（新加入 '+r.data.joined+' 人）');
+    loadGuilds(); refreshAll();
+  }catch(e){ toast(e.message,'err'); }
+};
+$('btn-g-join').onclick = async () => {
+  try{ const cid=needChar(); const r=await api('/api/guild/join',{characterId:cid}); toast('已加入公會：'+r.data.guildName); loadGuilds(); refreshAll(); }catch(e){ toast(e.message,'err'); }
+};
+$('btn-g-leave').onclick = async () => {
+  try{ const cid=needChar(); await api('/api/guild/leave',{characterId:cid}); toast('已退出公會'); loadGuilds(); refreshAll(); }catch(e){ toast(e.message,'err'); }
+};
+$('btn-g-create').onclick = async () => {
+  try{
+    const cid=needChar();
+    const name=$('g-new-name').value.trim();
+    if(!name) throw new Error('請輸入新公會名稱');
+    const r=await api('/api/guild/create',{name, leaderCharId:cid});
+    toast('已建立滿級公會「'+r.data.name+'」Lv.'+r.data.level);
+    loadGuilds(); refreshAll();
+  }catch(e){ toast(e.message,'err'); }
+};
+
+$('btn-acc').onclick = async () => {
+  try{
+    const account=$('acc-u').value.trim(), password=$('acc-p').value;
+    await api('/api/create-account',{account, password});
+    toast('帳號已建立：'+account); $('acc-u').value=''; $('acc-p').value='';
+  }catch(e){ toast(e.message,'err'); }
+};
+$('btn-hist').onclick = async () => {
+  try{
+    const cid=needChar();
+    const r=await gm('gm-history',{characterId:cid});
+    const list=(r.data && r.data.items)||[];
+    $('hist-box').innerHTML = list.length ? list.map(h=>'<div class="row" style="justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--line)"><span>'+esc(h.time)+' · '+esc(h.label)+'</span><button class="sm warn" onclick="undoSnap(\''+esc(h.id)+'\')">撤銷</button></div>').join('') : '<div class="hint">尚無修改紀錄</div>';
+  }catch(e){ toast(e.message,'err'); }
+};
+window.undoSnap = async id => {
+  try{ const cid=needChar(); await gm('gm-undo',{characterId:cid, snapshot:id}); toast('已撤銷該筆修改'); $('btn-hist').click(); refreshAll(); }catch(e){ toast(e.message,'err'); }
+};
+$('btn-ev-load').onclick = async () => {
+  try{
+    const r=await gm('events-status',{});
+    evState = r.data;
+    const evs = (evState && evState.events) || [];
+    $('ev-box').innerHTML = '<div class="row" style="margin-bottom:8px"><label><input id="ev-master" type="checkbox" '+(evState.masterEnabled?'checked':'')+'> 總活動開關</label><button class="sm pri" onclick="saveEvents()">儲存活動設定</button></div>' +
+      evs.map(e=>'<div class="row" style="padding:4px 0;border-bottom:1px solid var(--line)"><label><input type="checkbox" class="ev-chk" data-id="'+e.id+'" data-name="'+esc(e.name)+'" '+(e.enabled?'checked':'')+'> ['+e.id+'] '+esc(e.name)+'</label></div>').join('');
+  }catch(e){ toast(e.message,'err'); }
+};
+window.saveEvents = async () => {
+  try{
+    if(!evState) return;
+    const changes = Array.from(document.querySelectorAll('.ev-chk')).map(x=>({id:Number(x.dataset.id), name:x.dataset.name, enabled:x.checked}));
+    const r = await gm('events-update', {revision:evState.revision, masterEnabled:$('ev-master').checked, changes});
+    evState = r.data;
+    toast('活動設定已儲存');
+  }catch(e){ toast(e.message,'err'); }
+};
+
+refreshAll();
+setTimeout(refreshAll, 2500);
+</script>
+</body>
+</html>
+""";
+    }
+}

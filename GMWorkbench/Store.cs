@@ -32,7 +32,7 @@ namespace GMWorkbench
     // whole file on every save, so edits made while it runs are invisible to
     // it and get overwritten by its next save. GameRunning() detects the
     // server via state/server.lock (held FileShare.None for its lifetime).
-    public sealed class GameStore
+    public sealed partial class GameStore
     {
         public string GameRoot { get; private set; }
         public string StateDir { get; private set; }
@@ -203,8 +203,14 @@ namespace GMWorkbench
             try { return n.GetValue<long>(); }
             catch
             {
-                try { return (long)n.GetValue<double>(); }
-                catch { return fallback; }
+                // Nodes created in-memory from int (e.g. new guild groups)
+                // do not convert to long via GetValue<long>().
+                try { return n.GetValue<int>(); }
+                catch
+                {
+                    try { return (long)n.GetValue<double>(); }
+                    catch { return fallback; }
+                }
             }
         }
 
@@ -384,6 +390,16 @@ namespace GMWorkbench
         private string EditFile(string path, Func<JsonObject, string> loadAndMutate,
                                 Func<byte[], JsonObject> load, string auditAction, string actor)
         {
+            return EditFileData(path, root => (loadAndMutate(root), (object)null),
+                                load, auditAction, actor).Detail;
+        }
+
+        // Same safe-write protocol, but the mutation also returns a data
+        // payload for the old panel API responses.
+        private (string Detail, object Data) EditFileData(
+            string path, Func<JsonObject, (string, object)> loadAndMutate,
+            Func<byte[], JsonObject> load, string auditAction, string actor)
+        {
             lock (_gate)
             {
                 Directory.CreateDirectory(StateDir);
@@ -392,7 +408,7 @@ namespace GMWorkbench
                     bool existed = File.Exists(path);
                     byte[] original = existed ? File.ReadAllBytes(path) : null;
                     JsonObject root = load(original);
-                    string detail = loadAndMutate(root);
+                    (string detail, object data) = loadAndMutate(root);
                     string text = root.ToJsonString();
                     JsonNode.Parse(text); // refuse to write unparseable output
                     if (existed) Backup(path, original);
@@ -414,7 +430,7 @@ namespace GMWorkbench
                         catch { /* best effort */ }
                     }
                     Audit(actor, auditAction, detail);
-                    return detail;
+                    return (detail, data);
                 }
             }
         }
