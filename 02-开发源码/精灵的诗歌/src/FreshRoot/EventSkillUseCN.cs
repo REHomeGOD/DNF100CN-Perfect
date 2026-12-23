@@ -44,7 +44,9 @@ public sealed partial class GameServer
         // use is ineligible. Never issue a second inventory debit here.
         var receipt=s.PaidSkillCubes;
         s.PaidSkillCubes=null;
-        if (body.Length!=11 || s.Phase!="Dungeon" || s.DungeonId==0 || s.PlayerDead ||
+        // 本版客户端 C38 實測為 15 字節（舊格式 11 字節），技能 ID 同在偏移 1；
+        // 只認 11 會把全部技能使用事件丟掉，成長任務永遠不計數。
+        if (body.Length is not (11 or 15) || s.Phase!="Dungeon" || s.DungeonId==0 || s.PlayerDead ||
             s.SettlementStarted || s.Selected is not {} row || !CurrentPlayer(s)) return;
         int skill=BitConverter.ToUInt16(body,1);
         if (skill==0) return;
@@ -61,8 +63,10 @@ public sealed partial class GameServer
         // Classify before considering the skill-switch mission (not an awakening).
         bool title=awakening!=0 || (stage>=1 &&
             AwakeningProfiles.Get(row.Job,branch,stage)?.Selectable is [var first,..] && first==skill);
-        int mission=row.Level>=100 ? awakening : 0;
-        if (mission==0 && row.Level>=100 && SkillSwitchCN.Has(row) &&
+        // 成長類任務練級期間就計數：二覺技能（13）在 Lv75 二覺後即可完成，
+        // 不能再用 Lv100 門檻擋；三覺技能（22）本身是 Lv100 技能，維持門檻。
+        int mission=awakening==13 || row.Level>=100 ? awakening : 0;
+        if (mission==0 && SkillSwitchCN.Has(row) &&
             SkillSwitchCN.Read(row)?.Skill==skill && _store.ActiveSwitch(row).Skill==skill)
             mission=15;
         int paid=receipt is {} cost && cost.Character==row.Id && cost.Dungeon==s.DungeonId &&
