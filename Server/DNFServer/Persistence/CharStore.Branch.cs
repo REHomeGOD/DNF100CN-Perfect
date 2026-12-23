@@ -89,20 +89,22 @@ public static class SkillBranches
         foreach (var row in extra)
             if (row.Length == 3 && row[1] > 0) yield return row;
     }
-    public static void Grant(System.Collections.Generic.Dictionary<int,(int Level,int Slot)> skills,byte grow,int level,int job=0)
+    public static void Grant(System.Collections.Generic.Dictionary<int,(int Level,int Slot)> skills,byte grow,int level,int job=0,bool duel=false)
     {
         var basic=BasicGrants(job,grow&15,level);
         var used=skills.Values.Select(s=>s.Slot).ToHashSet();
-        foreach(var row in basic.Concat(AwakeningProfiles.SkillFloors(job,grow))) {
+        // B 版决斗技能规则：duel 时用决斗觉醒授予表，1.1 源无此参数，同步时保留。
+        var awakening = duel ? DuelSkillRules.AwakeningGrants(job, grow) : AwakeningProfiles.SkillFloors(job, grow);
+        foreach(var row in basic.Concat(awakening)) {
             if(row.Length!=3||row[2]>level||skills.TryGetValue(row[0],out var old)&&old.Level>=row[1])continue;
             var def=Get(job,row[0],grow);if(def==null)continue;
             int slot=skills.TryGetValue(row[0],out old)?old.Slot:SkillCatalog.AllocateSlot(used,def.Active);used.Add(slot);skills[row[0]]=(row[1],slot);
         }
     }
-    public static int[][] Initial(byte grow,int level,int job=0)
+    public static int[][] Initial(byte grow,int level,int job=0,bool duel=false)
     {
         var skills=job==0?SkillCatalog.InitialSkills.ToDictionary(s=>s[0],s=>(Level:s[1],Slot:s[2])):new System.Collections.Generic.Dictionary<int,(int Level,int Slot)>();
-        Grant(skills,grow,level,job);return skills.Select(s=>new[]{s.Key,s.Value.Level,s.Value.Slot}).ToArray();
+        Grant(skills,grow,level,job,duel);return skills.Select(s=>new[]{s.Key,s.Value.Level,s.Value.Slot}).ToArray();
     }
     private sealed record Metadata(int[] Growth,int[] Max,int[] Cost,int[] Required,int[] Interval,int[] Prereq,bool Active,int[] Tp);
     private static readonly Lazy<System.Collections.Generic.Dictionary<int,System.Collections.Generic.Dictionary<int,Metadata>>> Data=new(()=>{

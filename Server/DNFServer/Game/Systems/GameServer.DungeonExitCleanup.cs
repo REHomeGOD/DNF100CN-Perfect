@@ -175,7 +175,7 @@ public sealed partial class GameServer
             planned.AddRange(ordinary);
         }
         var slots = batch.Select(t => (ushort)t.Slot).ToArray();
-        var committed = _store.CommitDisassemblyWithPieces(row, slots, planned, out var epic, ownMachine, -1, gain);
+        var committed = _store.CommitDisassemblyWithPieces(row, slots, planned, out var epic, out _, ownMachine, -1, gain);
         epicPieces = epic.Count > 0;
         return committed;
     }

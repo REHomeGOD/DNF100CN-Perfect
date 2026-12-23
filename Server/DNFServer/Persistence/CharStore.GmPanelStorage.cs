@@ -202,32 +202,32 @@ public sealed partial class CharStore
     }
     private object PanelGuildWrite(CharRow row,JsonElement edit)
     {
+        // B 公会模型：update/finish 沿用既有 GuildRegistry 写入；1.1 的退会冷却在 B 模型下不存在。
+        if(edit.ActionName()=="cooldown")
+            throw new InvalidDataException("当前角色没有可清除的退会冷却。");
         var registry=JsonSerializer.Deserialize<GuildBook>(JsonSerializer.Serialize(_file.GuildRegistry))??new GuildBook();
         int id=edit.Number("id",1,int.MaxValue);
         var g=registry.Guilds.FirstOrDefault(x=>x.Id==id)??throw new InvalidDataException("公会已变化。");
         switch(edit.ActionName())
         {
-            if(!b.People.TryGetValue(row.Id,out var m)||m.Guild>0||m.Left<0)throw new InvalidDataException("当前角色没有可清除的退会冷却。");
-            b.People[row.Id]=m with{Left=-1};
-        }
-        else
-        {
-            int id=edit.Number("id",1,int.MaxValue);
-            if(!b.Groups.TryGetValue(id,out var old))throw new InvalidDataException("公会已变化。");
-            var group=GuildCN.Roll(old,now.ToUnixTimeSeconds());
-            if(edit.ActionName()=="finish"&&group.Promotion>0&&group.Tier<5)
-                b.Groups[id]=group with{Promotion=0,Tier=group.Tier+1};
-            else if(edit.ActionName()=="update")
-            {
-                b.Groups[id]=group with{Xp=edit.Number("xp",0,GuildCN.Goals[^1]),Funds=edit.Number("funds",0,GuildCN.FundsCap[group.Tier]),Crystals=edit.Number("crystals",0,5000)};
+            case "update":
+                g.Experience=(ulong)Math.Max(0,edit.Number("xp",0,int.MaxValue));
+                g.Funds=edit.Number("funds",0,int.MaxValue);
+                g.GuildCrystal=(uint)edit.Number("crystals",0,int.MaxValue);
                 if(edit.TryGetProperty("points",out _))
                 {
-                    int member=edit.Number("member",1,int.MaxValue);
-                    if(!b.People.TryGetValue(member,out var p)||p.Guild!=id)throw new InvalidDataException("成员不属于所选公会。");
-                    b.People[member]=GuildCN.Roll(p,now) with{Points=edit.Number("points",0,1000000)};
+                    int member=edit.Number("member",0,int.MaxValue);
+                    if(g.Members.TryGetValue(member,out var m))
+                        g.Members[member]=m with{Contribution=edit.Number("points",0,int.MaxValue)};
                 }
-            }
-            else throw new InvalidDataException("当前没有进行中的升级。");
+                if(edit.TryGetProperty("guildPoints",out _))
+                    g.GuildPoints=edit.Number("guildPoints",0,int.MaxValue);
+                break;
+            case "finish":
+                if(g.GuardianLevel<5)g.GuardianLevel++;
+                g.GuardianUpgradeEndsAt=0;
+                break;
+            default: throw new InvalidDataException("当前没有进行中的守护石升级。");
         }
         var next=_file.StageRoster();next.GuildRegistry=registry;SaveFile(next);
         return new{message="已更新公会记录。"};

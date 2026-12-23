@@ -162,7 +162,7 @@ public sealed partial class GameServer
     }
     private byte[] NativePartyRemoval(GameSession s,uint partyId)
     {var channel=ChannelOp1For(s);var b=new List<byte>();Wire.PutU16(b,1);Wire.PutU16(b,9999);Wire.PutU16(b,(ushort)partyId);b.Add(channel[7]);b.Add(channel[9]);b.Add(0);b.Add(3);b.Add(0);return b.ToArray();}
-    private byte[] NativePartyInfo(GameSession s, bool refresh = false)
+    private byte[] NativePartyInfo(GameSession s, bool refresh = false, bool listing = false)
     {
         var channel=ChannelOp1For(s);var b=new List<byte>();Wire.PutU16(b,1);Wire.PutU16(b,s.PartyId==0?(ushort)9999:(ushort)s.PartyId);Wire.PutU16(b,(ushort)s.PartyId);b.Add(channel[7]);b.Add(channel[9]);b.Add(0);b.Add(s.PartyId==0?(byte)3:refresh?(byte)1:(byte)0);b.Add(0);
         if(s.PartyId==0)return b.ToArray();
@@ -195,6 +195,8 @@ public sealed partial class GameServer
         var now=DateTimeOffset.UtcNow;
         var statuses=new List<(ushort Used,ushort Max,int Daily,int Weekly)>();
         foreach(var m in members){
+            // B 版城镇招募列表：listing 时不暴露成员疲劳。
+            if(listing){statuses.Add((0,0,0,0));continue;}
             CharRow row=null;
             if(_online.TryGetValue((int)m.Item2,out var ms)&&ms.Selected!=null)row=ms.Selected;
             else row=_store.FindCharacter((int)m.Item2);
