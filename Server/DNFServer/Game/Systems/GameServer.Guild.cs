@@ -74,52 +74,54 @@ public static class GuildClientPackets
         return w.ToArray();
     }
 
-    // N70：100 客户端完整结构（含 6 条 28B 职级行、已购买内容与 29B 成长段）。
-    public static byte[] Info(Guild g, byte grade)
+    // N70：CN100 读取器格式（对照 1.1 Packets.GuildInfo）。
+    // 旧版把「是否会长」写进等级位、职级位写 0，客户端因此显示 Lv1 且「尚未加入公会」。
+    public static byte DisplayLevel(Guild g) =>
+        (byte)Math.Min(Math.Max(1, (int)g.GuardianLevel) * 10,
+            CharStore.GuildClassOf(g) * 10 + CharStore.GuildLevelOf(g));
+
+    public static byte[] Info(Guild g, byte grade, int characterId = 0)
     {
         var w = new List<byte>();
         PutText(w, g.Name, 50);
-        w.Add(grade == 1 ? (byte)1 : (byte)0);
+        w.Add(DisplayLevel(g));
         w.Add(0);
         Wire.PutU16(w, (ushort)Math.Min(ushort.MaxValue, g.Members.Count));
         w.Add(0);
         PutBlockText(w, g.Notice ?? "", 256, true);
-        w.Add(0); w.Add(0); w.Add(0);
-        uint mark = g.Mark is > 0 and <= 15 ? g.Mark : 1u;
-        Wire.PutU32(w, mark);
-        Wire.PutU32(w, (uint)Math.Clamp(g.Funds, 0, uint.MaxValue));
-        PutText(w, "", 1024);
-        PutText(w, "", 17);
-        Wire.PutU16(w, 0);
-        PutBlockText(w, g.Promotion ?? "", 256, true);
-        string[] gradeNames = { "", "会长", "副会长", "高级会员", "普通会员", "新进会员" };
+        w.Add(grade is >= 1 and <= 5 ? grade : (byte)4);
+        w.Add(0); w.Add(0);
+        Wire.PutU32(w, 0);
+        Wire.PutU32(w, (uint)Math.Clamp(g.CreatedAt, 0, uint.MaxValue));
+        PutBlockText(w, g.Notice ?? "", 256, true);
+        PutText(w, MasterName(g), 17);
+        Wire.PutU16(w, 1000);
+        PutBlockText(w, "", 256, true);
+        string[] gradeNames = { "会长", "副会长", "优秀会员", "普通会员", "新会员", "临时会员" };
         for (int i = 0; i < 6; i++)
         {
-            Wire.PutU32(w, Permissions((byte)i));
+            Wire.PutU32(w, i == 0 ? 0x7fffffffu : 0u);
             byte[] nb = Gbk.GetBytes(gradeNames[i]);
             w.AddRange(nb);
             w.AddRange(new byte[24 - nb.Length]);
         }
-        var contents = g.PurchasedContents.OrderBy(x => x).ToArray();
-        w.Add((byte)Math.Min(contents.Length, 255));
-        foreach (uint id in contents.Take(255))
-        {
-            w.Add((byte)id); Wire.PutU32(w, 0); w.Add(0); Wire.PutU32(w, 0);
-        }
-        // 100 客户端固定 28B 段
-        Wire.PutU32(w, 0); w.Add(0); Wire.PutU32(w, 0); w.Add(0);
-        Wire.PutU32(w, 0); Wire.PutU32(w, 0); Wire.PutU32(w, 0); Wire.PutU32(w, 0); Wire.PutU16(w, 0);
+        w.Add(0); // 已购买服务计数（CN100 固定段）
+        Wire.PutU32(w, (uint)Math.Clamp(g.Funds, 0, uint.MaxValue));
+        w.Add(0);
+        Wire.PutU32(w, 0); // wins
+        w.Add(0);
+        g.Members.TryGetValue(characterId, out var self);
+        Wire.PutU32(w, (uint)Math.Clamp(self?.Contribution ?? 0, 0, uint.MaxValue));
+        Wire.PutU32(w, (uint)Math.Clamp(self?.MonthlyContribution ?? 0, 0, uint.MaxValue));
+        Wire.PutU32(w, 0); Wire.PutU32(w, 0); Wire.PutU16(w, 0);
         w.Add(0); w.Add(0);
-        Wire.PutU32(w, g.Tags);
-        w.Add(g.RecruitmentMode);
-        Wire.PutU32(w, 0);
-        // 29B 成长/资金段：Class/Level/Experience/TodayExp/PublicFunds/GuildCrystal/Mode
-        Wire.PutU32(w, CharStore.GuildClassOf(g));
-        Wire.PutU32(w, CharStore.GuildLevelOf(g));
-        w.AddRange(BitConverter.GetBytes(g.Experience));
-        Wire.PutU32(w, 0);
-        Wire.PutU32(w, g.PublicFunds);
+        Wire.PutU32(w, 0); w.Add(0); Wire.PutU32(w, 0);
         Wire.PutU32(w, g.GuildCrystal);
+        Wire.PutU32(w, (uint)Math.Max(1, (int)g.GuardianLevel));
+        w.AddRange(BitConverter.GetBytes((long)Math.Min(g.Experience, (ulong)long.MaxValue)));
+        Wire.PutU32(w, 0);
+        Wire.PutU32(w, (uint)Math.Clamp(g.Funds, 0, uint.MaxValue));
+        Wire.PutU32(w, (uint)Math.Clamp(g.GuildPoints, 0, uint.MaxValue));
         w.Add(0);
         return w.ToArray();
     }
@@ -156,33 +158,41 @@ public static class GuildClientPackets
         return w.ToArray();
     }
 
-    public static byte[] Members(Guild g, Func<int, CharRow?> lookup, Func<int, byte>? channel, bool all)
+    // C67/C139/C140/C141：CN100 读取器格式（对照 1.1 Packets.GuildMembers）。
+    public static byte[] Members(Guild g, Func<int, CharRow?> lookup, Func<int, byte>? channel, bool all, int who = 0, byte region = 0, ushort op = 140)
     {
+        bool first = op is 67 or 140;
         var w = new List<byte> { 1 };
         Wire.PutU32(w, (uint)g.Id);
-        PutText(w, g.Name, 31);
-        int count = g.Members.Count;
-        Wire.PutU16(w, (ushort)Math.Min(ushort.MaxValue, count));
-        Wire.PutU16(w, (ushort)Math.Min(ushort.MaxValue, count));
-        foreach (var kv in g.Members.OrderBy(k => k.Key))
+        if (first)
+        {
+            PutText(w, g.Name, 31);
+            Wire.PutU16(w, (ushort)Math.Min(ushort.MaxValue, g.Members.Count));
+        }
+        Wire.PutU16(w, (ushort)(first ? Math.Min(ushort.MaxValue, g.Members.Count) : 0));
+        if (first) foreach (var kv in g.Members.OrderBy(k => k.Key))
         {
             var ch = lookup(kv.Key);
-            byte grade = GradeByte(g, kv.Key);
+            bool live = kv.Key == who;
             Wire.PutU32(w, (uint)kv.Key);
             PutText(w, kv.Value.Name ?? "", 31);
-            PutText(w, kv.Value.Memo ?? "", 21);
-            Wire.PutU16(w, (ushort)Math.Clamp(ch?.Level ?? 1, 0, 65535));
+            PutText(w, "", 21);
+            Wire.PutU16(w, (ushort)(live ? kv.Key : 0));
             w.Add((byte)Math.Clamp(ch?.Job ?? 0, 0, 255));
             w.Add(ch == null ? (byte)0 : CharStore.GetGrowType(ch));
-            w.Add(1); w.Add(0);
-            w.Add(channel?.Invoke(kv.Key) ?? (byte)255);
-            w.Add(1); w.Add(0);
-            w.Add(grade);
-            Wire.PutU32(w, 0);
-            Wire.PutU32(w, (uint)kv.Key);
-            w.Add(1);
-            PutText(w, "", 31);
-            w.Add(1); w.Add(1); w.Add(0); w.Add(0);
+            w.Add((byte)Math.Clamp(ch?.Level ?? 1, 0, 255));
+            w.Add(live ? (byte)1 : (byte)0);
+            w.Add(live ? region : (channel?.Invoke(kv.Key) ?? (byte)255));
+            w.Add(GradeByte(g, kv.Key));
+            w.Add(live ? (byte)1 : (byte)0);
+            w.Add(region);
+            Wire.PutU32(w, (uint)Math.Clamp(kv.Value.Contribution, 0, uint.MaxValue));
+            Wire.PutU32(w, (uint)Math.Clamp(kv.Value.MonthlyContribution, 0, uint.MaxValue));
+            w.Add(0);
+            PutText(w, kv.Value.Memo ?? "", 31);
+            w.Add(0);
+            w.Add(region); w.Add(0);
+            w.Add(live ? (byte)1 : (byte)0);
             Wire.PutU32(w, 0); Wire.PutU32(w, 0); Wire.PutU32(w, 0);
             w.Add(0); w.Add(0);
         }
@@ -190,29 +200,23 @@ public static class GuildClientPackets
         return w.ToArray();
     }
 
-    public static List<(ushort Opcode, byte[] Body)> MemberGradePages(Guild g)
+    // C1447/C1448：CN100 读取器格式（对照 1.1 Packets.GuildGrades）。
+    public static List<(ushort Opcode, byte[] Body)> MemberGradePages(Guild g, Func<int, CharRow?>? lookup = null, int who = 0, byte region = 0, ushort op = 1447)
     {
-        var pages = new List<(ushort, byte[])>();
         var members = g.Members.OrderBy(k => k.Key).ToArray();
-        const int rowsPerPage = 128;
-        for (int offset = 0; offset < Math.Max(1, members.Length); offset += rowsPerPage)
+        var w = new List<byte> { 1 };
+        Wire.PutU32(w, (uint)g.Id);
+        if (op == 1447) Wire.PutU16(w, (ushort)Math.Min(ushort.MaxValue, members.Length));
+        Wire.PutU16(w, (ushort)(op == 1447 ? Math.Min(ushort.MaxValue, members.Length) : 0));
+        if (op == 1447) foreach (var kv in members)
         {
-            int count = Math.Min(rowsPerPage, Math.Max(0, members.Length - offset));
-            var w = new List<byte> { 1 };
-            Wire.PutU32(w, (uint)g.Id);
-            if (offset == 0) Wire.PutU16(w, (ushort)Math.Min(ushort.MaxValue, members.Length));
-            Wire.PutU16(w, (ushort)count);
-            for (int i = offset; i < offset + count; i++)
-            {
-                w.Add(1);
-                PutText(w, members[i].Value.Name ?? "", 50);
-                w.Add(GradeByte(g, members[i].Key));
-                w.Add(0); w.Add(0);
-            }
-            pages.Add((offset == 0 ? (ushort)1447 : (ushort)1448, w.ToArray()));
-            if (members.Length == 0) break;
+            w.Add(region);
+            PutText(w, kv.Value.Name ?? "", 50);
+            w.Add(GradeByte(g, kv.Key));
+            w.Add((byte)Math.Clamp(lookup?.Invoke(kv.Key)?.Level ?? 1, 0, 255));
+            w.Add(kv.Key == who ? (byte)1 : (byte)0);
         }
-        return pages;
+        return new List<(ushort, byte[])> { (op, w.ToArray()) };
     }
 
     public static byte[] Directory(uint total, byte page, IReadOnlyList<Guild> guilds, IReadOnlyList<(uint Guild, string Character)>? accountMembers = null)
@@ -229,9 +233,9 @@ public static class GuildClientPackets
             Wire.PutU32(w, g.Mark is > 0 and <= 15 ? g.Mark : 1u);
             PutText(w, g.Name, 256);
             PutText(w, MasterName(g), 256);
-            PutBlockText(w, g.Promotion ?? "", 256, true);
+            PutBlockText(w, string.IsNullOrWhiteSpace(g.Promotion) ? (g.Introduction ?? "") : g.Promotion, 256, true);
             if (accountMembers == null) Wire.PutU32(w, 0);
-            w.Add(0); w.Add(1);
+            w.Add(CharStore.GuildClassOf(g)); w.Add(CharStore.GuildLevelOf(g));
         }
         if (accountMembers != null)
         {
@@ -257,14 +261,14 @@ public static class GuildClientPackets
         var tags = Enumerable.Range(0, 7).Where(bit => (g.Tags & (1u << bit)) != 0).Select(bit => (byte)bit).ToArray();
         w.Add((byte)tags.Length);
         w.AddRange(tags);
-        PutBlockText(w, g.Promotion ?? "", 256, true);
+        PutBlockText(w, string.IsNullOrWhiteSpace(g.Promotion) ? (g.Introduction ?? "") : g.Promotion, 256, true);
         w.Add(g.RecruitmentMode);
         Wire.PutU32(w, g.Tags);
         Wire.PutU32(w, 0);
         Wire.PutU32(w, (uint)Math.Clamp(g.CreatedAt, 0, uint.MaxValue));
         Wire.PutU32(w, (uint)Math.Clamp(g.EffectiveMemberCapacity, 0, uint.MaxValue));
         Wire.PutU32(w, 0);
-        w.Add(0); w.Add(1);
+        w.Add(CharStore.GuildClassOf(g)); w.Add(CharStore.GuildLevelOf(g));
         return w.ToArray();
     }
 
@@ -528,9 +532,12 @@ public sealed partial class GameServer
         return peer;
     }
 
-    private async Task SendGuildInfoAsync(Stream stream, GameSession s, Guild g, byte grade, string what = "guild-info", bool hall = true)
+    private async Task SendGuildInfoAsync(Stream stream, GameSession s, Guild g, byte grade, string what = "guild-info", bool hall = true, bool entered = false)
     {
-        await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(g, grade), what + "-70");
+        // CN100 客户端靠 N58 建立「已入会」状态（1.1 登录序：58 → 70）；只发 70 会显示尚未加入。
+        if (entered && s.Selected != null)
+            await SendAsync(stream, s, 0, 58, GuildClientPackets.MemberJoined(g, s.Selected.Id, s.Selected.Name), what + "-58");
+        await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(g, grade, s.Selected?.Id ?? 0), what + "-70");
         await SendAsync(stream, s, 0, 127, new byte[] { grade }, what + "-127");
         if (hall) await SendAsync(stream, s, 0, 1819, GuildClientPackets.Hall(g), what + "-1819");
     }
@@ -538,7 +545,7 @@ public sealed partial class GameServer
     private async Task SendGuildInfoToSessionAsync(GameSession target, Guild g, byte grade, string what)
     {
         if (target.Stream == null) return;
-        await SendToSessionAsync(target, 0, 70, GuildClientPackets.Info(g, grade), what + "-70");
+        await SendToSessionAsync(target, 0, 70, GuildClientPackets.Info(g, grade, target.Selected?.Id ?? 0), what + "-70");
         await SendToSessionAsync(target, 0, 127, new byte[] { grade }, what + "-127");
         await SendToSessionAsync(target, 0, 1819, GuildClientPackets.Hall(g), what + "-1819");
     }
@@ -582,7 +589,7 @@ public sealed partial class GameServer
         PublishSelectedGuildMembership(s, "select-guild");
         var g = _store.GuildMembership(s.Selected.Id);
         if (g == null) return;
-        await SendGuildInfoAsync(stream, s, g, g.GradeOf(s.Selected.Id), "select-guild-restore", hall: false);
+        await SendGuildInfoAsync(stream, s, g, g.GradeOf(s.Selected.Id), "select-guild-restore", hall: false, entered: true);
     }
 
     private async Task RestoreGuildInTownAsync(Stream stream, GameSession s)
@@ -593,7 +600,7 @@ public sealed partial class GameServer
         byte grade = g.GradeOf(s.Selected.Id);
         int display = CharStore.GuildClassOf(g) * 10 + CharStore.GuildLevelOf(g);
         _log.Write($"DIAG guild-restore id={s.Selected.Id} guild={g.Id} name={g.Name} master={g.Master} storedGrade={(g.Members.TryGetValue(s.Selected.Id, out var mem) ? mem.Grade : (byte)255)} grade={grade} mark={g.Mark} display={display}");
-        await SendGuildInfoAsync(stream, s, g, grade, "town-guild-restore");
+        await SendGuildInfoAsync(stream, s, g, grade, "town-guild-restore", entered: true);
     }
 
     private async Task HandleClientGuildAsync(Stream stream, GameSession s, ushort op, byte[] body)
@@ -695,7 +702,7 @@ public sealed partial class GameServer
                     await SendGuildActor2Async(s, "guild-created-actor2");
                     await SendGuildBagAsync(stream, s, "guild-created-bag");
                     await SendAsync(stream, s, 0, 1819, GuildClientPackets.Hall(g), "guild-created-1819");
-                    _log.Write($"DIAG guild-created id={s.Selected.Id} guild={g.Id} name={g.Name} master={g.Master} isMaster={GuildClientPackets.Info(g, 1)[8]} gold={CharStore.GetGold(s.Selected)}");
+                    _log.Write($"DIAG guild-created id={s.Selected.Id} guild={g.Id} name={g.Name} master={g.Master} display={GuildClientPackets.DisplayLevel(g)} gold={CharStore.GetGold(s.Selected)}");
                     break;
                 }
                 case 339:
@@ -709,7 +716,7 @@ public sealed partial class GameServer
                 {
                     var g = _store.GuildMembership(s.Selected.Id);
                     if (g == null) { await SendAsync(stream, s, 1, 67, GuildClientPackets.Rejected(0), "guild-members67-reject"); break; }
-                    await SendAsync(stream, s, 1, 67, GuildClientPackets.Members(g, id => _store.FindCharacter(id), id => OnlineGuildSessions(g).FirstOrDefault(x => x.Selected?.Id == id) != null ? (byte)1 : (byte)255, false), "guild-members67");
+                    await SendAsync(stream, s, 1, 67, GuildClientPackets.Members(g, id => _store.FindCharacter(id), id => OnlineGuildSessions(g).FirstOrDefault(x => x.Selected?.Id == id) != null ? ChannelOp1For(s)[7] : (byte)255, false, s.Selected.Id, ChannelOp1For(s)[7], 67), "guild-members67");
                     break;
                 }
                 case 140:
@@ -724,14 +731,14 @@ public sealed partial class GameServer
                         break;
                     }
                     if (arg != 0 && arg != (uint)g.Id) { await SendAsync(stream, s, 1, 140, GuildClientPackets.Rejected(0), "guild-members140-reject"); break; }
-                    await SendAsync(stream, s, 1, 140, GuildClientPackets.Members(g, id => _store.FindCharacter(id), id => OnlineGuildSessions(g).FirstOrDefault(x => x.Selected?.Id == id) != null ? (byte)1 : (byte)255, true), "guild-members140");
+                    await SendAsync(stream, s, 1, 140, GuildClientPackets.Members(g, id => _store.FindCharacter(id), id => OnlineGuildSessions(g).FirstOrDefault(x => x.Selected?.Id == id) != null ? ChannelOp1For(s)[7] : (byte)255, true, s.Selected.Id, ChannelOp1For(s)[7], 140), "guild-members140");
                     break;
                 }
                 case 1447:
                 {
                     var g = _store.GuildMembership(s.Selected.Id);
                     if (g == null) { await SendAsync(stream, s, 1, 1447, GuildClientPackets.Rejected(0), "guild-grade-rows-reject1447"); break; }
-                    foreach (var page in GuildClientPackets.MemberGradePages(g))
+                    foreach (var page in GuildClientPackets.MemberGradePages(g, id => _store.FindCharacter(id), s.Selected.Id, ChannelOp1For(s)[7], 1447))
                         await SendAsync(stream, s, 1, page.Opcode, page.Body, "guild-grade-page" + page.Opcode);
                     break;
                 }
@@ -1183,7 +1190,7 @@ public sealed partial class GameServer
                         break;
                     }
                     await SendAsync(stream, s, 1, 732, GuildClientPackets.Accepted(), "guild-recruit732");
-                    await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(r.Guild, r.Guild.GradeOf(s.Selected.Id)), "guild-recruit70");
+                    await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(r.Guild, r.Guild.GradeOf(s.Selected.Id), s.Selected.Id), "guild-recruit70");
                     _log.Write($"DIAG guild-recruitment id={s.Selected.Id} guild={r.Guild.Id} mode={r.Guild.RecruitmentMode} tags={r.Guild.Tags}");
                     break;
                 }
@@ -1243,7 +1250,7 @@ public sealed partial class GameServer
                         break;
                     }
                     await SendAsync(stream, s, 1, 753, GuildClientPackets.ContentPurchased(contentId), "guild-content753");
-                    await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(r.Guild, r.Guild.GradeOf(s.Selected.Id)), "guild-content70");
+                    await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(r.Guild, r.Guild.GradeOf(s.Selected.Id), s.Selected.Id), "guild-content70");
                     if (r.CargoChanged)
                         await SendAsync(stream, s, 0, 237, GuildClientPackets.CargoSnapshot(r.Guild, false), "guild-content237");
                     _log.Write($"DIAG guild-content-bought id={s.Selected.Id} guild={r.Guild.Id} content={contentId} points={r.Guild.GuildPoints}");
@@ -1264,7 +1271,7 @@ public sealed partial class GameServer
                     }
                     ApplyGuildTicket(s, r.Row);
                     await SendAsync(stream, s, 1, 346, GuildClientPackets.Accepted(), "guild-donate346");
-                    await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(r.Guild, r.Guild.GradeOf(s.Selected.Id)), "guild-donate70");
+                    await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(r.Guild, r.Guild.GradeOf(s.Selected.Id), s.Selected.Id), "guild-donate70");
                     await SendGuildBagAsync(stream, s, "guild-donate-bag");
                     await SendAsync(stream, s, 0, 488, CrystalNotice488($"公会金币捐献成功。本服兼容金币基金余额：{r.Guild.Funds}金币。"), "guild-donate488");
                     _log.Write($"DIAG guild-donated id={s.Selected.Id} guild={r.Guild.Id} amount={amount} fund={r.Guild.Funds}");
@@ -1294,7 +1301,7 @@ public sealed partial class GameServer
                             break;
                         }
                         await SendAsync(stream, s, 1, 1762, GuildClientPackets.HallActionResult(action, 0), "guild-hall1762");
-                        await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(r.Guild, r.Guild.GradeOf(s.Selected.Id)), "guild-hall70");
+                        await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(r.Guild, r.Guild.GradeOf(s.Selected.Id), s.Selected.Id), "guild-hall70");
                         await SendAsync(stream, s, 0, 1819, GuildClientPackets.Hall(r.Guild), "guild-hall1819");
                         _log.Write($"DIAG guild-hall-upgraded id={s.Selected.Id} guild={r.Guild.Id} level={r.Guild.GuardianLevel}");
                         break;
@@ -1370,7 +1377,7 @@ public sealed partial class GameServer
                     }
                     ApplyGuildTicket(s, r.Row);
                     await SendAsync(stream, s, 1, 17, GuildClientPackets.Accepted(), "guild-chat-donate17");
-                    await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(r.Guild, r.Guild.GradeOf(s.Selected.Id)), "guild-chat-donate70");
+                    await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(r.Guild, r.Guild.GradeOf(s.Selected.Id), s.Selected.Id), "guild-chat-donate70");
                     await SendGuildBagAsync(stream, s, "guild-chat-donate-bag");
                     await SendAsync(stream, s, 0, 488, CrystalNotice488($"公会金币捐献成功。本服兼容金币基金余额：{r.Guild.Funds}金币。"), "guild-chat-donate488");
                     return;
@@ -1393,7 +1400,7 @@ public sealed partial class GameServer
                     return;
                 }
                 await SendAsync(stream, s, 1, 17, GuildClientPackets.Accepted(), "guild-chat-expand17");
-                await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(er.Guild, er.Guild.GradeOf(s.Selected.Id)), "guild-chat-expand70");
+                await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(er.Guild, er.Guild.GradeOf(s.Selected.Id), s.Selected.Id), "guild-chat-expand70");
                 await SendAsync(stream, s, 0, 488, CrystalNotice488($"公会会员容量扩容成功。当前会员容量：{er.Guild.MemberCapacity}人，公会点余额：{er.Guild.GuildPoints}。"), "guild-chat-expand488");
                 return;
             }
