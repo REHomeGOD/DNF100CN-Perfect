@@ -172,7 +172,7 @@ public sealed partial class GameServer
         await SendAsync(stream, s, 0, 1589, info, "blade-song-info1589");
 
         var missions = new byte[808];
-        if (participating && s.Selected.Level >= 100)
+        if (participating)
         {
             foreach (var row in state.Missions)
             {
@@ -280,7 +280,7 @@ public sealed partial class GameServer
     {
         if (!CurrentPlayer(s) || s.Phase != "Town" || !BladeSongOpen()) return;
         var state = _store.GetBladeSong(s.Account, s.Selected?.Id ?? 0);
-        if (s.Selected.Id == state.CharId && state.CharId > 0 && s.Selected.Level >= 100)
+        if (s.Selected.Id == state.CharId && state.CharId > 0)
         {
             bool changed = RefreshBladeSongProgress(state, s.Selected);
             changed |= await RecoverGrowthReceiptsAsync(s, state);
@@ -319,13 +319,13 @@ public sealed partial class GameServer
                 state.ClaimedLevelReward = tier.Level;
                 changed = true;
             }
-            if (s.Selected.Level < 100) return changed;
             var now = DateTimeOffset.UtcNow;
             string day = CharStore.DungeonCountsDay(now), week = CharStore.DungeonCountsWeek(now);
             if (state.MissionDay != day || state.MissionWeek != week) return changed;
             foreach (var mission in BladeSongCatalog.Missions)
             {
                 var row = state.Mission(mission.Id);
+                if (s.Selected.Level < 100 && mission.Category != 1) continue;
                 if (row.Claimed || mission.RewardItem <= 0 || mission.RewardCount <= 0 ||
                     row.Progress < mission.Target || !GrowthPrerequisiteMet(state, mission)) continue;
                 string current = mission.ResetType switch { 1 => day, 2 => week, _ => "" };
@@ -340,12 +340,17 @@ public sealed partial class GameServer
     }
 
     // 登录取绑定角色实际进城，结算取服务器确认的单次通关。查询或领奖不能增加通关次数。
+    // 成长类（Category 1：觉醒、开栏、勋章、Buff 强化、达到 Lv100）在练级期间
+    // 就按角色实际状态校准计入，满级后提升类（Category 0/2/3）才开放；
+    // 否则 Lv50 已觉醒的活动角色在面板上永远是 0/1，看起来像没实装。
+    internal static bool GrowthMissionOpenBefore100(BladeSongCatalog.Mission mission) =>
+        mission.Category == 1;
     private static bool RefreshBladeSongProgress(CharStore.BladeSongState state, CharRow row,
         bool enteredTown = false, uint dungeon = 0, int raid = 0, int actionMission = 0)
     {
-        // 4 月 21 日活动的 851 提升任务在指定角色达到 100 级后开放。
-        if (row == null || row.Level < 100 || state.CharId == 0 || state.CharId != row.Id ||
+        if (row == null || state.CharId == 0 || state.CharId != row.Id ||
             state.AccountId != row.AccountId) return false;
+        bool maxLevel = row.Level >= 100;
         var now = DateTimeOffset.UtcNow;
         string day = CharStore.DungeonCountsDay(now);
         string week = CharStore.DungeonCountsWeek(now);
@@ -355,8 +360,10 @@ public sealed partial class GameServer
         int stage = CharStore.GetGrowType(row) >> 4;
         var completed = CharStore.GetCompletedQuests(row).ToHashSet();
         var equipment = CharStore.GetEquipment(row);
+        int equipSlotStat = CharStore.GetEquipSlotStat(row);
         foreach (var mission in BladeSongCatalog.Missions)
         {
+            if (!maxLevel && !GrowthMissionOpenBefore100(mission)) continue;
             var stored = state.Mission(mission.Id);
             if ((mission.ResetType == 1 && newDay && !string.IsNullOrEmpty(state.MissionDay)) ||
                 (mission.ResetType == 2 && newWeek && !string.IsNullOrEmpty(state.MissionWeek)))
@@ -370,7 +377,10 @@ public sealed partial class GameServer
                 "daily login" when enteredTown => 1,
                 "character levelup" => row.Level,
                 "character awakening" => mission.Conditions.Length > 0 && stage >= mission.Conditions[0] ? 1 : 0,
-                "clear quest" => mission.Conditions.Any(c => completed.Contains((uint)c)) ? 1 : 0,
+                "clear quest" => mission.Conditions.Any(c => completed.Contains((uint)c) ||
+                    (c == 649 && (equipSlotStat & 1) != 0) ||
+                    (c == 650 && (equipSlotStat & 2) != 0) ||
+                    (c == 2636 && (equipSlotStat & 16) != 0)) ? 1 : 0,
                 "equip item" => equipment.Any(e => e.ItemId > 0 && mission.Conditions.Contains(e.EquipSlot)) ? 1 : 0,
                 "dungeon clear" when dungeon > 0 && stored.Progress < mission.Target &&
                     mission.Conditions.Any(id => id == dungeon) => stored.Progress + 1,
@@ -392,6 +402,7 @@ public sealed partial class GameServer
         // 写在 17 上，实际奖品在汇总行 16，不能一到满级便跳过 11。
         foreach (var mission in BladeSongCatalog.Missions.Where(m => m.Type == "clear mission"))
         {
+            if (!maxLevel && !GrowthMissionOpenBefore100(mission)) continue;
             var stored = state.Mission(mission.Id);
             if (stored.Claimed) continue;
             int derived = mission.Conditions.Count(id =>
@@ -430,8 +441,8 @@ public sealed partial class GameServer
     // 仅由实际技能施放、Buff 强化登记成功后的服务端处理调用，不接受客户端直接指定任务编号。
     private async Task RecordGrowthMissionActionAsync(Stream stream, GameSession s, int missionId)
     {
-        if (missionId is not (13 or 15 or 22) || !CurrentPlayer(s) || s.Selected.Level < 100 ||
-            !BladeSongOpen()) return;
+        if (missionId is not (13 or 15 or 22) || !CurrentPlayer(s) ||
+            (missionId == 22 && s.Selected.Level < 100) || !BladeSongOpen()) return;
         var state = _store.GetBladeSong(s.Account, s.Selected?.Id ?? 0);
         if (!RefreshBladeSongProgress(state, s.Selected, actionMission: missionId)) return;
         if (!_store.SaveBladeSong(state))
@@ -467,7 +478,7 @@ public sealed partial class GameServer
     {
         if (before == null || before.Id != s.Selected?.Id ||
             (before.StateJson == s.Selected.StateJson && before.Level == s.Selected.Level) ||
-            s.Phase != "Town" || !CurrentPlayer(s) || s.Selected.Level < 100 || !BladeSongOpen()) return;
+            s.Phase != "Town" || !CurrentPlayer(s) || !BladeSongOpen()) return;
         if (op == 19 && !CharStore.GetEquipment(s.Selected).Any(e => e.EquipSlot == 32 && e.ItemId > 0)) return;
         var state = _store.GetBladeSong(s.Account, s.Selected?.Id ?? 0);
         if (!RefreshBladeSongProgress(state, s.Selected)) return;
@@ -800,7 +811,8 @@ public sealed partial class GameServer
                 return;
             }
             var state = _store.GetBladeSong(s.Account, s.Selected?.Id ?? 0);
-            bool participating = state.CharId != 0 && s.Selected.Id == state.CharId && s.Selected.Level >= 100;
+            bool participating = state.CharId != 0 && s.Selected.Id == state.CharId &&
+                (s.Selected.Level >= 100 || GrowthMissionOpenBefore100(mission));
             bool changed = participating && RefreshBladeSongProgress(state, s.Selected);
             var row = state.Mission(missionId);
             // [enable mission reward] 前置：按前置任务已达标（完成）读，
@@ -814,7 +826,8 @@ public sealed partial class GameServer
                 if (changed && !_store.SaveBladeSong(state))
                     _log.Write($"DIAG blade-song rejected-claim-progress-save-failed char={s.Selected.Id}");
                 await SendBladeSongReplyAsync(stream, s, 680, false);
-                string reason=!participating ? "需要指定角色达到 100 级。" :
+                string reason=!participating ? (state.CharId == s.Selected.Id
+                    ? "这项提升任务需要指定角色达到 100 级。" : "仅指定的活动角色可领取。") :
                     row.Claimed ? "本次奖励已领取，请查看角色邮箱。" :
                     !prerequisiteOk ? "请先完成上一阶段的任务。" :
                     row.Progress<mission.Target ? $"当前进度 {row.Progress}/{mission.Target}，尚未达成。" :
