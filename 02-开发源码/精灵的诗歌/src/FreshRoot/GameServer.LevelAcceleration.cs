@@ -69,12 +69,16 @@ public sealed partial class GameServer
         }
         if (usePotion && credited>0) --s.AssaultPotionClears;
         if (joann && credited>0) --s.JoannPotionClears;
+        ApplyTicketRow(s, saved);
+        // 加速结算是独立路径，不经普通 C46 的 RecordBladeSongClear，
+        // 此前通关从不计入 851（日常/周常/装备收集页全是 0）。
+        // 必须在 SettlementPublished 置位前记，入口已由 SettlementPublished 防重。
+        RecordBladeSongClear(s);
         s.SettlementPublished = s.FreeCardClaimed = true;
         s.CardRound = null;
         s.AutoCardDue = default;
-        ApplyTicketRow(s, saved);
         // 独立结算不经过普通 C46 的记录段。只在成功提交后记一次通关，
-        // 冒险团是否计入仍由本版推荐/指定图表判断。满级提升任务从返城开始。
+        // 冒险团是否计入仍由本版推荐/指定图表判断。
         _store.RecordAdventureDungeon(s);
         await RecordEventClearAsync(stream,s,body);
         await SendPetGrowthAsync(stream, s, petBefore);
