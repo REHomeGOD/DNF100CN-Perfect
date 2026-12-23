@@ -60,8 +60,8 @@ public sealed partial class CharStore
         public Dictionary<string,Dictionary<byte,long>> PremiumExpirations {get;set;} = new();
         public Dictionary<string,string> AccountCargoItems {get;set;} = new();
         public Dictionary<string,int> AccountCera {get;set;} = new();
-        // 新角色點卷一次性發放標記（帳號級）：創角補足至 100 萬後落標記，
-        // 刪角重建不再發放，防刷。舊存檔缺此節 = 尚未發放。
+        // 舊版新角色點卷一次性發放標記，保留欄位兼容舊存檔；
+        // 現行規則為每次創角都補足至 100 萬，不再以此標記限制。
         [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public Dictionary<string,bool>? NewCharCeraGranted {get;set;}
         public Dictionary<string,int> AccountCargoCapacity {get;set;} = new();
@@ -759,7 +759,7 @@ public sealed partial class CharStore
 			inventory = Array.Empty<int[]>(),
 			avatar_inventory = Array.Empty<int[]>(),
 			inventory_expansion_stage = 0,
-			personal_cargo_expansion_stage = 0,
+			personal_cargo_expansion_stage = 16, // 新角色個人倉庫直接滿倉庫：8 + 16*16 = 264 格
 			created = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
 		});
 	}
@@ -2841,18 +2841,20 @@ public sealed partial class CharStore
             id = Math.Max(id, highest + 1);
             var charRow = new CharRow(id, accountId, slot, name, 1, job, NewState(job, growType: growType));
             int wallet = _file.AccountCera.GetValueOrDefault(accountId);
-            // 點卷是帳號級錢包（AccountCera，鏡像到每個角色）：新角色點卷
-            // 100 萬以「帳號首次創角補足」實現——餘額不足 100 萬補到 100 萬，
-            // 已達標不扣不加；發放標記與角色在同一存檔落盤，刪角重建、
-            // 花光再建都不再補，防刷。只由創角觸發，不改既有餘額的其它路徑。
+            // 點卷是帳號級錢包（AccountCera，鏡像到每個角色）：每次創建
+            // 新角色都把餘額補足至 100 萬，低於補到 100 萬、高於不扣；
+            // 刪角重建可再次補足（用戶明確要求）。只由創角觸發。
             // StageAccountCera 會把新角色與帳號錢包的差額入帳並同步所有角色。
-            if (_file.NewCharCeraGranted?.GetValueOrDefault(accountId) != true)
+            wallet = Math.Max(wallet, 1_000_000);
+            charRow = charRow with {StateJson = WithCera(charRow.StateJson, wallet)};
+            // 帳號倉庫同步開滿：商城擴展銷售表最後一檔為 248 格，
+            // 已高於此值不降級。個人倉庫已在 NewState 設為滿階 264 格。
+            int accountCargoMax = 32 + (AccountCargoSales.Length - 1) * 8;
+            if (_file.AccountCargoCapacity.GetValueOrDefault(accountId) < accountCargoMax)
             {
-                wallet = Math.Max(wallet, 1_000_000);
-                next.NewCharCeraGranted = new(_file.NewCharCeraGranted ?? new());
-                next.NewCharCeraGranted[accountId] = true;
+                next.AccountCargoCapacity = new(_file.AccountCargoCapacity);
+                next.AccountCargoCapacity[accountId] = accountCargoMax;
             }
-            if (wallet > 0) charRow = charRow with {StateJson = WithCera(charRow.StateJson, wallet)};
             next.NextCharId = id + 1;
             next.Characters.Add(charRow);
             SaveFile(next);
