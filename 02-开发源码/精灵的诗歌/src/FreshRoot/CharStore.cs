@@ -2019,6 +2019,13 @@ public sealed partial class CharStore
 		if (row == null || row.AccountId != accountId || count is <= 0 or > int.MaxValue)
 			return (null,-1,0,false);
 		if (MedalDaphne.Dedicated(itemId)) return AddMedal(row,itemId,count);
+		if (IsPetTabItem(itemId))
+		{
+			var planned = PlanPetTabItem(row.StateJson,row,itemId,count,out var petGrant);
+			var petSaved = planned == null ? null : CommitCharacterState(row,planned);
+			return petSaved == null ? (null,-1,0,false)
+				: (petSaved,petGrant.Slot,petGrant.Count,petGrant.IsNew);
+		}
 		var inv = GetInventory(row);
 		if (!PlaceInBag(row,inv,itemId,count,out var grant,
 			quickFirst:preferQuickbar || CategoryRange(itemId).Start == 65)) return (null,-1,0,false);

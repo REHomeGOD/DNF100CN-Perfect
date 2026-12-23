@@ -3511,7 +3511,7 @@ public sealed partial class GameServer
 			{
 				await SendAvatarInventoryAsync(stream,s);
 			}
-            else if (!isAvatar64 && CharStore.ShopPetEgg(offer64.Item))
+            else if (!isAvatar64 && CharStore.IsPetTabItem(offer64.Item))
             {
                 await SendPetsAsync(stream,s);
             }

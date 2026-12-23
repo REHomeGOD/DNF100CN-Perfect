@@ -95,6 +95,13 @@ public sealed partial class CharStore
                 if (plan.State==null) { issue=(item,0,"请检查勋章或守护珠栏的空位与叠加上限"); return null; }
                 state = plan.State;
             }
+            else if (IsPetTabItem(item))
+            {
+                if (mailGear!=null) return null;
+                var planned = PlanPetTabItem(state,row,item,count,out _);
+                if (planned==null) { issue=(item,0,"请检查宠物栏空位与叠加上限"); return null; }
+                state = planned;
+            }
             else
             {
                 if(mailGear!=null&&(mailGear.Item!=item||!EditableGear(item)||count!=1||gearSlot!=-1))return null;
@@ -153,6 +160,73 @@ public sealed partial class CharStore
 
     internal sealed record PurchasedItem(CharRow Row, int Slot, long Count, bool IsNew, long Timestamp);
     internal static bool ShopPetEgg(long item) => item is 63022 or 100330837;
+
+    // Pet-tab items live in pet_inventory, not the main bag: consumables
+    // (food 24, rename card 25, 26) stack in food slots 216-271 with the
+    // serial field as stack count, artifacts take slots 160-215 and
+    // creatures/eggs slots 0-159. The generic bag path used to drop shop
+    // purchases of pet food into the quickbar instead.
+    internal static bool IsPetTabItem(long item) =>
+        GiftCatalog.IsCreatureConsumable(item) || GiftCatalog.IsCreatureArtifact(item) ||
+        PetProgress.Known(item);
+
+    // Plans only against the supplied state; returns the updated state or
+    // null when the item is not a pet-tab item or the tab cannot hold it.
+    internal static string? PlanPetTabItem(string state, CharRow row, long item, long count,
+        out (int Slot,long Count,bool IsNew) grant)
+    {
+        grant = (-1,0,false);
+        if (count is <= 0 or > int.MaxValue || item is <= 0 or > uint.MaxValue) return null;
+        var pets = PetInventory.Read(row with { StateJson = state });
+        if (pets.Select(p=>p.Slot).Distinct().Count() != pets.Count) return null;
+        if (GiftCatalog.IsCreatureConsumable(item))
+        {
+            int at = pets.FindIndex(p=>PetInventory.IsFoodSlot(p.Slot) && p.Item==(uint)item);
+            if (at >= 0)
+            {
+                long total = (long)pets[at].Serial + count;
+                if (total > int.MaxValue) return null;
+                grant = (pets[at].Slot,total,false);
+                pets[at] = pets[at] with { Serial = (uint)total };
+            }
+            else
+            {
+                int slot = FirstFreeSlot(pets.Select(p=>p.Slot).ToHashSet(),216,271);
+                if (slot < 0) return null;
+                grant = (slot,count,true);
+                pets.Add(new PetItem(slot,(uint)item,(uint)count));
+            }
+        }
+        else if (GiftCatalog.IsCreatureArtifact(item))
+        {
+            var used = pets.Select(p=>p.Slot).ToHashSet();
+            for (long i = 0; i < count; i++)
+            {
+                int slot = FirstFreeSlot(used,160,215);
+                if (slot < 0) return null;
+                used.Add(slot);
+                pets.Add(new PetItem(slot,(uint)item,1u));
+                if (i == 0) grant = (slot,1,true);
+            }
+        }
+        else if (PetProgress.Known(item))
+        {
+            var used = pets.Select(p=>p.Slot).ToHashSet();
+            uint serial = pets.Where(p=>PetInventory.IsCreatureSlot(p.Slot))
+                .Select(p=>p.Serial).DefaultIfEmpty(0u).Max();
+            for (long i = 0; i < count; i++)
+            {
+                int slot = FirstFreeSlot(used,0,159);
+                if (slot < 0 || serial == uint.MaxValue) return null;
+                used.Add(slot);
+                pets.Add(PetProgress.New(slot,(uint)item,++serial));
+                if (i == 0) grant = (slot,1,true);
+            }
+        }
+        else return null;
+        try { return PetInventory.Write(state,pets); }
+        catch (InvalidDataException) { return null; }
+    }
     internal PurchasedItem? PurchaseItem(CharRow row, CashShopCatalog.Offer offer, int quantity,
         int expansion, int cargo, bool avatar, int period, int ability, long now)
     {
@@ -186,25 +260,17 @@ public sealed partial class CharStore
             }
             state = WithAvatarInventory(state,items);
         }
-        else if (ShopPetEgg(offer.Item))
+        else if (IsPetTabItem(offer.Item))
         {
-            // HatchPet resolves egg identity and slot from pet_inventory only.
-            if (offer.Count!=1 || PetProgress.Definition((uint)offer.Item) is not {Egg:true,Output:>0})
+            // Eggs, artifacts and pet consumables (food, rename cards) belong
+            // to pet_inventory; HatchPet and feeding resolve them there only.
+            if (offer.Count <= 0 || offer.Count > int.MaxValue/quantity) return null;
+            if (ShopPetEgg(offer.Item) &&
+                (offer.Count!=1 || PetProgress.Definition((uint)offer.Item) is not {Egg:true,Output:>0}))
                 return null;
-            var pets=PetInventory.Read(row);
-            var used=pets.Select(p=>p.Slot).ToHashSet();
-            uint serial=pets.Where(p=>PetInventory.IsCreatureSlot(p.Slot))
-                .Select(p=>p.Serial).DefaultIfEmpty(0u).Max();
-            for(int i=0;i<quantity;i++)
-            {
-                int slot=FirstFreeSlot(used,0,159);
-                if(slot<0 || serial==uint.MaxValue)return null;
-                used.Add(slot);
-                pets.Add(PetProgress.New(slot,(uint)offer.Item,++serial));
-                if(i==0)grant=(slot,1,true);
-            }
-            try { state=PetInventory.Write(state,pets); }
-            catch(InvalidDataException) { return null; }
+            var planned = PlanPetTabItem(state,row,offer.Item,offer.Count*quantity,out grant);
+            if (planned == null) return null;
+            state = planned;
         }
         else
         {

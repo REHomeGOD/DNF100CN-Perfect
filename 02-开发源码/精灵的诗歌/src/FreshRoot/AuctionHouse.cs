@@ -8197,6 +8197,7 @@ public sealed partial class GameServer
         await _auctionLock.WaitAsync();
         CharRow? after = null;
         bool stoneChanged=false;
+        bool petChanged=false;
         bool teamChanged=false;
         InboxView page;
         var deferred=new List<(long Item,int Tab,string Reason)>();
@@ -8235,6 +8236,7 @@ public sealed partial class GameServer
                 teamChanged|=indices.Any(i=>AdventureRules.Currency(m.Items[i].ItemId)!=TeamCurrency.None);
                 foreach(int i in indices)received.Add((m.Items[i].ItemId,m.Items[i].Count));
                 stoneChanged|=indices.Any(i=>CharStore.IsRune(m.Items[i].ItemId) || CharStore.IsTalisman(m.Items[i].ItemId));
+                petChanged|=indices.Any(i=>CharStore.IsPetTabItem(m.Items[i].ItemId));
                 row = after = grant;
                 foreach (int index in indices) m.Items[index].Claimed = true;
                 if (wallet) m.GoldClaimed = true;
@@ -8270,6 +8272,7 @@ public sealed partial class GameServer
             await SendCompassesAsync(stream,s);
             await SendAsync(stream,s,0,13,MedalInventory(s.Selected),"mail-medal13");
             if(stoneChanged)await SendAsync(stream,s,0,13,TalismanInventory(s.Selected),"mail-runes46");
+            if(petChanged)await SendPetsAsync(stream,s);
             await SendAsync(stream,s,0,53,Packets.CeraWallet53(CharStore.GetCera(s.Selected)),"mail-balance53");
             if (teamChanged) await UpdateAdventureProgressAsync(stream,s);
             if(prior!=null && after!=null)
