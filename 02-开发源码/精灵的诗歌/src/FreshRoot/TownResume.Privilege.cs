@@ -113,7 +113,8 @@ internal sealed partial record TownResume
         [(92,1)]=[(949,189)],
     };
 
-    internal TownResume? PrivilegeLanding(CharRow row,out string reason)
+    internal TownResume? PrivilegeLanding(CharRow row,out string reason,
+        IReadOnlyCollection<uint>? areaUnlocks=null)
     {
         reason="该地点不是普通城镇的可到达区域。";
         if(X<=0 || Y<=0 || X>short.MaxValue || Y>short.MaxValue || Dir>7) return null;
@@ -124,7 +125,10 @@ internal sealed partial record TownResume
             reason=$"目的地需要 {rule.Level} 级。";
             return null;
         }
-        if(rule.Quest!=0 && !QuestCatalog.EffectiveCompleted(row).Contains(rule.Quest))
+        // 成長加速角色的區域通行標記只疊加在下發位圖、不寫存檔，
+        // 落點判定必須承認同一份標記，否則客戶端能選、服務端全拒。
+        if(rule.Quest!=0 && !QuestCatalog.EffectiveCompleted(row).Contains(rule.Quest) &&
+           areaUnlocks?.Contains(rule.Quest)!=true)
         {
             reason=$"请先完成目的地的前置任务 {rule.Quest}。";
             return null;
@@ -144,13 +148,23 @@ public sealed partial class CharStore
     internal static long PrivilegeTravelAfter(CharRow row) =>
         JsonNode.Parse(row.StateJson)?["privilege_travel_after_ms"]?.GetValue<long>() ?? 0;
 
-    internal static AuctionEdit? PlanPrivilegeTravel(CharRow row,TownResume target,DateTimeOffset now)
+    internal static AuctionEdit? PlanPrivilegeTravel(CharRow row,TownResume target,DateTimeOffset now,
+        IReadOnlyCollection<uint>? areaUnlocks=null)
     {
         if(PrivilegeTravelAfter(row)>now.ToUnixTimeMilliseconds() ||
-            target.PrivilegeLanding(row,out _)!=target) return null;
+            target.PrivilegeLanding(row,out _,areaUnlocks)!=target) return null;
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
         root["privilege_travel_after_ms"]=now.AddSeconds(FestivalRules.TeleportCooldown).ToUnixTimeMilliseconds();
-        if(target.Allowed(row)) root[TownResume.Key]=JsonSerializer.SerializeToNode(target);
+        if(target.Allowed(row,areaUnlocks)) root[TownResume.Key]=JsonSerializer.SerializeToNode(target);
         return new(row,row with { StateJson=root.ToJsonString() });
+    }
+
+    // 光環個人傳送（無優享合約時）與優享共用落點/冷卻存檔，
+    // 只是不走活動合約事務。
+    internal CharRow? CommitAuraTravel(CharRow row,TownResume target,DateTimeOffset now,
+        IReadOnlyCollection<uint>? areaUnlocks=null)
+    {
+        var edit=PlanPrivilegeTravel(row,target,now,areaUnlocks);
+        return edit==null ? null : CommitCharacterState(row,edit.After.StateJson);
     }
 }

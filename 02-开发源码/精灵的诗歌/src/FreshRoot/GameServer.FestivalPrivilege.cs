@@ -323,15 +323,28 @@ public sealed partial class GameServer
     private async Task TravelPrivilegeAsync(Stream stream,GameSession s,byte[] body)
     {
         bool cooling=false;
-        string reason="请在普通城镇使用有效的优享礼遇个人传送。";
+        string reason="请在普通城镇使用有效的个人传送（优享礼遇或带传送功能的光环）。";
         TownResume? landing=null;
+        uint destTown=body.Length==22 ? BitConverter.ToUInt32(body,13) : 0;
+        byte destArea=body.Length==22 ? body[17] : (byte)0;
         if(body.Length==22 && CurrentPlayer(s) && s.Selected is {} actor && s.Phase=="Town" &&
-           s.SpecialRunPartyId==0 && !IsAnyRaidChannel(s) && FestivalDiscount(s))
+           s.SpecialRunPartyId==0 && !IsAnyRaidChannel(s))
         {
-            var request=new TownResume(BitConverter.ToUInt32(body,13),body[17],
+            var request=new TownResume(destTown,destArea,
                 BitConverter.ToUInt16(body,18),BitConverter.ToUInt16(body,20),s.Dir<=7 ? s.Dir : (byte)5);
-            bool ok=CanUseTownResume(s,request.Town) &&
-                await FestivalOperationAsync(stream,s,2484,(row,old,day)=>
+            // 世界地圖個人傳送（1633）由優享合約或升級版光環開啟；
+            // 此前只認合約，且落點前置任務不認成長加速通行標記，
+            // 加速角色選任何目的地都被拒、客戶端只顯示未知錯誤。
+            var unlocks=AccelerationAreaUnlocks(s,actor);
+            bool privilege=FestivalDiscount(s);
+            var aura=CharStore.GetWornAvatars(actor).SingleOrDefault(a=>a.Slot==9);
+            bool auraTravel=AuraTravel.Value.Auras.Contains(aura.ItemId);
+            bool ok=false;
+            if(!CanUseTownResume(s,request.Town))
+                reason="当前频道不能使用个人传送，请回普通城镇频道。";
+            else if(privilege)
+            {
+                ok=await FestivalOperationAsync(stream,s,2484,(row,old,day)=>
                 {
                     var now=DateTimeOffset.UtcNow;
                     if(row.Id!=actor.Id || !FestivalDiscount(s) || !old.HasPrivilege(now) ||
@@ -340,24 +353,52 @@ public sealed partial class GameServer
                     cooling=Environment.TickCount64<s.PrivilegeTravelReady ||
                         CharStore.PrivilegeTravelAfter(row)>now.ToUnixTimeMilliseconds();
                     if(cooling) return null;
-                    landing=request.PrivilegeLanding(row,out reason);
+                    landing=request.PrivilegeLanding(row,out reason,unlocks);
                     if(landing==null) return null;
                     reason="落点未能保存，请重试。";
-                    var edit=CharStore.PlanPrivilegeTravel(row,landing,now);
+                    var edit=CharStore.PlanPrivilegeTravel(row,landing,now,unlocks);
                     return edit==null ? null : new(old,edit,[]);
                 });
+            }
+            else if(auraTravel && !_store.PostgresUp)
+            {
+                var now=DateTimeOffset.UtcNow;
+                cooling=Environment.TickCount64<s.PrivilegeTravelReady ||
+                    CharStore.PrivilegeTravelAfter(actor)>now.ToUnixTimeMilliseconds();
+                if(!cooling)
+                {
+                    landing=request.PrivilegeLanding(actor,out reason,unlocks);
+                    if(landing!=null)
+                    {
+                        var saved=_store.CommitAuraTravel(actor,landing,now,unlocks);
+                        if(saved!=null)
+                        {
+                            s.Selected=saved;
+                            int i=s.Roster.FindIndex(c=>c.Id==saved.Id);
+                            if(i>=0) s.Roster[i]=saved;
+                            ok=true;
+                        }
+                        else { landing=null; reason="落点未能保存，请重试。"; }
+                    }
+                }
+            }
+            else if(!auraTravel)
+                reason="请先穿戴具有城镇传送功能的光环，或开通优享礼遇。";
             if(ok && landing!=null && CurrentPlayer(s) && s.Selected?.Id==actor.Id)
             {
                 s.PrivilegeTravelReady=Environment.TickCount64+FestivalRules.TeleportCooldown*1000L;
                 s.Town=landing.Town; s.Area=landing.Area; s.X=landing.X; s.Y=landing.Y; s.Dir=landing.Dir;
+                _log.Write($"DIAG personal-travel1633 accepted char={actor.Id} town={landing.Town} area={landing.Area} xy={landing.X},{landing.Y} via={(privilege?"privilege":"aura")}");
                 await SendAsync(stream,s,1,1633,[1,0,0,0,0,0,0,0,0],"privilege-travel1633");
                 await TownBurstAsync(stream,s);
                 await SyncTownPresenceAsync(s,36,Array.Empty<byte>());
                 return;
             }
         }
+        _log.Write($"DIAG personal-travel1633 rejected town={destTown} area={destArea} cooling={cooling} reason={reason}");
         await SendAsync(stream,s,1,1633,[0,(byte)(cooling?2:1),0,0,0,0,0,0,0,0,0],"privilege-no-travel1633");
-        if(CurrentPlayer(s)) await ActivityTextAsync(stream,s,"优享传送 · "+(cooling ?
+        if(CurrentPlayer(s)) await ActivityTextAsync(stream,s,"个人传送 · "+(cooling ?
             $"传送冷却 {FestivalRules.TeleportCooldown} 秒，请稍后再试。" : reason));
     }
+
 }

@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -21,12 +22,13 @@ internal sealed partial record TownResume(uint Town,uint Area,int X,int Y,byte D
          PrivilegeOnly.TryGetValue((town,area),out region)) &&
         !region.Walkable.Any(b=>x>=b.X && x<=b.X+b.Width && y>=b.Y && y<=b.Y+b.Height);
 
-    internal bool Allowed(CharRow row)
+    internal bool Allowed(CharRow row,IReadOnlyCollection<uint>? areaUnlocks=null)
     {
         if(Dir>7 || X<=0 || Y<=0 || !Regions.TryGetValue((Town,Area),out var rule) ||
            row.Level<rule.Level || !rule.Walkable.Any(b=>X>=b.X && X<=b.X+b.Width && Y>=b.Y && Y<=b.Y+b.Height))
             return false;
-        return rule.Quest==0 || QuestCatalog.EffectiveCompleted(row).Contains(rule.Quest);
+        return rule.Quest==0 || QuestCatalog.EffectiveCompleted(row).Contains(rule.Quest) ||
+            areaUnlocks?.Contains(rule.Quest)==true;
     }
 
     // FIX-0010. etc/seriaroom/seriaroomwarpinfo.etc supplies the exit for each
