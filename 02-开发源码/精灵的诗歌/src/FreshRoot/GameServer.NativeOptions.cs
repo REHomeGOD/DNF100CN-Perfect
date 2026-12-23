@@ -18,7 +18,34 @@ internal sealed record NativeCharacterOptions(byte[]? Values = null, byte[]? Bin
     internal static bool ValidBindings(ReadOnlySpan<byte> text) =>
         text.Length is > 0 and < 0x578 && !text.Contains((byte)0);
 
-    // C198 writes one name, TAB, decimal key, LF per assigned action.
+    // C198 writes one name, TAB, decimal key, LF per action. Key 134 is
+    // the unbound sentinel. A profile with (almost) every action unbound
+    // is the poisoned state the client emits after a mid-scene N440 reset
+    // (observed 2026-12-23: normal 684-byte save, N440 echo, next save a
+    // 751-byte all-134 profile). Never persist or restore such a block:
+    // it wipes the client's native defaults. The one assigned line in the
+    // observed poisoned block was I96=13, so require a real profile to
+    // carry a meaningful number of assigned actions.
+    internal static int AssignedBindings(ReadOnlySpan<byte> text)
+    {
+        int assigned = 0;
+        while (!text.IsEmpty)
+        {
+            int end = text.IndexOf((byte)'\n');
+            if (end < 0) break;
+            var line = text[..end];
+            int tab = line.IndexOf((byte)'\t');
+            if (tab > 0 && tab < line.Length - 1 &&
+                !line[(tab+1)..].SequenceEqual("134"u8))
+                assigned++;
+            text = text[(end+1)..];
+        }
+        return assigned;
+    }
+
+    internal static bool UsableBindings(ReadOnlySpan<byte> text) =>
+        ValidBindings(text) && AssignedBindings(text) > 1;
+
     // A truncated final line is skipped by 032F06F3. Do not let a partial
     // save replace a working profile, or echo it as a reset.
     internal static bool CompleteBindingInput(ReadOnlySpan<byte> body)
@@ -48,7 +75,7 @@ internal sealed record NativeCharacterOptions(byte[]? Values = null, byte[]? Bin
     {
         // 0237294E -> 032EB9C0: Creator uses map 1. All other jobs use
         // map 0. Even an empty profile must initialize the correct map.
-        byte[] message = ValidBindings(Bindings)
+        byte[] message = UsableBindings(Bindings)
             ? NativeGameOptions.Counted(Bindings!,1) : S100LogBytes.Select440.ToArray();
         message[0] = job == 10 ? (byte)1 : (byte)0;
         return message;
@@ -151,7 +178,7 @@ internal sealed record NativeGameOptions
         NativeCharacterOptions changed;
         if (op==439 && block.Length==NativeCharacterOptions.Size && !block.SequenceEqual(old.Values))
             changed=old with { Values=block.ToArray() };
-        else if (op==198 && NativeCharacterOptions.ValidBindings(block) && !block.SequenceEqual(old.Bindings))
+        else if (op==198 && NativeCharacterOptions.UsableBindings(block) && !block.SequenceEqual(old.Bindings))
             changed=old with { Bindings=block.ToArray() };
         else return this;
         var next=Characters==null ? new Dictionary<int,NativeCharacterOptions>() : new(Characters);
@@ -236,7 +263,7 @@ public sealed partial class GameServer
         var saved=options.Character(row.Id);
         bool hasMain=options.Main is {Length:NativeGameOptions.MainSize};
         bool hasValues=saved.Values is {Length:NativeCharacterOptions.Size};
-        bool hasBindings=NativeCharacterOptions.ValidBindings(saved.Bindings);
+        bool hasBindings=NativeCharacterOptions.UsableBindings(saved.Bindings);
         if (!hasMain && !hasValues && !hasBindings) return;
         if (hasMain)
             await SendAsync(stream,s,0,173,options.AccountMessage(),tag+"-options173");
@@ -269,13 +296,15 @@ public sealed partial class GameServer
             if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,"游戏设置未能保存，请确认存档目录可写后再保存。");
             return;
         }
-        _log.Write($"DIAG native-options-save op={op} char={selected?.Id} body={body.Length} changed={changed}");
-        // 03062300 reloads the key map and refreshes the shortcut window.
-        // Only notify a changed, committed C198. The client can itself emit
-        // C198 while initializing bindings, so never reply to a duplicate.
-        if (op != 198 || !changed || selected == null || !CurrentPlayer(s) || s.Selected?.Id != selected.Id)
-            return;
-        var saved = _store.ReadNativeOptions(selected.AccountId).Character(selected.Id);
-        await SendAsync(stream,s,0,440,saved.BindingMessage(selected.Job),"saved-bindings-440");
+        int assigned = op == 198 && body.Length > sizeof(int)
+            ? NativeCharacterOptions.AssignedBindings(body.AsSpan(sizeof(int))) : -1;
+        _log.Write($"DIAG native-options-save op={op} char={selected?.Id} body={body.Length} changed={changed} assigned={assigned}");
+        // Do NOT echo N440 after a save. 110cn's native100 flow never
+        // replies to C198; it only restores at login / after town entry.
+        // Echoing N440 while the settings window is open reinitializes
+        // the client's key map to all-unbound (observed repeatedly
+        // 2026-12-23: normal save -> echo -> next save all-134 profile,
+        // skill bar wiped). Persist only; the client already holds the
+        // bindings it just saved.
     }
 }
