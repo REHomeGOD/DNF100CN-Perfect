@@ -178,6 +178,11 @@ public sealed partial class GameServer
                 await DeliverGrowthJobMailAsync(stream,s,state);
             bool changed = RefreshBladeSongProgress(state, s.Selected, enteredTown: true);
             changed |= await RecoverGrowthReceiptsAsync(s, state);
+            // 368 在 PVF 裡是選角彈窗（[once character popup]）且
+            // [connect event index]=851，城鎮右下角沒有獨立圖標，
+            // 客戶端不會發出領取請求。進城自動把已達檔位寄到郵箱，
+            // 回執與已領標記防重複（同 110CN 的自動發放做法）。
+            changed |= await DeliverPendingGrowthLevelRewardsAsync(stream, s, state);
             if (state.InfoFirstPending)
             {
                 // 首次标志在本次下发里用掉（字节 4=0），发完清掉并存。
@@ -191,6 +196,58 @@ public sealed partial class GameServer
                 _log.Write($"DIAG blade-song town-progress-save-failed char={s.Selected.Id}");
         }
         await SendBladeSongInfoAsync(stream, s, state);
+    }
+
+    // 進城自動發放 368 已達等級檔位（見 PublishBladeSongAsync 說明）。
+    // 逐檔走與手動領取相同的郵件回執，失敗即停、保留資格下次進城重試。
+    private async Task<bool> DeliverPendingGrowthLevelRewardsAsync(Stream stream, GameSession s, CharStore.BladeSongState state)
+    {
+        if (state.CharId <= 0 || s.Selected?.Id != state.CharId || state.AccountId != s.Account || !BladeSongOpen())
+            return false;
+        var pending = new List<BladeSongCatalog.LevelReward>();
+        int claimed = state.ClaimedLevelReward;
+        while (BladeSongCatalog.NextLevelReward(state.InitialLevel, claimed, s.Selected.Level) is { } tier)
+        {
+            pending.Add(tier);
+            claimed = tier.Level;
+        }
+        if (pending.Count == 0) return false;
+        AuctionState auction;
+        try { auction = await EnsureAuctionStateAsync(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
+        {
+            _log.Write($"DIAG growth-level auto-deferred char={state.CharId}");
+            return false;
+        }
+        var delivered = new List<BladeSongCatalog.LevelReward>();
+        await _bladeSongClaimGate.WaitAsync();
+        try
+        {
+            await _auctionLock.WaitAsync();
+            try
+            {
+                foreach (var tier in pending)
+                {
+                    if (!CurrentPlayer(s) || s.Selected.Id != state.CharId || s.Account != state.AccountId || !BladeSongOpen())
+                        break;
+                    if (!TryDeliverGrowthMail(auction, state, $"{state.DeliveryScope}/level/{tier.Level}", "",
+                            tier.Item, tier.Count, "", out bool alreadySent))
+                        break;
+                    state.ClaimedLevelReward = tier.Level;
+                    if (!alreadySent) delivered.Add(tier);
+                    _log.Write($"DIAG growth-level auto-claim char={state.CharId} level={tier.Level} item={tier.Item} existing={alreadySent}");
+                }
+            }
+            finally { _auctionLock.Release(); }
+        }
+        finally { _bladeSongClaimGate.Release(); }
+        if (delivered.Count > 0 && CurrentPlayer(s) && s.Selected.Id == state.CharId)
+        {
+            await AlarmMailboxAsync(state.CharId);
+            foreach (var tier in delivered)
+                await GrowthMailNoticeAsync(stream, s, $"Lv.{tier.Level}", state.CharId, tier.Item, tier.Count, false);
+        }
+        return delivered.Count > 0 || state.ClaimedLevelReward >= pending[0].Level;
     }
 
     // N108 重新开放和跨日只同步任务面板。不能消耗首次进城、补登录或发放礼盒。
