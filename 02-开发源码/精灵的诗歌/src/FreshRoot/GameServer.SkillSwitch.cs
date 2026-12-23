@@ -9,35 +9,41 @@ namespace FreshRoot;
 
 public sealed partial class GameServer
 {
-    // N1361 (15D0450) reads the selected skill and delegates the rest to
-    // the N1360 (15D0180) parser. An empty selection is still three bytes.
-    private static byte[] SwitchPacket(SkillSwitchCN.Loadout current,SkillSwitchCN.Loadout? previous=null)
+    // N1361 (15D0450) 的技能字段是 toggle 而非絕對賦值：客戶端已選同一技能時
+    // 再發一次會取消選擇。恢復登記必須先發技能 0 清除選擇（冪等），再發保存的
+    // 技能。部位表與 N1360 (15D0180) 同格式，發全部 38 個部位的絕對狀態，
+    // 未登記部位 flag=0/list=49/slot=FFFF，避免稀疏增量與客戶端殘留不一致。
+    private static byte[] SwitchEquipmentPacket(SkillSwitchCN.Loadout current)
     {
-        var packet=new List<byte>();
-        if(previous==null) Wire.PutU16(packet,current.Skill);
-        var updates=new List<(byte Add,byte Target,byte List,ushort Slot)>();
-        if (previous!=null)
-            foreach(var old in previous.Parts)
-                if (!current.Parts.Any(p=>p.Target==old.Target))
-                    updates.Add((0,old.Target,49,ushort.MaxValue));
-        foreach(var item in current.Parts)
-            if (previous==null || !previous.Parts.Contains(item))
-                updates.Add((1,item.Target,item.List,item.Slot));
-        packet.Add((byte)updates.Count);
-        foreach(var x in updates)
+        var packet=new List<byte>{38};
+        for(byte target=0;target<38;target++)
         {
-            packet.Add(x.Add);
-            packet.Add(x.Target);
-            packet.Add(x.List);
-            Wire.PutU16(packet,x.Slot);
+            var part=current.Parts.FirstOrDefault(p=>p.Target==target);
+            packet.Add(part==null ? (byte)0 : (byte)1);
+            packet.Add(target);
+            packet.Add(part?.List ?? 49);
+            Wire.PutU16(packet,part?.Slot ?? ushort.MaxValue);
         }
         return packet.ToArray();
     }
 
-    private Task SendSwitchInventoryAsync(Stream stream,GameSession s,string tag)
+    private static byte[] SwitchSelectionPacket(ushort skill,SkillSwitchCN.Loadout current)
     {
+        var packet=new List<byte>();
+        Wire.PutU16(packet,skill);
+        packet.AddRange(SwitchEquipmentPacket(current));
+        return packet.ToArray();
+    }
+
+    // 完整恢復客戶端登記。進城/進副本下發、1421 保存回執、角色重建後都走這裡；
+    // 清除待恢復標記，之後若再有 N2 mode1 重建會重新置位並在請求尾部再恢復。
+    private async Task SendSwitchInventoryAsync(Stream stream,GameSession s,string tag)
+    {
+        s.SwitchRestorePending=false;
         var view=s.Selected==null ? SkillSwitchCN.Empty : _store.ActiveSwitch(s.Selected);
-        return SendAsync(stream,s,0,1361,SwitchPacket(view),tag);
+        await SendAsync(stream,s,0,1361,SwitchSelectionPacket(0,view),tag);
+        if(view.Skill!=0)
+            await SendAsync(stream,s,0,1361,SwitchSelectionPacket(view.Skill,view),tag+"-skill");
     }
 
     private async Task SyncSwitchChangesAsync(Stream stream,GameSession s,CharRow before)
@@ -45,14 +51,8 @@ public sealed partial class GameServer
         if (s.Selected is not {} selected || selected.Id!=before.Id) return;
         var prior=_store.ActiveSwitch(before);
         var next=_store.ActiveSwitch(selected);
-        if (prior.Skill!=next.Skill)
-        {
-            await SendAsync(stream,s,0,1361,SwitchPacket(next),"skill-switch-skill-change");
-            return;
-        }
-        byte[] delta=SwitchPacket(next,prior);
-        if (delta[0]!=0)
-            await SendAsync(stream,s,0,1360,delta,"skill-switch-positions");
+        if (prior.Skill==next.Skill && prior.Parts.SequenceEqual(next.Parts)) return;
+        await SendSwitchInventoryAsync(stream,s,"skill-switch-restore");
     }
 
     // 15D3A65 / 15D3CCC. The UI toggles its selection locally and sends
@@ -76,6 +76,8 @@ public sealed partial class GameServer
         }
         ApplyTicketRow(s,updated);
         await SendAsync(stream,s,1,1421,Packets.Ack(),"skill-switch-saved");
+        // 客戶端本地切換只是預覽；回發權威登記，確保窗口與存檔一致且不被 toggle 反轉。
+        await SendSwitchInventoryAsync(stream,s,"skill-switch-applied");
         var current=_store.ActiveSwitch(updated);
         bool skillOnly=body[2]==38;
         if (current.Skill!=0 && current.Parts.Length>0 && (skillOnly || body[3]!=49))

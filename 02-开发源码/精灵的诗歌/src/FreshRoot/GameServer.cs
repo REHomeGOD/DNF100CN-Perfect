@@ -267,6 +267,11 @@ public sealed partial class GameServer
 
     private Task SendAsync(Stream stream, GameSession s, byte cls, ushort op, byte[] body, string what, bool compressed = false)
     {
+        // N2 mode1 重建本角色會清掉客戶端 Buff 強化登記（技能選擇保留、部位丟失）；
+        // 標記後在本次請求尾部完整恢復，覆蓋進城後 ticket-state 等二次重建。
+        if (cls == 0 && op == 2 && !compressed && body.Length > 27 && body[0] == 1 &&
+            s.Selected is { } actor && BitConverter.ToUInt16(body, 26) == actor.Id)
+            s.SwitchRestorePending = true;
         // Progress-only updates can also drop the last active quest.
         if (cls == 0 && op == 561 && !compressed && body is [0, 0, 0, 0] && s.Selected is { } row)
             return SendQuestSnapshotAsync(stream, s, row, body, what, "empty-active-completed342");
@@ -2390,6 +2395,11 @@ public sealed partial class GameServer
         if (op!=1421 && before!=null && s.Selected?.Id==before.Id && s.Phase=="Town" &&
             before.StateJson!=s.Selected.StateJson && SkillSwitchCN.Has(before))
             await SyncSwitchChangesAsync(stream,s,before);
+        // 角色重建（N2 mode1）或物品移動/房間加載後，客戶端登記已被清掉或脫鉤；
+        // 在城鎮/副本內完整恢復，保證重登與進副本後窗口和換裝加成保持。
+        if ((s.SwitchRestorePending || op is 19 or 20 or 37) && s.Phase is "Town" or "Dungeon" &&
+            s.Selected!=null && SkillSwitchCN.Has(s.Selected))
+            await SendSwitchInventoryAsync(stream,s,"switch-restore-after-rebuild");
         // Explicit manual turn-ins use a town interaction. Only a committed,
         // previously accepted quest on this character can create one fact.
         // Exclude story-step resume, ordinary speech and all practice rounds.
