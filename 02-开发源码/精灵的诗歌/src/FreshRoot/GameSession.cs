@@ -269,6 +269,10 @@ public sealed class GameSession
 
     public bool TownAvatarRefreshPending;
 
+    // 回城自動處理裝備的防重複觸發戳（同角色 1.5 秒內只跑一次）。
+    public int LastTownCleanupChar;
+    public long LastTownCleanupTick;
+
 	internal readonly Dictionary<ushort, int> InteractionTraceCounts = new();
 
 	public ushort Seq;

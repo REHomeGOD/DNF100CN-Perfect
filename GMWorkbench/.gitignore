@@ -1,0 +1,6 @@
+# Local secrets and build output never enter the repo.
+config.json
+bin/
+obj/
+.nuget/
+*.log

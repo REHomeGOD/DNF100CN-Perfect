@@ -1,0 +1,25 @@
+# Example systemd unit. Adjust User/paths to the real deployment.
+# The password lives in an EnvironmentFile outside git, mode 0600:
+#   /etc/dnf100-gm-workbench.env  containing  GM_WORKBENCH_PASSWORD=...
+# The workbench user must be able to read/write the game state directory
+# (store.json / auction.json / gm-backups / audit log).
+[Unit]
+Description=DNF100CN 1.1 GM workbench
+After=network.target
+
+[Service]
+Type=simple
+User=dnf100
+Group=dnf100
+WorkingDirectory=/opt/dnf100-cloud/gm-workbench
+EnvironmentFile=/etc/dnf100-gm-workbench.env
+Environment=GM_WORKBENCH_GAME_ROOT=/opt/dnf100-cloud/game-11
+Environment=GM_WORKBENCH_PORT=18081
+ExecStart=/opt/dnf100-cloud/gm-workbench/GMWorkbench
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

@@ -2316,6 +2316,7 @@ public sealed partial class GameServer
         if (await HandleCareerPreviewAsync(stream,s,op,body)) return;
         await ObserveTownTitleAsync(stream,s);
         var before=s.Selected;
+        string phaseBefore=s.Phase;
         // C21 / C680 等会在成功回执时更新本地计数。记录交易前的共享余额，
         // 在对应回执之后用已提交的绝对值收尾，包括已耗尽的最后一个材料。
         FestivalMaterials? walletBefore = op is 21 or 44 or 95 or 680 or 681 && CurrentPlayer(s)
@@ -2340,6 +2341,12 @@ public sealed partial class GameServer
             await RecoverStoryCardsAsync(stream,s);
         }
         await MaybeAutomaticCardAsync(stream,s,DateTimeOffset.UtcNow);await MaybePublishOculusAsync(s,DateTimeOffset.UtcNow);await MaybePublishExileAsync(s,DateTimeOffset.UtcNow);
+        // 回城自動處理裝備：地下城返回城鎮（op42、結算 op72->42、森林撤退等
+        // Dungeon->Town 邊）與登入進城（op4 選角，非城鎮->城鎮）各觸發一次。
+        // 城鎮間移動 phaseBefore 已是 Town、智慧引導重試最終回到 Dungeon，
+        // 都不觸發；巢狀 dispatch 的重複邊由 session 時間戳擋下。
+        if (s.Phase=="Town" && (phaseBefore=="Dungeon" || (op==4 && phaseBefore!="Town")))
+            await AutoCleanupOnTownEntryAsync(stream,s,phaseBefore=="Dungeon" ? "dungeon-return" : "login");
         // Track actual fatigue spent on this entry even when there is no pet.
         if(op is 16 or 45 or 1858 && before!=null && s.Selected?.Id==before.Id &&
            s.Phase is "DungeonSelect" or "Dungeon" && (GmPanelRates.FreeFatigue || CharStore.GetFatigue(before)>CharStore.GetFatigue(s.Selected)))

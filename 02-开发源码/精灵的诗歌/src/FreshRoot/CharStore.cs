@@ -60,6 +60,10 @@ public sealed partial class CharStore
         public Dictionary<string,Dictionary<byte,long>> PremiumExpirations {get;set;} = new();
         public Dictionary<string,string> AccountCargoItems {get;set;} = new();
         public Dictionary<string,int> AccountCera {get;set;} = new();
+        // 新角色點卷一次性發放標記（帳號級）：創角補足至 100 萬後落標記，
+        // 刪角重建不再發放，防刷。舊存檔缺此節 = 尚未發放。
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string,bool>? NewCharCeraGranted {get;set;}
         public Dictionary<string,int> AccountCargoCapacity {get;set;} = new();
 
 		public Dictionary<string, string> AdventureGroups { get; set; } = new Dictionary<string, string>();
@@ -2830,6 +2834,17 @@ public sealed partial class CharStore
             id = Math.Max(id, highest + 1);
             var charRow = new CharRow(id, accountId, slot, name, 1, job, NewState(job, growType: growType));
             int wallet = _file.AccountCera.GetValueOrDefault(accountId);
+            // 點卷是帳號級錢包（AccountCera，鏡像到每個角色）：新角色點卷
+            // 100 萬以「帳號首次創角補足」實現——餘額不足 100 萬補到 100 萬，
+            // 已達標不扣不加；發放標記與角色在同一存檔落盤，刪角重建、
+            // 花光再建都不再補，防刷。只由創角觸發，不改既有餘額的其它路徑。
+            // StageAccountCera 會把新角色與帳號錢包的差額入帳並同步所有角色。
+            if (_file.NewCharCeraGranted?.GetValueOrDefault(accountId) != true)
+            {
+                wallet = Math.Max(wallet, 1_000_000);
+                next.NewCharCeraGranted = new(_file.NewCharCeraGranted ?? new());
+                next.NewCharCeraGranted[accountId] = true;
+            }
             if (wallet > 0) charRow = charRow with {StateJson = WithCera(charRow.StateJson, wallet)};
             next.NextCharId = id + 1;
             next.Characters.Add(charRow);
