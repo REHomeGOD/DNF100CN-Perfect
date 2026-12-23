@@ -17,16 +17,21 @@ internal sealed partial class ModManager
     partial void ConfigureActivityRepairs(Dictionary<string,byte[]> files,ref bool includeJewel)
     {
         string file=Path.Combine(serviceDir,"state","activities.json");
-        if (!File.Exists(file)) return;
-        RepairCalendar03? calendar;
+        // 雲端部署時啟動器本機可能沒有 activities.json（活動在遠端服務端開啟）。
+        // 缺檔只代表入口全關，不能提前返回：下面合入的活動物品定義（含去掉
+        // 2018 年到期日的果汁禮盒 .stk）必須照常進客戶端 PVF，否則遠端寄來
+        // 的活動郵件附件會因物品定義過期/缺失而顯示空白、無法領取。
+        RepairCalendar03? calendar=null;
         try
         {
-            calendar=JsonSerializer.Deserialize<RepairCalendar03>(File.ReadAllBytes(file),
-                new JsonSerializerOptions { PropertyNameCaseInsensitive=true });
+            if (File.Exists(file))
+                calendar=JsonSerializer.Deserialize<RepairCalendar03>(File.ReadAllBytes(file),
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive=true });
         }
-        catch (FileNotFoundException) { return; }
-        catch (DirectoryNotFoundException) { return; }
-        if (calendar?.Events is not {} entries) return;
+        catch (FileNotFoundException) { }
+        catch (DirectoryNotFoundException) { }
+        calendar??=new RepairCalendar03(false,[]);
+        var entries=calendar.Events??[];
         // 沿用旧配置缺少黄金之沙时的独立开关，原配置不补写。
         bool Enabled(ushort id)=>calendar.MasterEnabled && (entries.Any(e=>e.Id==id && e.Enabled) ||
             id==2403 && entries.Length<256 && !entries.Any(e=>e.Id==2403));
