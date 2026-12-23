@@ -820,6 +820,9 @@ public sealed partial class GameServer
         await PublishRubyWindowAsync(stream,s,progress:true);
         if (s.Selected.Level==100) await ShowStormWeekAsync(stream,s);
         _log.Write($"DIAG entry-quest-sync char={s.Selected.Id} active={s.AcceptedQuests.Count} available={available.Count}");
+        await MaybeWorldTreeQuestTeleportAsync(stream,s);
+        if (VisibleTogether(322))
+            await ActivityFeedbackAsync(stream,s,"消暑果汁机已开启 · 在线每30分钟一档水果礼盒寄邮箱；城镇聊天输入「榨果汁 草莓/金苹果/甜瓜/神奇」即可榨汁。");
     }
 
 	private async Task CompleteInitialTownAppearanceAsync(Stream stream, GameSession session, ushort readiness, byte[] body)
@@ -2498,6 +2501,7 @@ public sealed partial class GameServer
         if (op is 21 or 707 or 885 && await TryTerraniumAsync(stream,s,op,body)) return;
         if (op==17 && await TryEarringTradeAsync(stream,s,body)) return;
         if (op==17 && await TryGrowthRegistrationAsync(stream,s,body)) return;
+        if (op==17 && await TrySummerJuiceChatAsync(stream,s,body)) return;
         if (op==17 && await TryStormChatAsync(stream,s,body)) return;
         if (op==17 && await TrySoloLessonAsync(stream,s,remote,body)) return;
         if(op is 17 or 416 && body.Length!=0 && body[0] is 11 or 12 or 61 or 62 or 77)
@@ -3689,12 +3693,13 @@ public sealed partial class GameServer
             if (step31!=0) shared = await FinishStoryEventAsync(stream,s,step31);
             if (alreadyAccepted31 && !shared && noti!=3273 && step31==0)
                 shared=await ResumeStoryEventAsync(stream,s,noti,refresh:false);
-			if (alreadyAccepted31 && !shared) break;
+			if (alreadyAccepted31 && !shared) { await TryWorldTreeQuestTeleportAsync(stream,s,noti); break; }
 			await SendAsync(stream, s, 0, 345, new byte[20], "quest-zero345");
 			_log.Write($"DIAG accept-quest561 id={s.Selected?.Id} quest={noti} active=[{string.Join(",", s.AcceptedQuests)}]");
 			await SendQuestSnapshotAsync(stream, s, s.Selected, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected),
 			    "quest-active561", "quest-snapshot342");
 			await SendAsync(stream, s, 0, 21, Packets.QuestList(s.Selected?.Level ?? 1, s.Selected==null?Array.Empty<uint>():QuestCatalog.Available(s.Selected, Activities)), "quest-list21");
+			await TryWorldTreeQuestTeleportAsync(stream,s,noti);
 			break;
 		}
 		case 32:

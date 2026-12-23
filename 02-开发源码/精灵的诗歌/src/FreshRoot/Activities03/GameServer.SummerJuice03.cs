@@ -19,7 +19,7 @@ public sealed partial class GameServer
         _=>0
     };
 
-    private async Task<bool> MakeSummerDrink03Async(Stream stream,GameSession s,byte[] body)
+    private async Task<bool> MakeSummerDrink03Async(Stream stream,GameSession s,byte[] body,bool nativeWindow=true)
     {
         int recipe=body.Length==16 ? BitConverter.ToInt32(body,4) : 0;
         int count=body.Length==16 ? BitConverter.ToInt32(body,8) : 0;
@@ -50,7 +50,7 @@ public sealed partial class GameServer
         }
         if (!ok)
         {
-            await SendBladeSongReplyAsync(stream,s,680,false,eventId:322);
+            if (nativeWindow) await SendBladeSongReplyAsync(stream,s,680,false,eventId:322);
             string reason=!VisibleTogether(322) ? "活动未开启" : s.Phase!="Town" ? "请先回城" :
                 drink==0 || count is <1 or >1000 || failed!=0 ? "请重新选择每杯的三份水果" :
                 "请检查消耗栏内未锁定的水果数量及邮箱空间";
@@ -65,9 +65,37 @@ public sealed partial class GameServer
             BitConverter.GetBytes(drink).CopyTo(response,5);
             BitConverter.GetBytes(count).CopyTo(response,9);
             BitConverter.GetBytes(-1).CopyTo(response,13);
-            await SendAsync(stream,s,1,680,response,"summer-juice680");
+            if (nativeWindow) await SendAsync(stream,s,1,680,response,"summer-juice680");
             await ActivityFeedbackAsync(stream,s,$"消暑果汁机 · 已用水果 ×{count*3}，成品 ×{count} 已寄到邮箱。");
         }
+        return true;
+    }
+    // 雲端部署下啟動器按本地 activities.json 安裝果汁機 NPC/窗口，服務端開了
+    // 2347 客戶端也可能沒有機器入口。城鎮聊天指令走同一套扣料/郵件邏輯，
+    // 不發原生窗口回執，避免沒開窗的客戶端收到陌生 680 包。
+    private async Task<bool> TrySummerJuiceChatAsync(Stream stream,GameSession s,byte[] body)
+    {
+        if (body.Length<12 || body[0] is not (2 or 3) || s.Phase!="Town" || !CurrentPlayer(s)) return false;
+        int at=7;
+        if (!NativeSocialText.Read(body,ref at,32,out string text) || at!=body.Length) return false;
+        if (!text.StartsWith("榨果汁",StringComparison.Ordinal)) return false;
+        int recipe=text[3..].Trim() switch
+        {
+            "" or "神奇" => 111,
+            "草莓" => 30,
+            "金苹果" or "苹果" => 3,
+            "甜瓜" => 300,
+            _ => 0
+        };
+        if (recipe==0)
+        {
+            await ActivityFeedbackAsync(stream,s,"消暑果汁机 · 输入「榨果汁 草莓/金苹果/甜瓜/神奇」，每杯消耗三份对应水果（神奇为各一份）。");
+            return true;
+        }
+        var request=new byte[16];
+        BitConverter.GetBytes(recipe).CopyTo(request,4);
+        BitConverter.GetBytes(1).CopyTo(request,8);
+        await MakeSummerDrink03Async(stream,s,request,nativeWindow:false);
         return true;
     }
 }
