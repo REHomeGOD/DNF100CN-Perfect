@@ -186,6 +186,8 @@ public sealed partial class CharStore
                 target.Master = next.Characters[0].Id;
             }
 
+            // GM 拉满/改名的公会即默认公会，之后新角色自动入会认标记不认名字。
+            target.IsDefaultGuild = true;
             ApplyMaxGuild(target);
             EnsureMember(target, next, target.Master, leader: true);
 
@@ -246,6 +248,7 @@ public sealed partial class CharStore
             else
             {
                 target = BuildMaxGuild(book.Next++, DefaultGuildName, cr.Id, DefaultGuildNotice, next);
+                target.IsDefaultGuild = true;
                 book.Guilds.Add(target);
             }
             LeaveOtherGuilds(book, cr.Id, target.Id);

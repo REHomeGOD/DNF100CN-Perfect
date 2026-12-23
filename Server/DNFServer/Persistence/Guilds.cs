@@ -10,6 +10,9 @@ namespace FreshRoot;
 public sealed class Guild
 {
     public int Id {get;set;}
+    // 服务器维护的默认满级公会标记。旧存档无此字段=false，启动时按名称识别后回写；
+    // 有标记后 GM 改名也不会让自动入会另建一个同名公会。
+    public bool IsDefaultGuild {get;set;}
     public string Name {get;set;}="";
     public int Master {get;set;}
     public uint Mark {get;set;}=1;
@@ -76,7 +79,7 @@ public sealed partial class CharStore
             var guild=_file.GuildRegistry?.Guilds?.FirstOrDefault(g=>g.Members.ContainsKey(id));
             if(guild==null)return false;
             // 默认满级公会由服务器维护，删角时同步移出成员，避免自动入会后无法删角。
-            return !string.Equals(guild.Name,DefaultGuildName,StringComparison.OrdinalIgnoreCase);
+            return !guild.IsDefaultGuild && !string.Equals(guild.Name,DefaultGuildName,StringComparison.OrdinalIgnoreCase);
         }
         try
         {

@@ -78,10 +78,20 @@ public sealed partial class CharStore
             var row = next.Characters.FirstOrDefault(c => c.Id == joinCharacterId);
             if (row != null) changed |= TryJoinDefaultGuild(book, next, row);
         }
-        if (!changed) return;
-        next.GuildRegistry = book;
-        SaveFile(next);
-        _log.Write($"DIAG default-guild-ready name={DefaultGuildName} joinAll={joinAllGuildless} char={joinCharacterId}");
+        if (changed)
+        {
+            next.GuildRegistry = book;
+            SaveFile(next);
+        }
+        // 启动时无论是否写入都打一行状态：日志里完全没有 default-guild 行，
+        // 说明跑的不是这份代码（例如部署源码被本地改动禁用），而不是功能静默失败。
+        if (joinAllGuildless || changed)
+        {
+            var guild = FindDefaultGuild(book);
+            _log.Write(guild == null
+                ? "DIAG default-guild-none (no characters yet)"
+                : $"DIAG default-guild-ready name={guild.Name} id={guild.Id} guardian={guild.GuardianLevel} members={guild.Members.Count} joinAll={joinAllGuildless} char={joinCharacterId} changed={changed}");
+        }
     }
 
     private bool RaiseOrCreateDefaultGuild(GuildBook book, FileDb next)
@@ -95,6 +105,7 @@ public sealed partial class CharStore
             guild = new Guild
             {
                 Id = NextGuildId(book),
+                IsDefaultGuild = true,
                 Name = DefaultGuildName,
                 Master = masterId,
                 Mark = 1,
@@ -107,13 +118,15 @@ public sealed partial class CharStore
             book.Guilds.Add(guild);
             changed = true;
         }
+        if (!guild.IsDefaultGuild) { guild.IsDefaultGuild = true; changed = true; }
         changed |= RaiseGuildToMax(guild);
         changed |= RepairDefaultGuildMaster(book, guild, next);
         return changed;
     }
 
     private static Guild? FindDefaultGuild(GuildBook book) =>
-        book.Guilds.FirstOrDefault(g => string.Equals(g.Name, DefaultGuildName, StringComparison.OrdinalIgnoreCase));
+        book.Guilds.FirstOrDefault(g => g.IsDefaultGuild)
+        ?? book.Guilds.FirstOrDefault(g => string.Equals(g.Name, DefaultGuildName, StringComparison.OrdinalIgnoreCase));
 
     private static int NextGuildId(GuildBook book)
     {
@@ -178,7 +191,7 @@ public sealed partial class CharStore
         var current = book.Guilds.FirstOrDefault(g => g.Members.ContainsKey(row.Id));
         if (current != null)
         {
-            if (!string.Equals(current.Name, DefaultGuildName, StringComparison.OrdinalIgnoreCase)) return false;
+            if (!current.IsDefaultGuild && !string.Equals(current.Name, DefaultGuildName, StringComparison.OrdinalIgnoreCase)) return false;
             return RepairMemberEntry(current, row);
         }
         var guild = FindDefaultGuild(book);
@@ -231,6 +244,7 @@ public sealed partial class CharStore
         }
         next.GuildRegistry.Guilds.RemoveAll(g =>
             g.Members.Count == 0 &&
+            !g.IsDefaultGuild &&
             !string.Equals(g.Name, DefaultGuildName, StringComparison.OrdinalIgnoreCase) &&
             (g.CargoItems == null || g.CargoItems.Count == 0) &&
             (g.Cargo == null || g.Cargo.Count == 0));
