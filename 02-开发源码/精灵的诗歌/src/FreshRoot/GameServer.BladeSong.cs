@@ -54,7 +54,35 @@ public sealed partial class GameServer
                 member.HasAcceleration(id) ? "本角色已经转换，无需再次确认。" :
                 !CanOfferAcceleration(s) ? "请单人回到支持转换的普通城镇后重试。" : "";
             if (reason.Length != 0) await ActivityFeedbackAsync(stream,s,"成长加速 · "+reason);
-            else await PublishAccelerationEntryAsync(stream,s,reopen:true);
+            else if (s.IsLoopback) await PublishAccelerationEntryAsync(stream,s,reopen:true);
+            else
+            {
+                // 原生转换提示靠客户端组件经本机命名管道拉取 growth-offer，
+                // 远程连接没有这条管道，提示永远弹不出来。远程改用指令两步
+                // 确认，校验与 C1593 完全一致（已报名、未转换、可转换城镇）。
+                var clock = Clock03(s,id);
+                long now = Environment.TickCount64;
+                if (clock.AccelerationConfirmArmedUntil > now)
+                {
+                    clock.AccelerationConfirmArmedUntil = 0;
+                    member!.AccelerationConfirmed = true;
+                    if (_store.SaveBladeSong(member))
+                    {
+                        await PublishAccelerationEntryAsync(stream,s,refreshActor:true);
+                        await ActivityFeedbackAsync(stream,s,"成长加速 · 已转换。请重新打开当前等级的地下城选图，若提示转职请先完成转职。");
+                    }
+                    else
+                    {
+                        member.AccelerationConfirmed = false;
+                        await ActivityFeedbackAsync(stream,s,"成长加速 · 转换保存失败，请重试。");
+                    }
+                }
+                else
+                {
+                    clock.AccelerationConfirmArmedUntil = now + 60000;
+                    await ActivityFeedbackAsync(stream,s,"成长加速 · 远程连接无法弹出原生提示。60 秒内再输入一次「转换成长加速」即确认转换，确认后满级前无法转回剧情。");
+                }
+            }
             return true;
         }
         if (!BladeSongOpen() || !RegisterGrowthCharacter(s,s.Roster.FindIndex(c => c.Id == id)))

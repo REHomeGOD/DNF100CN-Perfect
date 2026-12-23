@@ -45,6 +45,9 @@ public sealed partial class GameServer
         public bool AccelerationEligible;
         public int AccelerationOfferId;
         public bool AccelerationDismissed;
+        // 远程连接没有本机命名管道，原生转换提示弹不出来，改用聊天指令
+        // 两步确认：首次输入只警告并武装，窗口内再次输入才真正转换。
+        public long AccelerationConfirmArmedUntil;
         public int TownDay=-1;
         public long JewelUntil;
         public JewelView03? BattleJewel;
