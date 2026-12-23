@@ -203,7 +203,6 @@ public sealed partial class GameServer
                     await SendGuildInfoAsync(stream, s, g, 1, "guild-chat-create", hall: false);
                     await SendGuildActor2Async(s, "guild-chat-create-actor2");
                     await SendGuildBagAsync(stream, s, "guild-chat-create-bag");
-                    await SendAsync(stream, s, 0, 1819, GuildClientPackets.Hall(g), "guild-chat-create1819");
                     await Tell($"已创建 {g.Name}，扣除 30 万金币。");
                 }
                 catch (GuildOpException ex) { await Tell(ex.Message); }
@@ -431,7 +430,6 @@ public sealed partial class GameServer
                     var r = _store.UpgradeGuildGuardian(row, 400001060);
                     ApplyGuildTicket(s, r.Row);
                     await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(r.Guild, r.Guild.GradeOf(row.Id), row.Id), "guild-chat-guardian70");
-                    await SendAsync(stream, s, 0, 1819, GuildClientPackets.Hall(r.Guild), "guild-chat-guardian1819");
                     await Tell("守护石开始升级。");
                 }
                 catch (GuildOpException ex) { await Tell(ex.Message); }
