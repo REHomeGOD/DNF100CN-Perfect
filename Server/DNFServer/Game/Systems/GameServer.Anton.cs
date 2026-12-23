@@ -51,7 +51,29 @@ public sealed partial class GameServer
             .ToArray();
 
 
-    private CharRow[] RaidRoster(GameSession s) => _online.Values.Where(p=>p.GamePort==s.GamePort&&p.Anton==s.Anton&&p.Selected!=null).OrderBy(p=>p.Selected.Id==s.Anton?.CharacterId?0:1).ThenBy(p=>p.Selected.Id).Select(p=>p.Selected).ToArray();
+    private CharRow[] RaidRoster(GameSession s) => RaidRoster(s, s.Anton);
+    private CharRow[] RaidRoster(GameSession s, AntonRaid raid) =>
+        raid == null ? Array.Empty<CharRow>() : _online.Values
+            .Where(p => p.GamePort == s.GamePort && p.Anton == raid && CurrentPlayer(p))
+            .Select(p => p.Selected).Where(row => row != null).DistinctBy(row => row.Id)
+            .OrderBy(row => row.Id == raid.CharacterId ? 0 : 1).ThenBy(row => row.Id).ToArray();
+    // 客户端在招募界面、开始攻坚后、重新取得队伍资料时都可能发来查询。
+    // 只读本频道已公开的攻坚队，查不到时不创建临时队伍，也不退回其他团的资料。
+    private async Task SendRaidInfoAsync(Stream stream, GameSession s, byte[] body)
+    {
+        byte part = body.Length > 0 ? body[0] : (byte)0;
+        uint id = body.Length >= 5 ? BitConverter.ToUInt32(body, 1) : 0;
+        (AntonRaid Raid, CharRow Row) item = default;
+        CharRow[] members = Array.Empty<CharRow>();
+        if (body.Length == 5 && part <= 2 && id != 0 && CurrentPlayer(s) && IsAnyRaidChannel(s))
+        {
+            item = ChannelRaidsFor(s).FirstOrDefault(entry => entry.Item1.Id == id);
+            members = RaidRoster(s, item.Raid);
+        }
+        var reply = AntonPackets.Info(id, part, item.Raid, item.Row, members);
+        await SendAsync(stream, s, 1, 1353, reply, reply[0] == 1 ? "raid-info1353" : "raid-info-missing1353");
+    }
+
     private async Task SyncRecruitingRaidPartyAsync(GameSession leader) {
         if(leader.Anton==null||leader.Anton.State!=AntonState.Recruiting||!IsModernRaidChannel(leader))return;
         var members=leader.PartyId==0?new[]{leader}:SpecialMembers(leader);
@@ -161,11 +183,23 @@ public sealed partial class GameServer
                 case 651: // RAID_MOVIE_SKIP: 1B stage<=1
                     if (body.Length < 1 || body[0] > 1) throw new InvalidDataException("Anton movie stage");
                     AntonRequire(s);
+                    if(IsModernRaidChannel(s))
+                    {
+                        // 动画结束不重新抽奖励，也不推进安徒恩的状态机。
+                        if(body.Length!=1 || !ModernFlipReady(s))throw new InvalidOperationException("Missing raid result");
+                        await SendAsync(stream,s,1,651,Packets.Ack(),"raid-movie651");
+                        break;
+                    }
                     s.Anton.MovieDone();
                     await SendAsync(stream, s, 1, 651, Packets.Ack(), "anton-ack651");
                     await AntonProjectRewardsAsync(stream, s);
                     break;
                 case 652: // SELECT_RAID_REWARD_CARD: 2B type<=1, card<=3
+                    if(IsModernRaidChannel(s))
+                    {
+                        await SelectModernFlipAsync(stream,s,body);
+                        break;
+                    }
                     if (body.Length < 2 || body[0] > 1 || body[1] > 3) throw new InvalidDataException("Anton card");
                     await AntonSelectCardAsync(stream, s, body[0], body[1], now);
                     await SendAsync(stream, s, 1, 652, Packets.Ack(), "anton-ack652");
@@ -181,6 +215,11 @@ public sealed partial class GameServer
                     await SendAsync(stream, s, 0, 569, body, "anton-behavior569");
                     break;
                 case 654: // RAID_SET_SYMBOL: U32=110, U32 operand<=10000, U8 operation<=2
+                    if (IsModernRaidChannel(s))
+                    {
+                        await ReceiveSoloRaidSymbolAsync(s,body);
+                        break;
+                    }
                     if (body.Length < 9) throw new InvalidDataException("Anton symbol");
                     if (BitConverter.ToUInt32(body, 0) != 110) throw new InvalidDataException("Anton symbol key");
                     if (s.Phase != "Dungeon" || s.AntonVisitToken == Guid.Empty || s.Anton == null || s.Anton.Visit == null || s.Anton.Visit.Token != s.AntonVisitToken)
@@ -201,9 +240,13 @@ public sealed partial class GameServer
                     {
                         int off = 0;
                         if (body.Length < 5) throw new InvalidDataException("Anton create");
+                        if (IsModernRaidChannel(s) && (s.SpecialRunKind != 0 || ActiveAdmission(s) != null))
+                            throw new InvalidOperationException("Cannot recruit while a raid is running");
                         byte raidType = body[off++];
                         if(s.Anton!=null&&(s.Anton.CharacterId!=s.Selected.Id||s.Anton.State!=AntonState.Recruiting))throw new InvalidOperationException("Already in an active raid");
                         string title = ReadAntonStr(body, ref off);
+                        // 02E2A9B3..02E2AA03 新版另送四个选项，保留旧版无尾段的入口。
+                        if (body.Length - off is not (0 or 4)) throw new InvalidDataException("Invalid raid options");
                         if (string.IsNullOrWhiteSpace(title)) title = DefaultRaidTitle(s);
                         var raid = s.Anton ?? new AntonRaid
                         {
@@ -236,22 +279,36 @@ public sealed partial class GameServer
                     if (s.Phase != "Town") throw new InvalidOperationException("Leave raid from waiting town");
                     {
                         await LeaveRecruitingRaidAsync(s);
-                        await SendAsync(stream, s, 1, 657, Packets.Ack(), "anton-ack657");
+                        // 02A4C4EC，主动退出带 0。非零会切到另一条提示分支。
+                        await SendAsync(stream, s, 1, 657, Packets.Ack(0), "anton-ack657");
                     }
                     break;
                 case 658: // START_RAID: empty
+                    if (body.Length != 0) throw new InvalidDataException("Start raid request");
                     if (s.Phase != "Town") throw new InvalidOperationException("Start raid from waiting town");
                     if (IsModernRaidChannel(s))
                     {
                         AntonRequire(s);
+                        if (s.Anton.CharacterId != s.Selected.Id || s.Anton.State != AntonState.Recruiting ||
+                            s.SpecialRunKind != 0 || s.Sirocco != null || s.Ozma != null || s.Prey != null || s.CosmoFiend != null)
+                            throw new InvalidOperationException("Raid start requires an idle recruiting leader");
                         bool started = IsSpecialChannel(s,113) ? await StartSiroccoRaidAsync(stream,s,body,658)
                             : IsSpecialChannel(s,109) ? await StartOzmaRaidAsync(stream,s,body,658)
                             : IsSpecialChannel(s,114) ? await StartPreyRaidAsync(stream,s,body,658)
                             : await StartCosmoFiendWarAsync(stream,s,body,658);
                         if(!started)await AntonFailAsync(stream,s,658,20,"missing raid entry ticket");
-                        else if(s.Sirocco!=null||s.Ozma!=null||s.Prey!=null||s.CosmoFiend!=null){
+                        // 各团也会自己拒绝开始，返回 true 只说明它已经回过包。
+                        // 失败码 20 没有专用提示，按实际条件另发一条说明。
+                        if(s.Sirocco==null && s.Ozma==null && s.Prey==null && s.CosmoFiend==null)
+                            await ActivityFeedbackAsync(stream,s,RaidStartExplanation(s));
+                        else {
                             s.Anton.State=AntonState.Fighting;
-                            foreach(var peer in RaidSessions(s))await SendToSessionAsync(peer,0,578,AntonPackets.Modify(s.Anton,s.Selected,2),"raid-start-object578");
+                            s.Anton.Phase=RaidPhase(s);
+                            foreach(var peer in RaidSessions(s))
+                            {
+                                await SendToSessionAsync(peer,0,578,AntonPackets.Modify(s.Anton,s.Selected,2),"raid-start-object578");
+                                await SendToSessionAsync(peer,0,574,AntonPackets.State(s.Anton),"raid-start-state574");
+                            }
                         }
 
                         return;
@@ -276,9 +333,21 @@ public sealed partial class GameServer
                     if (body.Length < 4 || s.Anton == null || BitConverter.ToUInt32(body, 0) != s.Anton.Id)
                         throw new InvalidOperationException("Raid rejoin identity mismatch");
                     s.Anton.DisconnectedAt = 0;
+                    if(IsModernRaidChannel(s) && s.Anton.State==AntonState.Fighting)
+                        s.Anton.Phase=RaidPhase(s);
                     _log.Write($"DIAG anton-rejoin char={s.Selected.Id} raid={s.Anton.Id}");
                     await SendAsync(stream, s, 1, 660, Packets.Ack(), "anton-ack660");
                     await AntonProjectAsync(stream, s, create: true);
+                    if(IsModernRaidChannel(s) && s.Anton.State==AntonState.Fighting && ActiveAdmission(s)!=null)
+                    {
+                        var clock=DateTimeOffset.UtcNow;
+                        var timer=s.SpecialRunKind switch
+                        {
+                            8=>s.Ozma?.TimerPacket(clock),9=>s.Prey?.TimerPacket(clock),
+                            10=>s.Sirocco?.TimerPacket(clock),12=>s.CosmoFiend?.TimerPacket(clock),_=>null
+                        };
+                        if(timer!=null)await SendAsync(stream,s,0,583,timer,"raid-rejoin-timer583");
+                    }
                     break;
                 case 661: // RAID_MANAGER_WORK: U32 action + U32 charId + U32 partyIdx
                     if (body.Length < 12)
@@ -294,18 +363,28 @@ public sealed partial class GameServer
                     break;
                 case 662: // MODIFY_RAID_INFO: U8(0)+title+1B
                     AntonRequire(s);
-                    if (s.Anton.State != AntonState.Recruiting) throw new InvalidOperationException("Rename after raid start");
+                    if (s.Anton.CharacterId != s.Selected.Id || s.Anton.State != AntonState.Recruiting)
+                        throw new InvalidOperationException("Only the recruiting leader can rename a raid");
                     {
                         int off = 0;
                         if (body.Length < 5) throw new InvalidDataException("Anton rename");
                         off++;
                         string title = ReadAntonStr(body, ref off);
+                        if (body.Length-off is not (0 or 1)) throw new InvalidDataException("Anton rename options");
                         if (string.IsNullOrWhiteSpace(title)) throw new InvalidDataException("Anton rename empty");
                         s.Anton.Title = title;
                         s.Anton.Version++;
                         _log.Write($"DIAG anton-rename char={s.Selected.Id} raid={s.Anton.Id} title={title}");
                         await SendAsync(stream, s, 1, 662, Packets.Ack(), "anton-ack662");
                         await AntonProjectAsync(stream, s);
+                        var updated = AntonPackets.Modify(s.Anton,s.Selected,2);
+                        var directory = AntonPackets.Directory(ChannelRaidsFor(s));
+                        foreach (var peer in _online.Values.Where(p=>p.GamePort==s.GamePort && p.Stream!=null))
+                        {
+                            if (peer!=s && peer.Anton==s.Anton)
+                                await SendToSessionAsync(peer,0,578,updated,"raid-title578");
+                            await SendToSessionAsync(peer,0,577,directory,"raid-title-directory577");
+                        }
                     }
                     break;
             }
@@ -428,7 +507,7 @@ public sealed partial class GameServer
     private async Task<bool> HandleAntonSelectEnterAsync(Stream stream, GameSession s)
     {
         AntonRaid raid = s.Anton;
-        if (raid == null || raid.State != AntonState.Fighting || s.Selected == null) return false;
+        if (!IsAntonChannel(s) || raid == null || raid.State != AntonState.Fighting || s.Selected == null) return false;
         await SendAsync(stream, s, 1, 15, new byte[] { 1, 0 }, "anton-ack15");
         var open = raid.DungeonStates.Where(kv => kv.Value == 0).Select(kv => kv.Key).OrderBy(d => d).ToArray();
         var perm = new List<byte>();
@@ -454,7 +533,7 @@ public sealed partial class GameServer
         int dungeon = (int)BitConverter.ToUInt32(body, 0);
         if (!AntonRaidCatalog.IsAntonRaidDungeon(dungeon)) return false;
         AntonRaid raid = s.Anton;
-        if (raid == null || raid.State != AntonState.Fighting)
+        if (!IsAntonChannel(s) || raid == null || raid.State != AntonState.Fighting)
         {
             _log.Write($"DIAG anton-enter-reject char={s.Selected?.Id} dungeon={dungeon} no-raid");
             await SendAsync(stream, s, 1, 16, new byte[] { 0, 4, 0, 0 }, "anton-enter-rejected16");
@@ -483,6 +562,8 @@ public sealed partial class GameServer
     // op37 hook: after the dungeon loads, the raid client is told it entered.
     private async Task AntonLoadedAsync(Stream stream, GameSession s)
     {
+        if (s.SpecialRunKind is 10 or 12 && IsModernRaidChannel(s))
+            await SoloRaidRoomLoadedAsync(s);
         AntonRaid raid = s.Anton;
         if (raid == null || raid.Visit == null || s.Selected == null) return;
         await SendAsync(stream, s, 0, 571, AntonPackets.Participation(raid.Visit.Dungeon, true, s.Selected.Id), "anton-participation571");

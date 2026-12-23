@@ -229,6 +229,11 @@ public sealed class GameSession
 
 	public HashSet<uint> RoomKills = new HashSet<uint>();
 
+    // Only a completed load (C37) establishes a room that the client can reuse.
+    internal readonly Dictionary<(byte X, byte Y), uint> LoadedRooms = new();
+    internal (byte X, byte Y, uint Map)? PendingRoom;
+    internal RoomLoadTiming? RoomLoad;
+
 	// DIAG fix-cleared-room: actor IDs killed per MapId in this dungeon run.
 	// A room re-entered after all its monsters died stays empty.
 	public Dictionary<uint, HashSet<uint>> KilledByMap = new Dictionary<uint, HashSet<uint>>();

@@ -50,15 +50,17 @@ public sealed partial class GameServer
     }
 
     private async Task<bool> UseJoustItem03Async(Stream stream,GameSession s,CharRow row,
-        ushort slot,long item,byte[] body)
+        ushort slot,long item,byte[] body,bool townRequest=false)
     {
         bool firework=item==490009180;
-        uint requested=BitConverter.ToUInt32(body,7);
+        uint requested=BitConverter.ToUInt32(body,townRequest ? 0 : 7);
         long tick=Environment.TickCount64;
         // 本版同款 490005594 的角色号为 110271。未装入修复组时不消耗 COS 道具。
         // 爆竹仅允许城镇室外；变身的原表另允许赛丽亚房间。
-        bool allow=body.Length==15 && (requested==0 || requested==item) &&
+        bool allow=(townRequest ? firework && body.Length==6 && requested==item :
+                body.Length==15 && (requested==0 || requested==item)) &&
             s.Selected==row && row.AccountId==s.Account && CurrentPlayer(s) &&
+            CharStore.GetInventory(row).Any(i=>i.Slot==slot && i.ItemId==item && i.Count>0) &&
             !_store.PostgresUp && s.Phase=="Town" && s.SpecialRunKind==0 && s.SpecialRunPartyId==0 &&
             !s.PlayerDead && SupplyAvailable(s,item) && KnightPeriod03(DateTimeOffset.UtcNow)!=null &&
             (firework ? !(s.Town==38 && s.Area==1) && KnightPrizeReady03() :
@@ -67,7 +69,8 @@ public sealed partial class GameServer
         var after=allow ? _store.ConsumeJoustSupply03(row,slot,item) : null;
         if (after==null)
         {
-            await SendAsync(stream,s,1,44,Packets.Fail(20),"joust-supply-denied44");
+            if (townRequest) await SendAsync(stream,s,1,251,Packets.Fail(22),"joust-firework-denied251");
+            else await SendAsync(stream,s,1,44,Packets.Fail(20),"joust-supply-denied44");
             if (CurrentPlayer(s) && s.Selected?.Id==row.Id && s.Phase=="Town" &&
                 (!s.PotionReadyAt.TryGetValue((int)item,out long ready) || tick>=ready))
             {
@@ -83,18 +86,25 @@ public sealed partial class GameServer
         s.PotionReadyAt[(int)item]=tick+(firework ? 800 : 10_000);
         // 沿用原物品使用回执。只认每次真实使用，不在服务端做无人连放。
         // 490009189 的 [disguise] 原表控制模型、300 秒时长和城镇移速 +10%。
-        var ack=new List<byte>{1};
-        Wire.PutU16(ack,slot);
-        ack.Add(0);
-        Wire.PutU32(ack,BitConverter.ToUInt32(body,3));
-        Wire.PutU32(ack,(uint)item);
-        await SendAsync(stream,s,1,44,ack.ToArray(),firework ? "joust-firework44" : "joust-lancelot44");
+        // 直接读取同一次背包事务的结果，不再为显示效果抽取一次。
+        long Boxes(CharRow owner) => CharStore.GetInventory(owner).Where(i=>i.ItemId==490009190).Sum(i=>i.Count);
+        bool awarded=firework && Boxes(after)>Boxes(row);
+        if (townRequest)
+            await TownEffectReceiptAsync(stream,s,row,slot,(uint)item,awarded ? (byte)1 : (byte)0);
+        else
+        {
+            var ack=new List<byte>{1};
+            Wire.PutU16(ack,slot);
+            ack.Add(0);
+            Wire.PutU32(ack,BitConverter.ToUInt32(body,3));
+            Wire.PutU32(ack,(uint)item);
+            await SendAsync(stream,s,1,44,ack.ToArray(),firework ? "joust-firework44" : "joust-lancelot44");
+        }
         await SendQuestInventoryChangesAsync(stream,s,row,after);
         if (firework && CurrentPlayer(s) && s.Selected?.Id==row.Id)
         {
             // 按已写入的背包判断，包括叠加和刚刚消耗最后一枚爆竹空出的格子。
-            long Boxes(CharRow owner) => CharStore.GetInventory(owner).Where(i=>i.ItemId==490009190).Sum(i=>i.Count);
-            if (Boxes(after)>Boxes(row))
+            if (awarded)
                 await PublishBagReceiptAsync(stream,s,"骑士马战爆竹",row,after,id=>FestivalName(id));
             else
                 await ActivityTextAsync(stream,s,"骑士马战爆竹 · 本次只有庆贺效果，未获得礼盒。");

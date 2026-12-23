@@ -1,6 +1,6 @@
 # 迁移与构建说明
 
-本文件记录从 `DNF100CN-Perfect`（100CN 典藏单机版 1.0 修复源码）迁移至本仓库后的目录映射、英文命名对照、构建入口与已知边界。
+本文件记录从 `DNF100CN-Perfect`（100CN 典藏单机版 1.0 修复源码）迁移至本仓库后的目录映射、英文命名对照、构建入口与已知边界；2026-12-23 已在此映射基础上同步 1.1 定版修复源码（20261223-070004），新增 UI 文件英文化为 `GmConsole.js` / `GmActivities.js` / `QuestNames.js`，服务端与启动器版本升至 1.1，B 版独有功能与公会模型保留。
 
 ## 构建环境
 
@@ -46,7 +46,7 @@ pwsh -NoProfile -File .\build.ps1 -项目 全部
 | `02-开发源码/精灵的诗歌/服务端规则/ModRules.cs` | `Server/DNFServer/Resources/ModRules.cs` | 服务端专用规则，与合并器版本分离 |
 | `02-开发源码/100CN启动器/*.cs` | `ClientLauncher/{Entry,Solo,Launcher,GmPanel}/`；`Program.cs` 保留在根 | 启动器本体源码按模块拆分 |
 | `02-开发源码/100CN启动器/界面/` | `ClientLauncher/UI/` | 运行期按相对路径读取，代码中已同步更新 |
-| `02-开发源码/100CN启动器/内置修复/` | `ClientPatchs/Mods/BuiltInRepairs.zip` | 12795 份修复数据，按原相对路径打包，减少入库文件数 |
+| `02-开发源码/100CN启动器/内置修复/` | `ClientPatchs/Mods/BuiltInRepairs.zip` | 12881 份修复数据（1.1 新增 86、更新 1），按原相对路径打包，减少入库文件数 |
 | `02-开发源码/100CN启动器/100CN启动器.csproj` | `ClientLauncher/Client100Launcher.csproj` | 移除外部索引重建与重复打包目标，统一由 `Directory.Build.targets` 驱动 |
 | `02-开发源码/MOD管理核心/*.cs` | `ClientLauncher/ModManagement/` | 直接编入启动器的 15 个通用 MOD 管理源码 |
 | `02-开发源码/MOD管理核心/PVF合并/` | `ClientTools/PvfMerge/` | 制作期辅助工程，依赖外部 PVF-Utility |
@@ -76,6 +76,7 @@ pwsh -NoProfile -File .\build.ps1 -项目 全部
 | `Docs/构建/` / `Docs/发行对照/` / `Docs/参考/` | `Docs/Build/` / `ReleaseComparison/` / `Reference/` |
 | `迁移与构建说明.md` / `原版编译说明.txt` | `Docs/Build/MigrationAndBuildGuide.md` / `OriginalBuildInstructions.txt` |
 | `1.0增量修复.txt` / `9项发行文件.csv` 等 7 份核对表 | `Docs/ReleaseComparison/` 下对应英文文件名 |
+| `1.1增量修复.txt` / `1.1增量文件.csv` / `本次修复源文件.csv` | `Docs/ReleaseComparison/1.1-IncrementalFixes.txt` / `1.1-IncrementalFiles.csv` / `1.1-SourceFileChanges.csv` |
 
 > `ClientLauncher/UI/` 中的 HTML 仍引用部分发行包提供的中文资源文件名（如 `共用.css`、`启动器.css`、`冒险工具.js` 等），这些文件不在源码仓库中、也未重命名，以保持与发行包资源一致；实际存在的 6 个页面文件及其引用均已英文化。
 

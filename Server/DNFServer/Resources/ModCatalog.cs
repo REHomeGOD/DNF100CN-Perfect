@@ -16,6 +16,8 @@ internal static class ModCatalog
     private static bool _stormWeek;
     private static bool _gallery;
     private static bool _outfitTiers;
+    private static bool _collectionEnabled;
+    internal static bool CollectionEnabled { get { _=Data; return _collectionEnabled; } }
     internal static bool GalleryEnabled { get { _=Data; return _gallery; } }
     internal static bool OutfitTiersEnabled { get { _=Data; return _outfitTiers; } }
     private static bool IsCollection(JsonElement p,bool tiersOnly)=>
@@ -157,7 +159,8 @@ internal static class ModCatalog
         _stormWeek=StormWeekly.Included(root);
         var packs=root.GetProperty("Packs").EnumerateArray();
         _outfitTiers=packs.Any(p=>IsCollection(p,true));
-        if(_outfitTiers || packs.Any(p=>IsCollection(p,false)))
+        _collectionEnabled=_outfitTiers || packs.Any(p=>IsCollection(p,false));
+        if(_collectionEnabled)
         {
             bool Flag(string key,bool fallback=false)=>root.TryGetProperty("CollectionOptions",out var flags)
                 && flags.ValueKind==JsonValueKind.Object && flags.TryGetProperty(key,out var bit)

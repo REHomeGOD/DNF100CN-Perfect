@@ -21,7 +21,7 @@
   let questOptions={awaken:false,faction:0},lastBatch=null;
   const attrs=["强化","增幅 · 力量","增幅 · 智力","增幅 · 体力","增幅 · 精神"];
   const attrChoices=attrs.map((s,i)=>[i,s]);
-  const offline=()=>role.online?"请先退回选角界面，再刷新角色。":"";
+  const editWarning=()=>role.online&&!role.inTown?"请结束副本或攻坚，回到城镇后刷新。":"";
   const gradeNames={epic:"主线",achievement:"成就",side:"外传",title:"称号",sub:"子任务",episode:"剧情",mission:"使命",
     daily:"日常","daily mission":"每日任务",automission:"自动任务","auto daily mission":"自动日常","common unique":"普通",
     "normaly repeat":"重复",special:"特殊",realization:"觉醒","op hope mission":"代号希望",urgent:"紧急",wedding:"婚礼",
@@ -159,7 +159,7 @@
       by("person").replaceChildren(...result.people.map(c=>new Option(c.name+" · Lv."+c.level,String(c.characterId))));
       if(!role)by("person").add(new Option("暂无角色","0"));
       by("person").value=String(selected);
-      by("who").innerHTML=role?'<span>#'+role.characterId+'</span><span class="'+(role.online?"gm-online":"")+'">'+(role.online?"角色在线":"角色离线")+'</span>':"请先进入游戏创建角色";
+      by("who").innerHTML=role?'<span>#'+role.characterId+'</span><span class="'+(role.online?"gm-online":"")+'">'+(role.online?(role.inTown?"城镇在线":"副本或切换中"):"角色离线")+'</span>':"请先进入游戏创建角色";
       by("connection").textContent="本地单机 · "+result.people.length+" 个角色";
       by("connection").title="当前存储方式　"+result.backend;
       if(!role){full("还没有角色","从首页进入游戏，创建角色后再回到这里刷新。");return;}
@@ -167,7 +167,7 @@
       if(tab==="control"){
         by("workspace").scrollTop=0;
         mountGmPanel({role,panel:data.panel,data:data.data,names:result.names||{},editor,review,by,esc,num,val,fmt,valid,
-          field,choice,pair,btn,screen,dialog,table,showInfo,chooseItem,preview,offline,questName,gradeNames,setReview:fn=>{buildReview=fn;}});
+          field,choice,pair,btn,screen,dialog,table,showInfo,chooseItem,preview,editWarning,questName,gradeNames,setReview:fn=>{buildReview=fn;}});
       }else ({mail,money,grow,quest,counter,gear,undo,batch,debug})[tab]();
       buildReview?.();
     }catch(e){
@@ -298,21 +298,21 @@
     };
   }
   function money(){
-    screen("金币与点券","修改前请退到选角界面，再点刷新。",
+    screen("金币与点券","城镇可直接修改，副本结束后回城刷新。",
       '<div class="gm-balances"><span>金币<b>'+fmt(data.gold)+'</b></span><span>点券<b>'+fmt(data.cera)+'</b></span></div>'+
       pair(choice("currency","类型",[["gold","金币"],["cera","点券"]],mode),choice("method","调整方式",[["add","增加"],["set","设置余额"]]))+
       field("balance","数量","",0));
     buildReview=()=>{
       const op=val("currency"),set=val("method")==="set",amount=num("balance"),before=data[op],after=set?amount:before+amount;
       mode=op;
-      const warning=role.online?"请退到选角界面并刷新。":!valid(amount,set?0:1)?(set?"请填写目标余额，可以为 0。":"请填写增加的正整数。"):!valid(after,0)?"余额不能超过 2,147,483,647。":before===after?"余额没有变化。":"";
+      const warning=editWarning()?editWarning():!valid(amount,set?0:1)?(set?"请填写目标余额，可以为 0。":"请填写增加的正整数。"):!valid(after,0)?"余额不能超过 2,147,483,647。":before===after?"余额没有变化。":"";
       preview({op,args:{amount,set},action:set?"设置余额":"增加余额",warning,
         rows:[["类型",op==="gold"?"金币":"点券"],["当前余额",fmt(before)],["调整后",valid(after,0)?fmt(after):"—"]],
-        info:set?"将覆盖该角色原有余额，重新进入角色后生效。":"重新进入角色后可查看新余额。"});
+        info:set?"将覆盖该角色原有余额。":"确认后同步城镇角色余额。"});
     };
   }
   function grow(){
-    screen("疲劳与等级","城镇或离线时可恢复疲劳，修改等级需要退出角色。",
+    screen("疲劳与等级","可在城镇或离线时修改，副本内请先回城。",
       '<div class="gm-balances"><span>剩余疲劳<b>'+data.remaining+' / '+data.maximum+'</b></span><span>当前等级<b>Lv.'+role.level+'</b></span></div>'+
       choice("growth","操作",[["full","补满疲劳"],["amount","恢复指定点数"],["level","设置等级"]],mode)+
       '<div id="points">'+field("amount","恢复点数",1)+'</div><div id="levels">'+field("level","目标等级",role.level,1,100)+'</div>');
@@ -323,13 +323,13 @@
       if(levelMode){
         const level=num("level");
         preview({op:"level",args:{level},action:"设置等级",rows:[["等级变化",role.level+" → "+(valid(level,1,100)?level:"—")]],
-          warning:role.online?"请退到选角界面并刷新。":!valid(level,1,100)?"等级范围为 1 至 100。":level===role.level?"请选择不同的目标等级。":"",
+          warning:editWarning()?editWarning():!valid(level,1,100)?"等级范围为 1 至 100。":level===role.level?"请选择不同的目标等级。":"",
           info:"本级经验会重置为目标等级起点，SP 随等级调整。"});
       }else{
         const amount=num("amount"),after=full?data.maximum:Math.min(data.maximum,data.remaining+amount);
         preview({op:"fatigue",args:full?{full}:{full,amount},action:"恢复疲劳",rows:[["剩余疲劳",data.remaining+" → "+(full||valid(amount)?after:"—")]],
-          warning:data.remaining>=data.maximum?"疲劳已满。":!full&&!valid(amount)?"恢复点数必须是正整数。":"",
-          info:"副本内无法恢复。城镇中可能需要重新进入角色才会更新显示。"});
+          warning:editWarning()?editWarning():data.remaining>=data.maximum?"疲劳已满。":!full&&!valid(amount)?"恢复点数必须是正整数。":"",
+          info:"回城后可恢复并同步疲劳。"});
       }
     };
   }
@@ -347,9 +347,12 @@
     open.disabled=!count;
     open.onclick=()=>{
       if(!count||task||writing||!snapshot?.ticket)return;
-      const ticket=snapshot.ticket,characterId=selected,blocked=offline();
+      const ticket=snapshot.ticket,characterId=selected,blocked=editWarning();
       const command={kind:"write",ticket,op:"quest-dungeons",characterId,args:{token:plan.token}};
       const labels={
+        3155:"艾尔文防线",3159:"西海岸",8664:"超时空",6335:"魔界大战",12124:"切斯特小镇",12350:"切斯特小镇教堂",
+        6880:"海上列车深渊",4391:"时空之门深渊",4539:"能源中心深渊",2002:"寂静城深渊",
+        2900:"地轨中心深渊",6080:"哈林深渊",6081:"星空裂缝",
         12121:"根特皇宫",12126:"德洛斯矿山",12143:"记忆之地、无底坑道、暗黑神殿、痛苦地下室",
         12185:"暗黑神殿、痛苦地下室",12167:"洞察之眼",6229:"洞察之眼深渊",12312:"希洛克",
         12353:"流放者山脉",12363:"流放者山脉",12361:"流放者山脉",12385:"黑鸦之境",12395:"黑鸦之境",
@@ -391,7 +394,7 @@
   }
   function quest(){
     const active=data.active.map(q=>q.questId),done=data.completed;
-    screen("任务进度","退到选角界面后刷新。可用空格、换行或逗号分隔多个编号。",
+    screen("任务进度","在城镇或离线时修改。可用空格、换行或逗号分隔多个编号。",
       '<section class="gm-dungeon-access" aria-label="副本前置">'+btn("openDungeons","一键解锁全部副本前置")+
       '<span id="dungeonSummary"></span></section>'+
       '<div class="gm-summary" id="planSummary"></div>'+
@@ -403,7 +406,21 @@
       '<label>任务编号<textarea class="control" id="questIds" rows="3" maxlength="900" placeholder="填写编号，或从上方任务列表选择"></textarea></label>');
     dungeonAccess();
     const plan=data.plan;
-    by("planSummary").textContent="Lv."+role.level+" · 本次可完成 "+plan.ids.length+" 项，目录共 "+plan.rows.length+" 项";
+    const after=new Set([...done,...plan.ids]),tips=[];
+    const path=role.job===9||role.job===10?"外传职业自我觉醒":"当前职业觉醒";
+    if(role.level<50)tips.push("未满 50 级，保留原觉醒进度。");
+    else if(!data.awaken){
+      tips.push("保留"+path+"进度。");
+      if(after.has(3356)&&!after.has(3427))tips.push("50 级主线需先觉醒，可在游戏内完成或勾选后重看范围。");
+      else if(role.level>=100&&!done.includes(6423))tips.push("三觉任务可在游戏内继续，卷轴和试炼进度不变。");
+    }else if(plan.ids.includes(6423))tips.push(path+"将推进到三觉并更新技能，不发卷轴。");
+    else if(role.level<100)tips.push(path+"按前置推进，当前等级最高可到"+(role.level<75?"一觉":"二觉")+"。");
+    else if(!done.includes(6423))tips.push("本次未包含三觉，请在完整清单中查看未满足的前置。");
+    if(role.level>=85&&!after.has(3875)&&!data.faction&&![3870,3871,3872,3873,3874].some(id=>after.has(id)))
+      tips.push("85 级主线需本人选择阵营。可在下方选择或进游戏决定。");
+    if(data.dungeons?.ids?.some(id=>!after.has(id)))
+      tips.push("还有副本前置未包含在本次范围。需要时可单独查看上方的副本前置清单。");
+    by("planSummary").textContent="Lv."+role.level+" · 本次可完成 "+plan.ids.length+" 项，目录共 "+plan.rows.length+" 项。"+tips.join("");
     by("browsePlan").onclick=()=>browsePlan(plan);
     by("awaken").onchange=by("faction").onchange=()=>{
       questOptions={awaken:by("awaken").checked,faction:Number(val("faction"))};
@@ -442,13 +459,13 @@
         return preview({op:"quest-level",args:{token:plan.token},action:"完成当前等级任务",
           rows:[["角色等级",role.level],["可完成",plan.ids.length+" 项，含日常 "+daily+" 项"],["跳过",plan.rows.length-plan.ids.length+" 项"],
             ["现职业觉醒",data.awaken?"按前置条件推进":"保留"],["阵营",faction]],
-          warning:offline()||(!plan.ids.length?"没有可完成的项目。":""),
-          info:"只标进度并占用对应日常次数。不会发物品、金币或经验，未领任务奖励可能失去。不会转职或更改其他角色。"+(data.awaken?"已允许推进当前职业觉醒。":"")});
+          warning:editWarning()||(!plan.ids.length?"没有可完成的项目。":""),
+          info:"保留称号簿的进度和领奖。只标任务进度并占用对应日常次数，不发奖励，不转职，不更改其他角色。未领任务奖励可能失去。"+(data.awaken?"已允许推进当前职业觉醒。":"")+tips.join("")});
       }
       const undo=mode==="undo";
       const tokens=val("questIds").trim().split(/[\s,，、;；]+/).filter(Boolean);
       const ids=[...new Set(tokens.map(Number))];
-      const warning=role.online?"请退到选角界面并刷新。":
+      const warning=editWarning()?editWarning():
         !ids.length?"请选择任务或填写编号。":
         tokens.some(t=>!/^\d+$/.test(t))||ids.some(id=>!valid(id,1,65535))?"任务编号须在 1 至 65535 之间。":
         ids.length>(undo?1:100)?(undo?"一次只可取消一项。":"一次最多标记 100 项任务。"):
@@ -507,7 +524,7 @@
       by("counterHint").textContent="当前已用 "+c.value+" 次，可用 "+Math.max(0,c.limit-c.value)+" 次，上限 "+c.limit+" 次。";
       preview({op:"gm-count-set",args:{key:c.key,value},action:"调整次数",
         rows:[["限制",c.label],["已用",c.value+" → "+(ok?value:"—")],["调整后可用",ok?c.limit-value:"—"]],
-        warning:offline()||(!ok?"请填 0 到 "+c.limit+" 的整数。":value===c.value?"次数没有变化。":""),
+        warning:editWarning()||(!ok?"请填 0 到 "+c.limit+" 的整数。":value===c.value?"次数没有变化。":""),
         info:"不会补发奖励，不影响其他入场条件。"});
     };
   }
@@ -529,12 +546,12 @@
       const c=current(),level=num("gearLevel"),attribute=Number(val("gearAttr")),ok=valid(level,0,31);
       preview({op:"gm-gear-set",args:{slot:c.slot,level,attribute},action:"修改这件装备",
         rows:[["装备",gearSlot(c.slot)+" · #"+c.item],["当前",enhancement(c.level,c.attribute)],["修改后",ok?enhancement(level,attribute):"—"],["锻造","+"+c.forge+" 不变"]],
-        warning:offline()||(!ok?"请输入 0 到 31 的整数。":c.level===level&&c.attribute===attribute?"请选择要调整的属性或等级。":""),
-        info:"修改后重新进入角色即可查看。请核对装备编号和位置。"});
+        warning:editWarning()||(!ok?"请输入 0 到 31 的整数。":c.level===level&&c.attribute===attribute?"请选择要调整的属性或等级。":""),
+        info:"修改后可重新打开装备栏查看。请核对装备编号和位置。"});
     };
   }
   function undo(){
-    const names={gold:"金币",cera:"点券",equipment_craft:"装备打造",level:"等级",exp:"经验",fatigue:"疲劳",
+    const names={gold:"金币",cera:"点券",equipment_craft:"装备打造",equipment:"已穿戴装备",medal_inventory:"勋章栏",level:"等级",exp:"经验",fatigue:"疲劳",
       completed_quests:"已完成任务",accepted_quests:"接取任务",faction_choice:"阵营",grow_type:"职业阶段",skills:"技能"};
     if(!data.items.length){full("快照撤销","此角色还没有可撤销的记录。邮件、全服活动和调试操作不支持撤销。");return;}
     screen("快照撤销","只还原该次改动的内容。最多保留 30 条，后续已变化的项目不能覆盖。",
@@ -545,7 +562,7 @@
       by("undoChanges").innerHTML=c.changes.map(k=>'<p>'+esc(names[k.key]||k.key)+'<b>'+esc(k.after)+' → '+esc(k.before)+'</b></p>').join("");
       preview({op:"gm-undo",args:{snapshot:c.id},action:"撤销这次操作",
         rows:[["操作",c.label],["时间",c.time],["还原字段",c.changes.length+" 项"],...(c.slot!=null?[["位置",gearSlot(c.slot)]]:[])],
-        warning:offline()||c.conflict,info:"确认后按左侧所列值还原这次修改，记录随即移除。不会恢复整份存档。"});
+        warning:editWarning()||c.conflict,info:"确认后按左侧所列值还原这次修改，记录随即移除。不会恢复整份存档。"});
     };
   }
   function debug(){

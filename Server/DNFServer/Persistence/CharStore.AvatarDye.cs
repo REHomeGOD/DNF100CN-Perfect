@@ -66,7 +66,7 @@ public sealed partial class CharStore
         if (tints.TryGetValue(target,out var old) &&
             (old == null || old.Item != item.ItemId || old.Period != item.Period || old.Started != item.PurchasedAt))
             return null;
-        int color = AvatarDyes.Color(material.ItemId,item.ItemId,old?.Color ?? 0);
+        int color = AvatarDyes.Color(material.ItemId,item.ItemId,old?.Color ?? 0,row.Job);
         if (color < 0 || !ConsumeCraft(bag,source,material.ItemId,1)) return null;
         if (material.Count == 1 && !ClearBagPosition(root,row,source,false)) return null;
         if (color == 0) tints.Remove(target);
@@ -152,6 +152,8 @@ public sealed partial class GameServer
             _store.DyeAvatar(row,BitConverter.ToUInt16(body,0),BitConverter.ToUInt16(body,2)) is not { } change)
         {
             await SendAsync(stream,s,1,490,Packets.Fail(17),"avatar-dye-rejected490");
+            if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,
+                "染色未消耗。请选未锁定、可染色的装扮，确认染色剂品级合适且颜色有变化。");
             return;
         }
         ApplyTicketRow(s,change.Row);

@@ -194,6 +194,8 @@ public sealed partial class GameServer
 				{
 					int peerId = (session.Peer = Interlocked.Increment(ref _peerCounter));
 					session.IsLoopback = IPAddress.IsLoopback(((IPEndPoint)client.Client.RemoteEndPoint).Address);
+            // 单机连接的选图确认、首房和放行需要立即发出，不能等下一次小包。
+            if (session.IsLoopback) client.NoDelay = true;
 					session.Account = null;
 					session.Authed = false;
                     session.LoginClient = SoloLogin.GameClient(client.Client);
@@ -215,6 +217,7 @@ public sealed partial class GameServer
                             throw;
                         }
 						ushort op = tuple.Item2;
+                        if (op == 37) session.RoomLoad?.Received();
 						byte[] body = tuple.Item4;
                         if (retryLoginOwner) RecheckLoginOwner(session, op, ref retryLoginOwner);
                         if (_clocks03.TryGetValue(session,out var activityInput))
@@ -256,21 +259,57 @@ public sealed partial class GameServer
 		}
 	}
 
-	private async Task SendAsync(Stream stream, GameSession s, byte cls, ushort op, byte[] body, string what, bool compressed = false, CancellationToken cancellationToken = default)
-	{
-		await s.SendLock.WaitAsync(cancellationToken);
+    // CN100 03051779: a zero count in N561 clears the completed-quest lookup
+    // (02CBEB30, +0x1b0). Refill it via N342 before the next UI update.
+    private Task SendQuestSnapshotAsync(Stream stream, GameSession s, CharRow row,
+        byte[] active, string activeTag, string completedTag) =>
+        SendPacketsAsync(stream, s, 0, 561, active, activeTag, false,
+            QuestCatalog.Completed(row), completedTag);
+
+    private Task SendAsync(Stream stream, GameSession s, byte cls, ushort op, byte[] body, string what, bool compressed = false, CancellationToken cancellationToken = default)
+    {
+        // Progress-only updates can also drop the last active quest.
+        if (cls == 0 && op == 561 && !compressed && body is [0, 0, 0, 0] && s.Selected is { } row)
+            return SendQuestSnapshotAsync(stream, s, row, body, what, "empty-active-completed342");
+        return SendPacketsAsync(stream, s, cls, op, body, what, compressed, cancellationToken: cancellationToken);
+    }
+
+    private async Task SendPacketsAsync(Stream stream, GameSession s, byte cls, ushort op, byte[] body,
+        string what, bool compressed, byte[] completed = null, string completedTag = null, CancellationToken cancellationToken = default)
+    {
+        // 角色资料缓冲只在外层持有本会话发送锁时使用。序号和逐帧编码仍走同一入口。
+        var profile = stream as EntryProfile;
+        bool locked = false;
+        if (profile == null) { await s.SendLock.WaitAsync(cancellationToken); locked = true; }
+        else if (profile.Session != s || completed != null || cls != 0 || compressed)
+            throw new InvalidOperationException("首房资料只能包含本角色的普通通知");
 		try
 		{
+            if (!compressed && cls==1 && op==44 && body is [0,_,_])
+                body=UseItemRejection(s,body);
 			if(!compressed)body=ProjectCraftPacket(s,cls,op,body);
 			if (!compressed && cls == 0 && op == 37) body = ProjectMastery(s, body);
 			ushort num = (ushort)((!compressed) ? s.Seq++ : 0);
 			byte[] array = Wire.EncodeServer(cls, op, num, body, compressed);
+            if (profile != null)
+            {
+                profile.Write(array);
+                profile.Events.Add((op, body.Length, what, num));
+                return;
+            }
 			_log.LogOp("S2C", "game", op, body.Length, what + (compressed ? " compressed seq=0" : $" seq={num}"));
 			await stream.WriteAsync(array, cancellationToken);
+            // Keep the two notifications together, including on a channel change.
+            if (completed != null)
+            {
+                byte[] snapshot = Wire.EncodeServer(0, 342, 0, completed, compressed: true);
+                _log.LogOp("S2C", "game", 342, completed.Length, completedTag + " compressed seq=0");
+                await stream.WriteAsync(snapshot, cancellationToken);
+            }
 		}
 		finally
 		{
-			s.SendLock.Release();
+            if (locked) s.SendLock.Release();
 		}
 	}
 
@@ -440,9 +479,9 @@ public sealed partial class GameServer
 			select (Slot: kv.Value.Slot, Key: kv.Key, Level: kv.Value.Level)).ToList();
 	}
 
-	private async Task SendRosterAsync(Stream stream, GameSession s)
+	private async Task SendRosterAsync(Stream stream, GameSession s, List<CharRow>? roster = null)
 	{
-		s.Roster = _store.ListCharacters(s.Account);
+		s.Roster = roster ?? _store.ListCharacters(s.Account);
 		// DIAG blade-song-convert: 满100/活动结束未满100的活动角色在名单阶段转正常（幂等）。
 		BladeSongConvertRoster(s);
         bool primed = await PrimeRosterAdventureAsync(stream, s);
@@ -509,19 +548,10 @@ public sealed partial class GameServer
         return packet;
     }
 
-    private byte[] FillActorName(byte[] packet, GameSession session)
+    private static byte[] FillActorName(byte[] packet, GameSession session)
     {
         if (session.Selected == null) return packet;
         if (packet.Length < 151) throw new InvalidDataException("Truncated actor name header");
-        // Mode 0 在角色名之前固定保留 16 字节冒险团名称区，模板占位为 "123456"。
-        if (packet.AsSpan(55, 6).SequenceEqual("123456"u8))
-        {
-            var group = session.AdventureGroup ?? _store.GetAdventureGroup(session.Selected.AccountId);
-            var field = packet.AsSpan(55, 16);
-            field.Clear();
-            if (!string.IsNullOrEmpty(group))
-                Encoding.GetEncoding(54936).GetEncoder().Convert(group.AsSpan(), field, true, out _, out _, out _);
-        }
         int oldLength = checked((int)BitConverter.ToUInt32(packet, 147));
         if (oldLength > 128 || oldLength > packet.Length - 151)
             throw new InvalidDataException("Invalid actor name layout");
@@ -540,6 +570,7 @@ public sealed partial class GameServer
 	{
 		byte[] array = S100LogBytes.TownUserInfo637.ToArray();
         FillUserChannel(array, s);
+        Packets.WriteSceneAdventureName(array,s.AdventureGroup);
 		ushort num = (ushort)(s.Selected?.Id ?? 0);
 		array[145] = (byte)(num & 0xFF);
 		array[146] = (byte)(num >> 8);
@@ -552,6 +583,7 @@ public sealed partial class GameServer
         WriteSpeechStanding(array,s);
         WriteSceneMood(array, s.Selected);
         WriteSceneNameTag(array, s.Selected);
+        WriteAccelerationLimit(array, s);
         WriteScenePerks(array,s.Perks);
         array[103]=(byte)(FestivalDiscount(s) ? 1 : 0); // N2 mode 0, profile +0x62 (personal entitlement)
         WriteBeastSummary(array,s,dungeon:false);
@@ -572,6 +604,7 @@ public sealed partial class GameServer
 	{
 		byte[] array = S100LogBytes.DungeonOp2_637.ToArray();
         FillUserChannel(array, s);
+        Packets.WriteSceneAdventureName(array,s.AdventureGroup);
 		ushort num = (ushort)(s.Selected?.Id ?? 0);
 		array[145] = (byte)(num & 0xFF);
 		array[146] = (byte)(num >> 8);
@@ -584,6 +617,7 @@ public sealed partial class GameServer
         WriteSpeechStanding(array,s);
         WriteSceneMood(array, s.Selected);
         WriteSceneNameTag(array, s.Selected);
+        WriteAccelerationLimit(array, s);
         WriteScenePerks(array,s.Perks);
         array[103]=(byte)(FestivalDiscount(s) ? 1 : 0); // N2 mode 0, profile +0x62 (personal entitlement)
         WriteBeastSummary(array,s,dungeon:true);
@@ -702,7 +736,7 @@ public sealed partial class GameServer
         if (BlackCrowRun.IsDailyDungeon(s.DungeonId)) return;
         if (!DungeonFatigue.Standard(s.DungeonId) || DungeonFatigue.Cost(s.DungeonId) >= 0) return;
         if (!s.FatigueRooms.Add(s.MapId)) return;
-        var paid = _store.ChargeFatigue(s.Account, s.Selected.Id, 1);
+        var paid = _store.ChargeFatigue(s.Account, s.Selected.Id, Math.Abs(DungeonFatigue.Cost(s.DungeonId)));
         ApplyTicketRow(s, _store.FindCharacter(s.Selected.Id) ?? s.Selected);
         _log.Write($"DIAG room-fatigue char={s.Selected.Id} dungeon={s.DungeonId} map={s.MapId} remaining={paid.Remaining}");
     }
@@ -801,8 +835,8 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 2, SelectedUserInfo549For(s), "select-userinfo-character");
 		await SendAsync(stream, s, 0, 345, new byte[20], "select-345");
 		_log.Write($"DIAG select-quest561 id={s.Selected?.Id} active=[{string.Join(",", s.AcceptedQuests)}]");
-		await SendAsync(stream, s, 0, 342, QuestCatalog.Completed(s.Selected), "select-snapshot342", compressed: true);
-		await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected), "select-quest561");
+		await SendQuestSnapshotAsync(stream, s, s.Selected, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected),
+		    "select-quest561", "select-snapshot342");
 		await SendAsync(stream, s, 0, 1370, BitConverter.GetBytes((uint)(s.Selected?.Level ?? 1)), "story-digest1370-login-level");
 		await SendAsync(stream, s, 0, 21, Packets.QuestList(s.Selected?.Level ?? 1, s.Selected==null?Array.Empty<uint>():QuestCatalog.Available(s.Selected, Activities)), "select-questlist21");
 		List<byte> list = new List<byte>();
@@ -816,8 +850,8 @@ public sealed partial class GameServer
     private async Task CompleteEntryQuestSyncAsync(Stream stream, GameSession s)
     {
         if (!s.EntryQuestSyncPending || s.Selected == null || s.Phase != "Town") return;
-        await SendAsync(stream, s, 0, 342, QuestCatalog.Completed(s.Selected), "entry-post-ready-completed342", compressed: true);
-        await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected), "entry-post-ready-active561");
+        await SendQuestSnapshotAsync(stream, s, s.Selected, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected),
+            "entry-post-ready-active561", "entry-post-ready-completed342");
         var available = QuestCatalog.Available(s.Selected, Activities);
         await SendAsync(stream, s, 0, 21, Packets.QuestList(s.Selected.Level, available), "entry-post-ready-quests21");
         await SendAsync(stream,s,0,1370,BitConverter.GetBytes((uint)s.Selected.Level),"entry-post-quests-story1370");
@@ -874,7 +908,7 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 0, 13, Packets.ItemMain13Town(gold, inv, extra, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected)), "town-item13-main-lazy");
 			await SendQuickbarReconcileAsync(stream, s);
             await SendJadesAsync(stream,s);
-			await SendAsync(stream, s, 0, 19, Packets.SkillInfoTown(AvailableSp(s, s.Selected.Level), SkillList(s), AvailableTp(s)), "town-skill19-lazy");
+			await SendAsync(stream, s, 0, 19, SkillPacketFor(s), "town-skill19-lazy");
 			s.BackpackInitSent = true;
 			_log.Write($"DIAG backpack-init-lazy id={s.Selected?.Id} op2=dynamic op13 count={2 + inv.Count + ((!inv.Any(((int Slot, long ItemId, long Count) i) => i.ItemId == 8474)) ? 1 : 0)} gold={gold} extraSlots={extra} op19 sp={AvailableSp(s, s.Selected.Level)}");
 		}
@@ -1036,15 +1070,19 @@ public sealed partial class GameServer
 	// Gold repair in town, at the clear screen or via the in-dungeon quick button. CN100 coupons have their own place policy. Durability: current from StateJson "durability" (canonical
 	// key: bag=bare slot, worn=65536+EquipSlot), max from PVF [durability].
 	// Read reinforcement from the same slot used to send the equipment.
-	// All 108 repair multipliers in the CN100 PVF are 1. S100 repair has NO Fail
-	// packet (EquipmentRepairPackets only has Success), so on validation /
-	// not-repairable / insufficient-gold we log DIAG and send nothing —
-	// do NOT invent a failure format. Already-full items cost 0 and still
-	// get a Success reply (S100 skips them from the plan, total stays 0).
+	// 0301BEBA handles failure. 0301BEEA routes reason 17 to the common exit
+	// without consuming extra fields. Keep background durability checks silent.
+    private async Task DenyRepairAsync(Stream stream,GameSession s,string? message=null)
+    {
+        await SendAsync(stream,s,1,23,Packets.Fail(17),"repair-denied23");
+        if (message!=null && CurrentPlayer(s))
+            await ActivityFeedbackAsync(stream,s,message);
+    }
+
 	private async Task HandleRepairAsync(Stream stream, GameSession s, byte[] body)
 	{
 		if (!CurrentPlayer(s)) { _log.Write("DIAG fix5-repair-unauth"); return; }
-		if (body.Length != 7 && body.Length != 8) { _log.Write($"DIAG fix5-repair-badlen len={body.Length}"); return; }
+		if (body.Length != 7 && body.Length != 8) { await DenyRepairAsync(stream,s); return; }
 		byte list = body[0];
 		ushort slot = (ushort)(body[1] | (body[2] << 8));
 		ushort toolSlot = (ushort)(body[3] | (body[4] << 8));
@@ -1052,17 +1090,19 @@ public sealed partial class GameServer
 		byte quick = body.Length == 8 ? body[7] : (byte)0;
 		bool all = slot == 65535;
 		// len==7 ⟺ Automatic==1 (S100 EquipmentRepairRequest.Read).
-		if ((body.Length == 7) != (automatic == 1)) { _log.Write($"DIAG fix5-repair-badlen-auto len={body.Length} auto={automatic}"); return; }
+		if ((body.Length == 7) != (automatic == 1)) { await DenyRepairAsync(stream,s); return; }
 		if (toolSlot != ushort.MaxValue)
         {
             if (!all && automatic==0 && quick==0)
                 await RepairWithToolAsync(stream,s,list,slot,toolSlot);
+            else
+                await DenyRepairAsync(stream,s,"使用修理券时，请单独选择一件需要修理的装备。");
             return;
         }
         if (automatic > 1 || quick > 1 || (automatic == 1 && (list != 0 || !all || quick != 0)))
-		{ _log.Write($"DIAG fix5-repair-unsupported list={list} slot={slot} tool={toolSlot} auto={automatic} quick={quick}"); return; }
+		{ await DenyRepairAsync(stream,s); return; }
 		if ((list != 0 && list != 3) || (all && list != 0) || (!all && list == 0 && slot < 3))
-		{ _log.Write($"DIAG fix5-repair-badtarget list={list} slot={slot}"); return; }
+		{ await DenyRepairAsync(stream,s,"请选择背包内或已穿戴的装备。"); return; }
         if (automatic==1)
         {
             await RepairOnBreakAsync(stream,s,true);
@@ -1070,11 +1110,11 @@ public sealed partial class GameServer
         }
         bool inDungeon = s.Phase=="Dungeon" && s.DungeonId!=0 && s.MapId!=0 && !s.PlayerDead;
         if (s.Phase!="Town" && !(inDungeon && (quick==1 || s.SettlementPublished)))
-            return;
+        { await DenyRepairAsync(stream,s,"当前无法普通修理。请在城镇或通关结算后修理，战斗中可用紧急修理。"); return; }
 		int charId = s.Selected!.Id;
 		string account = s.Account!;
 		var row = _store.FindCharacter(charId);
-		if (row == null || row.AccountId != account) return;
+		if (row == null || row.AccountId != account) { await DenyRepairAsync(stream,s); return; }
 		var inv = CharStore.GetInventory(row);
 		var equip = CharStore.GetEquipment(row);
 		// Resolve targets: (list, wireSlot, canonicalKey, itemId, equipSlot or -1).
@@ -1084,15 +1124,15 @@ public sealed partial class GameServer
 			if (list == 0)
 			{
 				var it = inv.FirstOrDefault(i => i.Slot == slot);
-				if (it.ItemId <= 0) { _log.Write($"DIAG fix5-repair-noslot id={charId} slot={slot}"); return; }
+				if (it.ItemId <= 0) { await DenyRepairAsync(stream,s,"背包中没有这件装备，请重新选择。"); return; }
 				targets.Add((0, slot, slot, (int)it.ItemId, -1));
 			}
 			else
 			{
 				int equipSlot = CharStore.InternalSlotForActorSlot(slot);
-                if (CharStore.ActorSlotForEquipSlot(equipSlot)!=slot) return;
+                if (CharStore.ActorSlotForEquipSlot(equipSlot)!=slot) { await DenyRepairAsync(stream,s,"请选择已穿戴的装备。"); return; }
 				var eq = equip.FirstOrDefault(e => e.EquipSlot == equipSlot);
-				if (eq.ItemId == 0) { _log.Write($"DIAG fix5-repair-noworn id={charId} actorSlot={slot} equipSlot={equipSlot}"); return; }
+				if (eq.ItemId == 0) { await DenyRepairAsync(stream,s,"该部位没有穿戴装备，请重新选择。"); return; }
 				targets.Add((3, slot, 65536 + equipSlot, (int)eq.ItemId, equipSlot));
 			}
 		}
@@ -1110,15 +1150,15 @@ public sealed partial class GameServer
 				targets.Add((0, (ushort)it.Slot, it.Slot, (int)it.ItemId, -1));
 			}
 		}
-		if (targets.Count == 0) { _log.Write($"DIAG fix5-repair-notarget id={charId} list={list} slot={slot} all={all}"); return; }
-		// Price each target; skip already-full (cost 0) and unknown items.
+		if (targets.Count == 0) { await DenyRepairAsync(stream,s,"没有可修理的装备。"); return; }
+		// Only a repairable item already at full durability can succeed at no charge.
 		var plans = new List<(byte List, ushort WireSlot, int Key, int ItemId, int EquipSlot, int Max, long Cost)>();
 		var crafting = CharStore.GetCraftState(row);
 		long total = 0;
 		foreach (var t in targets)
 		{
 			var rule = RepairCatalog.Rule(t.ItemId);
-			if (rule == null) { _log.Write($"DIAG fix5-repair-notrepairable id={charId} item={t.ItemId} list={t.List} slot={t.WireSlot}"); continue; }
+			if (rule == null) { await DenyRepairAsync(stream,s,"该物品无法修理，请选择有耐久度的装备。"); return; }
 			int cur = CharStore.GetDurabilityFor(row, t.ItemId, t.Key);
 			if (cur >= rule.Value.Maximum) continue;
 			byte upgrade = crafting.TryGetValue(t.Key,out var details) && details.Item==t.ItemId
@@ -1136,9 +1176,9 @@ public sealed partial class GameServer
 		}
 		int gold = CharStore.GetGold(row);
 		if (gold < total)
-		{ _log.Write($"DIAG fix5-repair-nogold id={charId} total={total} gold={gold}"); return; }
+		{ await DenyRepairAsync(stream,s,$"金币不足。修理需要 {total} 金币，当前持有 {gold} 金币。"); return; }
 		var after = _store.CommitRepair(row,plans.Select(p=>(p.Key,p.Max)),total);
-		if (after == null) return;
+		if (after == null) { await DenyRepairAsync(stream,s,"本次修理未完成，请重新确认装备和金币。"); return; }
 		ApplyTicketRow(s,after);
 		int goldAfter = CharStore.GetGold(after);
 		// ACK first (op507 order), then per-item updates, then gold.
@@ -1307,7 +1347,7 @@ public sealed partial class GameServer
         if(srcList==2||dstList==2){await HandlePersonalCargoMoveAsync(stream,s,srcList,srcSlot,dstList,num3,num2,num,value);return;}
         MoveOutcome outcome;
         if(srcList==38||dstList==38){outcome=MoveMedalItemspace(s,srcList,srcSlot,dstList,num3,num2,num);}
-        else if(srcList==47||dstList==47||srcList==48||dstList==48){outcome=MoveMiangItemspace(s,srcList,srcSlot,dstList,num3,num2);}
+        else if(srcList==47||dstList==47||srcList==48||dstList==48){outcome=MoveMiangItemspace(s,srcList,srcSlot,dstList,num3,num2,num,value,value2);}
         else if(srcList==7 || dstList==7)
         {
             var pet = _store.MovePet(s.Selected,srcList,srcSlot,num,dstList,num3,value,num2);
@@ -1425,7 +1465,7 @@ public sealed partial class GameServer
 			// 防具占角色槽 14..18，不在模式 0 的外观槽 0..13 中。保留当前角色，
 			// 等装备明细和耐久都就位后，再用技能表触发本版客户端重算专精。
 			bool armorChanged = outcome.MainBagChanged && wornActorSlot is >= 14 and <= 18;
-            if (s.Phase == "Town" && !armorChanged)
+			if (s.Phase == "Town" && !armorChanged)
                 await SendAsync(stream, s, 0, 2, UserInfo637For(s, 2), "op19-town-avatar-summary637");
             await RestoreAppearanceAsync(stream, s);
             byte[] body4 = ((s.Phase == "Town") ? TownUserInfo549For(s) : DungeonUserInfo549For(s));
@@ -1452,10 +1492,7 @@ public sealed partial class GameServer
 				await SendAsync(stream, s, 0, 14, worn14, "op19-worn14");
 				if (armorChanged)
 				{
-					int sp = AvailableSp(s, s.Selected.Level);
-					int tp = AvailableTp(s);
-					var skills = SkillList(s);
-					byte[] skillInfo = s.Phase == "Town" ? Packets.SkillInfoTown(sp, skills, tp) : Packets.SkillInfo(sp, skills, tp);
+					byte[] skillInfo = SkillPacketFor(s);
 					await SendAsync(stream, s, 0, 19, skillInfo, "op19-armor-skills19");
 				}
 				_log.Write($"DIAG op19-worn14 id={s.Selected.Id} actorSlot={wornActorSlot} equipSlot={wornEquipSlot} item={wornEq.ItemId}");
@@ -1510,7 +1547,49 @@ public sealed partial class GameServer
 	// C2S op44 (USE_STACKABLE, 15 字节): 使用消耗品（快捷栏 3..8 或消耗品栏）.
 	// 请求 (Serve100 ClientRequests.UseStackable): [0..1] U16 slot, [2] U8 list, [3..6] U32 instance, [7..10] U32 itemCode, [11..14] U32 reserved.
 	// ACK 44 (12 字节): [1][U16 slot][U8 list][U32 instance][U32 itemCode].
-	private async Task HandleUseStackableAsync(Stream stream, GameSession s, byte[] body)
+    // C44 的多个业务入口都可能拒绝操作。保留本次点击的栏位、实例和物品编号，
+    // 只用于原会话的本次回复。失败回调 0302EDE3 仍读取 1+4+4，不能只发错误码。
+    private readonly AsyncLocal<(GameSession Owner,byte[] Request)> _itemUse=new();
+
+    private byte[] UseItemRejection(GameSession s,byte[] error)
+    {
+        var (owner,request)=_itemUse.Value;
+        byte[] result=new byte[12];
+        error.CopyTo(result,0);
+        if (owner==s && request is { Length:>=11 })
+            request.AsSpan(2,9).CopyTo(result.AsSpan(3));
+        return result;
+    }
+
+    private async Task HandleUseStackableAsync(Stream stream, GameSession s, byte[] body)
+    {
+        // 03B80A08 先按物品编号找到格子，036BEA8F 只写格号、实例和物品编号。
+        // 短请求没有列表号。仅在格子、物品号及蛋的定义全部吻合时走宠物栏。
+        bool compact=body.Length==10;
+        if (compact)
+        {
+            ushort slot=BitConverter.ToUInt16(body,0);
+            uint code=BitConverter.ToUInt32(body,6);
+            bool egg=CurrentPlayer(s) && slot<160 && PetProgress.Definition(code) is {Egg:true,Output:>0}
+                && PetInventory.Read(s.Selected).Any(p=>p.Slot==slot && p.Item==code && p.Serial!=0);
+            body=[body[0],body[1],(byte)(egg?7:0),..body.AsSpan(2),0,0,0,0];
+        }
+        var previous=_itemUse.Value;
+        _itemUse.Value=(s,body);
+        try
+        {
+            if (compact && (!CurrentPlayer(s) || BitConverter.ToUInt32(body,7)==0 ||
+                            body[2]==0 && CharStore.LockedInBag(s.Selected,BitConverter.ToUInt16(body,0))))
+            {
+                await SendAsync(stream,s,1,44,Packets.Fail(20),"use-stackable-compact-denied44");
+                return;
+            }
+            await UseStackableCoreAsync(stream,s,body);
+        }
+        finally { _itemUse.Value=previous; }
+    }
+
+	private async Task UseStackableCoreAsync(Stream stream, GameSession s, byte[] body)
 	{
 		if (s.Selected == null || s.Account == null || body.Length < 15)
 		{
@@ -1559,6 +1638,13 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 1, 44, Packets.Fail(20), "use-stackable-mismatch44");
 			return;
 		}
+        // 本版通过 C30 按格兑换。迟到的普通使用不能再次扣走同格的复活币道具。
+        if(item.ItemId is 42 or 7180 or 7181 or 10098140)
+        {
+            await SendAsync(stream,s,1,44,Packets.Fail(20),"coin-refill-wrong-action44");
+            await ActivityFeedbackAsync(stream,s,"请使用背包中的复活币兑换操作，未扣除道具。");
+            return;
+        }
         if(item.ItemId==GuildCN.Potion||GuildCN.Box(item.ItemId))
         {
             await GuildUseAsync(stream,s,44,body,slot,(int)item.ItemId);
@@ -1631,6 +1717,12 @@ public sealed partial class GameServer
             return;
         }
         if (item.ItemId is ElfRewards.ResearchItem or 490026072 && await UseElfSupplyAsync(stream,s,body,action:false)) return;
+        if (ReservedTownEffect(item.ItemId))
+        {
+            await SendAsync(stream,s,1,44,Packets.Fail(20),"town-effect-wrong-use44");
+            await ActivityFeedbackAsync(stream,s,"该道具不能当普通消耗品使用，未扣除道具。");
+            return;
+        }
         if (item.ItemId is 490009180 or 490009189)
         {
             Task<bool> joust44=Task.FromResult(false);
@@ -2183,7 +2275,7 @@ public sealed partial class GameServer
         s.PcRoomBuff=buff;
     }
 
-	private async Task TownBurstAsync(Stream stream, GameSession s)
+	private async Task TownBurstAsync(Stream stream, GameSession s, bool entering = false)
 	{
         await SendOzmaDraftAsync(stream,s);
         await RecoverRaidCardsAsync(stream,s);
@@ -2211,6 +2303,10 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 13, Packets.ItemHead13(), "town-item13-head");
 		await SendAsync(stream, s, 0, 1437, S100LogBytes.Town1437.ToArray(), "town-1437");
 		await SendAsync(stream, s, 0, 13, Packets.ItemContainer13(47u), "town-item13-c47");
+        // 穿戴有技能要求的光剑时，先同步实际已学技能，避免首轮校验请求卸剑。
+        bool earlySkills=s.Selected is {} equipped && CharStore.WearsLearnedLightSword(equipped);
+        if (earlySkills)
+            await SendAsync(stream,s,0,19,SkillPacketFor(s),"town-skill19");
 		await SendAsync(stream, s, 0, 2, TownUserInfo549For(s), "town-userinfo549");
 		await EnsureLevel100MailAsync(s);
 		uint townGold = (((object)s.Selected != null) ? ((uint)Math.Max(0, CharStore.GetGold(s.Selected))) : 0u);
@@ -2266,7 +2362,8 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 86, array2, "town-86");
 		await SendAsync(stream, s, 0, 251, S100LogBytes.Town251.ToArray(), "town-251");
 		await PublishSkinsAsync(stream,s);
-		await SendAsync(stream, s, 0, 19, Packets.SkillInfoTown(AvailableSp(s, s.Selected?.Level ?? 1), SkillList(s), AvailableTp(s)), "town-skill19");
+        if (!earlySkills)
+            await SendAsync(stream, s, 0, 19, SkillPacketFor(s), "town-skill19");
 		await SendAsync(stream, s, 0, 120, S100LogBytes.TownOp120Noti.ToArray(), "town-noti120");
         await EpicMachineInfoAsync(stream,s);
         await SendEpicPieceListAsync(stream,s);
@@ -2297,6 +2394,7 @@ public sealed partial class GameServer
         await PublishJourneyAsync(stream,s);
         await RecordFestivalTimeAsync(s);
         await PublishBattlePassAsync(stream,s);
+        await PublishAccelerationEntryAsync(stream,s,reopen:entering);
         await PublishBladeSongAsync(stream,s); // 成长加速作战进城 noti1589+2085（活动关着不发）
 	}
 
@@ -2305,6 +2403,8 @@ public sealed partial class GameServer
             ? CharStore.CanEnterWatcher(s.Selected, s.DungeonId, s.DungeonDifficulty, FestivalDiscount(s),Activities,JewelDungeonBonus(s,s.DungeonId,18))
             : CharStore.CanEnterWisdom(s.Selected, s.DungeonDifficulty, FestivalDiscount(s),Activities,JewelDungeonBonus(s,s.DungeonId,18)));
     private async Task DispatchAsync(Stream stream,GameSession s,string remote,ushort op,byte[] body){
+        if (op == 37) s.RoomLoad?.Received();
+        if (op is 4 or 7 or 42) s.RoomLoad = null;
         if (_testCommandContext.Value) { await DispatchTestSerializedAsync(stream,s,remote,op,body); return; }
         await _testCommandGate.WaitAsync();
         _testCommandContext.Value = true;
@@ -2317,10 +2417,22 @@ public sealed partial class GameServer
         await ObserveTownTitleAsync(stream,s);
         var before=s.Selected;
         string phaseBefore=s.Phase;
+        // C21 / C680 等会在成功回执时更新本地计数。记录交易前的共享余额，
+        // 在对应回执之后用已提交的绝对值收尾，包括已耗尽的最后一个材料。
+        FestivalMaterials? walletBefore = op is 21 or 44 or 95 or 680 or 681 && CurrentPlayer(s)
+            ? _store.AdventureMaterials(s.Account).Festival : null;
         if (op is 4 or 7) { s.SeriaEntryTown=0; s.SeriaDoorSentUntil=0; }
         await DispatchCoreAsync(stream,s,remote,op,body,rubyFrom72);
+#if CN100_SHORTCUTS
+        if (op == 37 && s.Phase == "Dungeon") NoteShortcutRoomLoad(s);
+#endif
         await ObserveTownTitleAsync(stream,s);
         await UpdateTownRestAsync(stream,s);
+        if (s.Phase == "Town" && s.Selected is { } actor && _clocks03.TryGetValue(s, out var growthClock) &&
+            growthClock.Character == actor.Id && growthClock.AccelerationOffered &&
+            (actor.Level >= 100 || growthClock.AccelerationPending &&
+                growthClock.AccelerationEligible != CanOfferAcceleration(s)))
+            await PublishAccelerationEntryAsync(stream,s,refreshActor:actor.Level >= 100);
         await MaybeRefreshDevilAsync(stream,s);
         if (s.Phase=="Town" && (op is 42 or 72 || !ReferenceEquals(before,s.Selected)))
         {
@@ -2356,6 +2468,10 @@ public sealed partial class GameServer
                 ExpertJobs.State(s.Selected)?["level"]?.GetValue<int>())
             await SendAsync(stream,s,0,205,ExpertJobs.Details(s.Selected),"expert-level205");
         await SyncAdventureAfterCommandAsync(stream, s, before, op);
+        if (walletBefore is {} prior && CurrentPlayer(s) && s.Selected.Id==before.Id &&
+            _store.AdventureMaterials(s.Account) is {} balance && balance.Festival!=prior &&
+            (s.AdventureOwner!=s.Selected.Id || op is 21 or 680 or 681 || balance!=s.Adventure.Materials))
+            await SendAsync(stream,s,0,13,Packets.AradInventory(balance),"festival-settled44-13");
         if (op!=1421 && before!=null && s.Selected?.Id==before.Id && s.Phase=="Town" &&
             before.StateJson!=s.Selected.StateJson && SkillSwitchCN.Has(before))
             await SyncSwitchChangesAsync(stream,s,before);
@@ -2482,6 +2598,7 @@ public sealed partial class GameServer
         if (op is 4 or 36 or 37) _terraniumWindows.Remove(s);
         if (op is 21 or 707 or 885 && await TryTerraniumAsync(stream,s,op,body)) return;
         if (op==17 && await TryEarringTradeAsync(stream,s,body)) return;
+        if (op==17 && await TryGrowthRegistrationAsync(stream,s,body)) return;
         if (op==17 && await TryStormChatAsync(stream,s,body)) return;
         if (op==17 && await TrySoloLessonAsync(stream,s,remote,body)) return;
         if(op is 17 or 416 && body.Length!=0 && body[0] is 11 or 12 or 61 or 62 or 77)
@@ -2554,6 +2671,7 @@ public sealed partial class GameServer
             break;
         case 1405: await ClaimAssaultGiftAsync(stream,s,true,body.Length==0);break;
         case 202: await DisjointAvatarAsync(stream,s,body);break;
+        case 251: await TownEffect251Async(stream,s,body);break;
         case 256: await CompoundEmblemsAsync(stream,s,body);break;
         case 817: case 823: case 826: await HandleMedalGemAsync(stream,s,op,body);break;
         case 880: case 881: case 889: case 890:
@@ -2594,6 +2712,12 @@ public sealed partial class GameServer
             Task<bool> event03=Task.FromResult(false);
             if (CurrentPlayer(s)) HandleEvent03(stream,s,op,body,ref event03);
             if (await event03) break;
+            // 680 的旧窗口也会等待回调。未命中活动时只拒绝该操作，不改进度。
+            if (op==680)
+            {
+                uint key=body.Length>=4 ? BitConverter.ToUInt32(body,0) : 0;
+                await SendAsync(stream,s,1,680,[..Packets.Fail(19),..BitConverter.GetBytes(key)],"event-unhandled680");
+            }
             break;
         }
         case 613:
@@ -2601,7 +2725,8 @@ public sealed partial class GameServer
         {
             Task<bool> claim03=Task.FromResult(false);
             if (CurrentPlayer(s)) ClaimActivity03(stream,s,op,body,ref claim03);
-            await claim03;
+            if (!await claim03)
+                await SendAsync(stream,s,1,op,Packets.Fail(1),"event-claim-rejected"+op);
             break;
         }
         case 520 when s.Land!=null:await LandSummonAsync(stream,s,body);break;
@@ -2611,6 +2736,7 @@ public sealed partial class GameServer
         case 1896:DestinyChoice(s,body);break;
         case 1920:await PrepareDestinyAsync(stream,s,body);break;
         case 1921:await ReportDestinyAsync(stream,s,body);break;
+        case 1593: case 1594:await HandleAccelerationEntryAsync(stream,s,op,body);break;
         case 681:await RouteFestivalRequestAsync(stream,s,body);break;
         case 1919:await ClaimWeeklyButtonAsync(stream,s,body);break;
         case 1938:await HandleNeoAsync(stream,s,1938,body);break;
@@ -2936,6 +3062,15 @@ public sealed partial class GameServer
         case 8:
             await LoginListAsync(stream, s);
             break;
+        case 637:
+            // 02FEC1B1 / 02FEE8F7 在选角时查询大区迁入的隐藏角色。02FEAB75
+            // 先取一字节条数，0 条直接结束。单机没有跨区迁入队列，正常名单仍由 C8/N2 提供。
+            if (s.Authed && !string.IsNullOrEmpty(s.Account) && s.Phase=="CharacterList" &&
+                s.Selected==null && body.Length==0)
+                await SendAsync(stream,s,1,637,new byte[]{1,0},"transfer-roster-empty637");
+            else
+                await SendAsync(stream,s,1,637,Packets.Fail(1),"transfer-roster-rejected637");
+            break;
 		case 3:
 		{
 			// EXIT: body[0] is the reason (S100: body fixed length 1).
@@ -3009,12 +3144,21 @@ public sealed partial class GameServer
 			}
             // 成长加速作战只在收到明确指定请求后绑定，普通创建不占用资格。
             List<byte> list11 = new List<byte> { 1 };
-			Wire.PutU16(list11, (ushort)charRow2.Id);
+			// 本版 C5 回执的 u16 是新角色在下一帧名单中的位置。活动创角会原样带入 C681。
+            var createdRoster = _store.ListCharacters(s.Account);
+            int createdIndex = createdRoster.FindIndex(c => c.Id == charRow2.Id);
+            if (createdIndex < 0 || createdIndex >= ushort.MaxValue)
+            {
+                await SendAsync(stream,s,1,5,Packets.Fail(1),"create-roster-missing");
+                await SendRosterAsync(stream,s,createdRoster);
+                break;
+            }
+            Wire.PutU16(list11, (ushort)createdIndex);
 			byte[] bytes = Encoding.GetEncoding(54936).GetBytes(charRow2.Name);
 			Wire.PutU32(list11, (uint)bytes.Length);
 			list11.AddRange(bytes);
 			await SendAsync(stream, s, 1, 5, list11.ToArray(), "ack-create");
-			await SendRosterAsync(stream, s);
+			await SendRosterAsync(stream, s, createdRoster);
 			break;
 		}
 		case 6:
@@ -3027,7 +3171,7 @@ public sealed partial class GameServer
 				// DIAG blade-song-delete: 活动期间活动角色禁删（CharStore 另有兜底）。
 				CharRow deleteTarget = string.IsNullOrEmpty(name) ? null : _store.ListCharacters(s.Account).FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.Ordinal));
 				bool bladeDeleteBlocked = deleteTarget != null && (BladeSongRestrictions.IsRestricted(deleteTarget, BladeSongEventEnded())
-                    || (BladeSongOpen() && _store.GetBladeSong(s.Account).CharId == deleteTarget.Id));
+                    || (BladeSongOpen() && _store.GetBladeSong(s.Account, deleteTarget.Id).CharId == deleteTarget.Id));
 				if (bladeDeleteBlocked) _log.Write($"DIAG blade-song-delete-blocked op6 char={deleteTarget.Id} name={name} level={deleteTarget.Level}");
 				int? deletedId = (string.IsNullOrEmpty(name) || bladeDeleteBlocked ? ((int?)null) : _store.DeleteCharacterByName(s.Account, name));
 				if (!deletedId.HasValue)
@@ -3063,6 +3207,10 @@ public sealed partial class GameServer
             s.EntryQuestSyncPending = false;
             s.AuctionSearchRequest = null;
             s.Beast=null;
+#if CN100_SHORTCUTS
+            if (_rosterReturn is { } notice && notice.Source.TryGetTarget(out var source) && source == s)
+                _rosterReturn=null;
+#endif
 			s.Selected = s.Roster[num32];
             s.RecentSkins.Clear();
             s.LastExpeditionSpeech=null;
@@ -3200,7 +3348,7 @@ public sealed partial class GameServer
                 s.Phase = "Town";
                 s.BackpackInitSent = false;
                 s.TownAvatarRefreshPending = false;
-                await TownBurstAsync(stream, s);
+                await TownBurstAsync(stream, s, entering:true);
                 await SendAsync(stream, s, 0, 1, ChannelOp1For(s), "channel-reconnect-ready");
                 if(ExpeditionChannel(s)) await PublishExpeditionAsync(stream,s);
                 // Reapply the saved quest snapshot after the client processes entry initialization.
@@ -3211,6 +3359,8 @@ public sealed partial class GameServer
 			break;
 		}
 		case 7:
+            bool returnFromRaid = CurrentPlayer(s) && s.IsLoopback && IsAnyRaidChannel(s);
+            byte priorRaidType = returnFromRaid ? LoginChannelType(s) : (byte)0;
             LeaveExpedition(s);
             s.AuctionSearchRequest = null;
             s.EntryQuestSyncPending = false;
@@ -3230,9 +3380,19 @@ public sealed partial class GameServer
             s.Beast=null;
             await ClearPartyOnDisconnectAsync(s);
             s.TownAvatarRefreshPending = false;
-            s.BackpackInitSent=false;s.DungeonId=0;s.MapId=0;s.Room=0;s.Kills=0;s.Op43Count=0;s.Op31Sent=false;s.PickedDrops.Clear();s.RoomKills.Clear();s.KilledByMap.Clear();
+            s.BackpackInitSent=false;s.DungeonId=0;s.MapId=0;s.Room=0;s.Kills=0;s.Op43Count=0;s.Op31Sent=false;s.PickedDrops.Clear();s.RoomKills.Clear();s.KilledByMap.Clear(); s.LoadedRooms.Clear(); s.PendingRoom = null;
             s.GrowthRun=null;
+            s.AccelerationRun=null;
             s.ForestRun=null;
+            if (returnFromRaid)
+            {
+                // C7 归还的是旧角色的队伍和战局。实扣门票、次数和结算原样保留。
+                LeaveClassicRaidMap(s);
+                s.Anton=null; s.RaidWaiting=false; s.AntonVisitToken=Guid.Empty;
+                s.Sirocco=null; s.Ozma=null; s.Prey=null; s.CosmoFiend=null;
+                s.SpecialRunKind=0; s.SpecialRunPartyId=0; s.SpecialRunMembers=0; s.SpecialPartyMode=0;
+                s.SiroccoRewards=s.OzmaRewards=s.PreyRewards=s.CosmoFiendRewards=Array.Empty<(uint,uint)>();
+            }
             s.SoulTournament=null;
             s.DestroyedQuestObjects.Clear();
             s.PendingStoryObject = null;
@@ -3251,7 +3411,19 @@ public sealed partial class GameServer
 			s.ChallengeAwardPending = false;
 			s.Phase = "CharacterList";
 			UnregisterOnline(s);
-			await SendAsync(stream, s, 1, 7, Packets.Ack(), "ack-return");
+			// The return-to-roster callback always consumes a U32. The local build
+			// has no external session to report, so use its explicit zero value.
+			await SendAsync(stream, s, 1, 7, Packets.AckU32(0), "ack-return");
+            if (returnFromRaid && _table?.DirectoryEndpoints.FirstOrDefault(e=>e.Def.Type==22 && e.Def.Group==99) is {} lobby)
+            {
+                // 单机内沿用已认证连接，只重新选择逻辑城镇。切换频道的 C3 不走此分支。
+                s.GamePort=lobby.Port;
+                s.ChannelReconnect=false;
+                await SendAsync(stream,s,0,1,ChannelOp1For(s),"raid-return-town1");
+#if CN100_SHORTCUTS
+                _rosterReturn=new(new(s),priorRaidType);
+#endif
+            }
 			await SendRosterAsync(stream, s);
 			break;
 		case 63:
@@ -3549,15 +3721,20 @@ public sealed partial class GameServer
                 break;
             }
 		{
-			int sp = AvailableSp(s, s.Selected?.Level ?? 1);
-			await SendAsync(stream, s, 0, 19, (s.Phase == "Town") ? Packets.SkillInfoTown(sp, SkillList(s), AvailableTp(s)) : Packets.SkillInfo(sp, SkillList(s), AvailableTp(s)), "skill19-on-485");
+			await SendAsync(stream, s, 0, 19, SkillPacketFor(s), "skill19-on-485");
 			break;
 		}
 		case 28:
 			await HandleChangeSkillSlotAsync(stream, s, body);
 			break;
+        case 331:
+            await HandleSkillCommandsAsync(stream,s,body);
+            break;
         case 29:
             await HandleSkillTrainingAsync(stream,s,body);
+            break;
+        case 30:
+            await RefillRevivalAsync(stream,s,body);
             break;
 		case 31:
 		{
@@ -3607,8 +3784,8 @@ public sealed partial class GameServer
 				_log.Write($"DIAG fix-op31-completed id={s.Selected?.Id} quest={noti} already-completed -> Fail, guide auto-cancel");
 				await SendAsync(stream, s, 1, 31, Packets.Fail(20), "quest-accept31-completed");
 				await SendAsync(stream, s, 0, 345, new byte[20], "quest-zero345");
-				await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected), "quest-active561");
-				await SendAsync(stream, s, 0, 342, QuestCatalog.Completed(s.Selected), "quest-snapshot342", compressed: true);
+				await SendQuestSnapshotAsync(stream, s, s.Selected, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected),
+				    "quest-active561", "quest-snapshot342");
 				await SendAsync(stream, s, 0, 21, Packets.QuestList(s.Selected?.Level ?? 1, s.Selected==null?Array.Empty<uint>():QuestCatalog.Available(s.Selected, Activities)), "quest-list21");
 				break;
 			}
@@ -3652,8 +3829,8 @@ public sealed partial class GameServer
 			if (alreadyAccepted31 && !shared) break;
 			await SendAsync(stream, s, 0, 345, new byte[20], "quest-zero345");
 			_log.Write($"DIAG accept-quest561 id={s.Selected?.Id} quest={noti} active=[{string.Join(",", s.AcceptedQuests)}]");
-			await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected), "quest-active561");
-			await SendAsync(stream, s, 0, 342, QuestCatalog.Completed(s.Selected), "quest-snapshot342", compressed: true);
+			await SendQuestSnapshotAsync(stream, s, s.Selected, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected),
+			    "quest-active561", "quest-snapshot342");
 			await SendAsync(stream, s, 0, 21, Packets.QuestList(s.Selected?.Level ?? 1, s.Selected==null?Array.Empty<uint>():QuestCatalog.Available(s.Selected, Activities)), "quest-list21");
 			break;
 		}
@@ -3698,8 +3875,8 @@ public sealed partial class GameServer
             _log.Write($"DIAG giveup-quest32 id={s.Selected.Id} quest={num37} active=[{string.Join(",",s.AcceptedQuests)}]");
 			await SendAsync(stream, s, 1, 32, Packets.GiveupQuestAck((uint)num37), "ack-giveup32");
 			await SendAsync(stream, s, 0, 345, new byte[20], "giveup-quest-zero345");
-			await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected), "giveup-quest-active561");
-			await SendAsync(stream, s, 0, 342, QuestCatalog.Completed(s.Selected), "giveup-quest-snapshot342", compressed: true);
+			await SendQuestSnapshotAsync(stream, s, s.Selected, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected),
+			    "giveup-quest-active561", "giveup-quest-snapshot342");
 			await SendAsync(stream, s, 0, 21, Packets.QuestList(s.Selected.Level, QuestCatalog.Available(s.Selected, Activities)), "giveup-quest-list21");
 			break;
 		}
@@ -3870,7 +4047,9 @@ public sealed partial class GameServer
             s.PendingStoryWalk=null;
 			if ((object)s.Selected == null)
 			{
-				await SendAsync(stream, s, 1, 36, Packets.Fail(20), "fail-area-noselect");
+                // 03026E73、03026E86，拒绝时也要带上所请求的城镇与区域。
+                byte[] area=body.Length>=5 ? body[..5] : new byte[5];
+                await SendAsync(stream, s, 1, 36, [..Packets.Fail(20),..area], "fail-area-noselect");
 				break;
 			}
             if (body.Length < 9) break;
@@ -4017,6 +4196,7 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 1, 143, new byte[2] { 1, 0 }, "ack-tutorial-flag143");
 			break;
 		case 15:
+            if (await HandleRaidSelectionAsync(stream,s)) break;
             if(s.Selected!=null && s.Phase=="Selected" && !CharStore.IsTutorialFinished(s.Selected))s.Phase="TutorialPreview";
 			if(await HandleAntonSelectEnterAsync(stream,s))break;
             if (s.Town==79 && !AtDarkGate(s))
@@ -4043,6 +4223,7 @@ public sealed partial class GameServer
         case 1858:
 		case 16:
 		{
+            long entryStart = System.Diagnostics.Stopwatch.GetTimestamp();
             AeternaCN.Run expeditionEntry=null;
             string expeditionReason="当前区域的挑战已变化";
             if(op==1858)
@@ -4356,8 +4537,11 @@ public sealed partial class GameServer
                 await SendAsync(stream, s, 1, 16, Packets.Fail(20), "level-acc-entry-denied16");
                 if (CurrentPlayer(s) && s.Phase == "Town")
                     await ActivityFeedbackAsync(stream,s,!BladeSongOpen() ? "成长加速 · 活动当前未开启。" :
-                        _store.GetBladeSong(s.Account).CharId != s.Selected.Id ? "成长加速 · 请在角色选择界面指定一名 1 至 99 级角色，使用该角色进入。" :
+                        _store.GetBladeSong(s.Account, s.Selected.Id).CharId != s.Selected.Id ? "成长加速 · 请先在选角界面指定当前角色，限 1 至 99 级。" :
                         s.Selected.Level >= 100 ? "成长加速 · 已满级，请查看提升任务，到赛丽亚房间找教官百鬼。" :
+                        !_store.GetBladeSong(s.Account, s.Selected.Id).HasAcceleration(s.Selected.Id) ?
+                            (s.Selected.Level == 1 && !ModCatalog.CollectionEnabled ? "成长加速 · 请先走剧情，升到 2 级后单人回城。" :
+                            "成长加速 · 请先在城镇或普通选图确认转换。") :
                         !acceleration.Levels.Contains(s.Selected.Level) ? $"成长加速 · 请重新选择适合当前 {s.Selected.Level} 级的地图。" :
                         "成长加速 · 请结束当前副本并单人进入。");
                 break;
@@ -4695,7 +4879,7 @@ public sealed partial class GameServer
 				&& DungeonFatigue.Standard(s.DungeonId) && DungeonFatigue.Cost(s.DungeonId)!=0
 				&& !BlackCrowRun.IsDailyDungeon(s.DungeonId))
 			{
-				(int, int) tuple3 = _store.ChargeFatigue(s.Account, s.Selected.Id, Math.Abs(DungeonFatigue.Cost(s.DungeonId)));
+				(int, int) tuple3 = _store.ChargeFatigue(s.Account, s.Selected.Id, BladeSongDungeons.IsBladeSongDungeon(s.DungeonId)?BladeSongDungeons.FatiguePerRoom(s.DungeonId):(storyDoor?.StartCost ?? 1)); // CN100 [use fatigue only start dungeon]
 				cargoNewCapacity64 = tuple3.Item1;
 				int item5 = tuple3.Item2;
 				cargoNewStage64 = CharStore.GetFatigueLimit(s.Selected);
@@ -4759,6 +4943,8 @@ public sealed partial class GameServer
             s.SoulTournament=tournament;
             s.SirocoChainQuest=sirocoLayout?.Quest??0;
             s.MapId = destiny!=null ? DestinyBoard.StartMap : forest?.Stage.Start ?? acceleration?.Start ?? growth?.Path.Start.Map ?? tournament?.Rules.Map ?? (s.SpecialRunKind==6&&s.Oculus!=null?s.Oculus.EntryMap:s.SpecialRunKind==11&&s.BlackCrow!=null?(s.BlackCrow.LastMapId!=0?s.BlackCrow.LastMapId:s.BlackCrow.FirstMap):s.SpecialRunKind==12&&s.CosmoFiend!=null?s.CosmoFiend.Layout(s.DungeonId).First:sirocoLayout?.First??Packets.DungeonFirstRoom(s.DungeonId));
+            var randomSirocco=s.SpecialRunKind==10 ? s.Sirocco?.PrepareRandom(s.DungeonId) : null;
+            if (randomSirocco!=null) s.MapId=randomSirocco.Start.Id;
             if(rushEntry!=null) s.MapId=rushEntry.MapId;
             // DIAG delos-enter: 切斯特小镇 4 副本（德洛斯矿山/记忆之地/痛苦地下室/黑暗神殿 _0/_1/_2）
             // 的首房来自 PVF 真实 .dgn（DungeonRooms），不再回落到副本 ID 本身（100000176 曾误取洞察之眼房间数据致闪退）。
@@ -4771,7 +4957,7 @@ public sealed partial class GameServer
 			s.Op43Count = 0;
 			s.PickedDrops.Clear();
 			s.RoomKills.Clear();
-			s.KilledByMap.Clear();
+			s.KilledByMap.Clear(); s.LoadedRooms.Clear(); s.PendingRoom = null;
             s.DestroyedQuestObjects.Clear();
             s.PendingStoryObject = null;
             s.StoryCinematicQuest = 0;
@@ -4813,7 +4999,9 @@ public sealed partial class GameServer
                 await SendAsync(stream,s,1,72,new byte[]{1,1,0},"ruby-next72");
                 await SendAsync(stream,s,0,27,new byte[47],"ruby-next-selector27");
             }
-			await SendAsync(stream, s, 0, 9, destiny!=null||forest!=null||acceleration!=null||growth!=null||SpecialDungeons.Find(s.DungeonId)!=null?NativePartyInfo(s,refresh:s.PartyId!=0):S100LogBytes.DungeonOp9.ToArray(), "dungeon-op9");
+			await SendAsync(stream, s, 0, 9, s.PartyId == 0 || destiny != null || forest != null ||
+                acceleration != null || growth != null || SpecialDungeons.Find(s.DungeonId) != null
+                ? NativePartyInfo(s, refresh: s.PartyId != 0) : S100LogBytes.DungeonOp9.ToArray(), "dungeon-op9");
 			List<byte> list5 = new List<byte> { 1, 3 };
 			Wire.PutU16(list5, (ushort)(s.Selected?.Id ?? 0));
             if(expeditionEntry!=null) await AcceptExpeditionAsync(stream,s,expeditionEntry);
@@ -4830,7 +5018,7 @@ public sealed partial class GameServer
             if(revelation)await RefreshRevelationAsync(stream,s);
             if(entryQuestsChanged)
                 await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"dungeon-autoquest561");
-            await SendDungeonProfileAsync(stream,s);
+            int grouped = await SendEntryProfileAsync(stream, s);
             if (tournament != null)
             {
                 await SendAsync(stream,s,0,372,tournament.Bracket(),"tournament-draw372");
@@ -4841,6 +5029,11 @@ public sealed partial class GameServer
 			byte[] dungeonInfo28 = Packets.DungeonInfo(s.DungeonId, s.DungeonDifficulty);
             SirocoQuestChain.ApplyDungeonInfo(dungeonInfo28,sirocoLayout);
             SpecialDungeons.ApplyInfo(dungeonInfo28,s.DungeonId);
+            if (randomSirocco!=null)
+            {
+                dungeonInfo28[8]=randomSirocco.Boss.X;
+                dungeonInfo28[9]=randomSirocco.Boss.Y;
+            }
             if(s.SpecialRunKind==11)s.BlackCrow?.ApplyInfo(dungeonInfo28);
             if (s.SpecialRunKind==12 && s.CosmoFiend is {} war && CosmoFiendWarRun.IsClassicRaid(s.DungeonId))
             {
@@ -4871,15 +5064,15 @@ public sealed partial class GameServer
                 break;
             }
             if(rushEntry!=null) await SendAsync(stream,s,0,1476,rushEntry.DungeonInfo(),"soul-rush-grid1476");
-            // 对齐 A：首图在入场时记入 FatigueRooms，C37 换房只对新的地图扣每房疲劳。
             s.FatigueRooms.Clear();
             s.FatigueRooms.Add(s.MapId);
-            await SendAsync(stream, s, 0, 29, destiny!=null ? DestinyStartMap(s.Selected.Level)
+            await SendAsync(stream, s, 0, 29, RoomVisitPacket(s, destiny!=null ? DestinyStartMap(s.Selected.Level)
                 : expeditionEntry!=null ? expeditionEntry.Map(s)
                 : rushEntry!=null ? rushEntry.Map()
                 : landEntry!=null ? landEntry.Map(s)
                 : graveEntry!=null ? graveEntry.Map()
-                : BladeSongDungeons.ApplyMonsterLevel(StormLane.Position(sirocoLayout, await FestivalMapAsync(s,s.MapId,null)),s.DungeonId), "start-map29"); // DIAG blade-song: 怪物等级按 basis 改写
+                : BladeSongDungeons.ApplyMonsterLevel(StormLane.Position(sirocoLayout, await FestivalMapAsync(s,s.MapId,null)),s.DungeonId)), "start-map29"); // DIAG blade-song: 怪物等级按 basis 改写
+            if (s.IsLoopback) s.RoomLoad = new RoomLoadTiming(s, entryStart, grouped);
             if (watcher!=null) await PublishWatcherTeamAsync(stream,s);
 			await SendAsync(stream, s, 0, 36, Packets.Fatigue(cargoNewStage64 - cargoNewCapacity64, cargoNewStage64), "dungeon-fatigue36");
 			await SendAsync(stream, s, 0, 120, S100LogBytes.TownOp120Noti.ToArray(), "dungeon-noti120");
@@ -4913,6 +5106,10 @@ public sealed partial class GameServer
                 }
                 break;
             }
+            // 迟到的加载完成包不能把已经回城的单机角色重新切入副本。
+            if (s.IsLoopback && s.PartyId == 0 && s.SpecialRunKind == 0 &&
+                (s.Phase is not ("DungeonSelect" or "Dungeon") || s.MapId == 0 ||
+                 s.DungeonId == 0 || !CurrentPlayer(s))) break;
 			if (s.Phase == "DungeonSelect" && s.MapId != 0 && s.DungeonId != 0 && CurrentPlayer(s))
             {
                 _store.NoteEliteDeployment(s);
@@ -4923,6 +5120,9 @@ public sealed partial class GameServer
                 s.RaidTitles?.Enter(s);
             }
 			s.Phase = "Dungeon";
+            if (s.PendingRoom is { } loaded && loaded.Map == s.MapId && CurrentPlayer(s))
+                s.LoadedRooms[(loaded.X, loaded.Y)] = loaded.Map;
+            s.PendingRoom = null;
             s.Abaddon?.Loaded(s);
             s.Land?.Load();
             s.Neo?.Loaded(s);
@@ -4938,7 +5138,12 @@ public sealed partial class GameServer
             if (s.SpecialRunKind==8) await LoadOzmaSanityAsync(s);
             if (s.SpecialRunKind==9) await PublishFlightAsync(s,force:true);
 			await SendAsync(stream, s, 0, 30, new byte[5], "finish-loading30-zeros");
-			await SendAsync(stream, s, 0, 19, Packets.SkillInfo(AvailableSp(s, s.Selected?.Level ?? 1), SkillList(s), AvailableTp(s)), "finish-skill19");
+            if (s.RoomLoad is { } timing)
+            {
+                s.RoomLoad = null;
+                timing.LogReady(s, _log);
+            }
+			await SendAsync(stream, s, 0, 19, SkillPacketFor(s), "finish-skill19");
 			await SendSwitchInventoryAsync(stream,s,"finish-1361");
 			await SendAsync(stream, s, 0, 120, S100LogBytes.TownOp120Noti.ToArray(), "finish-noti120");
 			await SendAsync(stream, s, 0, 36, FatiguePacketFor(s), "finish-fatigue36");
@@ -4982,6 +5187,7 @@ public sealed partial class GameServer
 		case 40:
             if(s.MiangRun is {} fallen && (!CurrentPlayer(s) || !fallen.Active(s) || s.PlayerDead))break;
             if(s.Phase=="Dungeon" && !s.SettlementStarted && s.Selected!=null && body.Length==6){
+                RecordRaidDeath(s);
                 s.PlayerDead=true;
                 if (s.DarkRun is { Floor:0 } lostTrace) lostTrace.Fallen=true;
                 s.Land?.CancelWarp();
@@ -5394,16 +5600,20 @@ public sealed partial class GameServer
                                 : s.SpecialRunKind==12 ? FiendWarBossDefeated(s)
                 : s.SpecialRunKind==6 ? s.Oculus?.BossDefeated(s)==true
                 : s.SpecialRunKind==11 ? BlackCrowRun.BossDefeated(s)
+                : SiroccoRandom.Current(s) is {} randomFloor ? randomFloor.Boss.Id==s.MapId
                 : s.SpecialRunKind is 5 or 7 or 8 or 9 or 10 ? SpecialDungeons.Find(s.DungeonId)?.Boss==s.MapId
                 : Packets.IsBossRoom(s.MapId) || BladeSongDungeons.IsBossRoom(s.DungeonId,s.MapId)))
 			{
-				int roomCount=(s.Expedition!=null || s.MiangRun!=null || RubyFloor03.Managed(s.DungeonId)) ? RoomMonstersFor(s).Length : Packets.RoomMonsterCount(s.MapId);
+				int roomCount=(s.Expedition!=null || s.MiangRun!=null || RubyFloor03.Managed(s.DungeonId) ||
+                    SiroccoRandom.Current(s)!=null) ? RoomMonstersFor(s).Length : Packets.RoomMonsterCount(s.MapId);
                 if (roomCount > 0 && (RubyFloor03.Managed(s.DungeonId) ? RubyFloor03.Find(s)?.Won(s)==true :
                     s.MiangRun!=null ? s.MiangRun.Won(s) :
                     s.Expedition!=null ? s.Expedition.Won(s) :
                     s.Neo!=null ? s.Neo.Won(s) :
                     s.SanctuaryRun!=null ? s.SanctuaryRun.Won(s) :
                     s.SpecialRunKind==9 || OrdinaryPrey.OnRoute(s) ? PreyBossDefeated(s) :
+                    s.SpecialRunKind==8 && IsOzmaMechanismRoom(s) ? OzmaMechanismDefeated(s,killedInRoom) :
+                    SiroccoRandom.Current(s)!=null ? RoomClearedFor(s) :
                     Ekern.Is(s.DungeonId) ? Ekern.Won(s) :
                     storyLayout is { Quest: > 0 } ? StoryRoomCleared(s,s.MapId) :
                     Packets.ClearedEnemyCount(s.MapId,killedInRoom) >= roomCount) &&
@@ -5484,6 +5694,12 @@ public sealed partial class GameServer
 			}
 			byte b2 = body[0];
 			byte b3 = body[1];
+            if (SiroccoRandom.Current(s) is {} randomMove &&
+                (!randomMove.CanMove(s,b2,b3) || !RoomClearedFor(s)))
+            {
+                await SendAsync(stream,s,1,45,Packets.Fail(20),"sirocco-room-denied45");
+                break;
+            }
             if(s.SpecialRunKind==6)
             {
                 var targetEye=SpecialRoomAt(s,b2,b3).MapId;
@@ -5589,7 +5805,8 @@ public sealed partial class GameServer
                 (BlackCrowRun.IsApcRescueMap(s.MapId) || BlackCrowRun.IsInvasionCandidateMap(s.MapId)))
                 await SendAsync(stream,s,0,2003,crowRoom.IntrusionFlags(),"blackcrow-room-invasions2003");
             if(SpecialDungeons.Find(s.DungeonId)!=null&&!s.SpecialPeerActorsInitialized)await SendPreMap29PeersAsync(s);
-            await SendAsync(stream, s, 0, 29, room29.ToArray(), $"start-map29-room{s.Room}");
+            await SendAsync(stream, s, 0, 29, RoomVisitPacket(s, room29), $"start-map29-room{s.Room}");
+            if (s.IsLoopback) s.RoomLoad = new RoomLoadTiming(s);
 			await SendAsync(stream, s, 0, 36, FatiguePacketFor(s), "next-room-fatigue36");
 			break;
 		}
@@ -5726,7 +5943,7 @@ public sealed partial class GameServer
                     5=>SaveRaidFlip(s,true),
                     6=>await GrantOculusLootAsync(stream,s),
                     7=>await GrantExileLootAsync(stream,s),
-                    8=>await GrantOzmaLootAsync(stream,s),
+                    8=>GrantOzmaLoot(s),
                     10=>GrantSiroccoRaidLoot(s),
                     11=>await GrantBlackCrowLootAsync(stream,s),
                     _=>GrantClassicRaidLoot(s)
@@ -5799,6 +6016,7 @@ public sealed partial class GameServer
                 if (!RecordBladeSongClear(s) && (s.GrowthRun != null ||
                     WatcherDungeons.Handles(s.DungeonId) || CharStore.UsesSavedRaidCard(s))) break;
                 s.SettlementPublished = true;
+                if (s.SpecialRunKind is 8 or 9 or 10 or 12) await PublishRaidResultAsync(stream,s);
                 recommendedBooked=_store.RecordAdventureDungeon(s,CaptureRecommendedWin03(s,withClear:true,clearScore));
                 if (s.DarkRun!=null) await PublishDarkResultAsync(stream,s,beforeDark);
                 if (s.Neo==null && s.DarkRun==null && s.MiangRun==null && s.DungeonId!=CharStore.RevelationDungeon) await GrantWeeklySpecialAsync(stream, s);
@@ -5941,7 +6159,11 @@ public sealed partial class GameServer
 		case 69:
             if (s.Altar!=null || s.ForestRun != null || RubyFloor03.Managed(s.DungeonId)) break;
             if (s.SoulTournament != null) break;
-			if (!s.SettlementPublished || s.Phase != "Dungeon" || body.Length != 0) break;
+			if (!s.SettlementPublished || s.Phase != "Dungeon" || body.Length != 0)
+            {
+                await SendAsync(stream,s,1,69,Packets.Fail(20),"settle-inactive69");
+                break;
+            }
 			s.CardScrollReady = true;
 			await SendAsync(stream, s, 1, 69, new byte[] { 1 }, "settle-scroll69");
 			break;
@@ -5949,7 +6171,11 @@ public sealed partial class GameServer
             if (s.SoulRush!=null) break;
             if (s.Altar!=null || s.ForestRun != null || RubyFloor03.Managed(s.DungeonId)) break;
             if (s.SoulTournament != null) break;
-			if (!s.CardScrollReady || s.Phase != "Dungeon" || body.Length != 0) break;
+			if (!s.CardScrollReady || !s.SettlementPublished || s.Phase != "Dungeon" || body.Length != 0)
+            {
+                await SendAsync(stream,s,1,70,Packets.Fail(20),"settle-inactive70");
+                break;
+            }
             if (s.MiangRun!=null || s.GrowthRun != null || s.AccelerationRun != null || s.DungeonId==CharStore.RevelationDungeon)
             {
                 await SendAsync(stream,s,1,70,BuildCardLayout(s),"growth-empty-layout70");
@@ -5993,7 +6219,7 @@ public sealed partial class GameServer
                 // Keep the cleared run available for another save attempt.
                 if (!s.SettlementPublished)
                 {
-                    await SendAsync(stream,s,1,72,Packets.Fail(20),"clear-save-pending72");
+                    await SendAsync(stream,s,1,72,[..Packets.Fail(20),body.Length>1?body[1]:(byte)0],"clear-save-pending72");
                     break;
                 }
             }
@@ -6201,8 +6427,8 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 0, 1734, s.Selected!=null?RewardCountsFor(_store.FindCharacter(s.Selected.Id)??s.Selected):S100LogBytes.ExitOp1734.ToArray(), "exit-1734");
 			await SendAsync(stream, s, 0, 345, S100LogBytes.ExitOp345.ToArray(), "exit-345");
 			_log.Write($"DIAG exit-quest561 id={s.Selected?.Id} active=[{string.Join(",", s.AcceptedQuests)}]");
-			await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected), "exit-quest561");
-			await SendAsync(stream, s, 0, 342, QuestCatalog.Completed(s.Selected), "exit-snapshot342", compressed: true);
+			await SendQuestSnapshotAsync(stream, s, s.Selected, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected),
+			    "exit-quest561", "exit-snapshot342");
             if (s.AcceptedQuests.Contains(SiroccoTrials.Parent) && PendingTrialHandIn(s)!=0)
                 await ActivityFeedbackAsync(stream,s,"希洛克的试炼 · 已有达标子任务。请在任务面板交付，或在城镇普通聊天输入“交付试炼”。");
 			_log.Write($"DIAG exit-quest21 id={s.Selected?.Id} level={s.Selected?.Level} quests=[{string.Join(",", s.AcceptedQuests)}]");
@@ -6249,7 +6475,11 @@ public sealed partial class GameServer
                 s.AccelerationRun = null;
                 if(s.DungeonId==CharStore.RevelationDungeon){s.RevelationEntry=Guid.Empty;s.ActiveDungeonRoute=null;}
                 LeaveGrowthDungeon(s);
-                if (accelerated) await PublishBladeSongAsync(stream, s);
+                if (accelerated)
+                {
+                    await PublishAccelerationEntryAsync(stream, s);
+                    await PublishBladeSongAsync(stream, s);
+                }
             }
 			if (_specialDispatch.Value != s && s.SpecialRunKind == 7 && s.Exile != null)
 			{
@@ -6516,60 +6746,99 @@ public sealed partial class GameServer
         case 1898:
             await UpdateOzmaSanityAsync(s,body);
             break;
-		case 662:
+		case 1353:
+			await SendRaidInfoAsync(stream, s, body);
+			break;
+		// 这些编号在本版不承担攻坚操作。C663 成功还要读列表，C867 成功要读字符串。
+		// 未提供对应玩法时走客户端已有的失败分支，不回空成功，也不改其他战局。
 		case 663:
-		case 667:
+			await SendAsync(stream,s,1,op,Packets.Fail(4),"unavailable663");
+			break;
 		case 668:
 		case 669:
 		case 670:
 		case 696:
 		case 867:
-		case 1353:
-			// Raid ops (shared S4 raid protocol): Ozma (kind 8) and Prey (kind 9).
-			// In-run ops route by active run; op 667 creation routes by channel
-			// (Ozma channel 109 -> Ozma, otherwise Prey if the player holds the
-			// Prey ticket — the client only sends 667 from a raid channel UI).
-			if (s.Prey != null) { if (await HandlePreyRaidAsync(stream, s, remote, op, body)) break; break; }
-			if (s.CosmoFiend != null) { if (await HandleCosmoFiendWarAsync(stream, s, remote, op, body)) break; break; }
-			if (s.Sirocco != null) { if (await HandleSiroccoRaidAsync(stream, s, remote, op, body)) break; break; }
-			// Waiving materials must never let unqualified C667 fall through to Ozma.
-			if (op == 667 && GmPanelRates.FreeTickets && !IsModernRaidChannel(s))
-			{
-				await SendAsync(stream, s, 1, op, Packets.Fail(20), "raid-channel-required667");
-				break;
-			}
-			// These two start handlers return false when the matching ticket is
-			// missing. Never use another raid's ticket on a dedicated channel.
-			if (op == 667 && s.Ozma == null && (IsSpecialChannel(s, 115) || IsSpecialChannel(s, 114)))
-			{
-				bool fiendWar = IsSpecialChannel(s, 115);
-				bool handled = fiendWar
-					? await HandleCosmoFiendWarAsync(stream, s, remote, op, body)
-					: await HandlePreyRaidAsync(stream, s, remote, op, body);
-				if (!handled)
-				{
-					await SendAsync(stream, s, 1, op, Packets.Fail(20), "raid-channel-ticket667");
-					if (CurrentPlayer(s))
-						await ActivityFeedbackAsync(stream, s, fiendWar
-							? "超时空漩涡 · 请先开启对应模式的微型粒子加速器礼盒。"
-							: "普雷·伊希斯 · 请先开启对应模式的卢芙松的圣者遗物礼盒。");
-				}
-				break;
-			}
-			if (op == 667 && IsSpecialChannel(s, 113) && await HandleSiroccoRaidAsync(stream, s, remote, op, body)) break;
-			if (op == 667 && IsSpecialChannel(s, 109) && await HandleOzmaRaidAsync(stream, s, remote, op, body)) break;
-			if (op == 667 && s.Ozma == null && !IsSpecialChannel(s, 109) && await HandleSiroccoRaidAsync(stream, s, remote, op, body)) break;
-			if (op == 667 && s.Ozma == null && !IsSpecialChannel(s, 109) && await HandlePreyRaidAsync(stream, s, remote, op, body)) break;
-			if (op == 667 && s.Ozma == null && !IsSpecialChannel(s, 109) && await HandleCosmoFiendWarAsync(stream, s, remote, op, body)) break;
-			if (await HandleOzmaRaidAsync(stream, s, remote, op, body)) break;
+			await SendAsync(stream,s,1,op,Packets.Fail(1),"unavailable-"+op);
 			break;
+		case 667:
+		{
+			// 本版 02E238C7 发送 U16，02F32295 处理拒绝。仅保留早期离线验证用的空请求。
+			if (body.Length!=0)
+			{
+				await SendAsync(stream,s,1,op,Packets.Fail(1),"non-raid-command667");
+				break;
+			}
+			if (s.Anton!=null || s.SpecialRunKind!=0 || GmPanelRates.FreeTickets && !IsModernRaidChannel(s))
+			{
+				await SendAsync(stream,s,1,op,Packets.Fail(20),"legacy-start-inactive667");
+				break;
+			}
+			bool handled=IsSpecialChannel(s,115) ? await StartCosmoFiendWarAsync(stream,s,body)
+				: IsSpecialChannel(s,114) ? await StartPreyRaidAsync(stream,s,body)
+				: IsSpecialChannel(s,113) ? await StartSiroccoRaidAsync(stream,s,body)
+				: IsSpecialChannel(s,109) ? await StartOzmaRaidAsync(stream,s,body)
+				: await StartSiroccoRaidAsync(stream,s,body) || await StartPreyRaidAsync(stream,s,body)
+					|| await StartCosmoFiendWarAsync(stream,s,body) || await StartOzmaRaidAsync(stream,s,body);
+			if(!handled)await SendAsync(stream,s,1,op,Packets.Fail(20),"legacy-start-no-ticket667");
+			break;
+		}
 		default:
 			_log.Write($"game unknown opcode={op} from={remote} account={s.Account ?? "-"} body={body.Length} (no reply)");
 			break;
 		case 38:
             await RecordEventSkillAsync(stream,s,body);
             break;
-		case 433:
+        case 409:
+        {
+            // 02CE4721 / 02CE4A46 报送任务号和三个增量。02FFE61F 在失败时也取回任务号。
+            // 6539 会在满级登录时自动报 1,0,0。只能回读，不能据此计次或代交称号。
+            uint titleId=body.Length>=4 ? BitConverter.ToUInt32(body,0) : 0;
+            if (titleId==6539 && body.Length==10 && BitConverter.ToUInt16(body,4)==1 &&
+                BitConverter.ToUInt32(body,6)==0 && CurrentPlayer(s) && s.Phase=="Town" &&
+                s.Selected is { Level: >=10 } titleRow)
+            {
+                // 达标仍以 RecordTitleReturn 核定的地下城回城记录为准。全零会提示获得成就。
+                ushort left=CharStore.GetCompletedQuests(titleRow).Contains(titleId)
+                    ? (ushort)0 : checked((ushort)TitleBook.Remaining(titleRow,titleId));
+                await SendAsync(stream,s,1,409,[1,..BitConverter.GetBytes(titleId),..BitConverter.GetBytes(left),0,0,0,0],
+                    "title-return-progress409");
+            }
+            else
+                await SendAsync(stream,s,1,409,[..Packets.Fail(20),..BitConverter.GetBytes(titleId)],
+                    "title-progress-unsupported409");
+            break;
+        }
+        case 433:
+        {
+            // 冒险团旧远征队的在途记录，不是阿拉德冒险佣兵名册。原表地区 1..6。
+            // 01C200E5 写 U8 数量和地区号；01C1DEF1 数量为 0 时直接刷新远征页。
+            bool expeditionQuery=s.Authed && !string.IsNullOrEmpty(s.Account) &&
+                (s.Phase=="CharacterList" && s.Selected==null || s.Phase=="Town" && CurrentPlayer(s)) &&
+                body.Length is >=2 and <=7 && body[0]==body.Length-1;
+            int areas=0;
+            for(int i=1;expeditionQuery && i<body.Length;i++)
+            {
+                int area=body[i];
+                if(area is <1 or >6 || (areas&(1<<area))!=0)expeditionQuery=false;
+                else areas|=1<<area;
+            }
+            // 本机未承接旧版派遣，不虚构任何在途队伍、剩余时间或奖励。
+            await SendAsync(stream,s,1,433,expeditionQuery ? new byte[]{1,0} : Packets.Fail(20),
+                expeditionQuery ? "adventure-expeditions-empty433" : "adventure-expeditions-rejected433");
+            break;
+        }
+        case 1499:
+        {
+            // 03AA5BE2 登录时预取前三名，03AA612E 月度公会排名面板按筛选和页码获取。
+            // 02FF197F 读类型、两个 U16，第三项为记录数，每条 80 字节。
+            // 单机没有已结算的月榜。本地公会、成员和贡献不能当成已结算名次。
+            bool rankings=CurrentPlayer(s) && s.Phase=="Town" && body.Length==4 &&
+                (body is [1,0,1,0] || body[0]==0 && body[1]<=1 && BitConverter.ToUInt16(body,2)>0);
+            await SendAsync(stream,s,1,1499,rankings ? new byte[]{1,body[0],0,0,0,0} : Packets.Fail(20),
+                rankings ? "guild-monthly-empty1499" : "guild-monthly-rejected1499");
+            break;
+        }
 		case 1256:
 		case 1270:
 		case 1314:
@@ -6712,7 +6981,6 @@ public sealed partial class GameServer
 		}
 	}
 }
-
 
 
 

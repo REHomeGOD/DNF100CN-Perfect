@@ -15,6 +15,51 @@ public sealed partial class OzmaRun
     private long _supportReopens;
     private long _supportClear;
     private long _supportClearFloor;
+    // 单人先打赤红乐园祭坛，直到本人进入卡赞领主房才开始原表的 30 秒。
+    // 祭坛的 90 秒重生始终从击败副官雷奥尼特算起，两项计时互不替代。
+    private bool _reserveKhazan;
+    private long _soloKhazanEntry;
+    private bool _altarReopenPending;
+
+    internal bool SoloAltarReopened(DateTimeOffset now)
+    {
+        lock (_supportGate) {
+            if (!_altarReopenPending || !SoloNormal || !CanRevisitKhazanSupport(KhazanSupport,now)) return false;
+            _altarReopenPending=false;
+            return true;
+        }
+    }
+
+    internal void BindSoloKhazan(DateTimeOffset entry,DateTimeOffset now)
+    {
+        if (!SoloNormal || entry==default || entry>now || Phase!=1 || InBreak || Failed || Finished ||
+            now>=ExpiresAt || !Unlocked.Contains(100000601u) || Cleared.Contains(100000601u)) return;
+        lock (_supportGate) {
+            if (_soloKhazanEntry==entry.UtcTicks) return;
+            _soloKhazanEntry=entry.UtcTicks;
+            System.Threading.Interlocked.Exchange(ref _khazanNaturalUntil,0);
+            if (!_reserveKhazan || _supportClear==0 || _supportClear>=entry.UtcTicks ||
+                !Cleared.Contains(KhazanSupport)) return;
+            _reserveKhazan=false;
+            NoteKhazanSupportClear(KhazanSupport,now);
+        }
+    }
+
+    internal bool SoloKhazanWindow(DateTimeOffset entry,DateTimeOffset now)
+    {
+        lock (_supportGate) return SoloNormal && _soloKhazanEntry!=0 &&
+            _soloKhazanEntry==entry.UtcTicks && NaturalKhazanRelease(now);
+    }
+
+    internal void LeaveSoloKhazan()
+    {
+        lock (_supportGate) {
+            if (_soloKhazanEntry==0) return;
+            _soloKhazanEntry=0;
+            System.Threading.Interlocked.Exchange(ref _khazanNaturalUntil,0);
+        }
+    }
+
 
     internal AntonTimer[] KhazanTimers(DateTimeOffset now)
     {
@@ -22,12 +67,14 @@ public sealed partial class OzmaRun
             return [];
         lock (_supportGate)
         {
-            if (_supportClear==0 || now.UtcTicks>=_supportReopens) return [];
-            var cleared=new DateTimeOffset(_supportClear,TimeSpan.Zero);
-            var open=new AntonTimer(1,(int)KhazanSupport,cleared.AddSeconds(90).ToUnixTimeSeconds(),"");
-            return NaturalKhazanRelease(now)
-                ? [open,new AntonTimer(3,(int)KhazanSupport,cleared.AddSeconds(30).ToUnixTimeSeconds(),"")]
-                : [open];
+            if (_supportClear==0) return [];
+            var active=new List<AntonTimer>(2);
+            if (now.UtcTicks<_supportReopens)
+                active.Add(new AntonTimer(1,(int)KhazanSupport,new DateTimeOffset(_supportReopens,TimeSpan.Zero).ToUnixTimeSeconds(),""));
+            long due=System.Threading.Interlocked.Read(ref _khazanNaturalUntil);
+            if (now.UtcTicks<due)
+                active.Add(new AntonTimer(3,(int)KhazanSupport,new DateTimeOffset(due,TimeSpan.Zero).ToUnixTimeSeconds(),""));
+            return active.ToArray();
         }
     }
 
@@ -81,7 +128,8 @@ public sealed partial class OzmaRun
             _supportClearFloor=_supportReopens;
             _supportClear=now.UtcTicks;
             _supportReopens=now.AddSeconds(90).UtcTicks;
-            NoteKhazanSupportClear(KhazanSupport,now);
+            if (SoloNormal) _altarReopenPending=_reserveKhazan=true;
+            else NoteKhazanSupportClear(KhazanSupport,now);
             return true;
         }
     }

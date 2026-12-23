@@ -198,15 +198,30 @@ public sealed partial class GameServer
         return b.ToArray();
     }
 
-    private MoveOutcome MoveMiangItemspace(GameSession s, byte srcList, ushort srcSlot, byte dstList, ushort dstSlot, uint count)
+    private MoveOutcome MoveMiangItemspace(GameSession s, byte srcList, ushort srcSlot, byte dstList, ushort dstSlot, uint count,
+        uint sourceItem, uint targetItem, uint targetCount)
     {
         if (s.Selected == null || count > 1) return MoveFail("miang invalid count");
         if (srcList == 47 && dstList == 47)
         {
-            var res = _store.MoveOddItem(s.Selected, srcSlot, dstSlot);
+            // 本版解封确认 C19 (02E1BB0E) 按交换两端发，先发空装备格。
+            // 原请求的两格保持不变，仅把实际有物品的一端交给 MoveOddItem。
+            bool exchange = targetItem != 0 && count == 0 && targetCount == 0
+                && ((srcSlot is >= 200 and <= 208 && dstSlot < 200) ||
+                    (dstSlot is >= 200 and <= 208 && srcSlot < 200));
+            bool reverse = exchange && sourceItem == 0;
+            if (exchange)
+            {
+                var items = JadeInventory.Read(s.Selected);
+                if ((items.FirstOrDefault(i => i.Slot == srcSlot)?.ItemId ?? 0) != sourceItem ||
+                    !items.Any(i => i.Slot == dstSlot && i.ItemId == targetItem))
+                    return MoveFail("odd exchange selection changed");
+            }
+            var res = reverse ? _store.MoveOddItem(s.Selected, dstSlot, srcSlot)
+                              : _store.MoveOddItem(s.Selected, srcSlot, dstSlot);
             if (res.Row == null) return MoveFail("odd move rejected");
             ApplyTicketRow(s, res.Row);
-            return new MoveOutcome(true, "", res.ItemId, 1, res.DstSlot, false, srcSlot >= 200 || res.DstSlot >= 200, new());
+            return new MoveOutcome(true, "", res.ItemId, 1, reverse ? dstSlot : res.DstSlot, false, srcSlot >= 200 || dstSlot is >= 200 and <= 208 || res.DstSlot >= 200, new());
         }
         if (srcList == 48 && dstList == 48)
         {

@@ -6,8 +6,8 @@ using System.Text;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("100CN 典藏端 · 启动单机")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyInformationalVersion("1.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyInformationalVersion("1.1")]
 
 internal static class StartSolo
 {

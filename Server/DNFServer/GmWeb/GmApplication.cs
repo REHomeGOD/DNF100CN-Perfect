@@ -25,8 +25,18 @@ public sealed class GmApplication
 		_root = root;
 	}
 
-	public async Task<object?> Dispatch(string operation, JsonElement payload)
+	public Task<object?> Dispatch(string operation, JsonElement payload)
 	{
+        if (operation is "fatigue" or "gold" or "cera" or "level" or "quest-dungeons" or
+            "quest-complete" or "quest-uncomplete" or "quest-level" or "gm-undo" or
+            "gm-count-set" or "gm-gear-set" or "gm-panel-edit")
+            return _game.EditGmCharacterAsync(RequireCharacterId(payload),operation,payload,
+                () => DispatchCore(operation,payload));
+        return DispatchCore(operation,payload);
+    }
+
+    private async Task<object?> DispatchCore(string operation, JsonElement payload)
+    {
 		switch (operation)
 		{
 		case "events-status":
@@ -76,7 +86,7 @@ public sealed class GmApplication
         case "quest-dungeons":
         {
             int cid = RequireCharacterId(payload);
-            RequireOffline(cid);
+            RequireEditable(cid);
             string token = payload.GetProperty("token").GetString() ?? "";
             return _store.GmWrite(cid, "解锁副本前置", () =>
                 _store.GmUnlockDungeons(RequireCharacter(cid), token));
@@ -123,8 +133,11 @@ public sealed class GmApplication
         case "gm-gear-set":
         case "quest-level":
         {
-            var row=RequireCharacter(RequireCharacterId(payload));RequireOffline(row.Id);
-            if(operation=="gm-undo")return _store.GmUndo(row,payload.GetProperty("snapshot").GetString()??"");
+            var row=RequireCharacter(RequireCharacterId(payload));RequireEditable(row.Id);
+            if(operation=="gm-undo")
+            {
+                return _store.GmUndo(row,payload.GetProperty("snapshot").GetString()??"",()=>RequireWalletEditable(row));
+            }
             if(operation=="gm-count-set")return _store.GmWrite(row.Id,"副本次数",()=>_store.ChangeCount(row,payload));
             if(operation=="gm-gear-set")return _store.GmWrite(row.Id,"单件装备",()=>_store.ChangeGear(row,payload),payload.GetProperty("slot").GetInt32());
             return _store.GmWrite(row.Id,"等级范围任务",()=>_store.GmCompleteLevel(row,payload.GetProperty("token").GetString()??"",payload.TryGetProperty("awaken",out var aa)&&aa.GetBoolean(),payload.TryGetProperty("faction",out var ff)?ff.GetUInt32():0));
@@ -203,13 +216,7 @@ public sealed class GmApplication
 		return _store.FindCharacter(charId) ?? throw new InvalidDataException($"角色不存在：cid={charId}。");
 	}
 
-	private void RequireOffline(int charId)
-	{
-		if (_game.IsOnline(charId))
-		{
-			throw new InvalidDataException("角色在线：先退到选角界面再操作，金币、点券、等级和任务完成是离线操作，改完重新登录生效。");
-		}
-	}
+    private void RequireEditable(int charId) => _game.RequireGmEdit(charId);
 
 	private object Status()
 	{
@@ -235,7 +242,8 @@ public sealed class GmApplication
 				level = c.Level,
 				job = c.Job,
 				growType = 0,
-				online = _game.IsOnline(c.Id)
+				online = _game.IsOnline(c.Id),
+                inTown = _game.GmTownReady(c.Id)
 			}).ToArray();
 	}
 
@@ -301,7 +309,7 @@ public sealed class GmApplication
 			afterUsed = fatigueLimit - fatigue2,
 			afterMaximum = fatigueLimit,
 			recovered = num2,
-			note = "在线城镇显示可能要到下次进本或重登才刷新，进本时读的是新值。"
+			note = "已更新疲劳，城镇角色同步刷新。"
 		};
 	}
 
@@ -335,7 +343,7 @@ public sealed class GmApplication
 		{
 			throw new InvalidDataException("add 的 amount 必须是正数，或用 set=true。");
 		}
-		RequireOffline(charRow.Id);
+		RequireEditable(charRow.Id);
 		int gold = CharStore.GetGold(charRow);
 		long num = (flag ? value3 : ((long)gold + (long)value3));
 		if (num > int.MaxValue)
@@ -354,7 +362,7 @@ public sealed class GmApplication
 			after = gold2,
 			changed = gold2 - gold,
 			mode = (flag ? "set" : "add"),
-			note = "离线修改；登录后看到新金币。"
+			note = "金币已保存，城镇角色同步刷新。"
 		};
 	}
 
@@ -367,9 +375,15 @@ public sealed class GmApplication
 			accountId = charRow.AccountId,
 			cera = CharStore.GetCera(charRow),
 			online = _game.IsOnline(charRow.Id),
-			note = "点券 = cera。登录后客户端点券显示新值（op63 回包 noti 53）。"
+			note = "按当前角色读取点券。"
 		};
 	}
+
+    private void RequireWalletEditable(CharRow row)
+    {
+        if (_store.ListCharacters(row.AccountId).Any(c => c.Id != row.Id && _game.IsOnline(c.Id)))
+            throw new InvalidDataException("请切换到正在使用的角色，再调整点券或撤销快照。");
+    }
 
 	private object Cera(JsonElement payload)
 	{
@@ -390,7 +404,7 @@ public sealed class GmApplication
 		{
 			throw new InvalidDataException("add 的 amount 必须是正数，或用 set=true。");
 		}
-		RequireOffline(charRow.Id);
+		RequireWalletEditable(charRow);
 		int cera = CharStore.GetCera(charRow);
 		long num = (flag ? value3 : ((long)cera + (long)value3));
 		if (num > int.MaxValue)
@@ -409,7 +423,7 @@ public sealed class GmApplication
 			afterCera = cera2,
 			changed = cera2 - cera,
 			mode = (flag ? "set" : "add"),
-			note = "离线修改；登录后客户端点券显示新值（op63 回包 noti 53）。"
+			note = "点券已保存，城镇角色同步刷新。"
 		};
 	}
 
@@ -420,7 +434,7 @@ public sealed class GmApplication
 		{
 			throw new InvalidDataException("level 必须是 1 到 100。");
 		}
-		RequireOffline(charRow.Id);
+		RequireEditable(charRow.Id);
 		int level = charRow.Level;
 		ulong exp = CharStore.GetExp(charRow);
 		ulong exp2 = CharStore.GetExp(_store.SetLevel(charRow.AccountId, charRow.Id, value2) ?? throw new InvalidDataException("等级修改没有生效，什么都没改。"));
@@ -494,7 +508,7 @@ public sealed class GmApplication
 				throw new InvalidDataException($"任务编号超出范围：{item2}。");
 			}
 		}
-		RequireOffline(charRow.Id);
+		RequireEditable(charRow.Id);
 		(List<uint> Completed, List<uint> AlreadyCompleted, CharRow? Row) tuple = _store.CompleteQuests(charRow.AccountId, charRow.Id, list);
 		var (source, source2, _) = tuple;
 		if ((object)tuple.Row == null)
@@ -508,7 +522,7 @@ public sealed class GmApplication
 			alreadyCompleted = source2.Select((uint q) => (int)q).ToArray(),
 			titlesDelivered = 0,
 			growChanged = false,
-			note = "FreshRoot 管理完成只标记完成，不发任务奖励经验/金币/物品，不处理转职/觉醒/称号，不授予副职业；完成后重新登录查看任务栏。"
+			note = "FreshRoot 管理完成只标记完成，不发任务奖励经验/金币/物品，不处理转职/觉醒/称号，不授予副职业。完成后可重新打开任务栏。"
 		};
 	}
 
@@ -519,7 +533,7 @@ public sealed class GmApplication
 		{
 			throw new InvalidDataException("questId 必须是 1 到 65535 的整数。");
 		}
-		RequireOffline(charRow.Id);
+		RequireEditable(charRow.Id);
 		(int Deleted, CharRow? Row) tuple = _store.UncompleteQuest(charRow.AccountId, charRow.Id, value2);
 		var (deleted, _) = tuple;
 		if ((object)tuple.Row == null)

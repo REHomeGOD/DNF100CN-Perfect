@@ -20,8 +20,8 @@ public sealed partial class GameServer
         }
         ApplyTicketRow(s,saved);
         await SendQuestInventoryChangesAsync(stream,s,before,saved);
-        await SendAsync(stream,s,0,342,QuestCatalog.Completed(saved),"past-quests-completed342",compressed:true);
-        await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(saved,s.AcceptedQuests),saved),"past-quests-active561");
+        await SendQuestSnapshotAsync(stream, s, saved, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(saved,s.AcceptedQuests),saved),
+            "past-quests-active561", "past-quests-completed342");
         await SendAsync(stream,s,0,21,Packets.QuestList(saved.Level,QuestCatalog.Available(saved, Activities)),"past-quests-manual21");
         _log.Write($"DIAG past-quests char={saved.Id} cleared={(saved==before?0:ids.Length)} prunedActive={beforeActive.Count-s.AcceptedQuests.Count} active=[{string.Join(",",s.AcceptedQuests)}]");
     }

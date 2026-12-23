@@ -17,39 +17,72 @@ public sealed partial class GameServer
         && BitConverter.ToUInt32(body,9) == 0;
     private async Task HandlePartyInviteAsync(GameSession from,byte[] body)
     {
-        if(body.Length==13&&body[2]==10){await HandleRaidInviteAsync(from,body);return;}
+        Task Deny()=>RefusePlayerMenuAsync(from.Stream,from,body);
         await _partyGate.WaitAsync();try{
-        if(!IsPartyInvitePayload(body)||!CurrentPlayer(from)||!_online.TryGetValue(BitConverter.ToUInt16(body,0),out var to)||!CurrentPlayer(to)||from==to||!SharesTown(from,to)||from.Town==38&&from.Area==1)return;
-        // DIAG blade-song-party: Lv100前活动角色不能组队（etc [system constraints] [party]），邀请/申请双方都挡。
-        if(BladeSongRestricted(from)||BladeSongRestricted(to)){_log.Write($"DIAG blade-song-party-rejected invite from={from.Selected.Id} to={to.Selected.Id}");return;}
+        if(!IsPartyInvitePayload(body)||!CurrentPlayer(from)||!_online.TryGetValue(BitConverter.ToUInt16(body,0),out var to)||
+            !CurrentPlayer(to)||from==to||from.Account==to.Account||!SharesTown(from,to)){await Deny();return;}
         bool application=from.PartyId==0&&to.PartyId!=0;
-        if(application){var head=_parties.Members(to.PartyId).FirstOrDefault();if(!_online.TryGetValue((int)head.Item2,out var leader)||!CurrentPlayer(leader)||leader.PartyId!=to.PartyId||!SharesTown(from,leader))return;to=leader;}
-        else if(to.PartyId!=0)return;
+        if(application)
+        {
+            var head=_parties.Members(to.PartyId).FirstOrDefault();
+            if(!_online.TryGetValue((int)head.Item2,out var leader)||!CurrentPlayer(leader)||
+               leader.PartyId!=to.PartyId||!SharesTown(from,leader)){await Deny();return;}
+            to=leader;
+        }
+        else if(to.PartyId!=0){await Deny();return;}
+        if(BladeSongRestricted(from)||BladeSongRestricted(to))
+        {
+            await Deny();
+            await ActivityFeedbackAsync(from.Stream,from,"当前活动角色尚未解除组队限制。");
+            return;
+        }
         var owner=application?to:from;
-        if(owner.PartyId!=0&&(owner.SpecialRunPartyId==owner.PartyId||_parties.Members(owner.PartyId).FirstOrDefault().Item2!=(uint)owner.Selected.Id||_parties.Members(owner.PartyId).Count>=_parties.Capacity(owner.PartyId)))return;
+        if(owner.PartyId!=0&&(owner.SpecialRunPartyId==owner.PartyId||
+            _parties.Members(owner.PartyId).FirstOrDefault().Item2!=(uint)owner.Selected.Id||
+            _parties.Members(owner.PartyId).Count>=_parties.Capacity(owner.PartyId))){await Deny();return;}
         foreach(var id in _invitations.Where(x=>x.Value.Expires<=DateTime.UtcNow).Select(x=>x.Key).ToArray())_invitations.Remove(id);
-        if(_invitations.TryGetValue(to.Selected.Id,out var old)&&old.From!=from)return;
+        if(_invitations.TryGetValue(to.Selected.Id,out var old)&&old.From!=from){await Deny();return;}
         _invitations[to.Selected.Id]=new(from,to,DateTime.UtcNow.AddSeconds(60),application,owner.PartyId);
         if(!to.KnownTownActors.ContainsKey(from.Selected.Id))await SendTownPeerInfoAsync(to,from);
         var packet=new List<byte>();Wire.PutU16(packet,(ushort)from.Selected.Id);packet.Add(0);Wire.PutU32(packet,0);Wire.PutU16(packet,(ushort)Math.Clamp(CharStore.GetFatigue(from.Selected),0,ushort.MaxValue));Wire.PutU16(packet,100);Wire.PutU16(packet,(ushort)from.Selected.Level);Wire.PutU32(packet,0);
         _log.Write($"DIAG party-request from={from.Selected.Id} to={to.Selected.Id} application={application} party={owner.PartyId} context={BitConverter.ToUInt32(body,3)}");
         await SendToSessionAsync(to,0,7,packet.ToArray(),$"party-invite7 from={from.Selected.Id}");
+        await SendAsync(from.Stream,from,1,10,Packets.Ack(),"party-invite-sent10");
         }finally{_partyGate.Release();}
     }
     private async Task HandlePartyReplyAsync(Stream stream,GameSession to,byte[] body)
     {
-        if(body.Length==7&&body[2]==10){await HandleRaidReplyAsync(stream,to,body);return;}
+        if(body.Length>=3 && body[2]==10){await HandleRaidReplyAsync(stream,to,body);return;}
+        byte kind=body.Length>=3 ? body[2] : (byte)0;
+        Task Deny()=>SendAsync(stream,to,1,11,[..Packets.Fail(21),kind],"party-expired11");
         await _partyGate.WaitAsync();try{
-        if(body.Length!=7||body[2]!=0||BitConverter.ToUInt32(body,3)>255||!CurrentPlayer(to)||!_invitations.TryGetValue(to.Selected.Id,out var invite)||invite.To!=to||invite.From.Selected?.Id!=BitConverter.ToUInt16(body,0))return;
-        _invitations.Remove(to.Selected.Id);var from=invite.From;if(invite.Expires<=DateTime.UtcNow||!CurrentPlayer(from)||!SharesTown(from,to))return;
-        // DIAG blade-song-party: 接受组队时再挡一次限制中的活动角色。
-        if(BladeSongRestricted(from)||BladeSongRestricted(to)){_log.Write($"DIAG blade-song-party-rejected reply from={from.Selected.Id} to={to.Selected.Id}");return;}
+        if(body.Length is not (7 or 9)||kind!=0||BitConverter.ToUInt32(body,3)>255||
+            !CurrentPlayer(to)||!_invitations.TryGetValue(to.Selected.Id,out var invite)||invite.To!=to||
+            invite.From.Selected?.Id!=BitConverter.ToUInt16(body,0)){await Deny();return;}
+        _invitations.Remove(to.Selected.Id);
+        var from=invite.From;
+        if(invite.Expires<=DateTime.UtcNow||!CurrentPlayer(from)||!SharesTown(from,to)){await Deny();return;}
+        // 04617F21 的普通邀请拒绝支路送 0 + U16(133)，不能按 7 字节同意处理。
+        uint choice=InvitationDecision(body);
+        if(choice!=0)
+        {
+            await SendAsync(stream,to,1,11,Packets.Ack(body[0],body[1],0),"party-declined11");
+            var response=new List<byte>();
+            Wire.PutU16(response,(ushort)to.Selected.Id);response.Add(0);Wire.PutU32(response,choice);
+            await SendToSessionAsync(from,0,8,response.ToArray(),"party-declined8");
+            return;
+        }
+        if(BladeSongRestricted(from)||BladeSongRestricted(to))
+        {
+            await Deny();
+            await ActivityFeedbackAsync(stream,to,"当前活动角色尚未解除组队限制。");
+            return;
+        }
         var leader=invite.Application?to:from;var applicant=invite.Application?from:to;
-        if(applicant.PartyId!=0||leader.PartyId!=invite.PartyId||leader.Account==applicant.Account)return;
-        uint choice=BitConverter.ToUInt32(body,3);
-        var response=new List<byte>();Wire.PutU16(response,(ushort)to.Selected.Id);response.Add(0);Wire.PutU32(response,choice);
-        if(choice!=0){await SendToSessionAsync(from,0,8,response.ToArray(),"party-declined8");return;}
-        if(leader.PartyId!=0&&(leader.SpecialRunPartyId==leader.PartyId||_parties.Members(leader.PartyId).FirstOrDefault().Item2!=(uint)leader.Selected.Id||_parties.Members(leader.PartyId).Count>=_parties.Capacity(leader.PartyId)))return;
+        if(applicant.PartyId!=0||leader.PartyId!=invite.PartyId||leader.Account==applicant.Account||
+            leader.PartyId!=0&&(leader.SpecialRunPartyId==leader.PartyId||
+            _parties.Members(leader.PartyId).FirstOrDefault().Item2!=(uint)leader.Selected.Id||
+            _parties.Members(leader.PartyId).Count>=_parties.Capacity(leader.PartyId))){await Deny();return;}
         var formed=_parties.Join(leader.PartyId,leader.Account,(uint)leader.Selected.Id);leader.PartyId=formed.PartyId;var joined=_parties.Join(leader.PartyId,applicant.Account,(uint)applicant.Selected.Id);applicant.PartyId=joined.PartyId;applicant.SpecialPartyMode=leader.SpecialPartyMode;
         var ack=new List<byte>{1};Wire.PutU16(ack,(ushort)from.Selected.Id);ack.Add(0);await SendAsync(stream,to,1,11,ack.ToArray(),"party-accept11");
         // Membership changes may introduce a character from another area.
@@ -66,6 +99,13 @@ public sealed partial class GameServer
         await SyncRecruitingRaidPartyAsync(leader);
         }finally{_partyGate.Release();}
     }
+    private static uint InvitationDecision(byte[] body)
+    {
+        if(body.Length==7)return BitConverter.ToUInt32(body,3);
+        ushort reason=BitConverter.ToUInt16(body,7);
+        return reason==0 ? 1u : reason;
+    }
+
     private async Task HandlePartyCreateAsync(Stream stream,GameSession s,byte[] body)
     {
         // DIAG blade-song-party: 限制中的活动角色不能建队（含特殊频道建队路径）。
@@ -82,10 +122,39 @@ public sealed partial class GameServer
     }
     private async Task HandlePartyLeaveAsync(Stream stream,GameSession s,byte[] body)
     {
-        if(body.Length!=4||!CurrentPlayer(s))return;
+        if(body.Length!=4||!CurrentPlayer(s))
+        {
+            await SendAsync(stream,s,1,13,Packets.Fail(20),"party-leave-rejected13");
+            return;
+        }
         // C13 always removes the authenticated sender only; never use its raw word as a target UID.
         _log.Write($"DIAG party-self-leave char={s.Selected.Id} raw={BitConverter.ToUInt32(body,0)} party={s.PartyId}");
-        await _partyGate.WaitAsync();try{uint oldParty=s.PartyId;var remaining=_parties.Leave(oldParty,s.Account);s.PartyId=0;await SendAsync(stream,s,1,13,new byte[]{1},"party-leave13");await SendAsync(stream,s,0,9,NativePartyRemoval(s,oldParty),"party-removed9");foreach(var m in remaining)if(_online.TryGetValue((int)m.Item2,out var member))await SendToSessionAsync(member,0,9,NativePartyInfo(member),"party-remaining9");}finally{_partyGate.Release();}
+        await _partyGate.WaitAsync();
+        try
+        {
+            uint oldParty=s.PartyId;
+            // 02A649E6 先退团，02A64A61 紧接着退队。前一步若已清队，不能再发编号 0 的移除通知。
+            if (oldParty==0)
+            {
+                await SendAsync(stream,s,1,13,Packets.Ack(),"party-already-left13");
+                return;
+            }
+            // 若退团被拒，第二个命令不能拆掉结算仍需的攻坚小队。
+            if (s.SpecialRunKind is 8 or 9 or 10 or 12 ||
+                IsModernRaidChannel(s) && s.Anton?.State==AntonState.Fighting)
+            {
+                await SendAsync(stream,s,1,13,Packets.Fail(20),"raid-still-active13");
+                return;
+            }
+            var remaining=_parties.Leave(oldParty,s.Account);
+            s.PartyId=0;
+            await SendAsync(stream,s,1,13,Packets.Ack(),"party-leave13");
+            await SendAsync(stream,s,0,9,NativePartyRemoval(s,oldParty),"party-removed9");
+            foreach(var m in remaining)
+                if(_online.TryGetValue((int)m.Item2,out var member))
+                    await SendToSessionAsync(member,0,9,NativePartyInfo(member),"party-remaining9");
+        }
+        finally{_partyGate.Release();}
     }
     private async Task ClearPartyOnDisconnectAsync(GameSession s)
     {
@@ -93,7 +162,7 @@ public sealed partial class GameServer
     }
     private byte[] NativePartyRemoval(GameSession s,uint partyId)
     {var channel=ChannelOp1For(s);var b=new List<byte>();Wire.PutU16(b,1);Wire.PutU16(b,9999);Wire.PutU16(b,(ushort)partyId);b.Add(channel[7]);b.Add(channel[9]);b.Add(0);b.Add(3);b.Add(0);return b.ToArray();}
-    private byte[] NativePartyInfo(GameSession s, bool refresh = false, bool listing = false)
+    private byte[] NativePartyInfo(GameSession s, bool refresh = false)
     {
         var channel=ChannelOp1For(s);var b=new List<byte>();Wire.PutU16(b,1);Wire.PutU16(b,s.PartyId==0?(ushort)9999:(ushort)s.PartyId);Wire.PutU16(b,(ushort)s.PartyId);b.Add(channel[7]);b.Add(channel[9]);b.Add(0);b.Add(s.PartyId==0?(byte)3:refresh?(byte)1:(byte)0);b.Add(0);
         if(s.PartyId==0)return b.ToArray();
@@ -126,7 +195,6 @@ public sealed partial class GameServer
         var now=DateTimeOffset.UtcNow;
         var statuses=new List<(ushort Used,ushort Max,int Daily,int Weekly)>();
         foreach(var m in members){
-            if(listing){statuses.Add((0,0,0,0));continue;}
             CharRow row=null;
             if(_online.TryGetValue((int)m.Item2,out var ms)&&ms.Selected!=null)row=ms.Selected;
             else row=_store.FindCharacter((int)m.Item2);

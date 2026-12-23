@@ -11021,7 +11021,7 @@ public static partial class Packets
 		return BuildSkillInfo(sp, skills, tp);
 	}
 
-	private static byte[] BuildSkillInfo(int sp, IReadOnlyList<(int Slot, int Skill, int Level)> skills, int tp = 0)
+	internal static byte[] BuildSkillInfo(int sp, IReadOnlyList<(int Slot, int Skill, int Level)> skills, int tp = 0, IReadOnlyDictionary<int,byte[]>? commands = null)
 	{
 		List<byte> list = new List<byte>();
 		list.Add(8);
@@ -11040,6 +11040,10 @@ public static partial class Packets
 			PutVarint(list2, (uint)item2);
 			list2.Add(24);
 			PutVarint(list2, (uint)item3);
+            // SkillInfo field 4, repeated uint32. 0144E9A/0144EA3 accept both
+            // unpacked and packed forms. 030778AD restores the native command.
+            if (commands!=null && commands.TryGetValue(item2,out var sequence))
+                foreach (byte action in sequence) { list2.Add(32); PutVarint(list2,action); }
 			list.Add(26);
 			PutVarint(list, (uint)list2.Count);
 			list.AddRange(list2);
@@ -11244,7 +11248,8 @@ public static partial class Packets
 	private static bool TryGetWornUnsealed(Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed, int equipSlot, out (byte Count, byte[] Ids, byte[] W1, byte[] W2) u)
 	{
 		u = default;
-		if (unsealed == null) return false;
+		// 勋章只有守护珠。裸键 32 属于普通背包，不能插入勋章的 N2/N13/N14。
+		if (equipSlot == 32 || unsealed == null) return false;
 		if (unsealed.TryGetValue(65536 + equipSlot, out u)) return true;
 		return unsealed.TryGetValue(equipSlot, out u);
 	}
@@ -11373,8 +11378,16 @@ public static partial class Packets
 				Array.Copy(BitConverter.GetBytes(item2), 0, array4, 1, 4);
 				array4[10] = 0; array4[11] = 0;
 				ApplyDurability153(array4, 65536 + item, item2, durability, 10);
-				if(item==32)Array.Clear(array4,65,8); // The sample row has nonzero bytes here even without gems.
-				if(craft!=null&&craft.TryGetValue(65536+item,out var c)&&c.Item==item2){if(ModCatalog.ShowCard(c.EnchantCard)){BitConverter.GetBytes(c.EnchantCard).CopyTo(array4,13);array4[17]=c.EnchantStage;}if(MedalDaphne.HasSockets(c.Gems))Convert.FromHexString(c.Gems).CopyTo(array4,65);if(c.Quality>0)BitConverter.GetBytes(c.Quality).CopyTo(array4,5);if(c.Myth.Length==10)Convert.FromHexString(c.Myth).CopyTo(array4,74);array4[9]=(byte)c.Upgrade;array4[18]=(byte)(c.Type>=128?128:c.Type);BitConverter.GetBytes((ushort)(c.Type>=128?0:c.Value)).CopyTo(array4,19);}
+				// CN100 Mode1 的四孔块为 [57..60] 长度 8、[61..68] 数据。
+				// [69] 是单字节标记，[70..73] 是下一块长度，不能当成空孔清除。
+				if (item == 32)
+				{
+					var sockets = array4.AsSpan(61, 8);
+					sockets.Clear();
+					if (craft?.GetValueOrDefault(65536 + item) is {} medal && medal.Item == item2 && MedalDaphne.HasSockets(medal.Gems))
+						Convert.FromHexString(medal.Gems).AsSpan().CopyTo(sockets);
+				}
+				if(craft!=null&&craft.TryGetValue(65536+item,out var c)&&c.Item==item2){if(ModCatalog.ShowCard(c.EnchantCard)){BitConverter.GetBytes(c.EnchantCard).CopyTo(array4,13);array4[17]=c.EnchantStage;}if(c.Quality>0)BitConverter.GetBytes(c.Quality).CopyTo(array4,5);if(c.Myth.Length==10)Convert.FromHexString(c.Myth).CopyTo(array4,74);array4[9]=(byte)c.Upgrade;array4[18]=(byte)(c.Type>=128?128:c.Type);BitConverter.GetBytes((ushort)(c.Type>=128?0:c.Value)).CopyTo(array4,19);}
 				// CN100 mode 1 uses length-prefixed fields before the optional seal and socket inserts.
 				if (craft?.GetValueOrDefault(65536+item) is {} linked && linked.Item==item2)
 				{
@@ -11664,7 +11677,8 @@ public static partial class Packets
 		if (itemId > 0)
 		{
 			BitConverter.GetBytes((uint)Math.Clamp(itemId, 0L, 4294967295L)).CopyTo(row, 2);
-			BitConverter.GetBytes(1u).CopyTo(row, 6);
+			// 与独立勋章栏 N13 和角色 N2 的默认装备值一致。
+			BitConverter.GetBytes(equipSlot == 32 ? 999999998u : 1u).CopyTo(row, 6);
 			// fix5-seal: worn seal keyed 65536 + EquipSlot (canonical).
 			ApplyUnsealed153Worn(row, equipSlot, unsealed);
 			// fix5-repair: worn durability U16@11, keyed 65536 + EquipSlot.
@@ -11928,7 +11942,7 @@ public static partial class Packets
 	// DIAG fix-cleared-room: exclude actors already killed in this run so a
 	// cleared room stays empty when the player walks back into it.
 	public static byte[] StartMap(uint mapId, uint seed, HashSet<uint>? excludeActors, byte wisdomType = 0, (ushort,uint,byte,byte,byte,byte)[]? placements=null,
-        (ushort Actor,uint Code,byte Level,ushort Anchor)? visitor=null,uint? watcherPlacement=null)
+        (ushort Actor,uint Code,byte Level,ushort Anchor)? visitor=null,uint? watcherPlacement=null,uint? raidBossPlacement=null)
 	{
 		List<byte> list = new List<byte>();
 		(byte, byte, (ushort, uint, byte, byte, byte, byte)[]) tuple = ((byte, byte, (ushort, uint, byte, byte, byte, byte)[]))(StartMapRooms.TryGetValue(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) value) ? (((int, int, (ushort, uint, byte, byte, byte, byte)[]))value) : (0, 0, Array.Empty<(ushort, uint, byte, byte, byte, byte)>()));
@@ -11970,7 +11984,7 @@ public static partial class Packets
 			var actor = monsters[i];
 			uint? placement = PlacementIndex(mapId, actor.Item1);
             if (placements!=null && actor.Item4==3)
-                placement=RubyFloor03.BossAnchor(mapId,actor.Item1,actor.Item4) ?? placement;
+                placement=raidBossPlacement ?? RubyFloor03.BossAnchor(mapId,actor.Item1,actor.Item4) ?? placement;
             if (visitor is {} extra && actor.Item1==extra.Actor)
                 placement=watcherPlacement ?? PlacementIndex(mapId,extra.Anchor) ??
                     checked((uint)Array.FindIndex(nativePlacements,m=>m.Item1==extra.Anchor));
@@ -12872,6 +12886,5 @@ private static readonly Dictionary<uint, int> DungeonBasisLevel = new Dictionary
 		return list.ToArray();
 	}
 }
-
 
 

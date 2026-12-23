@@ -191,12 +191,26 @@ public sealed partial class CharStore
 
     // A preset is shared, but a deployed character stays bound until the
     // following 06:00 even if the user removes it from that preset.
+    private static bool SoloRaidSquad(GameSession s)
+    {
+        // 开团会为独行玩家创建单人队伍。只有该角色本人实扣小队票并加载对应的图才登记。
+        if (s.SpecialRunMembers != 1 || s.SpecialRunPartyId != s.PartyId) return false;
+        var admission = s.DungeonId switch
+        {
+            >= 100000447 and <= 100000476 => s.Sirocco?.Admission,
+            >= 400001556 and <= 400001560 => s.Ozma?.Admission,
+            _ => null
+        };
+        return admission is { Paid: > 0, Members.Length: 1, Paths: RaidPath.SiroccoSquad or RaidPath.OzmaSquad }
+            && admission.Members[0].Id == s.Selected?.Id && admission.Members[0].Owner == s.Account;
+    }
+
     internal void NoteEliteDeployment(GameSession session)
     {
         int group = EliteParty.GroupOf(session.DungeonId);
         if (group == 0 || PostgresUp || session.LoadedEliteParty is not { } loaded ||
             loaded.Group != group || session.Selected is not { } owner || owner.AccountId != session.Account ||
-            session.EliteOwner != owner.Id || session.PartyId != 0)
+            session.EliteOwner != owner.Id || session.PartyId != 0 && !SoloRaidSquad(session))
         {
             session.DarkRun?.ObserveGroup(session,null);
             return;
@@ -240,12 +254,17 @@ public sealed partial class GameServer
             return;
         var party = EliteParty.Read(body);
         bool saved = session.Phase == "Town" && party != null && _store.SaveEliteParty(owner, party);
+        if (saved && session.LoadedEliteParty?.Group == party!.Group)
+            session.LoadedEliteParty = null;
         var groups = _store.EliteParties(owner.AccountId);
         var packet = EliteParty.Notification(groups);
         // C1718 has no separate result handler. Restore the authoritative
         // list on a refused edit, so local changes cannot survive on screen.
         await SendAsync(stream, session, 0, 1762, packet, saved ? "adventure-elite-save1762" : "adventure-elite-reset1762");
         if (!saved) return;
+        // 已在小队频道内变更编组时同步可用支援，不能沿用进城时的空阵容。
+        if (party!.Group == 2 && LoginChannelType(session) is 68 or 78)
+            await LoadElitePartyAsync(stream,session,new byte[]{2,0});
         foreach (var peer in OtherAdventureMembers(session))
             if (peer.Phase == "Town")
                 await SendToSessionAsync(peer, 0, 1762, packet, "adventure-elite-shared1762");

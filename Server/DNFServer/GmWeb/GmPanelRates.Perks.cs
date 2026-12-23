@@ -59,7 +59,7 @@ public sealed partial class CharStore
             }
             if (login || rental) next.PcRoomClaims=new(_file.PcRoomClaims){[account]=receipt};
             SaveFile(next);
-            return new {message="已保存账号网吧设置。重新选角生效，网吧开启时增加每日疲劳。"+
+            return new {message="已保存账号网吧设置。开启网吧时同步城镇角色的疲劳额度。"+
                 (login?"已重置账号当日登录礼盒。":"")+(rental?"已重置此角色当日史诗租赁礼盒。":"")};
         }
     }

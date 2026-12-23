@@ -40,6 +40,11 @@ public sealed partial class GameServer
         public byte[]? Notice;
         public ushort[] TownIds=[];
         public bool PendingTown;
+        public bool AccelerationOffered;
+        public bool AccelerationPending;
+        public bool AccelerationEligible;
+        public int AccelerationOfferId;
+        public bool AccelerationDismissed;
         public int TownDay=-1;
         public long JewelUntil;
         public JewelView03? BattleJewel;
@@ -165,6 +170,8 @@ public sealed partial class GameServer
             if (Added(2557)) await PublishSky03Async(stream,s,full:true);
             if (Added(2552) && !rollover) await PublishDarkWorldAsync(stream,s);
             if (Added(320) && !rollover) await PublishAssaultGiftAsync(stream,s);
+            if (clock.AccelerationOffered != (AccelerationParticipant(s) != null))
+                await PublishAccelerationEntryAsync(stream,s,refreshActor:true);
             if (Added(851) && !rollover) await RefreshGrowthWindowAsync(stream,s);
             if (Added(2365)) await RefreshKnight03Async(stream,s);
             if (Added(4181)) await PublishJewel03Async(stream,s);

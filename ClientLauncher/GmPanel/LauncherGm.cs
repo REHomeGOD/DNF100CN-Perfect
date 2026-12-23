@@ -66,7 +66,7 @@ internal sealed partial class GameRuntime
 
 internal sealed partial class LauncherWindow
 {
-    private sealed record GmRole(int characterId,string name,int level,int job,bool online,string accountId);
+    private sealed record GmRole(int characterId,string name,int level,int job,bool online,string accountId,bool inTown);
     private sealed record GmSnapshot(int Pid,string Tab,GmRole? Role,string Ticket,JsonElement Data);
     private readonly List<object> gmHistory=[];
     private GmSnapshot? gmSnapshot;
@@ -78,7 +78,8 @@ internal sealed partial class LauncherWindow
         var result=await game.GmCallAsync(pid,"characters",new {});
         return result.EnumerateArray().Select(r=>new GmRole(
             r.GetProperty("characterId").GetInt32(),r.GetProperty("name").GetString()??"",
-            r.GetProperty("level").GetInt32(),r.GetProperty("job").GetInt32(),r.GetProperty("online").GetBoolean(),r.GetProperty("accountId").ToString())).ToArray();
+            r.GetProperty("level").GetInt32(),r.GetProperty("job").GetInt32(),r.GetProperty("online").GetBoolean(),r.GetProperty("accountId").ToString(),
+            r.TryGetProperty("inTown",out var town)&&town.GetBoolean())).ToArray();
     }
 
     private async Task<object> LoadGmAsync(JsonElement request,int sequence)
@@ -270,8 +271,8 @@ internal sealed partial class LauncherWindow
             var role=(await GmCharactersAsync(pid)).FirstOrDefault(c=>c.characterId==characterId);
             if(role==null||role.name!=snapshot.Role.name||role.job!=snapshot.Role.job||role.accountId!=snapshot.Role.accountId)
                 throw new InvalidOperationException("角色已变化，请刷新后重新确认。");
-            if(role.online && !(op=="gm-panel-edit"&&snapshot.Tab=="control"&&snapshot.Data.GetProperty("panel").GetString()=="rates") && op is not ("mail" or "fatigue" or "full-prepare" or "full-mail" or "test-clear-room-now"))
-                throw new InvalidOperationException("该角色仍在线，请退到选角界面后刷新。");
+            if(role.online && !role.inTown && op is not ("mail" or "full-prepare" or "full-mail" or "test-clear-room-now"))
+                throw new InvalidOperationException("请结束副本或攻坚，回到城镇后刷新。");
             who=$"{role.name} · #{characterId}";
             switch(op)
             {

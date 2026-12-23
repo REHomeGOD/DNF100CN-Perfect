@@ -78,13 +78,14 @@ public sealed partial class CharStore
         return History(root).Select(s=>new{id=s.Id,label=s.Label,time=s.Time,slot=s.Slot,conflict=Conflict(row,root,s),
             changes=s.Changes.Select(c=>new{key=c.Key,before=Show(c.Before),after=Show(c.After)})}).ToArray();
     }
-    internal object GmUndo(CharRow row,string id)
+    internal object GmUndo(CharRow row,string id,Action ensureWalletOffline)
     {
         lock(_gate)
         {
             var root=JsonNode.Parse(row.StateJson)!.AsObject();
             var history=History(root);
             var snap=history.SingleOrDefault(h=>h.Id==id)??throw new InvalidDataException("该角色没有这条记录，或已经撤销。");
+            if(snap.Changes.Any(c=>c.Key=="cera"))ensureWalletOffline();
             string reason=Conflict(row,root,snap);
             if(reason!="")throw new InvalidDataException(reason+"，已保留新进度。");
             foreach(var edit in snap.Changes)

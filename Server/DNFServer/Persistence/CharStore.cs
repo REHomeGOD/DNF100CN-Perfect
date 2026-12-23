@@ -60,6 +60,7 @@ public sealed partial class CharStore
         public Dictionary<string,Dictionary<byte,long>> PremiumExpirations {get;set;} = new();
         public Dictionary<string,string> AccountCargoItems {get;set;} = new();
         public Dictionary<string,string> AccountSkinStorage {get;set;} = new();
+        public Dictionary<string,int> AccountCera {get;set;} = new();
         public Dictionary<string,int> AccountCargoCapacity {get;set;} = new();
         public Dictionary<string,SeasonState> Seasons {get;set;} = new();
 
@@ -132,9 +133,70 @@ public sealed partial class CharStore
 				?? throw new InvalidDataException("存档为空，请从备份恢复。" + _filePath);
 			if (_file.Accounts == null || _file.Characters == null)
 				throw new InvalidDataException("存档内容不完整。" + _filePath);
+            PrepareAccountCera(_file);
 		}
 		EnsureDefaultMaxGuildOnStartup();
 	}
+
+    // Local CN100 uses a single wallet per account. Keep the character view
+    // in sync so existing purchases still validate against the exact row read.
+    private static void PrepareAccountCera(FileDb db)
+    {
+        db.AccountCera ??= new();
+        foreach (var group in db.Characters.GroupBy(c => c.AccountId))
+        {
+            // Without an account entry the individual amounts have never
+            // been shared. Once established, never sum the mirrors again.
+            if (!db.AccountCera.ContainsKey(group.Key))
+                db.AccountCera[group.Key] = (int)Math.Min(int.MaxValue, group.Sum(c => (long)GetCera(c)));
+        }
+        for (int i = 0; i < db.Characters.Count; ++i)
+        {
+            var row = db.Characters[i];
+            int amount = db.AccountCera[row.AccountId];
+            if (GetCera(row) != amount)
+                db.Characters[i] = row with { StateJson = WithCera(row.StateJson, amount) };
+        }
+    }
+
+    private void StageAccountCera(FileDb next)
+    {
+        if (ReferenceEquals(next.Characters, _file.Characters)) return;
+        Dictionary<string,long> deltas = null;
+        for (int i = 0; i < next.Characters.Count; ++i)
+        {
+            var updated = next.Characters[i];
+            var old = i < _file.Characters.Count ? _file.Characters[i] : null;
+            if (ReferenceEquals(old, updated)) continue;
+            if (old?.Id != updated.Id)
+                old = _file.Characters.FirstOrDefault(c => c.Id == updated.Id);
+            // Creation inherits the balance. Deletion never deletes the wallet.
+            string account = updated.AccountId;
+            int before = old == null ? _file.AccountCera.GetValueOrDefault(account) : GetCera(old);
+            int after = GetCera(updated);
+            if (after == before) continue;
+            deltas ??= new();
+            deltas[account] = deltas.GetValueOrDefault(account) + after - before;
+        }
+        if (deltas == null) return;
+        next.AccountCera = new(_file.AccountCera);
+        foreach (var (account, delta) in deltas)
+        {
+            long balance = next.AccountCera.GetValueOrDefault(account) + delta;
+            if (balance is < 0 or > int.MaxValue) throw new InvalidDataException("账号点券余额超出范围。");
+            next.AccountCera[account] = (int)balance;
+        }
+        for (int i = 0; i < next.Characters.Count; ++i)
+        {
+            var row = next.Characters[i];
+            if (!deltas.ContainsKey(row.AccountId)) continue;
+            int amount = next.AccountCera[row.AccountId];
+            if (GetCera(row) == amount) continue;
+            var updated = row with { StateJson = WithCera(row.StateJson, amount) };
+            if (GetCera(updated) != amount) throw new InvalidDataException("账号点券未同步。");
+            next.Characters[i] = updated;
+        }
+    }
 
     // Publish only after the flushed temporary file has replaced store.json.
     // A later save must never pick up an earlier, rejected character change.
@@ -142,7 +204,8 @@ public sealed partial class CharStore
 	{
 		lock (_gate)
 		{
-			string temp = _filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+			if (next != null) StageAccountCera(next);
+            string temp = _filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
 			try
 			{
 				using (FileStream file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -2785,6 +2848,8 @@ public sealed partial class CharStore
             if (highest >= ushort.MaxValue || id > ushort.MaxValue) return null;
             id = Math.Max(id, highest + 1);
             var charRow = new CharRow(id, accountId, slot, name, 1, job, NewState(job, growType: growType));
+            int wallet = _file.AccountCera.GetValueOrDefault(accountId);
+            if (wallet > 0) charRow = charRow with {StateJson = WithCera(charRow.StateJson, wallet)};
             next.NextCharId = id + 1;
             next.Characters.Add(charRow);
             SaveFile(next);
@@ -3200,7 +3265,6 @@ public sealed partial class CharStore
 		return obj.ToJsonString();
 	}
 }
-
 
 
 

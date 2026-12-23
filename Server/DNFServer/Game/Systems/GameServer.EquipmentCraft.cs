@@ -23,12 +23,12 @@ public sealed partial class GameServer {
   }
   return copy;
  }
- private async Task SendCraftChangesAsync(Stream stream,GameSession s,CharRow before){
+ private async Task SendCraftChangesAsync(Stream stream,GameSession s,CharRow before,int refreshSlot=-1){
   var old=CharStore.GetInventory(before);var next=CharStore.GetInventory(s.Selected);
   foreach(int slot in old.Select(i=>i.Slot).Union(next.Select(i=>i.Slot)).OrderBy(i=>i)){
    var a=old.SingleOrDefault(i=>i.Slot==slot);var b=next.SingleOrDefault(i=>i.Slot==slot);
    bool craft=CharStore.GetCraftState(before).GetValueOrDefault(slot)!=CharStore.GetCraftState(s.Selected).GetValueOrDefault(slot);
-   if(a==b&&!craft)continue;
+   if(a==b&&!craft&&slot!=refreshSlot)continue;
    await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,b.ItemId>0?b.ItemId:uint.MaxValue,b.Count,CharStore.GetUnsealed(s.Selected),CharStore.GetDurability(s.Selected)),"craft-item14-delta");
   }
  }
@@ -155,7 +155,13 @@ public sealed partial class GameServer {
    }
    Wire.PutU16(ack,ushort.MaxValue);Wire.PutU32(ack,0);ack.AddRange(new byte[2]);
    await SendAsync(stream,s,1,80,ack.ToArray(),"equipment-upgrade80");
-   await SendCraftChangesAsync(stream,s,before);
+   bool portable=method==1 && CharStore.PortableAmplifier(source);
+   await SendCraftChangesAsync(stream,s,before,portable && list==0 ? slot : -1);
+   if(portable && source!=490026301)
+   {
+      string after=result.Result==3 ? "装备已损坏" : $"当前 +{result.State.Upgrade}";
+      await ActivityFeedbackAsync(stream,s,$"增幅器 · 原 +{result.Previous}，{after}。");
+   }
    if (medal)
    {
       await SendAsync(stream,s,0,13,MedalInventory(result.Row),"medal-upgrade13");

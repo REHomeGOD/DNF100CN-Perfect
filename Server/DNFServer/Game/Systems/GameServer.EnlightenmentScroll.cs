@@ -21,8 +21,8 @@ public sealed partial class GameServer {
   await SendAsync(stream,s,0,14,Packets.UpdateItem14(result.Slot,CharStore.EnlightenmentItem,1),"scroll-reward14");
   foreach(ushort quest in new ushort[]{12313,6413}){var ack=new List<byte>{1};Wire.PutU16(ack,quest);ack.Add(0);Wire.PutU32(ack,0);ack.AddRange(new byte[3]);await SendAsync(stream,s,1,34,ack.ToArray(),"scroll-finish34");}
   await SendLevelUpSkillsAsync(stream,s);
-  await SendAsync(stream,s,0,342,QuestCatalog.Completed(result.Row),"scroll-completed342",compressed:true);
-  await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(result.Row,s.AcceptedQuests),result.Row),"scroll-active561");
+  await SendQuestSnapshotAsync(stream, s, result.Row, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(result.Row,s.AcceptedQuests),result.Row),
+      "scroll-active561", "scroll-completed342");
   await SendAsync(stream,s,0,21,Packets.QuestList(result.Row.Level,QuestCatalog.Available(result.Row, Activities)),"scroll-next21");
   _log.Write($"DIAG enlightenment-scroll char={result.Row.Id} quest=12313 reward=10313702 slot={result.Slot} cascade=6413");
  }

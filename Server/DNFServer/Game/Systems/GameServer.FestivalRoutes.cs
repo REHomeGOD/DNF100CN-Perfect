@@ -34,7 +34,11 @@ public sealed partial class GameServer
 
     private async Task RouteFestivalRequestAsync(Stream stream,GameSession s,byte[] body)
     {
-        if (body.Length<4) return;
+        if (body.Length<4)
+        {
+            await ReplyActivity03Async(stream,s,0,body,false,"event-short");
+            return;
+        }
         uint id=BitConverter.ToUInt32(body,0);
         // Selection occurs before CurrentPlayer can succeed. Do not apply
         // in-town guards to the existing growth-character selection.
@@ -43,7 +47,11 @@ public sealed partial class GameServer
             await HandleBladeSongRequestAsync(stream,s,body);
             return;
         }
-        if (!CurrentPlayer(s)) return;
+        if (!CurrentPlayer(s))
+        {
+            await ReplyActivity03Async(stream,s,id,body,false,"event-unselected");
+            return;
+        }
         if (id==DestinyCN.Event)
         {
             await RequestDestinyAsync(stream,s,body);
@@ -56,7 +64,8 @@ public sealed partial class GameServer
         }
         Task<bool> request=Task.FromResult(false);
         RouteActivity03(stream,s,id,body,ref request);
-        if (await request) return;
+        if (!await request)
+            await ReplyActivity03Async(stream,s,id,body,false,"event-unhandled");
     }
 
     private async Task RouteFestivalShopAsync(Stream stream,GameSession s,byte[] body)

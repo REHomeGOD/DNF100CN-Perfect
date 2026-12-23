@@ -12,7 +12,7 @@ public sealed partial class GameServer
         CurrentPlayer(s) && s.Phase == "Town" && s.SpecialRunKind == 0 && s.PartyId == 0 &&
         s.GrowthRun == null && s.MiangRun == null && s.AccelerationRun == null &&
         route.Levels.Contains(s.Selected.Level) && BladeSongOpen() &&
-        _store.GetBladeSong(s.Account).CharId == s.Selected.Id;
+        _store.GetBladeSong(s.Account, s.Selected.Id).HasAcceleration(s.Selected.Id);
 
     private bool AccelerationRoomActive(GameSession s) =>
         s.AccelerationRun is { } run && CurrentPlayer(s) && s.Selected.Id == run.Character &&

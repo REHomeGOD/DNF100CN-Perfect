@@ -2,7 +2,7 @@
 
 DNF 全栈项目统一工作仓库：集中管理客户端登录器、客户端补丁、客户端辅助工具、服务端、插件与依赖运行库，以及项目全部文档。所有目录与文件名均为英文。
 
-> **当前状态**：已完成 `DNF100CN-Perfect`（100CN 典藏单机版 1.0 修复源码）的 5 个阶段迁移与整理，主程序（服务端 + 启动器 + 启动入口）编译通过。原项目保留未动。详细路径映射、英文化对照与构建说明见 [迁移与构建说明](Docs/Build/MigrationAndBuildGuide.md)。
+> **当前状态**：已完成 `DNF100CN-Perfect`（100CN 典藏单机版 1.0 修复源码）的 5 个阶段迁移与整理，并已同步 1.1 定版修复源码（20261223-070004，212 项源文件变化；程序版本 1.1）。同步保留 B 版独有功能与公会模型，1.1 说明与清单见 `Docs/ReleaseComparison/1.1-*`。详细路径映射、英文化对照与构建说明见 [迁移与构建说明](Docs/Build/MigrationAndBuildGuide.md)。
 
 ## 快速开始
 
@@ -36,7 +36,7 @@ S9A4FullStackProject/
 ├── ClientPatchs/                     # 客户端补丁源码与数据
 │   ├── README.md                     # 补丁组织与构建期打包说明
 │   └── Mods/                         # 构建期 zip 资源包（源码侧真源）
-│       ├── BuiltInRepairs.zip        # 本版 12795 份内置修复数据
+│       ├── BuiltInRepairs.zip        # 本版 12881 份内置修复数据
 │       └── WideRoomBorders.zip       # 真宽屏房间补边动画（登录器内嵌）
 ├── ClientTools/                      # 客户端周边工具与制作期辅助工程
 │   ├── NativeClientComponents/       # 两个 C++ 客户端组件源码（可选编译）

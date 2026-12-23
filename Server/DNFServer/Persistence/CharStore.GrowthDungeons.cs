@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 namespace FreshRoot;
 
@@ -13,8 +14,11 @@ public sealed partial class CharStore
         var state = GetBladeSong(row.AccountId);
         reason = "bound-character";
         if (state.CharId <= 0) return null;
-        var bound = state.CharId == row.Id ? row : FindCharacter(state.CharId);
-        if (bound == null || bound.AccountId != row.AccountId || bound.Level < 100) return null;
+        // 通行资格来自本账号已满级的活动角色，消耗和次数仍由账号事务统一提交。
+        int boundId = state.ForCharacter(row.Id).CharId == row.Id ? row.Id :
+            ListCharacters(row.AccountId).FirstOrDefault(c => c.Level >= 100 &&
+                state.ForCharacter(c.Id).CharId == c.Id)?.Id ?? 0;
+        if (boundId <= 0) return null;
 
         // 账号每图独立，按国服 06:00 重置，时钟回拨不能重置次数。
         string today = DungeonCountsDay(DateTimeOffset.UtcNow);
@@ -42,7 +46,7 @@ public sealed partial class CharStore
         var paid = row with { StateJson = WithInventory(row.StateJson, bag) };
         state.GrowthEntries[dungeon] = used + 1;
         reason = "save";
-        if (!CommitBladeSong(state, row, paid)) return null;
+        if (!CommitBladeSong(state, row, paid, boundId)) return null;
         used++;
         reason = "";
         return paid;

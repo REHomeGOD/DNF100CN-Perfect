@@ -82,6 +82,15 @@ public sealed partial class GameServer
         Wire.PutU32(ack,item);
         await SendAsync(stream,s,1,44,ack.ToArray(),"pet-item44");
         if(saved==before) return;
+        if(list==7 && PetProgress.Definition(item) is {Egg:true,Output:var output})
+        {
+            var pets=PetInventory.Read(saved);
+            var pet=pets.Single(p=>p.Slot==slot && p.Item==output);
+            await SendAsync(stream,s,0,105,PetInventory.Details(pets),"hatched-pet105");
+            await SendAsync(stream,s,0,14,[7,1,0,..PetInventory.Core(pet)],"hatched-pet14");
+            await ActivityFeedbackAsync(stream,s,"宠物蛋已孵化，请在宠物栏原位置查看。");
+            return;
+        }
         if(list==0) await SendQuestInventoryChangesAsync(stream,s,before,saved);
         await SendPetsAsync(stream,s);
         if (item==24 && PetProgress.Equipped(saved) is { } fed)

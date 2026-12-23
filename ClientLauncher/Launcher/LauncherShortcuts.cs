@@ -53,8 +53,8 @@ internal sealed partial class LauncherWindow
 
 internal sealed class ShortcutPreferences
 {
-    private static readonly string[] Ids = ["settings","pickup","sell","disjoint","left","right","up","down"];
-    private static readonly string[] Titles = ["打开快捷助手","一键拾取","一键出售","一键分解","向左顺图","向右顺图","向上顺图","向下顺图"];
+    private static readonly string[] Ids = ["settings","pickup","sell","disjoint","left","right","up","down","clearroom"];
+    private static readonly string[] Titles = ["打开快捷助手","一键拾取","一键出售","一键分解","向左顺图","向右顺图","向上顺图","向下顺图","一键清图"];
     // 仅对已知的 0.3 实装件采用第 3 版缺省项。其他新版由快捷助手保存的明确格式识别。
     private const string V3Binary="93EBD9302190BD2ADA1106060FAA28FD542833986DA98B7A0CFB69F9BB4DA76D";
     private const string NativeMessageBinary="E4B878C6D08AB00CF23F292B0C5CE26B4FFCCA25988976017222D8762D05B10D";
@@ -64,9 +64,13 @@ internal sealed class ShortcutPreferences
     private const string WideTownBinary="D2E576DC7C653E39EAF598042A3E98801244E3B39A3BEC6B10A191B19013F7CD";
     private const string WideAllMapsBinary="EBAD2ED1A891FDAF51EA9426FF064136B1CBFF16B07E49CA6F2D024EF8D25779";
     private const string WideTransitionBinary="3BF7B92DE7C2B10A5AD1E6B8C37F36CAAA41FF53366A440ECA9368E2554D2A44";
-    private static bool HasDisjointDefaults(string build) => build is V3Binary or NativeMessageBinary or PickupMessageBinary or WideScreenBinary or WideRenderBinary or WideTownBinary or WideAllMapsBinary or WideTransitionBinary;
+    private const string RoomClearBinary="6F97E24E6524CCBD8AC7C3323886A65B13B0BCBECD3F9B29C3AA9832A006692C";
+    private const string GrowthChoiceBinary="B5BC76F0672FE89BA3C3265CAA3C76CFC74B7625352F7797F420B05BCB049052";
+    private const string GrowthRosterBinary="694130A18CB23774E1ED29E834D799B1569189F44C976ED46F07DF186FFEA14C";
+    private static bool HasRoomClear(string build) => build is RoomClearBinary or GrowthChoiceBinary or GrowthRosterBinary;
+    private static bool HasDisjointDefaults(string build) => build is V3Binary or NativeMessageBinary or PickupMessageBinary or WideScreenBinary or WideRenderBinary or WideTownBinary or WideAllMapsBinary or WideTransitionBinary || HasRoomClear(build);
     private const string V2Binary="2FA65EE4AA8A4F832D49D3ED1331D0BD4C6D4B72CE93C66F2325F17E0B813285";
-    private int Format=>keys.Length==8?3:2;
+    private int Format=>keys.Length switch {9=>4,8=>3,_=>2};
     private static int Slot(int i,bool v3)=>!v3&&i>=3?i+1:i;
     private readonly record struct Binding(int Key, int Mods, bool Enabled);
     // 对应 shortcut_keys.h 的 0.2 缺省值。0.3 保留旧键位，冲突时关闭新增的快捷操作。
@@ -80,6 +84,12 @@ internal sealed class ShortcutPreferences
     {
         var binding=new Binding(119,1,true);
         keys=[..keys[..3],binding with {Enabled=!keys.Contains(binding)},..keys[3..]];
+    }
+
+    private void AddClearRoom()
+    {
+        var binding=new Binding(117,1,true); // Ctrl+F6
+        keys=[..keys,binding with {Enabled=!keys.Contains(binding)}];
     }
 
     private static string KeyName(int key) => key switch
@@ -114,7 +124,7 @@ internal sealed class ShortcutPreferences
             if (!b.Enabled) continue;
             for (int j=0; j<i; j++)
                 if (keys[j] == b)
-                    throw new InvalidDataException($"「{Titles[Slot(j,Format==3)]}」和「{Titles[Slot(i,Format==3)]}」都使用 {Combo(b)}，请先在游戏里改键。");
+                    throw new InvalidDataException($"「{Titles[Slot(j,Format>=3)]}」和「{Titles[Slot(i,Format>=3)]}」都使用 {Combo(b)}，请先在游戏里改键。");
         }
     }
 
@@ -139,14 +149,18 @@ internal sealed class ShortcutPreferences
         {
             if(HasDisjointDefaults(build))settings.AddDisjoint();
             else if(build!=V2Binary)throw Unsupported();
+            if(HasRoomClear(build))settings.AddClearRoom();
             return settings;
         }
         string[] lines = Encoding.ASCII.GetString(bytes).Replace("\r\n","\n").Split('\n');
-        if (lines.Length<3||lines[0]!="[Hotkeys]"||lines[1] is not ("version=2" or "version=3")||lines[^1]!="")
+        if (lines.Length<3||lines[0]!="[Hotkeys]"||lines[1] is not ("version=2" or "version=3" or "version=4")||lines[^1]!="")
             throw Unsupported();
-        bool v3=lines[1]=="version=3";
+        bool v3=lines[1]!="version=2";
+        bool v4=lines[1]=="version=4";
+        if(v4 && HasDisjointDefaults(build) && !HasRoomClear(build))throw Unsupported();
         if(v3&&build==V2Binary)throw Unsupported();
         if(v3)settings.AddDisjoint();
+        if(v4)settings.AddClearRoom();
         if(lines.Length!=settings.keys.Length+3)throw Unsupported();
         static int Number(string value) =>
             int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int result) ? result : throw Unsupported();
@@ -159,13 +173,14 @@ internal sealed class ShortcutPreferences
             settings.keys[i] = new(Number(fields[0]), Number(fields[1]), fields[2]=="1");
         }
         if(!v3&&HasDisjointDefaults(build))settings.AddDisjoint();
+        if(!v4&&HasRoomClear(build))settings.AddClearRoom();
         settings.Validate();
         settings.Revision = Convert.ToHexString(SHA256.HashData(bytes));
         return settings;
     }
 
     public object[] Rows() => keys.Select((b,i) =>
-        (object)new { id=Ids[Slot(i,Format==3)], name=Titles[Slot(i,Format==3)], combo=Combo(b), enabled=b.Enabled }).ToArray();
+        (object)new { id=Ids[Slot(i,Format>=3)], name=Titles[Slot(i,Format>=3)], combo=Combo(b), enabled=b.Enabled }).ToArray();
 
     public void ApplySwitches(string values)
     {
@@ -181,7 +196,7 @@ internal sealed class ShortcutPreferences
         for (int i=0; i<keys.Length; i++)
         {
             Binding b = keys[i];
-            content.Append(FormattableString.Invariant($"{Ids[Slot(i,Format==3)]}={b.Key},{b.Mods},{(b.Enabled ? 1 : 0)}\r\n"));
+            content.Append(FormattableString.Invariant($"{Ids[Slot(i,Format>=3)]}={b.Key},{b.Mods},{(b.Enabled ? 1 : 0)}\r\n"));
         }
         string temp = file+"."+Guid.NewGuid().ToString("N")+".tmp";
         try

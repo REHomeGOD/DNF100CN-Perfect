@@ -351,8 +351,7 @@ void DrawKeys(HDC dc) {
         Round(dc,Area(407,y+4,35,18),9,on ? red : edge,on ? red : edge);
         Round(dc,Area(410+(on?17:0),y+7,12,12),6,on ? ink : muted,on ? ink : muted);
     }
-    Fill(dc,Area(28,367,424,1),divider);
-    Label(dc,Area(32,371,418,25),L"点击键位后按下新键，支持 Ctrl、Alt、Shift 组合。",muted,smallFont);
+    // Nine rows end at y=392. Use the existing status line for contextual help.
 }
 void DrawQualities(HDC dc) {
     const auto& options = Options(page);
@@ -417,9 +416,11 @@ void Paint(HDC dc) {
     Round(dc,Area(14,98,452,302),8,surface,surface);
     if (page == KeyTab) DrawKeys(dc); else DrawQualities(dc);
     if (!status.empty()) Center(dc,Area(12,400,456,33),status,statusColor,smallFont);
-    else if (keyFileError) Center(dc,Area(12,400,456,33),L"无法读取键位，出售和分解已关闭。请重新设置并保存。",amber,smallFont);
+    else if (keyFileError) Center(dc,Area(12,400,456,33),L"键位读取失败，出售、分解和清图已关闭。请重新设置。",amber,smallFont);
     else if (page == DisjointTab && disassembly.first) Center(dc,Area(12,400,456,33),L"首次使用请确认品质并保存。本次不会分解装备。",amber,smallFont);
     else if (Dirty()) Center(dc,Area(12,400,456,33),L"有未保存的修改，点击「保存设置」后生效。",amber,smallFont);
+    else if (page == KeyTab && (Highlight(KeyCell+ClearRoom) || Highlight(Switch+ClearRoom)))
+        Center(dc,Area(12,400,456,33),L"需启用典藏 MOD。只清本房间的可击杀敌人，自己走门。",muted,smallFont);
     else Center(dc,Area(12,400,456,33),page != KeyTab ? L"分解和出售分别保存，切换角色后自动读取。" :
         L"忘记键位时，按 Ctrl + Shift + Home 打开内辅。",subtle,smallFont);
     Fill(dc,Area(16,433,448,1),divider);

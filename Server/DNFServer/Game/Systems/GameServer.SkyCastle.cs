@@ -15,10 +15,10 @@ public sealed partial class GameServer
         var accepted = CharStore.GetAcceptedQuests(row);
         var active = QuestCatalog.EffectiveAccepted(row, accepted);
         s.AcceptedQuests = accepted;
-        await SendAsync(stream, s, 0, 342, QuestCatalog.Completed(row), "sky-gate342", compressed:true);
+        await SendQuestSnapshotAsync(stream, s, row, Packets.ActiveQuestList(active, row),
+            "sky-gate561", "sky-gate342");
         await SendAsync(stream, s, 0, 21, Packets.QuestList(row.Level,
             QuestCatalog.Available(row, Activities)), "sky-gate21");
-        await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(active, row), "sky-gate561");
         var done = QuestCatalog.EffectiveCompleted(row);
         _log.Write($"DIAG west-coast-gate185 level={row.Level} area3161={done.Contains(3161u)} step3162={done.Contains(3162u)} story3163={active.Contains(3163u)} story3164={active.Contains(3164u)} pass3167={done.Contains(3167u)}");
     }

@@ -67,6 +67,17 @@ public sealed partial class GameServer {
  }
  private async Task SpecialDispatchAsync(GameSession p,string remote,ushort op,byte[] body){var previous=_specialDispatch.Value;_specialDispatch.Value=p;try{await DispatchAsync(p.Stream,p,remote,op,body);}finally{_specialDispatch.Value=previous;}}
  private async Task<bool> RouteSpecialPartyAsync(Stream stream,GameSession s,string remote,ushort op,byte[] body){
+  if (_specialDispatch.Value!=s && op==39 && s.SpecialRunKind==9 && s.Prey is {SoloPrey:true} sky &&
+      await ReturnFromIsysAsync(s,sky,DateTimeOffset.UtcNow)) return true;
+  if (_specialDispatch.Value!=s && op==39 && s.SpecialRunKind==8 && await BlockDeathlessOzmaAsync(s,body))
+   return true;
+  if (_specialDispatch.Value!=s && op is 39 or 1715 && s.SpecialRunKind==10 && s.Sirocco is {SoloDoors:true}) {
+   await CheckSiroccoSupportAsync(s,DateTimeOffset.UtcNow);
+   if (op==39 && s.Phase=="Town") return true;
+  }
+  if (_specialDispatch.Value!=s && op==1546 && s.SpecialRunKind==12)
+   return await SoloPlanetReportAsync(s,body);
+  if (_specialDispatch.Value!=s && op==39 && s.SpecialRunKind is 10 or 12 && WaitForSoloBossScript(s,body)) return true;
   if(_specialDispatch.Value!=s&&s.SpecialRunKind==6&&s.Oculus?.Completed==true&&op is 42 or 72 or 1735)return await FinishOculusPartyAsync(stream,s,remote,op,body);
 
   if(_specialDispatch.Value!=s&&s.SpecialRunKind==5&&s.SpecialRunPartyId!=0&&s.SpecialRunPartyId==s.PartyId){
@@ -137,6 +148,8 @@ public sealed partial class GameServer {
    if(valid&&op==45&&s.SpecialRunKind==11)valid=party.All(p=>ReferenceEquals(p.BlackCrow,s.BlackCrow)&&CanMoveBlackCrow(p,body[0],body[1]));
    if(valid&&op==45&&s.SpecialRunKind==12)valid=party.All(p=>CanMoveFiendWar(p,body[0],body[1]));
    if(valid&&op==45&&s.SpecialRunKind==9)valid=party.All(p=>CanMovePrey(p,body[0],body[1]));
+   if(valid&&op==45&&s.SpecialRunKind==10&&SiroccoRandom.Applies(s.DungeonId))
+    valid=party.All(p=>SiroccoRandom.Current(p)?.CanMove(p,body[0],body[1])==true&&RoomClearedFor(p));
    if(valid&&op==45&&s.SpecialRunKind==6&&s.Oculus!=null){var target=SpecialRoomAt(s,body[0],body[1]);valid=party.All(p=>ReferenceEquals(p.Oculus,s.Oculus)&&CanMoveOculus(p,target.MapId));if(valid&&s.Oculus.Floor(target.MapId)>s.Oculus.Floor(s.MapId)){s.Oculus.CurrentFloor=s.Oculus.Floor(target.MapId);foreach(var member in party.Where(p=>p.PlayerDead)){member.PlayerDead=false;foreach(var viewer in party)await SendAsync(viewer.Stream,viewer,0,32,PlayerLife32(member),"oculus-floor-free-revive32");}}}
    // Mode 3 (abyss) 15-minute limit: no entry / no room move once expired (official: over time = fail).
    if(valid&&(op is 16 or 45)&&s.SpecialRunKind==6&&(s.Oculus?.Expired(DateTimeOffset.UtcNow)==true||s.Oculus?.Completed==true)){valid=false;_log.Write($"DIAG oculus-time-expired party={s.PartyId} op={op} dungeon={s.DungeonId} map={s.MapId}");}
@@ -155,7 +168,12 @@ public sealed partial class GameServer {
  private static void LeaveClassicRaidMap(GameSession p){
   if(p.Selected==null)return;
   if(p.SpecialRunKind==9)p.Prey?.Leave((uint)p.Selected.Id);
-  if(p.SpecialRunKind==12)p.CosmoFiend?.Leave((uint)p.Selected.Id);
+  if(p.SpecialRunKind==12) {
+   p.CosmoFiend?.Leave((uint)p.Selected.Id);
+   p.CosmoFiend?.EndPlanetVisit();
+  }
+  if(p.SpecialRunKind==10)p.Sirocco?.EndSoloVisit();
+  if(p.SpecialRunKind==8)p.Ozma?.EndSoloVisit();
  }
  private async Task<bool> RetreatSpecialPartyAsync(Stream stream,GameSession s,string remote,byte[] body,bool clearedReturn=false,byte? raidChoice=null){
   await _partyGate.WaitAsync();try{
@@ -189,6 +207,10 @@ public sealed partial class GameServer {
     foreach(var kv in s.KilledByMap)s.BlackCrow.SavedKills[kv.Key]=new HashSet<uint>(kv.Value);
    }
    foreach(var p in party){
+    if(!clearedReturn && p.SpecialRunKind==10 && p.Sirocco is {SoloDoors:true} doors)
+     await StopSiroccoSignalsAsync(p,doors,DateTimeOffset.UtcNow);
+    if(p.SpecialRunKind==8 && p.Ozma is {SoloNormal:true} soloOzma && SoloRaidMember(p,soloOzma.Admission))
+     await ClearSoloKhazanViewAsync(p);
     LeaveClassicRaidMap(p);
     if(p.SpecialRunKind==9 && p.Prey is {} bird){
      await PublishFlightAsync(p,force:true);
@@ -236,7 +258,14 @@ public sealed partial class GameServer {
     p.SpecialRunPartyId=0;p.SpecialRunKind=0;p.SpecialRunMembers=0;p.Evildom=null;p.Oculus=null;p.Ozma=null;p.Prey=null;p.Sirocco=null;p.CosmoFiend=null;p.Exile=null;p.BlackCrow=null;p.ChannelEntryAreaPending=true;
    }
    foreach(var p in party){await SpecialDispatchAsync(p,remote,42,body);p.DungeonId=0;p.MapId=0;p.AutoCardDue=default;p.PlayerDead=false;await SendDungeonCountsAsync(p.Stream,p);}
-   _log.Write($"DIAG special-abandon refunded party={s.PartyId} members={party.Length}");return true;
+   // C1735 放弃的是战局，招募中的攻坚队仍可刷新、重新查票或主动退出。
+   if(s.Anton is {} raid && IsModernRaidChannel(s) && raid.State==AntonState.Fighting &&
+      RaidSessions(s).All(m=>m.SpecialRunKind==0))
+   {
+    raid.State=AntonState.Recruiting;raid.Phase=0;raid.Version++;
+    foreach(var member in RaidSessions(s))await AntonProjectAsync(member.Stream,member,create:true);
+   }
+   _log.Write($"DIAG special-abandon complete party={s.PartyId} members={party.Length}");return true;
   }finally{_partyGate.Release();}
  }
  private async Task SendSpecialDungeonPeersAsync(GameSession s){
@@ -345,8 +374,8 @@ public sealed partial class GameServer {
   // Prey raid timer: same noti 597 shape (60-minute total limit).
   if(s.Prey!=null)await SendAsync(stream,s,0,583,s.Prey.TimerPacket(DateTimeOffset.UtcNow),"prey-running583");
   }else if(s.SpecialRunKind==10){
-  // Sirocco raid timer: noti 597 (40 min per phase + 5 min break).
-  if(s.Sirocco!=null)await SendAsync(stream,s,0,597,s.Sirocco.TimerPacket(DateTimeOffset.UtcNow),"sirocco-running597");
+  // 本版 583 读取 U8 + 3 个 U32，597 开头读的是列表长度。回营沿用开团计时。
+  if(s.Sirocco!=null)await SendAsync(stream,s,0,583,s.Sirocco.TimerPacket(DateTimeOffset.UtcNow),"sirocco-running583");
   }else if(s.SpecialRunKind==12){
   // Cosmo Fiend War timer: noti 597 (60-minute total limit).
   if(s.CosmoFiend!=null)await SendAsync(stream,s,0,583,s.CosmoFiend.TimerPacket(DateTimeOffset.UtcNow),"cosmofiend-running583");

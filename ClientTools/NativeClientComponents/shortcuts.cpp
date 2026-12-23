@@ -1,4 +1,4 @@
-// 100CN 典藏内辅 0.3.2. Win32 settings stay on the worker. Game text uses the frame queue.
+// 100CN 典藏内辅 · 快捷键格式 4. Win32 settings stay on the worker. Game text uses the frame queue.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "shortcut_host.h"
@@ -169,6 +169,181 @@ bool PickupTotal(const char* json, const char* prefix, unsigned long long& total
 #include "shortcut_notices.h"
 #include "wide_client.h"
 
+// CN 38.9.12.0. The existing frame queue presents the game's level-acceleration
+// choice only. The window owns all three controls, saves and network requests.
+// C7 retains the original connection. N1 updates the directory label but
+// this build normally refreshes the scene's channel type only on a new login.
+// Synchronize just that UI property after the local server has returned to
+// the public roster. No character selection, connection or click is issued.
+namespace RosterChannel {
+volatile LONG stage = 0, staleType = 0;
+unsigned previous = 0;
+ULONGLONG expires = 0, checkAfter = 0;
+HWND window = nullptr;
+DWORD owner = 0;
+using Scene = void* (__fastcall*)();
+using Getter = int (__fastcall*)(void*);
+using SetType = void (__fastcall*)(void*,int);
+
+void __cdecl Sync(const void*,void*) {
+    if (InterlockedCompareExchange(&stage,2,1)!=1) return;
+    LONG done = 0;
+    InterlockedExchange(&staleType,0);
+    __try {
+        const auto api=GameNotice::runtime;
+        if (api && !InterlockedCompareExchange(&GameNotice::stopping,0,0) &&
+            GetTickCount64()<=expires && GetCurrentThreadId()==owner && GetForegroundWindow()==window) {
+            const auto base=reinterpret_cast<ULONG_PTR>(api->moduleBase());
+            void* scene = base && base==reinterpret_cast<ULONG_PTR>(GetModuleHandleW(nullptr))
+                ? reinterpret_cast<Scene>(base+0x02FE0AF0)() : nullptr;
+            if (scene && reinterpret_cast<Getter>(base+0x03601800)(scene)==0) {
+                int current=reinterpret_cast<Getter>(base+0x02FE0C20)(scene);
+                if (previous && current==static_cast<int>(previous))
+                    reinterpret_cast<SetType>(base+0x0360B8F0)(scene,22);
+                if (current==static_cast<int>(previous) && previous!=0) done=3;
+                else if (current==23 || current==45 || current==50 || current==67 || current==68 || current==76 || current==78)
+                    InterlockedExchange(&staleType,current);
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { done=4; }
+    InterlockedExchange(&stage,done);
+}
+
+void Poll(const ShortcutHostV1& host) {
+    const auto status=InterlockedCompareExchange(&stage,0,0);
+    if (!GameNotice::runtime || status==4 || status==1 || status==2) return;
+    if (status==3) {
+        host.log("[roster] public channel confirmed");
+        InterlockedExchange(&stage,0);
+    }
+    const auto now=GetTickCount64();
+    if (now<checkAfter) return;
+    const auto stale=InterlockedCompareExchange(&staleType,0,0);
+    checkAfter=now+(stale ? 150 : 350);
+    previous=0;
+    char reply[512]{};
+    if (stale && host.request("{\"operation\":\"convenience-shortcut\",\"payload\":{\"action\":\"roster-channel\"}}",reply,sizeof(reply)) ||
+        strstr(reply,"\"success\":true") && Number(reply,"\"channel\":")==22 &&
+        Number(reply,"\"previous\":")==static_cast<unsigned>(stale)) previous=static_cast<unsigned>(stale);
+    expires=now+350;
+    window=host.foreground;
+    owner=GetWindowThreadProcessId(window,nullptr);
+    if (!owner) return;
+    InterlockedExchange(&stage,1);
+    if (GameNotice::runtime->enqueue(Sync,nullptr)!=US100_OK) InterlockedExchange(&stage,0);
+}
+} // namespace RosterChannel
+
+namespace GrowthChoice {
+enum Phase : LONG { Idle, Queued, Running, Shown, Failed, Disabled };
+volatile LONG phase = Idle;
+struct Request { HWND window; DWORD owner; uint32_t character; ULONGLONG deadline; unsigned offer; bool initial; };
+volatile LONG pending = 0;
+unsigned shownOffer = 0;
+Request request{};
+ULONGLONG nextCheck = 0;
+
+// On the game thread only. Require a stable offer over two frames, as N1605
+// and N1606 can arrive on opposite sides of a town or character transition.
+uint32_t offeredTo = 0;
+bool displayed = false;
+ULONGLONG retryAfter = 0;
+using Instance = void* (__fastcall*)();
+using SceneType = int (__fastcall*)(void*);
+using Visible = bool (__fastcall*)(void*, int);
+using Present = void (__fastcall*)(void*, int, void*, void*);
+
+LONG PresentChoice() {
+    const auto api = GameNotice::runtime;
+    Us100ClientObjects objects{};
+    objects.size = sizeof(objects);
+    const auto now = GetTickCount64();
+    if (!api || InterlockedCompareExchange(&GameNotice::stopping,0,0) ||
+        now > request.deadline || GetCurrentThreadId() != request.owner ||
+        request.window != GetForegroundWindow() || api->objects(&objects) != US100_OK ||
+        !objects.charId || objects.charId != request.character) return Idle;
+    const auto base = reinterpret_cast<ULONG_PTR>(api->moduleBase());
+    if (!base || base != reinterpret_cast<ULONG_PTR>(GetModuleHandleW(nullptr))) return Idle;
+
+    // 014E4FE0 returns the static manager. Observe only the normal N1605 and
+    // N1606 flags, the preference and the outstanding C1593 flag. No writes.
+    const auto* manager = reinterpret_cast<const BYTE*>(base + 0x08D4F000);
+    const auto* account = manager + 0x3C;
+    if (!account[0] || !account[1] || !account[2] || !account[12] ||
+        *reinterpret_cast<const int*>(manager + 0x34) != 0 || manager[0x4C]) {
+        InterlockedExchange(&pending,0);
+        return Idle;
+    }
+    InterlockedExchange(&pending,1);
+    if (!request.offer) return Idle;
+    if (offeredTo != objects.charId || shownOffer != request.offer) {
+        offeredTo = objects.charId;
+        shownOffer = request.offer;
+        displayed = false;
+        retryAfter = now + 600;
+        return Idle;
+    }
+    if (displayed || now < retryAfter) return Idle;
+    void* scene = reinterpret_cast<Instance>(base + 0x02FE0AF0)();
+    if (!scene || reinterpret_cast<SceneType>(base + 0x03601800)(scene) != 1 ||
+        !reinterpret_cast<Instance>(base + 0x03A779A0)()) return Idle;
+    void* root = *reinterpret_cast<void* const*>(base + GameNotice::uiRootRva);
+    if (!root) return Idle;
+    constexpr int choice = 0x20D;
+    auto visible = reinterpret_cast<Visible>(base + 0x0435E1B0);
+    if (visible(root,choice)) { displayed = true; return Idle; }
+    if (visible(root,0x20E) || visible(root,0x20F)) return Idle;
+
+    // The native event form of 0x20D accepts the first level. Only the
+    // server's active, unconverted level-one offer can request this variant.
+    // The normal form is unchanged for all other levels. No input is sent.
+    static BYTE eventOffer = 1;
+    reinterpret_cast<Present>(base + 0x04366160)(root,choice,nullptr,request.initial ? &eventOffer : nullptr);
+    displayed = visible(root,choice);
+    retryAfter = now + 5000;
+    return displayed ? Shown : Idle;
+}
+
+void __cdecl OnFrame(const void*, void*) {
+    if (InterlockedCompareExchange(&phase,Running,Queued) != Queued) return;
+    LONG result = Failed;
+    __try { result = PresentChoice(); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { result = Failed; }
+    InterlockedExchange(&phase,result);
+}
+
+void Poll(const ShortcutHostV1& host) {
+    if (!GameNotice::runtime) return;
+    const auto prior = InterlockedCompareExchange(&phase,Idle,Shown);
+    if (prior == Failed) {
+        InterlockedExchange(&phase,Disabled);
+        host.log("[growth] native choice unavailable, stopped");
+        return;
+    }
+    if (prior == Shown) host.log("[growth] native choice visible");
+    if (prior != Idle || !host.character) return;
+    const auto now = GetTickCount64();
+    if (now < nextCheck) return;
+    nextCheck = now + 800;
+    const auto owner = GetWindowThreadProcessId(host.foreground,nullptr);
+    if (!owner) return;
+    unsigned offer = 0;
+    bool initial = false;
+    if (InterlockedCompareExchange(&pending,0,0)) {
+        char query[160]{}, reply[512]{};
+        sprintf_s(query,"{\"operation\":\"convenience-shortcut\",\"payload\":{\"action\":\"growth-offer\",\"cid\":%u}}",host.character);
+        if (host.request(query,reply,sizeof(reply)) && strstr(reply,"\"success\":true") &&
+            Number(reply,"\"cid\":") == host.character) {
+            offer = Number(reply,"\"offer\":");
+            initial = Number(reply,"\"initial\":") == 1;
+        }
+    }
+    request = {host.foreground,owner,host.character,now+700,offer,initial};
+    InterlockedExchange(&phase,Queued);
+    if (GameNotice::runtime->enqueue(OnFrame,nullptr) != US100_OK) InterlockedExchange(&phase,Idle);
+}
+} // namespace GrowthChoice
+
 void Report(const ShortcutHostV1& host, const char* action, const char* status, const char* reply)
 {
     unsigned count = Number(reply, "\"count\":");
@@ -185,11 +360,32 @@ void Report(const ShortcutHostV1& host, const char* action, const char* status, 
     host.log(log);
     if (!strcmp(status, "moved")) return;
     wchar_t message[140]{};
-    const bool nativeMessage = pickup || !strcmp(action, "sell") || !strcmp(action, "disjoint");
+    const bool clearRoom = !strcmp(action, "clearroom");
+    const bool nativeMessage = pickup || clearRoom || !strcmp(action, "sell") || !strcmp(action, "disjoint");
     auto result = [&](const wchar_t* text, bool caution = true) {
         if (nativeMessage) GameNotice::Post(host,text,caution);
         else Notify(host.foreground,text,caution);
     };
+    if (clearRoom) {
+        if (!strcmp(status, "cleared") && count) {
+            if (skipped) swprintf_s(message, L"本房间击杀 %u 个敌人，另有 %u 个需按副本机制处理。", count, skipped);
+            else swprintf_s(message, L"本房间击杀 %u 个敌人。", count);
+            result(message, skipped > 0);
+            return;
+        }
+        static const struct { const char* code; const wchar_t* text; } errors[] = {
+            {"disabled", L"一键清图需要先在 MOD 管理中启用 100CN典藏MOD"},
+            {"solo", L"一键清图只支持本机单人游玩"},
+            {"noenemies", L"本房间没有可清理的敌人"},
+            {"mechanism", L"当前目标受副本机制保护，请按原玩法处理"},
+            {"finished", L"已进入结算，不能再清图"},
+            {"version", L"一键清图需要配套的 1.1 内辅和服务端"},
+            {"invalid", L"一键清图需要配套的 1.1 内辅和服务端"}
+        };
+        for (const auto& item : errors) {
+            if (!strcmp(status, item.code)) { result(item.text); return; }
+        }
+    }
     if (pickup && !strcmp(status, "picked")) {
         if (!hasTotals) {
             swprintf_s(message, L"已拾取 %u 份掉落，服务端未返回物品和金币明细。", count);
@@ -272,7 +468,8 @@ void Execute(const ShortcutHostV1& host, const char* action)
 {
     const auto pressed = NowMs();
     bool disjoint = !strcmp(action, "disjoint");
-    unsigned version = disjoint ? 3u : 2u;
+    bool clearRoom = !strcmp(action, "clearroom");
+    unsigned version = clearRoom ? 4u : disjoint ? 3u : 2u;
     char request[320]{}, reply[1024]{}, status[32]{}, ticket[33]{};
     for (int step = 0; step < 2; ++step) {
         char plan[64]{};
@@ -295,7 +492,7 @@ void Execute(const ShortcutHostV1& host, const char* action)
             Report(host, action, status, reply);
             return;
         }
-        if ((disjoint || !strcmp(action, "sell")) && Number(reply, "\"v\":") != version) {
+        if ((disjoint || clearRoom || !strcmp(action, "sell")) && Number(reply, "\"v\":") != version) {
             Report(host, action, "version", "");
             return;
         }
@@ -324,8 +521,8 @@ extern "C" __declspec(dllexport) void __cdecl US100ShortcutsTick(const ShortcutH
         WideClient::Initialize(*host);
         if (!LoadKeys()) {
             keyFileError = true;
-            keys[Sell].enabled = keys[Disjoint].enabled = false;
-            host->log("[shortcuts] invalid key file, sale and disassembly disabled");
+            keys[Sell].enabled = keys[Disjoint].enabled = keys[ClearRoom].enabled = false;
+            host->log("[shortcuts] invalid key file, sale, disassembly and room clear disabled");
         }
     }
     PumpTip(host->foreground);
@@ -333,6 +530,8 @@ extern "C" __declspec(dllexport) void __cdecl US100ShortcutsTick(const ShortcutH
     WideClient::Poll(*host);
     if (Settings::Pump(*host)) return;
     if (!GameReady(host->foreground)) { previous = nullptr; return; }
+    RosterChannel::Poll(*host);
+    GrowthChoice::Poll(*host);
     int action = ReadShortcut(host->foreground);
     if (action == OpenPanel) { Settings::Show(*host); return; }
     ULONGLONG now = GetTickCount64();

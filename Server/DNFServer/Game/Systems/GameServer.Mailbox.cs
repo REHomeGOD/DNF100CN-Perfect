@@ -67,7 +67,7 @@ public sealed partial class GameServer
         int rows=0;
         foreach (var m in all)
         {
-            int need=m.Claimed ? 1 : Math.Max(1,m.Items.Count(a=>!a.Claimed));
+            int need=MailHasValue(m) ? Math.Max(1,m.Items.Count(a=>!a.Claimed)) : 0;
             if (visible.Count>=50 || (rows>0 && rows+need>255)) break;
             visible.Add(m);
             rows+=need;

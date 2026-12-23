@@ -11,6 +11,7 @@ public sealed class SettlementCardRound {
  internal readonly Dictionary<int,uint> HopeCounts = new();
  // Capture eligibility before the next selection can replace the dungeon id.
  internal readonly HashSet<int> FieldCardMail = new();
+ internal readonly HashSet<int> PublishedRaidLoot = new();
  public readonly Dictionary<int,uint> Gold;
  public const int PaidCost=4000;
  public readonly Dictionary<int,uint> PaidRewards;
@@ -95,14 +96,22 @@ public sealed partial class GameServer {
    free.UnionWith(round.FreeOwners.Keys);paid.UnionWith(round.PaidOwners.Keys);
   }
  }
+ // 02FE4350..02FE44B3 不分成功失败，固定遍历八个牌位。FF 表示没有新选牌人。
+ private static byte[] CardRejection(byte error){
+  var reply=new List<byte>(Packets.Fail(error));
+  for(int i=0;i<8;i++)reply.AddRange([255,255,0,0]);
+  return reply.ToArray();
+ }
  private async Task SelectSettlementCardAsync(Stream stream,GameSession s,byte[] body){
-  if(!s.CardLayoutReady||!s.SettlementPublished||s.Phase!="Dungeon"||s.Selected==null||s.Account!=s.Selected.AccountId)return;
+  if(!s.CardLayoutReady||!s.SettlementPublished||s.Phase!="Dungeon"||!CurrentPlayer(s)){
+   await SendAsync(stream,s,1,71,CardRejection(20),"card-inactive71");return;
+  }
   bool shape=body.Length==1&&body[0]<4||body.Length==2&&body[0]<=1&&body[1]<4;
-  if(!shape){await SendAsync(stream,s,1,71,Packets.Fail(20),"card-invalid71");return;}
+  if(!shape){await SendAsync(stream,s,1,71,CardRejection(20),"card-invalid71");return;}
   EnsureCardRound(s);
   bool paid=body.Length==2&&body[0]==1;int card=body[^1];
-  if(paid){if(!await ClaimPaidCardAsync(stream,s,card)){await SendAsync(stream,s,1,71,Packets.Fail(22),"card-paid-unavailable71");return;}}
-  else if(!await ClaimFreeCardAsync(stream,s,"manual",card)){await SendAsync(stream,s,1,71,Packets.Fail(22),"card-unavailable71");return;}
+  if(paid){if(!await ClaimPaidCardAsync(stream,s,card)){await SendAsync(stream,s,1,71,CardRejection(22),"card-paid-unavailable71");return;}}
+  else if(!await ClaimFreeCardAsync(stream,s,"manual",card)){await SendAsync(stream,s,1,71,CardRejection(22),"card-unavailable71");return;}
   await SendCardOwnersAsync(stream,s);
  }
  private async Task<bool> ClaimPaidCardAsync(Stream stream,GameSession s,int card){
@@ -124,7 +133,7 @@ public sealed partial class GameServer {
   var available=Enumerable.Range(0,4).Where(i=>!round.FreeOwners.ContainsKey(i)).ToArray();
   return available.Length==0?-1:available[Random.Shared.Next(available.Length)];
  }
- private async Task<bool> ClaimFreeCardAsync(Stream stream,GameSession s,string reason,int requested=-1){
+ private async Task<bool> ClaimFreeCardAsync(Stream stream,GameSession s,string reason,int requested=-1,bool nativeRaid=false){
   if(s.FreeCardClaimed){
    // Dedicated rewards can be granted before card selection (Oculus/Wisdom).
    // Reveal them once without granting again or moving an already chosen card.
@@ -138,7 +147,7 @@ public sealed partial class GameServer {
    s.FreeCardIndex=reveal;s.CardRound.FreeOwners[reveal]=CardMemberSlot(s);s.AutoCardDue=default;
    return true;
   }
-  if(!s.Authed||s.Phase!="Dungeon"||!s.SettlementPublished||!s.CardLayoutReady||s.Selected==null||s.Account!=s.Selected.AccountId||(s.CardEquipment==0&&s.EvildomRewards.Length==0&&s.ExileRewards.Length==0&&s.BlackCrowRewards.Length==0&&s.SiroccoRewards.Length==0&&s.OzmaRewards.Length==0&&s.PreyRewards.Length==0&&s.CosmoFiendRewards.Length==0))return false;
+  if(!s.Authed||s.Phase!="Dungeon"||!s.SettlementPublished||(!s.CardLayoutReady && !(nativeRaid && ModernFlipReady(s)))||s.Selected==null||s.Account!=s.Selected.AccountId||(s.CardEquipment==0&&s.EvildomRewards.Length==0&&s.ExileRewards.Length==0&&s.BlackCrowRewards.Length==0&&s.SiroccoRewards.Length==0&&s.OzmaRewards.Length==0&&s.PreyRewards.Length==0&&s.CosmoFiendRewards.Length==0))return false;
   EnsureCardRound(s);var used=s.CardRound!.FreeOwners.Keys.ToHashSet();
   int card=requested<0?PickRandomFreeCard(s.CardRound!):requested;
   if(card<0||card>3||used.Contains(card))return false;
@@ -183,6 +192,7 @@ public sealed partial class GameServer {
   await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(row)),"settle-card-gold14");
   if(raidCard || grantList.Any(p=>p.Item1==CharStore.SongId))
    await SyncRaidSongsAsync(stream,s);
+  if(raidCard && ModernFlipReady(s))await PublishModernFlipAsync(stream,s);
   _log.Write($"DIAG card-claimed char={row.Id} slot={CardMemberSlot(s)} card={card} items={grantList.Count} reason={reason}");return true;
  }
  private async Task MaybeAutomaticCardAsync(Stream stream,GameSession s,DateTimeOffset now){

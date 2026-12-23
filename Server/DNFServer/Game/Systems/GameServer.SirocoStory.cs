@@ -31,8 +31,8 @@ public sealed partial class GameServer {
   await SendQuestInventoryChangesAsync(stream,s,before,row);
   var ack=new List<byte>{1};Wire.PutU16(ack,(ushort)SirocoStory.Quest);ack.Add(0);Wire.PutU32(ack,0);ack.AddRange(new byte[3]);
   await SendAsync(stream,s,1,34,ack.ToArray(),"siroco-story-finish34");
-  await SendAsync(stream,s,0,342,QuestCatalog.Completed(row),"siroco-story-completed342",compressed:true);
-  await SendAsync(stream,s,0,561,Packets.ActiveQuestList(s.AcceptedQuests,row),"siroco-story-active561");
+  await SendQuestSnapshotAsync(stream, s, row, Packets.ActiveQuestList(s.AcceptedQuests,row),
+      "siroco-story-active561", "siroco-story-completed342");
   await SendAsync(stream,s,0,21,Packets.QuestList(row.Level,QuestCatalog.Available(row, Activities)),"siroco-story-next21");
  }
 }
