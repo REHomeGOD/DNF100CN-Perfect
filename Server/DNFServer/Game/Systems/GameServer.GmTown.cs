@@ -100,7 +100,8 @@ public sealed partial class GameServer
         }
         if (panel == "guild")
         {
-            if (_store.GuildFor(row,DateTimeOffset.UtcNow) is { } view) await GuildShowAsync(stream,s,view);
+            // B 公会模型：用 GuildMembership + 既有公会信息包刷新，替代 1.1 的 GuildFor/GuildShowAsync。
+            if (_store.GuildMembership(row.Id) is { } guild) await SendGuildInfoAsync(stream,s,guild,guild.GradeOf(row.Id),"gm-guild");
             else await SendAsync(stream,s,0,151,Array.Empty<byte>(),"gm-guild-left");
         }
         if (undo || op == "gm-count-set" || panel == "challenges")
