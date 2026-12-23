@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Start the GM workbench. Password comes from GM_WORKBENCH_PASSWORD or
-# config.json next to this script / the published binary. Never put the
-# password in this script or in git.
+# Start the GM workbench. No login password: the listener is forced to
+# 127.0.0.1 and LAN access goes through the nginx reverse proxy, which
+# restricts clients to the local network. Do not expose it directly.
 set -euo pipefail
 base=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 export GM_WORKBENCH_GAME_ROOT="${GM_WORKBENCH_GAME_ROOT:-/opt/dnf100-cloud/game-11}"

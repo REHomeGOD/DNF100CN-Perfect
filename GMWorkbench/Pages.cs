@@ -27,7 +27,7 @@ namespace GMWorkbench
             return name + " · grow " + growType;
         }
 
-        private static string Layout(string title, string body, bool loggedIn)
+        private static string Layout(string title, string body)
         {
             StringBuilder sb = new StringBuilder();
             sb.Append("<!DOCTYPE html><html lang=\"zh-Hant\"><head><meta charset=\"utf-8\">");
@@ -47,26 +47,9 @@ namespace GMWorkbench
             sb.Append("label{display:inline-block;margin:4px 10px 4px 0}.muted{color:#9aa3ad;font-size:13px}");
             sb.Append("form.inline{display:inline}h2{margin-top:28px}");
             sb.Append("</style></head><body><header><strong>GM 工作台</strong>");
-            if (loggedIn)
-            {
-                sb.Append("<a href=\"/\">角色</a><a href=\"/guilds\">公會</a>");
-                sb.Append("<span style=\"flex:1\"></span>");
-                sb.Append("<form class=\"inline\" method=\"post\" action=\"/logout\"><button type=\"submit\">登出</button></form>");
-            }
+            sb.Append("<a href=\"/\">角色</a><a href=\"/guilds\">公會</a>");
             sb.Append("</header><main>").Append(body).Append("</main></body></html>");
             return sb.ToString();
-        }
-
-        public static string Login(string error)
-        {
-            StringBuilder sb = new StringBuilder();
-            sb.Append("<h1>登入</h1>");
-            if (!string.IsNullOrEmpty(error))
-                sb.Append("<div class=\"err\">").Append(Esc(error)).Append("</div>");
-            sb.Append("<form method=\"post\" action=\"/login\">");
-            sb.Append("<label>管理密碼 <input type=\"password\" name=\"password\" autocomplete=\"current-password\" required></label>");
-            sb.Append("<button type=\"submit\">登入</button></form>");
-            return Layout("登入", sb.ToString(), false);
         }
 
         public static string Banner(bool gameRunning)
@@ -131,7 +114,7 @@ namespace GMWorkbench
             sb.Append("<script>document.getElementById('q').addEventListener('input',function(e){"
                     + "var q=e.target.value.toLowerCase();document.querySelectorAll('#chars tr').forEach(function(r,i){"
                     + "if(i>0)r.style.display=r.textContent.toLowerCase().includes(q)?'':'none';});});</script>");
-            return Layout("角色總覽", sb.ToString(), true);
+            return Layout("角色總覽", sb.ToString());
         }
 
         public static string CharEdit(GameStore.CharView c, bool gameRunning,
@@ -152,7 +135,7 @@ namespace GMWorkbench
             sb.Append(AmountCard("點券", c.Cera, "/edit/cera", c.Id, csrf, gameRunning,
                                  "帳號錢包（AccountCera + 全帳號角色鏡像），同帳號所有角色共用。"));
             sb.Append(AmountCard("疲勞（剩餘）", c.Fatigue, "/edit/fatigue", c.Id, csrf, gameRunning,
-                                 "上限 " + c.FatigueLimit + "，只能用「設定為」。", true));
+                                 "上限 " + c.FatigueLimit + "，只能用「設定為」。"));
 
             sb.Append("<div class=\"card\"><h2>等級</h2><p class=\"muted\">目前 Lv").Append(c.Level)
               .Append("。離線改級只寫 level+exp，不補成長技能/副職業階級（遊戲內 GM 才有）；")
@@ -177,7 +160,7 @@ namespace GMWorkbench
 
             sb.Append("<p><a href=\"/\">← 返回總覽</a> · <a href=\"/inbox?id=").Append(c.Id)
               .Append("\">查看郵箱</a></p>");
-            return Layout(c.Name, sb.ToString(), true);
+            return Layout(c.Name, sb.ToString());
         }
 
         private static string HiddenId(int id)
@@ -225,7 +208,7 @@ namespace GMWorkbench
                   .Append("</td></tr>");
             }
             sb.Append("</table><p class=\"muted\">唯讀。公會等級由經驗+階級派生，見 GuildCN.Goals。</p>");
-            return Layout("公會", sb.ToString(), true);
+            return Layout("公會", sb.ToString());
         }
 
         public static string Inbox(GameStore.CharView c, List<GameStore.MailView> mails,
@@ -249,7 +232,7 @@ namespace GMWorkbench
                   .Append("</td><td>").Append(Esc(FormatUnix(m.ExpiresAt))).Append("</td></tr>");
             }
             sb.Append("</table><p><a href=\"/char?id=").Append(c.Id).Append("\">← 返回編輯</a></p>");
-            return Layout("郵箱", sb.ToString(), true);
+            return Layout("郵箱", sb.ToString());
         }
 
         public static string FormatUnix(long seconds)

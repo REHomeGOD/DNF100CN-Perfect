@@ -25,26 +25,20 @@ namespace GMWorkbench
     {
         private sealed class Config
         {
-            public string Password = "";
             public int Port = 18081;
-            public string Bind = "+";
+            // No login password by design: access is restricted to the LAN
+            // by the nginx reverse proxy in front of this loopback listener.
+            // The bind address is therefore forced to 127.0.0.1 in Main and
+            // cannot be widened via config/environment.
+            public string Bind = "127.0.0.1";
             public string GameRoot = "";
-            public bool CookieSecure = false;
-        }
-
-        private sealed class Session
-        {
-            public string Csrf;
-            public DateTime ExpiresUtc;
         }
 
         private static Config _cfg;
         private static GameStore _store;
-        private static readonly Dictionary<string, Session> Sessions =
-            new Dictionary<string, Session>();
-        private static readonly Dictionary<string, Tuple<int, DateTime>> LoginFails =
-            new Dictionary<string, Tuple<int, DateTime>>();
-        private static readonly object SessionGate = new object();
+        // Per-process CSRF token for edit forms (not an auth credential;
+        // it only stops cross-site form posts from a LAN browser).
+        private static readonly string CsrfToken = NewToken();
 
         public static int Main(string[] args)
         {
@@ -58,27 +52,9 @@ namespace GMWorkbench
                 return 2;
             }
 
-            if (_cfg.Password == "CHANGE_ME_use_a_long_random_password")
-            {
-                Console.Error.WriteLine(
-                    "refusing to start: config still contains the example placeholder password.");
-                return 2;
-            }
-            bool allowNoPassword =
-                Environment.GetEnvironmentVariable("GM_WORKBENCH_ALLOW_NO_PASSWORD") == "1";
-            if (string.IsNullOrEmpty(_cfg.Password))
-            {
-                if (!allowNoPassword)
-                {
-                    Console.Error.WriteLine(
-                        "refusing to start: no password set. Set GM_WORKBENCH_PASSWORD "
-                        + "or Password in config.json (see config.example.json). "
-                        + "GM_WORKBENCH_ALLOW_NO_PASSWORD=1 forces loopback-only without auth.");
-                    return 2;
-                }
-                _cfg.Bind = "127.0.0.1";
-                Console.WriteLine("WARNING: no password; loopback-only mode.");
-            }
+            // Passwordless by design (LAN-only via nginx proxy): the
+            // listener must stay on loopback no matter what config says.
+            _cfg.Bind = "127.0.0.1";
 
             if (string.IsNullOrEmpty(_cfg.GameRoot))
                 _cfg.GameRoot = Directory.Exists("/opt/dnf100-cloud/game-11")
@@ -136,20 +112,13 @@ namespace GMWorkbench
                 using (JsonDocument doc = JsonDocument.Parse(File.ReadAllText(configPath)))
                 {
                     JsonElement r = doc.RootElement;
-                    if (r.TryGetProperty("Password", out JsonElement pw)) cfg.Password = pw.GetString() ?? "";
                     if (r.TryGetProperty("Port", out JsonElement port)) cfg.Port = port.GetInt32();
-                    if (r.TryGetProperty("Bind", out JsonElement bind)) cfg.Bind = bind.GetString() ?? "+";
                     if (r.TryGetProperty("GameRoot", out JsonElement root)) cfg.GameRoot = root.GetString() ?? "";
-                    if (r.TryGetProperty("CookieSecure", out JsonElement sec)) cfg.CookieSecure = sec.GetBoolean();
                 }
                 Console.WriteLine("config loaded from " + configPath);
             }
-            string envPw = Environment.GetEnvironmentVariable("GM_WORKBENCH_PASSWORD");
-            if (!string.IsNullOrEmpty(envPw)) cfg.Password = envPw;
             string envPort = Environment.GetEnvironmentVariable("GM_WORKBENCH_PORT");
             if (!string.IsNullOrEmpty(envPort)) cfg.Port = int.Parse(envPort);
-            string envBind = Environment.GetEnvironmentVariable("GM_WORKBENCH_BIND");
-            if (!string.IsNullOrEmpty(envBind)) cfg.Bind = envBind;
             string envRoot = Environment.GetEnvironmentVariable("GM_WORKBENCH_GAME_ROOT");
             if (!string.IsNullOrEmpty(envRoot)) cfg.GameRoot = envRoot;
             for (int i = 0; i + 1 < args.Length; i++)
@@ -227,7 +196,7 @@ namespace GMWorkbench
             return ep == null ? "?" : ep.Address.ToString();
         }
 
-        // ---- auth -----------------------------------------------------------
+        // ---- CSRF -----------------------------------------------------------
 
         private static bool FixedTimeEquals(string a, string b)
         {
@@ -239,43 +208,6 @@ namespace GMWorkbench
         private static string NewToken()
         {
             return Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
-        }
-
-        private static Session CurrentSession(HttpListenerContext ctx)
-        {
-            if (string.IsNullOrEmpty(_cfg.Password))
-                return new Session { Csrf = "no-password-mode", ExpiresUtc = DateTime.MaxValue };
-            Cookie cookie = ctx.Request.Cookies["gm_session"];
-            if (cookie == null || string.IsNullOrEmpty(cookie.Value)) return null;
-            lock (SessionGate)
-            {
-                if (!Sessions.TryGetValue(cookie.Value, out Session s)) return null;
-                if (s.ExpiresUtc <= DateTime.UtcNow)
-                {
-                    Sessions.Remove(cookie.Value);
-                    return null;
-                }
-                return s;
-            }
-        }
-
-        private static bool LoginLockedOut(string ip)
-        {
-            lock (SessionGate)
-            {
-                return LoginFails.TryGetValue(ip, out Tuple<int, DateTime> f)
-                       && f.Item1 >= 5 && f.Item2 > DateTime.UtcNow;
-            }
-        }
-
-        private static void RecordLoginFailure(string ip)
-        {
-            lock (SessionGate)
-            {
-                int fails = LoginFails.TryGetValue(ip, out Tuple<int, DateTime> f)
-                    && f.Item2 > DateTime.UtcNow.AddMinutes(-10) ? f.Item1 + 1 : 1;
-                LoginFails[ip] = Tuple.Create(fails, DateTime.UtcNow.AddSeconds(60));
-            }
         }
 
         // ---- routing --------------------------------------------------------
@@ -291,63 +223,11 @@ namespace GMWorkbench
                 return;
             }
 
-            if (path == "/login")
+            // No login: old /login and /logout bookmarks land on the dashboard.
+            if (path == "/login" || path == "/logout")
             {
-                if (method == "GET")
-                {
-                    if (CurrentSession(ctx) != null) { Redirect(ctx, "/"); return; }
-                    SendHtml(ctx, 200, Pages.Login(null));
-                    return;
-                }
-                if (method == "POST")
-                {
-                    string ip = ClientIp(ctx);
-                    if (LoginLockedOut(ip))
-                    {
-                        SendHtml(ctx, 429, Pages.Login("失敗次數過多，請一分鐘後再試。"));
-                        return;
-                    }
-                    NameValueCollection form = ReadForm(ctx);
-                    if (!FixedTimeEquals(form["password"], _cfg.Password))
-                    {
-                        RecordLoginFailure(ip);
-                        Thread.Sleep(500);
-                        SendHtml(ctx, 401, Pages.Login("密碼錯誤。"));
-                        return;
-                    }
-                    string token = NewToken();
-                    lock (SessionGate)
-                    {
-                        Sessions[token] = new Session
-                        {
-                            Csrf = NewToken(),
-                            ExpiresUtc = DateTime.UtcNow.AddHours(12),
-                        };
-                        LoginFails.Remove(ip);
-                    }
-                    ctx.Response.Headers.Add("Set-Cookie",
-                        "gm_session=" + token + "; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200"
-                        + (_cfg.CookieSecure ? "; Secure" : ""));
-                    Redirect(ctx, "/");
-                    return;
-                }
-            }
-
-            Session session = CurrentSession(ctx);
-            if (session == null)
-            {
-                Redirect(ctx, "/login");
-                return;
-            }
-
-            if (path == "/logout" && method == "POST")
-            {
-                Cookie cookie = ctx.Request.Cookies["gm_session"];
-                if (cookie != null)
-                    lock (SessionGate) { Sessions.Remove(cookie.Value); }
-                ctx.Response.Headers.Add("Set-Cookie",
-                    "gm_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0");
-                Redirect(ctx, "/login");
+                if (method == "POST") ReadForm(ctx);
+                Redirect(ctx, "/");
                 return;
             }
 
@@ -377,7 +257,7 @@ namespace GMWorkbench
                 if (c == null) { Redirect(ctx, "/?err=" + Uri.EscapeDataString("角色不存在")); return; }
                 NameValueCollection q = ctx.Request.QueryString;
                 SendHtml(ctx, 200, Pages.CharEdit(c, _store.GameRunning(),
-                                                  session.Csrf, q["msg"], q["err"]));
+                                                  CsrfToken, q["msg"], q["err"]));
                 return;
             }
 
@@ -408,7 +288,7 @@ namespace GMWorkbench
 
             if (method == "POST" && path.StartsWith("/edit/"))
             {
-                HandleEdit(ctx, path, session);
+                HandleEdit(ctx, path);
                 return;
             }
 
@@ -434,14 +314,14 @@ namespace GMWorkbench
             return v;
         }
 
-        private static void HandleEdit(HttpListenerContext ctx, string path, Session session)
+        private static void HandleEdit(HttpListenerContext ctx, string path)
         {
             NameValueCollection form = ReadForm(ctx);
             int charId = ParseInt(form["charId"], -1);
             string back = "/char?id=" + charId;
             try
             {
-                if (!FixedTimeEquals(form["csrf"], session.Csrf))
+                if (!FixedTimeEquals(form["csrf"], CsrfToken))
                     throw new InvalidDataException("CSRF 校驗失敗，請刷新頁面重試。");
                 if (charId <= 0)
                     throw new InvalidDataException("角色 ID 無效。");

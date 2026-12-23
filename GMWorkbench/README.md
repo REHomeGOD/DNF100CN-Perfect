@@ -48,15 +48,15 @@
 
 ## 鑑權
 
-- 密碼：環境變量 `GM_WORKBENCH_PASSWORD`，或同目錄 `config.json` 的
-  `Password`（見 `config.example.json`；真 config 已 gitignore，不要入庫）。
-- 未設密碼拒絕啟動；`GM_WORKBENCH_ALLOW_NO_PASSWORD=1` 時強制只綁
-  127.0.0.1 且無鑑權（僅本機調試）。
-- 登入後 session cookie（HttpOnly、SameSite=Strict、12 小時），
-  密碼固定時間比較，登入失敗限速（5 次鎖 1 分鐘），寫入表單帶 CSRF token。
-- 明文 HTTP：公網暴露時請置於 HTTPS 反向代理之後（參考 110cn 的
-  GM-PUBLIC 形態：Nginx TLS + Basic Auth 反代回環端口），或只走 SSH 隧道。
-  反代 HTTPS 時在 config 設 `CookieSecure: true`。
+- **無登入密碼**（用戶決定）：工作台強制只綁 `127.0.0.1`（config/環境變量
+  都不能放寬），區網訪問經 nginx 反向代理，nginx 只允許本地網段
+  （192.168.0.0/24）連入。打開即進角色總覽；舊 `/login`、`/logout`
+  路徑直接跳回總覽。
+- 寫入表單仍帶每進程隨機 CSRF token，防區網瀏覽器被跨站表單利用；
+  每次寫入照舊寫審計日誌。
+- 不要把 18081 直接暴露到公網或改綁全部接口——免密碼的前提就是
+  loopback + 區網鎖定。舊密碼文件 `/etc/dnf100-gm-workbench.env`
+  已不再讀取，保留僅為日後想恢復鑑權時參考。
 
 ## 配置
 
@@ -64,9 +64,8 @@
 
 | 項 | 環境變量 | config 字段 | 默認 |
 |---|---|---|---|
-| 密碼 | `GM_WORKBENCH_PASSWORD` | `Password` | 無（拒絕啟動） |
 | 端口 | `GM_WORKBENCH_PORT` | `Port` | 18081 |
-| 綁定 | `GM_WORKBENCH_BIND` | `Bind` | `+`（全部接口） |
+| 綁定 | — | — | 強制 `127.0.0.1`（不可改） |
 | 遊戲目錄 | `GM_WORKBENCH_GAME_ROOT` | `GameRoot` | `/opt/dnf100-cloud/game-11`（存在時） |
 | config 路徑 | `GM_WORKBENCH_CONFIG` | — | 二進制同目錄或 cwd 的 `config.json` |
 
@@ -77,7 +76,6 @@
 ```bash
 cd GMWorkbench
 dotnet publish -c Release -o /opt/dnf100-cloud/gm-workbench
-# 密碼文件（不入庫）：/etc/dnf100-gm-workbench.env，內容 GM_WORKBENCH_PASSWORD=<長隨機密碼>，chmod 600
 # 安裝 systemd unit（改 User/路徑後）：
 cp dnf100-gm-workbench.service /etc/systemd/system/
 systemctl daemon-reload && systemctl enable --now dnf100-gm-workbench
