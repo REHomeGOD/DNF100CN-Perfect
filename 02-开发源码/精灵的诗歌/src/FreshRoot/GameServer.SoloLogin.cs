@@ -24,15 +24,16 @@ public sealed partial class GameServer
     // bridge/child relationship are two ways to locate that same pending login.
     private bool BindSolo(GameSession s, string? report = null, string? requested = null)
     {
-        if (s.LoginRejected || !s.IsLoopback || s.Authed || s.Account != null || s.Selected != null ||
-            _pending == null || !_pending.Take(s.LoginClient, report, requested, out var account, out var mac))
+        if (s.LoginRejected || s.Authed || s.Account != null || s.Selected != null ||
+            _pending == null || !_pending.Take(s.LoginClient, report, requested, out var account, out var mac, s.RemoteAddress))
             return false;
         s.Mac = mac;
         s.Account = account;
         s.Authed = true;
         _log.Write(mac.Length == 0 ? "DIAG session-account from=local-profile"
             : report == null ? "DIAG session-account from=verified-solo-launch"
-                            : "DIAG session-account from=pending-login-by-mac");
+            : AuthPending.NormalizeMac(report) == mac ? "DIAG session-account from=pending-login-by-mac"
+                            : "DIAG session-account from=pending-login-by-ip");
         return true;
     }
 
@@ -40,7 +41,7 @@ public sealed partial class GameServer
     // three must consume the same one-use ticket for this game instance.
     private bool BindChannel(GameSession s, string remote, string? report = null)
     {
-        if (!s.IsLoopback || s.LoginRejected || s.Authed || s.Account != null || s.Selected != null ||
+        if (s.LoginRejected || s.Authed || s.Account != null || s.Selected != null ||
             _handoff == null) return false;
         bool local = _handoff.TryTakeLocal(remote, s.LoginClient, out var account);
         if (!local && (string.IsNullOrEmpty(report) ||

@@ -8,7 +8,7 @@ public sealed class AuthPending
 {
 	private readonly object _gate = new object();
 
-    private sealed record Entry(string Account, string Mac, DateTimeOffset Expires, SoloLogin.Bridge? Bridge);
+    private sealed record Entry(string Account, string Mac, DateTimeOffset Expires, SoloLogin.Bridge? Bridge, string Ip = "");
     private readonly List<Entry> entries = new();
     private readonly TimeProvider clock;
 
@@ -47,11 +47,11 @@ public sealed class AuthPending
 
     // Only reached after the original password and device checks. The normal
     // client report and the verified launch use the same one-use login.
-    internal void Set(string account, string mac, SoloLogin.Bridge? bridge)
+    internal void Set(string account, string mac, SoloLogin.Bridge? bridge, string ip = "")
     {
         mac = NormalizeMac(mac);
         if (mac.Length == 0 || string.IsNullOrEmpty(account)) { bridge?.Dispose(); return; }
-        Enqueue(account, mac, bridge);
+        Enqueue(account, mac, bridge, ip);
     }
 
     // An empty key is reserved for a verified local profile. It is never
@@ -63,13 +63,13 @@ public sealed class AuthPending
         Enqueue(account, string.Empty, bridge);
     }
 
-    private void Enqueue(string account, string mac, SoloLogin.Bridge? bridge)
+    private void Enqueue(string account, string mac, SoloLogin.Bridge? bridge, string ip = "")
     {
         lock (_gate)
         {
             Prune();
             foreach (var old in entries.Where(x => x.Account == account && x.Mac == mac).ToArray()) Remove(old);
-            entries.Add(new Entry(account, mac, clock.GetUtcNow().AddMinutes(5), bridge));
+            entries.Add(new Entry(account, mac, clock.GetUtcNow().AddMinutes(5), bridge, ip ?? ""));
         }
     }
 
@@ -77,7 +77,7 @@ public sealed class AuthPending
         Take(null, mac ?? "", null, out account, out _);
 
     internal bool Take(SoloLogin.Client? client, string? report, string? requested,
-        out string account, out string mac)
+        out string account, out string mac, string? remoteIp = null)
     {
         account = mac = "";
         string key = NormalizeMac(report);
@@ -92,9 +92,28 @@ public sealed class AuthPending
             {
                 // Legacy device reports need exactly one verified, unbound login.
                 // A different launch on the same device is never a substitute.
-                if (key.Length == 0) return false;
-                matches = entries.FindAll(x => x.Mac == key);
-                if (matches.Count != 1 || matches[0].Bridge != null) return false;
+                if (key.Length != 0)
+                {
+                    matches = entries.FindAll(x => x.Mac == key);
+                    if (matches.Count != 1 || matches[0].Bridge != null) matches.Clear();
+                }
+                if (matches.Count == 0)
+                {
+                    // Remote (cloud) play: the game client can report a
+                    // different adapter MAC than the launcher verified, which
+                    // left the roster empty despite a verified login. Fall
+                    // back to the password-verified source IP, but only when
+                    // exactly one account is pending from that IP.
+                    string ip = IpOf(remoteIp);
+                    if (ip.Length == 0 || (report == null && requested == null)) return false;
+                    var byIp = entries.FindAll(x => x.Bridge == null && x.Mac.Length != 0 && x.Ip == ip);
+                    if (byIp.Count == 0 || byIp.Select(x => x.Account).Distinct().Count() != 1) return false;
+                    if (requested != null && requested != byIp[0].Account) return false;
+                    account = byIp[0].Account;
+                    mac = byIp[byIp.Count - 1].Mac;
+                    foreach (var used in byIp) Remove(used);
+                    return true;
+                }
             }
             if (matches.Count != 1) return false;
             var found = matches[0];
@@ -105,5 +124,12 @@ public sealed class AuthPending
             Remove(found);
             return true;
         }
+    }
+
+    private static string IpOf(string? remote)
+    {
+        if (string.IsNullOrEmpty(remote)) return "";
+        int idx = remote.LastIndexOf(':');
+        return idx > 0 && remote.IndexOf(':') == idx ? remote.Substring(0, idx) : remote;
     }
 }

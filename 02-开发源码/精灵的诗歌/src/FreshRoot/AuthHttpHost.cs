@@ -204,7 +204,8 @@ public sealed class AuthHttpHost
 			});
 		}
 		_log.Write($"DIAG auth-login account={text} mac={AuthPending.NormalizeMac(mac)} result=verified");
-		_pending.Set(text, mac, SoloLogin.VerifiedBridge(request));
+		_pending.Set(text, mac, SoloLogin.VerifiedBridge(request),
+			(request?.RemoteEndPoint as System.Net.IPEndPoint)?.Address.ToString() ?? "");
 		return (Status: 200, Payload: new
 		{
 			ok = true,
