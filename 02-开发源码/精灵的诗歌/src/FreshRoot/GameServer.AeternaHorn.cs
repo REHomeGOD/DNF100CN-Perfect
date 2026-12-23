@@ -17,7 +17,7 @@ internal static class NativeSocialText
     private static readonly Encoding Codec=Encoding.GetEncoding(54936,
         EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);
 
-    internal static bool Read(byte[] bytes,ref int at,int max,out string text)
+    internal static bool Read(byte[] bytes,ref int at,int max,out string text,bool allowDel=false)
     {
         text="";
         if(at<0 || at>bytes.Length-4) return false;
@@ -27,12 +27,12 @@ internal static class NativeSocialText
         try { text=Codec.GetString(bytes,at,length); }
         catch(DecoderFallbackException) { return false; }
         at+=length;
-        return !text.Any(char.IsControl);
+        return !text.Any(c=>char.IsControl(c)&&!(allowDel&&c=='\u007f'));
     }
 
-    internal static bool Write(BinaryWriter w,string value,int max)
+    internal static bool Write(BinaryWriter w,string value,int max,bool allowDel=false)
     {
-        if(value.Any(char.IsControl)) return false;
+        if(value.Any(c=>char.IsControl(c)&&!(allowDel&&c=='\u007f'))) return false;
         byte[] bytes;
         try { bytes=Codec.GetBytes(value); }
         catch(EncoderFallbackException) { return false; }

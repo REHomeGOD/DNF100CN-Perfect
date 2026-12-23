@@ -2505,6 +2505,7 @@ public sealed partial class GameServer
             await SendHornSpeechAsync(stream,s,op,body);
             return;
         }
+        if(op is 17 or 416 && await TryChatAsync(stream,s,op,body)) return;
 		if(op>=650&&op<=662){await HandleAntonOpAsync(stream,s,op,body);return;}
 		switch (op)
 		{
