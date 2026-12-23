@@ -92,7 +92,7 @@ public sealed partial class GameServer
         }
         await SendAsync(stream,s,0,1606,character,"level-acc-character1606");
         if (explain)
-            await ActivityTextAsync(stream,s,active ? "成长加速 · 本角色已开启加速模式。请打开当前等级的地下城选图。" :
+            await ActivityTextAsync(stream,s,active ? (s.Selected.Level>=95 ? "成长加速 · 本角色已开启加速模式。95-99 级指引门在飞空艇目的地表开放前可能点不动，城镇聊天输入「前往指引」可直达指引入口。" : "成长加速 · 本角色已开启加速模式。请打开当前等级的地下城选图。") :
                 ModCatalog.CollectionEnabled ? (s.IsLoopback ? "成长加速 · 已报名。单人城镇可输入「转换成长加速」重开提示。确认后满级前无法转回剧情。" : "成长加速 · 已报名。单人城镇输入两次「转换成长加速」确认转换（首次警告，60 秒内再次输入生效）。确认后满级前无法转回剧情。") :
                 s.Selected.Level == 1 ? "成长加速 · 已报名。请先体验剧情，升到 2 级后单人回城。" :
                 state!.AccelerationPrompt == 0 ? "成长加速 · 已报名。确认转换后，满级前无法转回剧情模式。" :

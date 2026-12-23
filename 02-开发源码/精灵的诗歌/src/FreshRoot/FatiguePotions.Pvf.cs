@@ -44,6 +44,12 @@ internal static class FatiguePotions
         [490003268L] = new(30, 1, 10000, 1, 100, 0),
         [490012301L] = new(50, 1, 0, 1, 30, 0),
         [490701704L] = new(10, 1, 1000, 50, 100, 0),
+        // 活動疲勞藥（.stk [add fatigue]/[total usable count] 1/[minimum level] 50）：
+        // 流浪之旅 490026175、探險記 490025084 恢復 30，飛空艇 490022075 恢復 5。
+        // 此前只在 Sources 名單裡、沒有規則，TryRestoreFatigue 直接拒絕，喝不了。
+        [490026175L] = new(30, 1, 1000, 50, 100, 0),
+        [490025084L] = new(30, 1, 1000, 50, 100, 0),
+        [490022075L] = new(5, 1, 1000, 50, 100, 0),
     };
 
     // Including expired and date-bound versions. Never fall through to generic consumption.

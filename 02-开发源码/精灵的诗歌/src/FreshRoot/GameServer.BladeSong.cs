@@ -39,11 +39,38 @@ public sealed partial class GameServer
     // 本版选角只能标一个位置。典藏额外提供对当前角色的明确报名，仍经过同一校验。
     private async Task<bool> TryGrowthRegistrationAsync(Stream stream, GameSession s, byte[] body)
     {
-        if (body.Length != 23 || body[0] is not (2 or 3) || s.Phase != "Town" ||
+        if (body.Length < 17 || body[0] is not (2 or 3) || s.Phase != "Town" ||
             !CurrentPlayer(s) || !ModCatalog.CollectionEnabled) return false;
         int at = 7;
         if (!NativeSocialText.Read(body,ref at,12,out string text) || at != body.Length ||
-            text is not ("参加成长加速" or "转换成长加速")) return false;
+            text is not ("参加成长加速" or "转换成长加速" or "前往指引")) return false;
+        if (text == "前往指引")
+        {
+            // 95 級指引指向天界戰記（新皇都根特等待室 6/5），但飛空艇控制屏
+            // 目的地表 96 級登船後才開放，95 級點目的地全鎖、公告空白，客戶端
+            // 本地拒絕、服務端收不到請求。加速角色 95-99 級用指令直達指引門，
+            // 96 級風暴航路（78/0）、97-99 級切斯特等待室（80/1）同樣兜底。
+            var member = AccelerationParticipant(s);
+            (uint Town, byte Area, short X, short Y, string Place)? target = s.Selected.Level switch
+            {
+                95 => (6u, (byte)5, (short)709, (short)181, "新皇都根特等待室（天界戰記入口）"),
+                96 => (78u, (byte)0, (short)500, (short)300, "風暴航路入口"),
+                >= 97 and <= 99 => (80u, (byte)1, (short)272, (short)128, "切斯特等待室（德洛斯礦山入口）"),
+                _ => null
+            };
+            if (member == null || !member.HasAcceleration(s.Selected.Id) || target == null ||
+                s.PartyId != 0 || s.SpecialRunKind != 0)
+            {
+                await ActivityFeedbackAsync(stream,s,"成長加速 · 「前往指引」只供已轉換的 95-99 級加速角色單人在城鎮使用。");
+                return true;
+            }
+            var dest = target.Value;
+            s.Town = dest.Town; s.Area = dest.Area; s.X = dest.X; s.Y = dest.Y; s.Dir = 5;
+            _log.Write($"DIAG level-acc guide-teleport char={s.Selected.Id} level={s.Selected.Level} target={dest.Town}/{dest.Area}");
+            await SendTownAreaAsync(stream,s);
+            await ActivityFeedbackAsync(stream,s,$"成長加速 · 已傳送到{dest.Place}，打開地下城選圖即可繼續指引。");
+            return true;
+        }
         int id = s.Selected.Id;
         if (text == "转换成长加速")
         {
