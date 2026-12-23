@@ -2296,6 +2296,9 @@ public sealed partial class GameServer
         await PublishBattlePassAsync(stream,s);
         await PublishAccelerationEntryAsync(stream,s,reopen:entering);
         await PublishBladeSongAsync(stream,s); // 成长加速作战进城 noti1589+2085（活动关着不发）
+        // 客戶端建城鎮場景時重建鍵位/選項表，會清掉選角階段下發的設置；
+        // 進城下發尾部重發已保存的快捷鍵與選項，否則快捷鍵無法記憶。
+        await RestoreNativeOptionsAsync(stream,s,"town-restore");
 	}
 
     private bool CanRetryWisdom(GameSession s) => s.Selected != null && s.Account == s.Selected.AccountId &&
@@ -2347,6 +2350,9 @@ public sealed partial class GameServer
         // 都不觸發；巢狀 dispatch 的重複邊由 session 時間戳擋下。
         if (s.Phase=="Town" && (phaseBefore=="Dungeon" || (op==4 && phaseBefore!="Town")))
             await AutoCleanupOnTownEntryAsync(stream,s,phaseBefore=="Dungeon" ? "dungeon-return" : "login");
+        // 地下城回城同樣重建場景，重發已保存快捷鍵/選項（登入進城由 TownBurst 尾部處理）。
+        if (s.Phase=="Town" && phaseBefore=="Dungeon")
+            await RestoreNativeOptionsAsync(stream,s,"return-restore");
         // Track actual fatigue spent on this entry even when there is no pet.
         if(op is 16 or 45 or 1858 && before!=null && s.Selected?.Id==before.Id &&
            s.Phase is "DungeonSelect" or "Dungeon" && (GmPanelRates.FreeFatigue || CharStore.GetFatigue(before)>CharStore.GetFatigue(s.Selected)))

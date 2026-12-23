@@ -223,6 +223,30 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,440,saved.BindingMessage(row.Job),"select-440");
     }
 
+    // The client rebuilds its hotkey/option tables while creating the town
+    // scene, wiping what SelectBurst sent. Restore the committed settings
+    // after town entry (and after returning from a dungeon) so saved key
+    // bindings actually stick. Only resend blocks the player has saved;
+    // never push defaults over a fresh character's native profile.
+    internal async Task RestoreNativeOptionsAsync(Stream stream,GameSession s,string tag)
+    {
+        if (_store.PostgresUp || !s.Authed || string.IsNullOrEmpty(s.Account) ||
+            !CurrentPlayer(s) || s.Selected is not {} row || row.AccountId != s.Account) return;
+        var options=_store.ReadNativeOptions(s.Account);
+        var saved=options.Character(row.Id);
+        bool hasMain=options.Main is {Length:NativeGameOptions.MainSize};
+        bool hasValues=saved.Values is {Length:NativeCharacterOptions.Size};
+        bool hasBindings=NativeCharacterOptions.ValidBindings(saved.Bindings);
+        if (!hasMain && !hasValues && !hasBindings) return;
+        if (hasMain)
+            await SendAsync(stream,s,0,173,options.AccountMessage(),tag+"-options173");
+        if (hasValues)
+            await SendAsync(stream,s,0,376,saved.CharacterMessage(),tag+"-376");
+        if (hasBindings)
+            await SendAsync(stream,s,0,440,saved.BindingMessage(row.Job),tag+"-440");
+        _log.Write($"DIAG native-options-restore tag={tag} char={row.Id} main={hasMain} values={hasValues} bindings={(hasBindings ? saved.Bindings!.Length : 0)}");
+    }
+
     private async Task SaveNativeOptionsAsync(Stream stream,GameSession s,ushort op,byte[] body)
     {
         if (_store.PostgresUp || !s.Authed || string.IsNullOrEmpty(s.Account)) return;
@@ -245,6 +269,7 @@ public sealed partial class GameServer
             if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,"游戏设置未能保存，请确认存档目录可写后再保存。");
             return;
         }
+        _log.Write($"DIAG native-options-save op={op} char={selected?.Id} body={body.Length} changed={changed}");
         // 03062300 reloads the key map and refreshes the shortcut window.
         // Only notify a changed, committed C198. The client can itself emit
         // C198 while initializing bindings, so never reply to a duplicate.
