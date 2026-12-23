@@ -142,12 +142,24 @@ public sealed partial class CharStore
             if(!TryRestoreFatigue(row,root,item,clock))return null;
             return CommitCharacterState(row,root.ToJsonString());
         }
-        if(item is 490025819 or PassItems.Expansion)
+        if(item is 490025819 or PassItems.Expansion or >=2660296 and <=2660298)
         {
-            if(item==PassItems.Expansion && (row.Level<1 || !AllowedBagPosition(row,item,slot)))return null;
+            if(row.Level<1 || !AllowedBagPosition(row,item,slot))return null;
             int stage=GetExpansionStage(row);
-            if(stage>=3)return null;
+            // 商城三階段券只認對應階段；活動/探險記券任意階段可用。
+            // 兩種券共用同一 stage 計數，每角色最多擴 3 次（+24 格），
+            // 已擴滿不扣券。
+            if(stage>=3 || item is >=2660296 and <=2660298 && stage!=item-2660296)return null;
             state=WithExpansionStage(state,stage+1);
+            if(GetExpansionStage(row with {StateJson=state})!=stage+1)return null;
+        }
+        else if(item is 490710286 or 490710287)
+        {
+            if(row.Level<1 || !AllowedBagPosition(row,item,slot))return null;
+            int target=item==490710286 ? 2 : 4; // 銀質 40 格、黃金 72 格
+            if(GetCargoStage(row)>=target)return null;
+            state=WithCargoStage(state,target);
+            if(GetCargoStage(row with {StateJson=state})!=target)return null;
         }
         else if(PassItems.CargoStage(item) is >0 and var target)
         {

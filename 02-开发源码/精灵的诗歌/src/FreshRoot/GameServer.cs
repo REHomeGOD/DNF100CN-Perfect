@@ -2737,6 +2737,8 @@ public sealed partial class GameServer
             await HandleAutomaticCompoundRuneAsync(stream,s,body);break;
 		case 44:
             await HandleUseStackableAsync(stream,s,body);break;
+        case 422:
+            await HandleExpansion422Async(stream,s,body);break;
         case 211:
             await SelectExpeditionDisguiseAsync(stream,s,body);break;
         case 212:

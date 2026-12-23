@@ -55,8 +55,82 @@ public sealed partial class CharStore
 
 public sealed partial class GameServer
 {
-    private static bool GrowthSupply(long id) => id is 490025819 or PassItems.Expansion ||
+    // 物品栏扩展券：成长加速 490025819、探险记 490710285、商城三阶段
+    // 2660296/97/98。金库扩展券：探险记银质/黄金 490710286/87。
+    // 全部共用 inventory_expansion_stage（上限 3），活动券与商城券同等可用。
+    internal static bool InventoryExpansionTicket(long id) =>
+        id is 490025819 or PassItems.Expansion or >=2660296 and <=2660298;
+    internal static bool CargoExpansionTicket(long id) => id is 490710286 or 490710287;
+    private static bool ExpansionTicket(long id) => InventoryExpansionTicket(id) ||
+        CargoExpansionTicket(id) || CharStore.AvatarExpansionTarget(id)>0 ||
+        id is 490700411 or 490703887;
+
+    private static bool GrowthSupply(long id) => InventoryExpansionTicket(id) ||
+        CargoExpansionTicket(id) ||
         PassItems.CargoStage(id)>0 || FatiguePotions.Handles(id) || id is 490007908 or 490007910;
+
+    // C422：客户端右键使用扩展券走的专用请求（2 字节），此前无处理、
+    // unknown opcode 无回覆，活动给的物品栏扩展券因此不能用；商城购买
+    // 是 op64 直接扩容，不经此路，所以商城的能用。body 优先按背包格
+    // U16 解；解不到券时再按小值 itemspace type（noti66 的 11=物品栏、
+    // 1=金库）到背包里找对应券。所有兜底都要求目标格确实放着扩展券。
+    private async Task HandleExpansion422Async(Stream stream,GameSession s,byte[] body)
+    {
+        ushort value=body.Length==2 ? BitConverter.ToUInt16(body,0) : ushort.MaxValue;
+        _log.Write($"DIAG expansion422 char={s.Selected?.Id} phase={s.Phase} body={Convert.ToHexString(body)} value={value}");
+        (int Slot,long ItemId,long Count) target=default;
+        if(CurrentPlayer(s) && s.Selected is {} row0 && body.Length==2)
+        {
+            var inv=CharStore.GetInventory(row0);
+            target=inv.FirstOrDefault(i=>i.Slot==value && ExpansionTicket(i.ItemId));
+            if(target.ItemId==0)
+                target=inv.FirstOrDefault(i=>i.Slot==body[0] && body[1]<=16 && ExpansionTicket(i.ItemId));
+            if(target.ItemId==0)
+                target=inv.FirstOrDefault(i=>i.Slot==body[1] && body[0]<=16 && ExpansionTicket(i.ItemId));
+            if(target.ItemId==0 && value<=16)
+            {
+                var cands=inv.Where(i=>ExpansionTicket(i.ItemId)).OrderBy(i=>i.Slot).ToList();
+                target=value==1
+                    ? cands.FirstOrDefault(i=>CargoExpansionTicket(i.ItemId))
+                    : cands.FirstOrDefault(i=>InventoryExpansionTicket(i.ItemId));
+                if(target.ItemId==0 && value!=1)target=cands.FirstOrDefault();
+            }
+        }
+        CharRow saved=null;
+        if(target.ItemId!=0 && CurrentPlayer(s) && s.Phase=="Town" &&
+            s.SpecialRunKind==0 && s.SpecialRunPartyId==0)
+        {
+            if(CharStore.AvatarExpansionTarget(target.ItemId)>0)
+                saved=_store.RedeemAvatarExpansion(s.Selected,(ushort)target.Slot,target.ItemId);
+            else if(target.ItemId is 490700411 or 490703887)
+                saved=_store.UnlockSkinSlot(s.Selected,target.Slot,
+                    (ushort)(target.ItemId==490700411 ? 11 : 33));
+            else
+                saved=_store.ConsumeGrowthSupply(s.Selected,(ushort)target.Slot,target.ItemId);
+        }
+        if(saved==null)
+        {
+            await SendAsync(stream,s,1,422,Packets.Fail(20),"expansion422-rejected");
+            if(target.ItemId!=0 && InventoryExpansionTicket(target.ItemId) &&
+                s.Selected!=null && CharStore.GetExpansionStage(s.Selected)>=3)
+                await ActivityFeedbackAsync(stream,s,"物品栏已扩展到上限（+24格），扩展券已保留。");
+            else if(target.ItemId!=0)
+                await ExplainCargoToolFailureAsync(stream,s,target.ItemId);
+            return;
+        }
+        ApplyTicketRow(s,saved);
+        _log.Write($"DIAG expansion422-ok char={saved.Id} slot={target.Slot} item={target.ItemId} stage={CharStore.GetExpansionStage(saved)} extraSlots={CharStore.GetExpansionExtraSlots(saved)}");
+        await SendAsync(stream,s,1,422,new byte[]{1},"expansion422-ack");
+        await SendGrowthSupplyAsync(stream,s,(ushort)target.Slot,target.ItemId);
+        if(CharStore.AvatarExpansionTarget(target.ItemId)>0)
+            await SendAvatarInventoryAsync(stream,s);
+        else if(target.ItemId is 490700411 or 490703887)
+        {
+            await SendItemMain13Async(stream,s);
+            await SendPetsAsync(stream,s);
+            await SendAsync(stream,s,0,2,TownUserInfo549For(s),"expansion422-skin-state");
+        }
+    }
 
     private static bool SupplyAllowed(GameSession s,long item) =>
         (item is <490007908 or >490007911 || s.Perks.HasRoom) &&
@@ -69,7 +143,7 @@ public sealed partial class GameServer
         long source=CharStore.GetInventory(s.Selected).FirstOrDefault(i=>i.Slot==slot).ItemId;
         if(!GrowthSupply(source))return false;
         uint action=BitConverter.ToUInt32(body,7);
-        bool valid=CurrentPlayer(s) && SupplyAllowed(s,source) && (!GiftCatalog.GrowthItem(source) || BladeSongOpen()) &&
+        bool valid=CurrentPlayer(s) && SupplyAllowed(s,source) && (ExpansionTicket(source) || !GiftCatalog.GrowthItem(source) || BladeSongOpen()) &&
             (source!=PassItems.Expansion || s.SpecialRunKind==0 && s.SpecialRunPartyId==0) && body[2]==0 && BitConverter.ToUInt32(body,3)==0 &&
             BitConverter.ToUInt32(body,11)==0 && BitConverter.ToUInt32(body,15)==0;
         var saved=valid ? _store.ConsumeGrowthSupply(s.Selected,slot,source) : null;
@@ -94,7 +168,7 @@ public sealed partial class GameServer
         if(body.Length<15 || s.Selected==null || body[2]!=0)return false;
         ushort slot=BitConverter.ToUInt16(body,0);
         long source=CharStore.GetInventory(s.Selected).FirstOrDefault(i=>i.Slot==slot).ItemId;
-        if(GiftCatalog.GrowthItem(source) && !BladeSongOpen())
+        if(GiftCatalog.GrowthItem(source) && !ExpansionTicket(source) && !BladeSongOpen())
         {
             await SendAsync(stream,s,1,44,Packets.Fail(20),"growth-disabled44");
             return true;
@@ -142,9 +216,9 @@ public sealed partial class GameServer
         var row=s.Selected;
         var next=CharStore.GetInventory(row).FirstOrDefault(i=>i.Slot==slot);
         await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,next.Count==0?uint.MaxValue:next.ItemId,next.Count),"growth-consumed14");
-        if(source is 490025819 or PassItems.Expansion)
+        if(InventoryExpansionTicket(source))
             await SendAsync(stream,s,0,66,Packets.InventoryExpanded66(CharStore.GetExpansionExtraSlots(row)),"growth-inventory66");
-        else if(PassItems.CargoStage(source)>0)
+        else if(PassItems.CargoStage(source)>0 || CargoExpansionTicket(source))
         {
             await SendAsync(stream,s,0,66,Packets.CargoExpanded66(CharStore.GetCargoCapacity(row)),"growth-cargo66");
             await ActivityFeedbackAsync(stream,s,$"{row.Name} 的金库已扩展到 {CharStore.GetCargoCapacity(row)} 格。");

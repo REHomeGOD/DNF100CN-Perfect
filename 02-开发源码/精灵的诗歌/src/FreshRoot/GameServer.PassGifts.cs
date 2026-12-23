@@ -18,7 +18,8 @@ public sealed partial class GameServer
 
     private Task ExplainCargoToolFailureAsync(Stream stream,GameSession s,long source)
     {
-        int stage=PassItems.CargoStage(source);
+        int stage=source is 490710286 or 490710287
+            ? (source==490710286 ? 2 : 4) : PassItems.CargoStage(source);
         if(stage==0 || !CurrentPlayer(s) || s.Selected is not {} row)return Task.CompletedTask;
         string reason=CharStore.GetCargoStage(row)>=stage
             ? $"金库已有 {CharStore.GetCargoCapacity(row)} 格，无需扩展。"
