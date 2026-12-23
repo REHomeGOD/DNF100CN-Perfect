@@ -10917,7 +10917,8 @@ public static partial class Packets
 		return list.ToArray();
 	}
 
-	public static byte[] Roster(IReadOnlyList<CharRow> chars, int slots = AppConfig.RosterCapacity)
+	public static byte[] Roster(IReadOnlyList<CharRow> chars, int slots = AppConfig.RosterCapacity,
+		Func<CharRow, (byte Flags, bool Aura)>? appearance = null)
 	{
 		List<byte> list = new List<byte>();
 		PutU8(list, 2);
@@ -10932,6 +10933,9 @@ public static partial class Packets
 		for (int i = 0; i < chars.Count; i++)
 		{
 			CharRow charRow = chars[i];
+			// Roster tail (68 bytes): offset36 appearance flags, offset63
+			// aura visible. Defaults match the old hardcoded 4 / 1.
+			(byte sceneFlags, bool auraVisible) = appearance?.Invoke(charRow) ?? ((byte)4, true);
 			Wire.PutU16(list, (ushort)i);
 			PutStr32Gbk(list, charRow.Name);
 			PutZ(list, 2);
@@ -10969,12 +10973,12 @@ public static partial class Packets
 			PutU8(list, 0);
 			PutU8(list, 0);
 			PutU8(list, 0);
-			PutU8(list, 4);
+			PutU8(list, sceneFlags);
 			PutZ(list, 17);
 			PutU8(list, 0);
 			PutZ(list, 4);
 			Wire.PutU32(list, 0u);
-			Wire.PutU16(list, 1);
+			Wire.PutU16(list, (ushort)(auraVisible ? 1 : 0));
 			PutU8(list, 0);
 			PutZ(list, 2);
 		}

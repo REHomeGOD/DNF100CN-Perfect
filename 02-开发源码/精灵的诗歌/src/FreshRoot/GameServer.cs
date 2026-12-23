@@ -477,7 +477,12 @@ public sealed partial class GameServer
 		// DIAG blade-song-convert: 满100/活动结束未满100的活动角色在名单阶段转正常（幂等）。
 		BladeSongConvertRoster(s);
         bool primed = await PrimeRosterAdventureAsync(stream, s);
-		await SendAsync(stream, s, 0, 2, Packets.Roster(s.Roster, _cfg.RosterSlots), "roster");
+		var rosterOptions = _store.PostgresUp ? null : _store.ReadNativeOptions(s.Account);
+		await SendAsync(stream, s, 0, 2, Packets.Roster(s.Roster, _cfg.RosterSlots,
+			rosterOptions == null ? null : row => rosterOptions.AppearanceFor(row)), "roster");
+		// Returning to roster: replay account settings (173) again; the
+		// client rebuilds its option object on character switch.
+		s.NativeOptionsAccount = null;
         await SendAccountOptionsAsync(stream,s);
 		await PublishActivityDisplayAsync(stream,s,"roster-activities108");
 		await SendAsync(stream, s, 0, 1588, BladeSongRosterBody(s), "roster-bladesong1588"); // 成长加速作战选角，关闭时保留原空包

@@ -68,8 +68,31 @@ internal sealed record NativeCharacterOptions(byte[]? Values = null, byte[]? Bin
         return true;
     }
 
+    // System-settings module (user-supplied pr/system-settings): word98 is
+    // the aura-effect visibility switch. 0xFFFF is both "unset" and the
+    // client's refresh-request/template marker; it must never overwrite a
+    // real choice (0 = hidden) and is normalized to 1 (visible) on send.
+    internal const int AuraVisibleOffset = 196; // word98
+
+    internal static bool IsRefreshRequest(ReadOnlySpan<byte> block) =>
+        block.Length >= AuraVisibleOffset + 2 &&
+        BinaryPrimitives.ReadUInt16LittleEndian(block[AuraVisibleOffset..]) == ushort.MaxValue;
+
+    internal static bool AuraVisible(ReadOnlySpan<byte> block) =>
+        block.Length < AuraVisibleOffset + 2 ||
+        BinaryPrimitives.ReadUInt16LittleEndian(block[AuraVisibleOffset..]) is 1 or ushort.MaxValue;
+
+    internal static byte[] NormalizeValues(byte[] values)
+    {
+        if (!IsRefreshRequest(values)) return values;
+        var patched = values.ToArray();
+        patched[AuraVisibleOffset] = 1;
+        patched[AuraVisibleOffset + 1] = 0;
+        return patched;
+    }
+
     internal byte[] CharacterMessage() => Values is {Length:Size}
-        ? NativeGameOptions.Counted(Values) : S100LogBytes.Select376.ToArray();
+        ? NativeGameOptions.Counted(NormalizeValues(Values)) : S100LogBytes.Select376.ToArray();
 
     internal byte[] BindingMessage(int job)
     {
@@ -94,6 +117,41 @@ internal sealed record NativeGameOptions
 
     internal NativeCharacterOptions Character(int id) =>
         Characters?.GetValueOrDefault(id) ?? new NativeCharacterOptions();
+
+    // Appearance flags (N343 body byte / roster tail offset 36):
+    // 0x04 base + awakening-stage bit (1->0x02, 2->0x20, 3->0x40)
+    // + 0x08 hide full avatar + 0x10 hide awakening avatar. Account block
+    // word1 = reported stage, word55 = full avatar visible,
+    // word74 = awakening avatar visible.
+    internal static byte SceneFlags(byte growType, ReadOnlySpan<byte> accountBlock)
+    {
+        int stage = ((growType >> 4) & 7) switch
+        {
+            3 => 3,
+            2 => 2,
+            _ => (growType & 0xF) != 0 ? 1 : 0
+        };
+        bool full = true, awakening = true;
+        if (accountBlock.Length >= 4)
+        {
+            int reported = BinaryPrimitives.ReadUInt16LittleEndian(accountBlock[2..]);
+            if (reported < stage) stage = reported;
+        }
+        if (accountBlock.Length >= 150)
+        {
+            full = BinaryPrimitives.ReadUInt16LittleEndian(accountBlock[110..]) != 0;
+            awakening = BinaryPrimitives.ReadUInt16LittleEndian(accountBlock[148..]) != 0;
+        }
+        int bits = stage switch { 3 => 0x40, 2 => 0x20, 1 => 0x02, _ => 0 };
+        if (!full) bits |= 0x08;
+        if (!awakening) bits |= 0x10;
+        return (byte)(0x04 | bits);
+    }
+
+    internal (byte Flags, bool Aura) AppearanceFor(CharRow row) =>
+        (SceneFlags(CharStore.GetGrowType(row),
+            Main is {Length:MainSize} ? Main : Array.Empty<byte>()),
+         NativeCharacterOptions.AuraVisible(Character(row.Id).Values ?? Array.Empty<byte>()));
 
     internal static byte[] Counted(byte[] data,int offset=0)
     {
@@ -284,9 +342,26 @@ public sealed partial class GameServer
         if (_store.PostgresUp || !s.Authed || string.IsNullOrEmpty(s.Account) ||
             !CurrentPlayer(s) || s.Selected is not {} row || row.AccountId != s.Account) return;
         var saved=_store.ReadNativeOptions(s.Account).Character(row.Id);
-        if (!NativeCharacterOptions.UsableBindings(saved.Bindings)) return;
-        await SendAsync(stream,s,0,440,saved.BindingMessage(row.Job),tag+"-440");
-        _log.Write($"DIAG native-options-restore tag={tag} char={row.Id} bindings={saved.Bindings!.Length}");
+        if (NativeCharacterOptions.UsableBindings(saved.Bindings))
+        {
+            await SendAsync(stream,s,0,440,saved.BindingMessage(row.Job),tag+"-440");
+            _log.Write($"DIAG native-options-restore tag={tag} char={row.Id} bindings={saved.Bindings!.Length}");
+        }
+        // N343 appearance refresh is safe mid-scene (it is the post-save
+        // refresh packet), unlike N173/N376 above.
+        await SendAppearanceFlagsAsync(stream,s,tag+"-appearance343");
+    }
+
+    // N343: U16 character id + U8 appearance flags. Sent after a real
+    // account-settings save and on town entry so aura / awakening-effect
+    // switches take effect immediately without relogging.
+    private async Task SendAppearanceFlagsAsync(Stream stream,GameSession s,string tag)
+    {
+        if (!CurrentPlayer(s) || s.Selected is not {} row || row.AccountId != s.Account) return;
+        var (flags, _) = _store.ReadNativeOptions(s.Account).AppearanceFor(row);
+        await SendAsync(stream,s,0,343,
+            new[]{(byte)(row.Id & 0xFF),(byte)((row.Id >> 8) & 0xFF),flags},tag);
+        _log.Write($"DIAG native-options-appearance char={row.Id} flags=0x{flags:X2}");
     }
 
     private async Task SaveNativeOptionsAsync(Stream stream,GameSession s,ushort op,byte[] body)
@@ -297,6 +372,40 @@ public sealed partial class GameServer
             if (!CurrentPlayer(s)) return;
         }
         else if (op is 198 or 439 || s.Phase!="CharacterList" || s.NativeOptionsAccount!=s.Account) return;
+        // System-settings timing rules (pr/system-settings): 197/439 only
+        // persist once town-ready. During login/character-select the client
+        // pushes factory templates; persisting them overwrites the saved
+        // aura / awakening-effect choices with defaults.
+        if (op is 197 or 439 && s.Phase != "Town")
+        {
+            _log.Write($"DIAG native-options-deferred op={op} phase={s.Phase} body={body.Length}");
+            // 439 template: replay the stored block (only when it differs,
+            // to avoid a replay<->resave loop) so the rebuilt client option
+            // object picks up the saved aura/effect state.
+            if (op == 439 && s.Selected is {} deferredRow && body.Length > sizeof(int))
+            {
+                var stored = _store.ReadNativeOptions(s.Account).Character(deferredRow.Id);
+                if (stored.Values is {Length:NativeCharacterOptions.Size} values &&
+                    !values.AsSpan().SequenceEqual(body.AsSpan(sizeof(int))))
+                    await SendAsync(stream,s,0,376,stored.CharacterMessage(),"deferred-376");
+            }
+            return;
+        }
+        // 439 refresh request (word98=0xFFFF) is not a player choice: never
+        // persist it over a real value; reply with the normalized stored
+        // block. A real save (word98 0/1) gets no 376 echo -- echoing makes
+        // the client tear down the display component twice (crash).
+        if (op == 439 && body.Length > sizeof(int) &&
+            NativeCharacterOptions.IsRefreshRequest(body.AsSpan(sizeof(int))))
+        {
+            _log.Write($"DIAG native-options-refresh char={s.Selected?.Id}");
+            if (s.Selected is {} refreshRow)
+            {
+                var stored = _store.ReadNativeOptions(s.Account).Character(refreshRow.Id);
+                await SendAsync(stream,s,0,376,stored.CharacterMessage(),"refresh-376");
+            }
+            return;
+        }
         if (op == 198 && !NativeCharacterOptions.CompleteBindingInput(body))
         {
             await ActivityFeedbackAsync(stream,s,"快捷键设置未完整收到，已保留上次设置。请重新保存。");
@@ -333,6 +442,9 @@ public sealed partial class GameServer
         int assigned = op == 198 && body.Length > sizeof(int)
             ? NativeCharacterOptions.AssignedBindings(body.AsSpan(sizeof(int))) : -1;
         _log.Write($"DIAG native-options-save op={op} char={selected?.Id} body={body.Length} changed={changed} assigned={assigned}{diff}");
+        // 197 never gets an ACK (it would trigger a save<->replay loop);
+        // refresh appearance instead so effect switches apply immediately.
+        if (op == 197) await SendAppearanceFlagsAsync(stream,s,"save-appearance343");
         // Do NOT echo N440 after a save. 110cn's native100 flow never
         // replies to C198; it only restores at login / after town entry.
         // Echoing N440 while the settings window is open reinitializes
