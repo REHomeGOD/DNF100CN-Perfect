@@ -30,9 +30,7 @@ public sealed partial class GameServer
         if (s.Selected is not { } row || row.AccountId != s.Account) return "character";
         if (row.Level < 17) return "level";
         if (difficulty > 1) return "difficulty";
-        var done = QuestCatalog.EffectiveCompleted(row).ToHashSet();
-        // 加速角色的区域通行标记只在下发位图里，入场校验同步认这套标记。
-        done.UnionWith(AccelerationAreaUnlocks(s, row));
+        var done = QuestCatalog.EffectiveCompleted(row);
         if (!done.Contains(3161u)) return "area-quest";
         if (dungeon == 10) return done.Contains(3167u) ? null : "pass";
         var active = QuestCatalog.EffectiveAccepted(row, CharStore.GetAcceptedQuests(row));
