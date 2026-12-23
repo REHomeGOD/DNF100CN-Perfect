@@ -150,11 +150,11 @@ public sealed partial class GameServer
                 }
                 await SendAsync(stream, s, 1, op, GuildClientPackets.Members(g,
                     id => _store.FindCharacter(id),
-                    id => OnlineGuildSessions(g).FirstOrDefault(x => x.Selected?.Id == id) != null ? (byte)1 : (byte)255,
-                    op == 141), "guild-legacy-members" + op);
+                    id => OnlineGuildSessions(g).FirstOrDefault(x => x.Selected?.Id == id) != null ? ChannelOp1For(s)[7] : (byte)255,
+                    op == 141, row.Id, ChannelOp1For(s)[7], op), "guild-legacy-members" + op);
                 return;
             case 1448:
-                foreach (var page in GuildClientPackets.MemberGradePages(g))
+                foreach (var page in GuildClientPackets.MemberGradePages(g, id => _store.FindCharacter(id), row.Id, ChannelOp1For(s)[7], op))
                     await SendAsync(stream, s, 1, page.Opcode, page.Body, "guild-legacy-grades" + page.Opcode);
                 return;
         }
@@ -416,7 +416,7 @@ public sealed partial class GameServer
                 {
                     var r = _store.DonateGuild(row, amount);
                     ApplyGuildTicket(s, r.Row);
-                    await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(r.Guild, r.Guild.GradeOf(row.Id)), "guild-chat-donate70");
+                    await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(r.Guild, r.Guild.GradeOf(row.Id), row.Id), "guild-chat-donate70");
                     await SendGuildBagAsync(stream, s, "guild-chat-donate-bag");
                     await Tell($"捐款 {amount} 金币，公会资金 {r.Guild.Funds}。");
                 }
@@ -430,7 +430,7 @@ public sealed partial class GameServer
                 {
                     var r = _store.UpgradeGuildGuardian(row, 400001060);
                     ApplyGuildTicket(s, r.Row);
-                    await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(r.Guild, r.Guild.GradeOf(row.Id)), "guild-chat-guardian70");
+                    await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(r.Guild, r.Guild.GradeOf(row.Id), row.Id), "guild-chat-guardian70");
                     await SendAsync(stream, s, 0, 1819, GuildClientPackets.Hall(r.Guild), "guild-chat-guardian1819");
                     await Tell("守护石开始升级。");
                 }
