@@ -34,6 +34,11 @@ internal static partial class PetProgress
         for (int i=0;i<data.Length;i+=8)
             map[(uint)data[i]] = new(data[i+1],data[i+2]!=0,(byte)data[i+3],(byte)data[i+4],
                 (uint)data[i+5],data[i+6],data[i+7]!=0);
+        // 400990493 (极跃宠物·女神枪手) is [creature] in equipment-kinds and
+        // referenced by gift 490017201, but missing from the generated growth
+        // table (species sequence 10443, _, 10445). Register it so it can be
+        // summoned/grown like its neighbours instead of a definition-less pet.
+        map.TryAdd(400990493,new(10444,false,1,50,0,0,false));
         ResolveNativeEggs(map);
         foreach(var (item,pet) in ModCatalog.Data.Pets)
             map.TryAdd(item,new(pet.Species,false,pet.Start,pet.Max,0,0,false));

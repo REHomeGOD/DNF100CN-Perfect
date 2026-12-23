@@ -93,14 +93,19 @@ public static partial class GiftCatalog
     internal static int CollectionGrade(long item)=>CollectionGrades.Value.GetValueOrDefault(item);
     private static readonly HashSet<long> CreatureConsumableIds = new(){ 24L, 25L, 26L };
     public static bool IsCreatureConsumable(long id) => CreatureConsumableIds.Contains(id);
+    // A creature itself must never be routed to the artifact tab, even if a
+    // future PVF/MOD table overlaps the artifact index. Creature identity
+    // (growth table or [creature] kind) wins over artifact classification;
+    // the tooltip's red/blue/green line only lists the pet's artifact slots.
     public static bool IsCreatureArtifact(long id) =>
-        id is >0 and <=uint.MaxValue && PetArtifacts.Items.ContainsKey((uint)id) || Kinds.Value.TryGetValue(id, out var kind) && kind.Contains("artifact");
+        !IsCreature(id) &&
+        (id is >0 and <=uint.MaxValue && PetArtifacts.Items.ContainsKey((uint)id) || Kinds.Value.TryGetValue(id, out var kind) && kind.Contains("artifact"));
     private static string Kind(long id,string declared)
     {
         if(AvatarSlot(id)>=0)return "avatar";
         if(IsCreatureConsumable(id))return "creature_food";
+        if(IsCreature(id))return "creature";
         if(IsCreatureArtifact(id))return "creature_artifact";
-        if(PetProgress.Known(id))return "creature";
         if(Kinds.Value.TryGetValue(id,out var kind))
         {
             if(kind.Contains("creature"))return "creature";

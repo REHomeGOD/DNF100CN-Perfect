@@ -149,7 +149,11 @@ public static partial class ModArchiveAdapter
             if(stacks.ContainsKey(id))throw new InvalidDataException($"新增编号 {id} 同时登记为装备和消耗品。");
             string kind=Word(text,"equipment type");
             bool avatar=kind.EndsWith(" avatar]",StringComparison.Ordinal);
-            if(!avatar && kind!="[flag]" && kind!="[title name]" && kind!="[creature]")continue;
+            // Register pet artifacts too: without a Kinds entry a MOD artifact
+            // reward fell through to the main equipment bag instead of the
+            // pet artifact tab (slots 160-215).
+            if(!avatar && kind!="[flag]" && kind!="[title name]" && kind!="[creature]" &&
+               kind is not ("[artifact red]" or "[artifact blue]" or "[artifact green]"))continue;
             data.Kinds.Add(id,kind);
             data.Binding.Add(id,Word(text,"attach type"));
             if(kind=="[flag]")
@@ -179,9 +183,11 @@ public static partial class ModArchiveAdapter
             if(kind=="[creature]")
             {
                 int pet=Number(text,"creature species",0);
-                if(!creatures.TryGetValue(pet,out var script))
+                // A MOD pet may reuse a native species already in creature.lst;
+                // only a genuinely new species needs its own .cre script.
+                if(!creatures.TryGetValue(pet,out var script) && !species.Contains(pet))
                     throw new InvalidDataException($"宠物 {id} 缺少新物种 {pet} 的 creature.lst 登记或 .cre 脚本。");
-                int first=Number(script,"start level",1),last=Number(script,"max level",first);
+                int first=script==null?1:Number(script,"start level",1),last=script==null?50:Number(script,"max level",first);
                 if(first<1||last<first||last>255)throw new InvalidDataException($"宠物 {id} 等级范围有误。");
                 data.Pets.Add((uint)id,new(pet,(byte)first,(byte)last));
             }

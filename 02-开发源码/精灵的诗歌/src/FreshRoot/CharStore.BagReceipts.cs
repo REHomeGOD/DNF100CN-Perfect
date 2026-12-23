@@ -197,6 +197,8 @@ public sealed partial class CharStore
                 pets.Add(new PetItem(slot,(uint)item,(uint)count));
             }
         }
+        // IsCreatureArtifact excludes known creatures, so pets/eggs below
+        // can never land in artifact slots 160-215.
         else if (GiftCatalog.IsCreatureArtifact(item))
         {
             var used = pets.Select(p=>p.Slot).ToHashSet();
