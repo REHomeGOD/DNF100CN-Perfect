@@ -25,7 +25,8 @@ public sealed partial class GameServer
         {
             var j=f.Journey.At(day);
             bool air=DanjinJourneyTable.AirRoute.Contains(win.Dungeon);
-            bool growth=DanjinJourneyTable.Growth.Contains(win.Dungeon);
+            bool growth=DanjinJourneyTable.Growth.Contains(win.Dungeon) ||
+                LevelAcceleration.Find(win.Dungeon)!=null;
             long[] p=[..j.Progress];
             if(p[2]<long.MaxValue) p[2]++;
             if(air && p[4]<long.MaxValue) p[4]++;

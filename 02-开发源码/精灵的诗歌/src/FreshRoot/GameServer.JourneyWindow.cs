@@ -39,7 +39,10 @@ public sealed partial class GameServer
         var bytes=new List<byte>(78);
         Wire.PutU32(bytes,(uint)j.Power);
         int level=1+DanjinJourneyTable.Gifts.Count(g=>g.Slot%3==2 && j.Power>=g.Power);
-        Wire.PutU16(bytes,checked((ushort)Math.Min(level,DanjinJourneyTable.PowerStepForSendAll)));
+        // 客户端读的是 (阶段-1)：发 1 会显示 02 阶段并以 500 为基数，
+        // 探索度 70 就变成 -430/750。九阶段全完成才发 10。
+        Wire.PutU16(bytes,checked((ushort)(level>=DanjinJourneyTable.PowerStepForSendAll
+            ? DanjinJourneyTable.PowerStepForSendAll : level-1)));
         for (int slot=0;slot<12;slot++)
         {
             Wire.PutU32(bytes,(uint)Math.Min(int.MaxValue,JourneyValue(f,slot)));

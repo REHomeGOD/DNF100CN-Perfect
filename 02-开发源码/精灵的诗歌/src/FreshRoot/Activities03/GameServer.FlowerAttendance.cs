@@ -39,10 +39,42 @@ public sealed partial class GameServer
     private static Letter FlowerLetter03(FestivalRules.Award a) =>
         new("赛丽亚","赛丽亚的瑰丽花篮","[赛丽亚的瑰丽花篮]活动奖励已到达， 请注意查收。",a.Item,a.Count);
 
+    // 签到说明是通关 2 次后奖励自动发邮箱。此前必须回城打开花篮再点一次，
+    // 只看面板就是 0/2 且没信。回城下发进度前先自动签到，手动领取仍保留防重。
+    private async Task AutoFlowerSign03Async(Stream stream,GameSession s)
+    {
+        string milestone="";
+        bool ok=await FestivalOperationAsync(stream,s,2370,(row,old,day)=>
+        {
+            if (row.Level<17 || old.Flower03.Day>day || old.FlowerDay>=day) return null;
+            var p=old.Flower03.At(day,old.FlowerCount);
+            int begin=old.FlowerCount;
+            if (begin<0 || begin>=FestivalRules.Flowers.Length || p.Proper<2) return null;
+            bool weekend=DateOnly.FromDayNumber(day).DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
+            int end=Math.Min(begin+(weekend?2:1),FestivalRules.Flowers.Length);
+            var daily=new List<Letter>();
+            for (int i=begin;i<end;i++)
+            {
+                var prize=FestivalRules.Flowers[i];
+                if (prize.Threshold!=i) return null;
+                daily.Add(FlowerLetter03(prize));
+            }
+            milestone=string.Join("、",FestivalRules.Bouquets.Where((g,i)=>g.Threshold>begin &&
+                p.Available(i,end)).Select(g=>g.Threshold));
+            return new(old with {FlowerCount=end,FlowerDay=day,
+                Flower03=p with {LastStart=begin,DailyRecipient=row.Id}},null,daily.ToArray());
+        });
+        if (ok && CurrentPlayer(s))
+            await ActivityTextAsync(stream,s,"赛丽亚的瑰丽花篮 · 今日签到完成，奖励已寄到邮箱。"+
+                (milestone.Length==0 ? "" : $"第 {milestone} 格累计奖励可另点领取。"));
+    }
+
     private async Task PublishFlower03Async(Stream stream,GameSession s,Festival? beforeClear=null)
     {
         if (!CurrentPlayer(s) || s.Selected is not {} row || row.AccountId!=s.Account ||
             _store.PostgresUp || !VisibleTogether(2370)) return;
+        await AutoFlowerSign03Async(stream,s);
+        if (!CurrentPlayer(s) || s.Selected?.Id!=row.Id) return;
         var state=await EnsureAuctionStateAsync();
         byte[] data=new byte[37];
         string? hint=null;

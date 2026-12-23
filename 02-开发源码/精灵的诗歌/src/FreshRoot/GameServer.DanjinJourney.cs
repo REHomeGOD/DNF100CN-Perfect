@@ -59,7 +59,11 @@ public sealed partial class GameServer
             if(fact==JourneyFact.Clear)
             {
                 if(!s.SettlementPublished) return;
-                growth=DanjinJourneyTable.Growth.Contains(s.DungeonId);
+                // 每周「通关成长加速活动地下城」认加速路线本身，
+                // 原表四图是旧成长副本，95xx 加速图不在表内。
+                growth=DanjinJourneyTable.Growth.Contains(s.DungeonId) ||
+                    s.AccelerationRun is {} acc && acc.Character==row.Id &&
+                    acc.Route.Dungeon==s.DungeonId;
                 air=DanjinJourneyTable.AirRoute.Contains(s.DungeonId);
                 if(!proper && !growth && !air) return;
             }

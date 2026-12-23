@@ -95,6 +95,12 @@ public sealed partial class GameServer
     // own event switch, caps, item conditions, pickup checks and receipt deduplication.
     private bool ActivityRecommended(GameSession s,CharRow row,bool clear)
     {
+        // 成长加速副本入场已按路线等级区间门控，是活动角色练级期的推荐地下城。
+        // 此前通用活动（花篮/世界树/流浪之旅/累计签到等）只认普通推荐表，
+        // 加速通关与其中消灭的怪物全部漏计，面板永远 0。
+        if (s.AccelerationRun is {} acc && acc.Character==row.Id &&
+            acc.Route.Dungeon==s.DungeonId && (!clear || s.SettlementPublished))
+            return true;
         var run=EventCampaign(s);
         if (AdventureRules.RecommendedDungeon(s.DungeonId,run?.Level??row.Level)) return true;
         if (run is not {Fought:true} || run.Character!=row.Id) return false;
