@@ -218,20 +218,39 @@ internal static class ModCatalog
         }
 
         bool stormPack = false;
+        bool collectionPack = false;
+        bool outfitPack = false;
         if (root.TryGetProperty("Packs", out var packs) && packs.ValueKind == JsonValueKind.Array)
         {
             try { stormPack = StormWeekly.Included(root); } catch { }
             foreach (var p in packs.EnumerateArray())
+            {
                 if (p.TryGetProperty("RepairKey", out var key) && key.ValueKind == JsonValueKind.String &&
                     key.GetString() is { Length: > 0 } name &&
                     (!p.TryGetProperty("Enabled", out var en) || en.ValueKind != JsonValueKind.False))
                     Repairs.Add(name);
+                // 與清單.json 路徑一致：典藏合併包的啟用與哈希決定 CollectionEnabled，
+                // 它同時是成長加速多角色、1 級轉換提示與聊天命令的前提。
+                try
+                {
+                    if (p.ValueKind == JsonValueKind.Object &&
+                        p.TryGetProperty("Enabled", out var enabled) &&
+                        enabled.ValueKind is JsonValueKind.True or JsonValueKind.False &&
+                        p.TryGetProperty("Files", out var files) && files.ValueKind == JsonValueKind.Array)
+                    {
+                        outfitPack |= IsCollection(p, true);
+                        collectionPack |= outfitPack || IsCollection(p, false);
+                    }
+                }
+                catch { }
+            }
         }
 
         _stormWeek = Flag("Storm", Flag("MOD-0012", Flag("StormWeek", true)));
         if (stormPack) _stormWeek = true;
         _gallery = Flag("Gallery", true);
-        _outfitTiers = Flag("OutfitTiers", Flag("MOD-0002", rules.Gifts.Count > 0 || rules.Shop.Count > 0));
+        _outfitTiers = outfitPack || Flag("OutfitTiers", Flag("MOD-0002", rules.Gifts.Count > 0 || rules.Shop.Count > 0));
+        _collectionEnabled = collectionPack || Flag("CollectionEnabled") || Flag("Collection");
         return true;
     }
 }
