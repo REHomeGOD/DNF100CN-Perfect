@@ -74,54 +74,59 @@ public static class GuildClientPackets
         return w.ToArray();
     }
 
-    // N70：CN100 读取器格式（对照 1.1 Packets.GuildInfo）。
-    // 旧版把「是否会长」写进等级位、职级位写 0，客户端因此显示 Lv1 且「尚未加入公会」。
     public static byte DisplayLevel(Guild g) =>
         (byte)Math.Min(Math.Max(1, (int)g.GuardianLevel) * 10,
             CharStore.GuildClassOf(g) * 10 + CharStore.GuildLevelOf(g));
 
+    // N70：100 客户端原版结构。注意与 1.1 Packets.GuildInfo 逐字段等长但语义不同：
+    // 头字节=是否会长、公告后首字节=职级、中段 mark/Funds/介绍/会长名/容量/宣传、
+    // 职级行按 grade 索引（0 行空名）、尾部成长段 Class/Level/Exp/PublicFunds/Crystal。
+    // 按 1.1 语义写会让信息窗口显示 Lv5（Tier 槽被读作 Level）、结晶显示公会点等错位。
     public static byte[] Info(Guild g, byte grade, int characterId = 0)
     {
         var w = new List<byte>();
         PutText(w, g.Name, 50);
-        w.Add(DisplayLevel(g));
+        w.Add(grade == 1 ? (byte)1 : (byte)0);
         w.Add(0);
         Wire.PutU16(w, (ushort)Math.Min(ushort.MaxValue, g.Members.Count));
         w.Add(0);
         PutBlockText(w, g.Notice ?? "", 256, true);
-        w.Add(grade is >= 1 and <= 5 ? grade : (byte)4);
-        w.Add(0); w.Add(0);
-        Wire.PutU32(w, 0);
-        Wire.PutU32(w, (uint)Math.Clamp(g.CreatedAt, 0, uint.MaxValue));
-        PutBlockText(w, g.Notice ?? "", 256, true);
+        w.Add(grade is >= 1 and <= 5 ? grade : (byte)4); w.Add(0); w.Add(0);
+        uint mark = g.Mark is > 0 and <= 15 ? g.Mark : 1u;
+        Wire.PutU32(w, mark);
+        Wire.PutU32(w, (uint)Math.Clamp(g.Funds, 0, uint.MaxValue));
+        PutText(w, string.IsNullOrWhiteSpace(g.Introduction) ? (g.Notice ?? "") : g.Introduction, 1024);
         PutText(w, MasterName(g), 17);
-        Wire.PutU16(w, 1000);
-        PutBlockText(w, "", 256, true);
-        string[] gradeNames = { "会长", "副会长", "优秀会员", "普通会员", "新会员", "临时会员" };
+        Wire.PutU16(w, (ushort)Math.Clamp(g.EffectiveMemberCapacity, 0, ushort.MaxValue));
+        PutBlockText(w, string.IsNullOrWhiteSpace(g.Promotion) ? (string.IsNullOrWhiteSpace(g.Introduction) ? (g.Notice ?? "") : g.Introduction) : g.Promotion, 256, true);
+        string[] gradeNames = { "", "会长", "副会长", "高级会员", "普通会员", "新进会员" };
         for (int i = 0; i < 6; i++)
         {
-            Wire.PutU32(w, i == 0 ? 0x7fffffffu : 0u);
+            Wire.PutU32(w, Permissions((byte)i));
             byte[] nb = Gbk.GetBytes(gradeNames[i]);
             w.AddRange(nb);
             w.AddRange(new byte[24 - nb.Length]);
         }
-        w.Add(0); // 已购买服务计数（CN100 固定段）
-        Wire.PutU32(w, (uint)Math.Clamp(g.Funds, 0, uint.MaxValue));
-        w.Add(0);
-        Wire.PutU32(w, 0); // wins
-        w.Add(0);
-        g.Members.TryGetValue(characterId, out var self);
-        Wire.PutU32(w, (uint)Math.Clamp(self?.Contribution ?? 0, 0, uint.MaxValue));
-        Wire.PutU32(w, (uint)Math.Clamp(self?.MonthlyContribution ?? 0, 0, uint.MaxValue));
-        Wire.PutU32(w, 0); Wire.PutU32(w, 0); Wire.PutU16(w, 0);
+        var contents = g.PurchasedContents.OrderBy(x => x).ToArray();
+        w.Add((byte)Math.Min(contents.Length, 255));
+        foreach (uint id in contents.Take(255))
+        {
+            w.Add((byte)id); Wire.PutU32(w, 0); w.Add(0); Wire.PutU32(w, 0);
+        }
+        // 100 客户端固定 28B 段
+        Wire.PutU32(w, 0); w.Add(0); Wire.PutU32(w, 0); w.Add(0);
+        Wire.PutU32(w, 0); Wire.PutU32(w, 0); Wire.PutU32(w, 0); Wire.PutU32(w, 0); Wire.PutU16(w, 0);
         w.Add(0); w.Add(0);
-        Wire.PutU32(w, 0); w.Add(0); Wire.PutU32(w, 0);
-        Wire.PutU32(w, g.GuildCrystal);
-        Wire.PutU32(w, (uint)Math.Max(1, (int)g.GuardianLevel));
-        w.AddRange(BitConverter.GetBytes((long)Math.Min(g.Experience, (ulong)long.MaxValue)));
+        Wire.PutU32(w, g.Tags);
+        w.Add(g.RecruitmentMode);
         Wire.PutU32(w, 0);
-        Wire.PutU32(w, (uint)Math.Clamp(g.Funds, 0, uint.MaxValue));
-        Wire.PutU32(w, (uint)Math.Clamp(g.GuildPoints, 0, uint.MaxValue));
+        // 29B 成长/资金段：Class/Level/Experience/TodayExp/PublicFunds/GuildCrystal/Mode
+        Wire.PutU32(w, CharStore.GuildClassOf(g));
+        Wire.PutU32(w, CharStore.GuildLevelOf(g));
+        w.AddRange(BitConverter.GetBytes(g.Experience));
+        Wire.PutU32(w, 0);
+        Wire.PutU32(w, g.PublicFunds);
+        Wire.PutU32(w, g.GuildCrystal);
         w.Add(0);
         return w.ToArray();
     }
@@ -158,41 +163,35 @@ public static class GuildClientPackets
         return w.ToArray();
     }
 
-    // C67/C139/C140/C141：CN100 读取器格式（对照 1.1 Packets.GuildMembers）。
+    // C67/C139/C140/C141：100 客户端原版行结构（u16=等级、职级在行中段末位）。
+    // 按 1.1 GuildMembers 写会把角色 ID 读成等级（本人 ID=1 显示 Lv1）。
     public static byte[] Members(Guild g, Func<int, CharRow?> lookup, Func<int, byte>? channel, bool all, int who = 0, byte region = 0, ushort op = 140)
     {
-        bool first = op is 67 or 140;
         var w = new List<byte> { 1 };
         Wire.PutU32(w, (uint)g.Id);
-        if (first)
-        {
-            PutText(w, g.Name, 31);
-            Wire.PutU16(w, (ushort)Math.Min(ushort.MaxValue, g.Members.Count));
-        }
-        Wire.PutU16(w, (ushort)(first ? Math.Min(ushort.MaxValue, g.Members.Count) : 0));
-        if (first) foreach (var kv in g.Members.OrderBy(k => k.Key))
+        PutText(w, g.Name, 31);
+        int count = g.Members.Count;
+        Wire.PutU16(w, (ushort)Math.Min(ushort.MaxValue, count));
+        Wire.PutU16(w, (ushort)Math.Min(ushort.MaxValue, count));
+        foreach (var kv in g.Members.OrderBy(k => k.Key))
         {
             var ch = lookup(kv.Key);
-            bool live = kv.Key == who;
+            byte grade = GradeByte(g, kv.Key);
             Wire.PutU32(w, (uint)kv.Key);
             PutText(w, kv.Value.Name ?? "", 31);
-            PutText(w, "", 21);
-            Wire.PutU16(w, (ushort)(live ? kv.Key : 0));
+            PutText(w, kv.Value.Memo ?? "", 21);
+            Wire.PutU16(w, (ushort)Math.Clamp(ch?.Level ?? 1, 0, 65535));
             w.Add((byte)Math.Clamp(ch?.Job ?? 0, 0, 255));
             w.Add(ch == null ? (byte)0 : CharStore.GetGrowType(ch));
-            w.Add((byte)Math.Clamp(ch?.Level ?? 1, 0, 255));
-            w.Add(live ? (byte)1 : (byte)0);
-            w.Add(live ? (byte)1 : (byte)255); // CN100 读取器：本人=1，其余=255（对照 1.1 GuildMembers），写频道号会让本人行不被识别
-            w.Add(GradeByte(g, kv.Key));
-            w.Add(live ? (byte)1 : (byte)0);
-            w.Add(region);
-            Wire.PutU32(w, (uint)Math.Clamp(kv.Value.Contribution, 0, uint.MaxValue));
-            Wire.PutU32(w, (uint)Math.Clamp(kv.Value.MonthlyContribution, 0, uint.MaxValue));
-            w.Add(0);
-            PutText(w, kv.Value.Memo ?? "", 31);
-            w.Add(0);
-            w.Add(region); w.Add(0);
-            w.Add(live ? (byte)1 : (byte)0);
+            w.Add(1); w.Add(0);
+            w.Add(channel?.Invoke(kv.Key) ?? (byte)255);
+            w.Add(1); w.Add(0);
+            w.Add(grade);
+            Wire.PutU32(w, 0);
+            Wire.PutU32(w, (uint)kv.Key);
+            w.Add(1);
+            PutText(w, "", 31);
+            w.Add(1); w.Add(1); w.Add(0); w.Add(0);
             Wire.PutU32(w, 0); Wire.PutU32(w, 0); Wire.PutU32(w, 0);
             w.Add(0); w.Add(0);
         }
@@ -200,23 +199,30 @@ public static class GuildClientPackets
         return w.ToArray();
     }
 
-    // C1447/C1448：CN100 读取器格式（对照 1.1 Packets.GuildGrades）。
+    // C1447/C1448：100 客户端原版职级行（行首恒 1、grade 位、尾两字节 0），128 行分页续传。
     public static List<(ushort Opcode, byte[] Body)> MemberGradePages(Guild g, Func<int, CharRow?>? lookup = null, int who = 0, byte region = 0, ushort op = 1447)
     {
+        var pages = new List<(ushort, byte[])>();
         var members = g.Members.OrderBy(k => k.Key).ToArray();
-        var w = new List<byte> { 1 };
-        Wire.PutU32(w, (uint)g.Id);
-        if (op == 1447) Wire.PutU16(w, (ushort)Math.Min(ushort.MaxValue, members.Length));
-        Wire.PutU16(w, (ushort)(op == 1447 ? Math.Min(ushort.MaxValue, members.Length) : 0));
-        if (op == 1447) foreach (var kv in members)
+        const int rowsPerPage = 128;
+        for (int offset = 0; offset < Math.Max(1, members.Length); offset += rowsPerPage)
         {
-            w.Add(region);
-            PutText(w, kv.Value.Name ?? "", 50);
-            w.Add(GradeByte(g, kv.Key));
-            w.Add((byte)Math.Clamp(lookup?.Invoke(kv.Key)?.Level ?? 1, 0, 255));
-            w.Add(kv.Key == who ? (byte)1 : (byte)0);
+            int count = Math.Min(rowsPerPage, Math.Max(0, members.Length - offset));
+            var w = new List<byte> { 1 };
+            Wire.PutU32(w, (uint)g.Id);
+            if (offset == 0) Wire.PutU16(w, (ushort)Math.Min(ushort.MaxValue, members.Length));
+            Wire.PutU16(w, (ushort)count);
+            for (int i = offset; i < offset + count; i++)
+            {
+                w.Add(1);
+                PutText(w, members[i].Value.Name ?? "", 50);
+                w.Add(GradeByte(g, members[i].Key));
+                w.Add(0); w.Add(0);
+            }
+            pages.Add((offset == 0 ? (ushort)1447 : (ushort)1448, w.ToArray()));
+            if (members.Length == 0) break;
         }
-        return new List<(ushort, byte[])> { (op, w.ToArray()) };
+        return pages;
     }
 
     public static byte[] Directory(uint total, byte page, IReadOnlyList<Guild> guilds, IReadOnlyList<(uint Guild, string Character)>? accountMembers = null)
@@ -541,14 +547,13 @@ public sealed partial class GameServer
             await SendAsync(stream, s, 0, 58, GuildClientPackets.MemberJoined(g, s.Selected.Id, s.Selected.Name), what + "-58");
         await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(g, grade, s.Selected?.Id ?? 0), what + "-70");
         // 不发 N127：1.1 登录序只有 58→70，仓库自创的单字节 127 会干扰客户端入会状态。
-        if (hall) await SendAsync(stream, s, 0, 1819, GuildClientPackets.Hall(g), what + "-1819");
+        // 不发 N1819：1.1 从不下发此 noti，仓库自创 Hall 包紧跟 N70 会干扰公会信息窗口。
     }
 
     private async Task SendGuildInfoToSessionAsync(GameSession target, Guild g, byte grade, string what)
     {
         if (target.Stream == null) return;
         await SendToSessionAsync(target, 0, 70, GuildClientPackets.Info(g, grade, target.Selected?.Id ?? 0), what + "-70");
-        await SendToSessionAsync(target, 0, 1819, GuildClientPackets.Hall(g), what + "-1819");
     }
 
     private async Task SendGuildActor2Async(GameSession target, string what)
@@ -712,7 +717,6 @@ public sealed partial class GameServer
                     await SendGuildInfoAsync(stream, s, g, 1, "guild-created", hall: false);
                     await SendGuildActor2Async(s, "guild-created-actor2");
                     await SendGuildBagAsync(stream, s, "guild-created-bag");
-                    await SendAsync(stream, s, 0, 1819, GuildClientPackets.Hall(g), "guild-created-1819");
                     _log.Write($"DIAG guild-created id={s.Selected.Id} guild={g.Id} name={g.Name} master={g.Master} display={GuildClientPackets.DisplayLevel(g)} gold={CharStore.GetGold(s.Selected)}");
                     break;
                 }
@@ -720,7 +724,12 @@ public sealed partial class GameServer
                 case 1761:
                 {
                     var g = _store.GuildMembership(s.Selected.Id);
-                    if (g != null) await SendGuildInfoAsync(stream, s, g, g.GradeOf(s.Selected.Id), "guild-refresh");
+                    if (g != null)
+                    {
+                        // 1.1 顺序：先回 type1 Ack339 再发 N70，缺 Ack 时信息窗口控件停留在占位符。
+                        if (op == 339) await SendAsync(stream, s, 1, 339, GuildClientPackets.Accepted(), "guild-refresh-ack339");
+                        await SendGuildInfoAsync(stream, s, g, g.GradeOf(s.Selected.Id), "guild-refresh");
+                    }
                     break;
                 }
                 case 67:
