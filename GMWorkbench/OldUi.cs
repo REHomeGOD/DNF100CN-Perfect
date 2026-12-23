@@ -101,7 +101,7 @@ th{background:#f8fafc;color:#475569;font-weight:600}
     </div>
     <input id="char-filter" type="search" placeholder="篩選角色名 / 帳號 / ID">
     <div id="char-list" class="char-list">載入角色中…</div>
-    <p class="hint">舊版工作台介面，改存檔文件生效：每次修改會自動重啟遊戲服（短暫斷線），改完重新登入即可。</p>
+    <p class="hint">舊版工作台介面，線上熱更新：修改經遊戲服 GM 通道即時生效，不停服、不斷線（在線角色請在城鎮，副本中會被拒絕）。通道不可用時才會回退停服寫入並跳提示。</p>
   </aside>
 
   <main>
@@ -148,7 +148,7 @@ th{background:#f8fafc;color:#475569;font-weight:600}
 
       <div class="grid2">
         <div class="card">
-          <h3>發送物品郵件（停服寄出，啟服後領取）</h3>
+          <h3>發送物品郵件（線上寄出，在線即時提醒）</h3>
           <div class="row">
             <label class="field">物品 ID<input id="m-item" type="number" placeholder="點上方搜尋結果自動填入"></label>
             <label class="field">數量<input id="m-count" type="number" value="1" min="1"></label>
@@ -172,7 +172,7 @@ th{background:#f8fafc;color:#475569;font-weight:600}
     </section>
 
     <section id="pane-role" class="pane">
-      <div class="notice">提醒：等級、金幣、點券、疲勞值修改時遊戲服會自動重啟，改完重新登入即可生效。</div>
+      <div class="notice">提醒：等級、金幣、點券、疲勞值線上即時生效，在線角色請先回城鎮再修改。</div>
       <div class="grid2">
         <div class="card">
           <h3>等級調整 (1–100)</h3>
@@ -256,7 +256,7 @@ th{background:#f8fafc;color:#475569;font-weight:600}
         <div class="scroll-box">
           <table>
             <thead><tr><th>欄位</th><th>物品 ID</th><th>強化/增幅</th><th>鍛造</th><th>調整操作</th></tr></thead>
-            <tbody id="gear-tbody"><tr><td colspan="5" class="hint">點擊「讀取角色裝備」載入穿戴與背包可編輯裝備（需角色離線修改）。</td></tr></tbody>
+            <tbody id="gear-tbody"><tr><td colspan="5" class="hint">點擊「讀取角色裝備」載入穿戴與背包可編輯裝備（在線城鎮或離線皆可）。</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -334,6 +334,7 @@ async function api(url, body){
   if(!j.ok){
     throw new Error(j.error || '操作失敗');
   }
+  if(j.data && j.data.fallbackNote) toast(j.data.fallbackNote,'err');
   return j;
 }
 const gm=(op, payload)=>api('/api/gm', {op, payload});
@@ -357,7 +358,7 @@ async function refreshAll(){
     const onCnt = chars.filter(c=>c.online).length;
     $('pill-online').textContent = '在線 ' + onCnt + ' / ' + chars.length + ' 人';
     $('pill-cat').textContent = d.catalogLoading ? 'PVF 索引載入中…' : (d.catalogSource || ('PVF ' + (d.catalogCount||0) + ' 筆'));
-    $('pill-conn').textContent = '連線正常 (' + (d.backend||'local-file') + ')';
+    $('pill-conn').textContent = d.gmChannel ? '熱更新通道正常（不停服）' : '熱更新通道不可用（寫入將停服回退）';
     if(!selId && chars.length) selId = chars[0].characterId;
     renderChars();
   }catch(e){
@@ -513,7 +514,7 @@ $('btn-q-level').onclick = async () => {
     const token = prev.data && prev.data.token;
     if(!token) throw new Error('目前沒有可批次完成的等級範圍任務');
     await gm('quest-level',{characterId:cid, token, awaken:false, faction:0});
-    toast('已完成等級範圍內主線任務，請重新登入查看');
+    toast('已完成等級範圍內主線任務，任務欄即時刷新');
   }catch(e){ toast(e.message,'err'); }
 };
 $('btn-q-comp').onclick = async () => {

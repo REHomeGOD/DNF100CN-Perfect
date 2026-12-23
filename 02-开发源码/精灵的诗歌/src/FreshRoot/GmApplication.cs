@@ -64,6 +64,85 @@ public sealed class GmApplication
             return await _game.TestClearRoomNowAsync(payload.GetProperty("charId").GetInt32());
 		case "characters":
 			return Characters();
+		// GM 熱更新（工作台經 gm-http 通道）：帶在線/公會/貨幣的面板形狀。
+		case "workbench-characters":
+			return _store.GmWorkbenchCharacters(id => (_game.IsOnline(id), _game.GmTownReady(id)));
+		case "guild-status":
+			return _store.GmGuildStatus();
+		case "guild-max":
+		{
+			var data = _store.GmGuildMax(payload);
+			await _game.RefreshGmGuildAsync();
+			return data;
+		}
+		case "guild-create":
+		{
+			var data = _store.GmGuildCreate(payload);
+			await _game.RefreshGmGuildAsync();
+			return data;
+		}
+		case "guild-join":
+		{
+			var data = _store.GmGuildJoin(payload);
+			await _game.RefreshGmGuildAsync();
+			return data;
+		}
+		case "guild-leave":
+		{
+			var data = _store.GmGuildLeave(payload);
+			await _game.RefreshGmGuildAsync();
+			return data;
+		}
+		case "create-account":
+		{
+			string account = payload.TryGetProperty("account", out var accEl)
+				&& accEl.ValueKind == JsonValueKind.String ? (accEl.GetString() ?? "").Trim() : "";
+			string password = payload.TryGetProperty("password", out var pwEl)
+				&& pwEl.ValueKind == JsonValueKind.String ? pwEl.GetString() ?? "" : "";
+			if (account.Length < 1 || password.Length == 0)
+				throw new InvalidDataException("請填寫帳號與密碼。");
+			// 同舊面板：已存在帳號即重置密碼。
+			_store.CreateAccount(account, password);
+			_log.Write("gm create-account account=" + account);
+			return new { account };
+		}
+		case "tutorial-finish":
+		{
+			int cid = payload.TryGetProperty("characterId", out var cidEl)
+				&& cidEl.TryGetInt32(out int cidVal) ? cidVal : 0;
+			var targets = cid > 0
+				? new[] { RequireCharacter(cid) }
+				: _store.ListAllCharacters().ToArray();
+			int updated = 0;
+			foreach (var row in targets)
+			{
+				if (CharStore.IsTutorialFinished(row)) continue;
+				// 經 EditGmCharacterAsync：在線城鎮角色同步替換會話行；
+				// 副本中的角色跳過（不擋其他角色），下次再標即可。
+				try
+				{
+					await _game.EditGmCharacterAsync(row.Id, operation, payload, () =>
+					{
+						if (_store.SetTutorialFinished(row.AccountId, row.Id) == null)
+							throw new InvalidDataException("找不到角色 ID=" + row.Id + "。");
+						updated++;
+						return Task.FromResult<object?>(null);
+					});
+				}
+				catch (InvalidDataException) when (cid == 0) { /* 副本中跳過 */ }
+			}
+			return new { characterId = cid, checkedCount = targets.Length, updatedCount = updated };
+		}
+		case "inbox-clear":
+		{
+			CharRow row = RequireCharacter(RequireCharacterId(payload));
+			int removed = await _game.GmClearInboxAsync(row.Id);
+			return new
+			{
+				characterId = row.Id, accountId = row.AccountId, removed,
+				note = "已清空該角色郵箱並保存。",
+			};
+		}
 		case "gm-panel":
         case "gm-panel-edit":
             return await _game.GmPanelAsync(RequireCharacter(RequireCharacterId(payload)),payload,operation=="gm-panel-edit");
@@ -264,6 +343,30 @@ public sealed class GmApplication
 	{
 		CharRow charRow = RequireCharacter(RequireCharacterId(payload));
 		bool flag = payload.TryGetProperty("full", out var value) && value.ValueKind == JsonValueKind.True;
+		// 工作台 set 語意：直接設疲勞值，超過上限抬上限（999 按鈕）。
+		if (payload.TryGetProperty("set", out var setEl) && setEl.ValueKind == JsonValueKind.True)
+		{
+			if (!payload.TryGetProperty("amount", out var setAmt) || !setAmt.TryGetInt32(out int target) || target < 0)
+				throw new InvalidDataException("set 的 amount 不能小於 0。");
+			if (_game.IsInDungeon(charRow.Id))
+				throw new InvalidDataException("角色正在副本里：回城后再恢復疲劳，副本内不改。");
+			int beforeLimit = CharStore.GetFatigueLimit(charRow);
+			int beforeFatigue = CharStore.GetFatigue(charRow);
+			CharRow afterRow = _store.GmSetFatigueExact(charRow.AccountId, charRow.Id, target)
+				?? throw new InvalidDataException("疲劳修改没有生效，什么都没改。");
+			int afterLimit = CharStore.GetFatigueLimit(afterRow);
+			int afterFatigue = CharStore.GetFatigue(afterRow);
+			return new
+			{
+				characterId = charRow.Id,
+				beforeUsed = Math.Max(0, beforeLimit - beforeFatigue),
+				beforeMaximum = beforeLimit,
+				afterUsed = Math.Max(0, afterLimit - afterFatigue),
+				afterMaximum = afterLimit,
+				recovered = afterFatigue - beforeFatigue,
+				note = "已更新疲勞，城鎮角色同步刷新。",
+			};
+		}
 		int value2 = 0;
 		if (!flag && (!payload.TryGetProperty("amount", out var value3) || !value3.TryGetInt32(out value2) || value2 <= 0))
 		{
@@ -598,6 +701,7 @@ public sealed class GmApplication
 			throw new InvalidDataException("强化/增幅发放暂不支持：服务端背包没有装备强化/增幅实例模型（背包只存 slot/itemId/count，邮件附件只存 itemId/count），带强化/增幅的装备发到邮箱、领取后会丢属性；请先发 +0 装备（enhance=0），等装备实例模型实现后再发强化/增幅装。");
 		}
 		string text = payload.TryGetProperty("text", out var textEl) && textEl.ValueKind == JsonValueKind.String ? textEl.GetString() ?? "" : "";
+		if (string.IsNullOrWhiteSpace(text) && payload.TryGetProperty("subject", out var subjEl) && subjEl.ValueKind == JsonValueKind.String) text = subjEl.GetString() ?? "";
 		string requestId = payload.TryGetProperty("requestId", out var reqEl) && reqEl.ValueKind == JsonValueKind.String ? reqEl.GetString() ?? "" : "";
 		string title = string.IsNullOrWhiteSpace(text) ? "GM发放" : text;
 		string body = $"GM发放：物品 {itemId}×{count}。" + (gold > 0 ? $"金币 {gold}。" : "") + (requestId.Length > 0 ? $"（requestId={requestId}）" : "") + "请在邮箱领取。";

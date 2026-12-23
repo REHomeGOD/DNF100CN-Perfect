@@ -10,8 +10,10 @@ namespace FreshRoot;
 public sealed partial class GameServer
 {
     // 与角色请求、选角、结算定时器使用同一把锁。界面的状态仅作提示。
+    // 不要求玩家連線是 loopback：雲端玩家遠端連入，GM 通道本身已是
+    // loopback+token 鑑權（gm-http）或本機命名管道，編輯權限由通道把關。
     internal bool GmTownReady(int id) =>
-        _online.TryGetValue(id,out var s) && s.IsLoopback && s.Stream != null && CurrentPlayer(s) &&
+        _online.TryGetValue(id,out var s) && s.Stream != null && CurrentPlayer(s) &&
         s.Selected?.Id == id && s.Phase == "Town" && s.PendingRoom == null && s.SpecialRunKind == 0 &&
         s.AccelerationRun == null && s.GrowthRun == null && s.ForestRun == null && s.MiangRun == null &&
         s.Sirocco == null && s.Ozma == null;
@@ -51,6 +53,37 @@ public sealed partial class GameServer
             return result;
         }
         finally { _testCommandContext.Value = false; _testCommandGate.Release(); }
+    }
+
+    // 公會熱更新後刷新所有在線城鎮角色的公會顯示（加入/退出/滿級/改名）。
+    // 與玩家請求同一把鎖，避免與角色操作交錯下發。
+    internal async Task RefreshGmGuildAsync()
+    {
+        if (_testCommandContext.Value) { await RefreshGmGuildCoreAsync(); return; }
+        if (!await _testCommandGate.WaitAsync(3000)) return;
+        _testCommandContext.Value = true;
+        try { await RefreshGmGuildCoreAsync(); }
+        finally { _testCommandContext.Value = false; _testCommandGate.Release(); }
+    }
+
+    private async Task RefreshGmGuildCoreAsync()
+    {
+        foreach (var (id, s) in _online.ToArray())
+        {
+            if (!GmTownReady(id) || s.Stream is not { } stream || s.Selected is not { } row)
+                continue;
+            try
+            {
+                if (_store.GuildFor(row, DateTimeOffset.UtcNow) is { } view)
+                    await GuildShowAsync(stream, s, view);
+                else
+                    await SendAsync(stream, s, 0, 151, Array.Empty<byte>(), "gm-guild-left");
+            }
+            catch (Exception error)
+            {
+                _log.Write($"GM guild refresh failed char={id} {error.GetType().Name}");
+            }
+        }
     }
 
     private async Task SyncGmEditAsync(GameSession s,CharRow before,string op,string panel)

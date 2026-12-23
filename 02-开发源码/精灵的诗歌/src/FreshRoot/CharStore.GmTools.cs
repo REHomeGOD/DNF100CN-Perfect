@@ -134,8 +134,11 @@ public sealed partial class CharStore
         var entry=CountsGm.SingleOrDefault(x=>x.Key==args.GetProperty("key").GetString());
         int value=args.GetProperty("value").GetInt32();
         var root=JsonNode.Parse(NormalizeDungeonCountsState(row.StateJson,now,out _))!.AsObject();
-        if(entry.Key==null||value<0||value>entry.Limit||args.GetProperty("day").GetString()!=FatigueDay(now)
-            ||ReadCount(root,entry.Key)!=args.GetProperty("before").GetInt32()||ReadCount(root,entry.Key)==value)
+        // day/before 是啟動器面板的防 stale 護欄；工作台不帶時不強制
+        // （帶了仍校驗），value 本身仍受上限約束。
+        bool staleDay=args.TryGetProperty("day",out var dayEl)&&dayEl.GetString()!=FatigueDay(now);
+        bool staleBefore=args.TryGetProperty("before",out var beforeEl)&&ReadCount(root,entry.Key??"")!=beforeEl.GetInt32();
+        if(entry.Key==null||value<0||value>entry.Limit||staleDay||staleBefore)
             throw new InvalidDataException("次数无变化、已刷新或超过范围。");
         root[entry.Key]=value;
         return SaveGm(row,root,$"{entry.Title} 已用 {value} 次。");
@@ -153,21 +156,32 @@ public sealed partial class CharStore
             .Where(x=>EditableGear(x.item)&&!LockedForCraft(root,x.slot))
             .Select(x=>new{x.slot,x.item,state=records.GetValueOrDefault(x.slot)??new CraftState(x.item)})
             .Where(x=>x.state.Item==x.item&&x.state.Type is >=0 and <=4&&x.state.GrowthUntil==0&&x.state.PrivilegeLease==0)
-            .Select(x=>(object)new{slot=x.slot,item=x.item,level=x.state.Upgrade,attribute=x.state.Type,forge=x.state.Forge,
+            .Select(x=>(object)new{slot=x.slot,item=x.item,itemId=x.item,
+                location=x.slot>=65536?"穿戴 "+(x.slot-65536):"背包 "+x.slot,
+                level=x.state.Upgrade,attribute=x.state.Type,forge=x.state.Forge,
                 token=GearGuard(row,x.slot)}).ToArray();
     }
     internal object ChangeGear(CharRow row,JsonElement args)
     {
-        int slot=args.GetProperty("slot").GetInt32(),level=args.GetProperty("level").GetInt32(),type=args.GetProperty("attribute").GetInt32();
+        int slot=args.GetProperty("slot").GetInt32(),level=args.GetProperty("level").GetInt32();
+        // attribute：啟動器送整數類型；工作台送 "None" 字串或不送，視為不改類型。
+        int type=args.TryGetProperty("attribute",out var attrEl)&&attrEl.ValueKind==JsonValueKind.Number
+            ?attrEl.GetInt32():-1;
+        int forge=args.TryGetProperty("forge",out var forgeEl)&&forgeEl.TryGetInt32(out int fv)?fv:-1;
         var target=JsonSerializer.SerializeToElement(GmGear(row)).EnumerateArray().SingleOrDefault(x=>x.GetProperty("slot").GetInt32()==slot);
-        if(target.ValueKind!=JsonValueKind.Object||target.GetProperty("token").GetString()!=args.GetProperty("token").GetString()||
-            level is <0 or >31||type is <0 or >4)throw new InvalidDataException("装备已变化或属性无效，请刷新后重选。");
+        // token 同 day/before：帶了才校驗（工作台不帶）。
+        bool staleToken=args.TryGetProperty("token",out var tokenEl)&&target.ValueKind==JsonValueKind.Object
+            &&target.GetProperty("token").GetString()!=tokenEl.GetString();
+        if(target.ValueKind!=JsonValueKind.Object||staleToken||
+            level is <0 or >31||type is <-1 or >4||forge is <-1 or >8)throw new InvalidDataException("装备已变化或属性无效，请刷新后重选。");
         var item=target.GetProperty("item").GetInt64();
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
         var records=(root["equipment_craft"]??=new JsonObject()).AsObject();
         var gear=(records[slot.ToString()]??=JsonSerializer.SerializeToNode(new CraftState(item))!).AsObject();
-        gear["Upgrade"]=level;gear["Type"]=type;
-        if(target.GetProperty("attribute").GetInt32()!=type)gear["Value"]=0;
+        gear["Upgrade"]=level;
+        if(type>=0){gear["Type"]=type;
+            if(target.GetProperty("attribute").GetInt32()!=type)gear["Value"]=0;}
+        if(forge>=0)gear["Forge"]=forge;
         return SaveGm(row,root,$"装备 #{item} 已调整为 +{level}。");
     }
 }

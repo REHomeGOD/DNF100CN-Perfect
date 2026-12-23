@@ -131,7 +131,7 @@ public static class Program
 		AppConfig cfg, ChannelTable table, FileLog log, List<TcpListener> listeners)
 	{
 		var ports = GamePorts(cfg, table);
-		var reserved = new HashSet<int> { cfg.ChannelPort, cfg.RelayPort, cfg.GmPort, AuthHttpHost.Port };
+		var reserved = new HashSet<int> { cfg.ChannelPort, cfg.RelayPort, cfg.GmPort, AuthHttpHost.Port, GmHttpHost.Port };
 		var unavailable = new HashSet<int>(ports);
 		unavailable.UnionWith(reserved);
 		var moved = new Dictionary<int, int>();
@@ -207,6 +207,13 @@ public static class Program
 				ProfileLogin = (pipe, payload) => SoloLogin.AuthorizeProfile(pipe, payload, store, pending)
 			};
 			gm.Start();
+			// GM 熱更新通道（Linux/雲端工作台用）：只綁 loopback + token。
+			// 綁定失敗不擋遊戲服啟動，工作台會回退停服寫入並明確提示。
+			if (GmHttpHost.Enabled)
+			{
+				try { workers.Add(new GmHttpHost(root, new GmApplication(store, game, log, root), log).RunAsync(cts.Token)); }
+				catch (Exception ex) { log.Write("gm-http unavailable: " + ex.Message); }
+			}
 			workers.Add(new ChannelServer(cfg, table, log, _ => 0u).RunAsync(channel, cts.Token));
 			workers.Add(game.RunRelayAsync(relay, cts.Token));
 			workers.AddRange(games.Select(listener => game.RunAsync(listener, cts.Token)));
@@ -329,7 +336,9 @@ public static class Program
 		Check("config", ok: true, $"channel={cfg.ChannelPort} game={cfg.GamePort} public={cfg.PublicAddress}");
 		Check("channel-script", File.Exists(script) && channelTable.Endpoints.Count > 0,
 			$"channels={channelTable.Channels.Count} endpoints={channelTable.Endpoints.Count}");
-		var fixedPorts = new[] { cfg.ChannelPort, cfg.RelayPort, AuthHttpHost.Port };
+		var fixedPorts = GmHttpHost.Enabled
+				? new[] { cfg.ChannelPort, cfg.RelayPort, AuthHttpHost.Port, GmHttpHost.Port }
+				: new[] { cfg.ChannelPort, cfg.RelayPort, AuthHttpHost.Port };
 		var listeners = new List<TcpListener>();
 		try
 		{

@@ -7105,6 +7105,28 @@ public sealed partial class GameServer
         };
     }
 
+    // GM 熱更新 inbox-clear：刪該角色全部郵件並保存，在線時刷新未讀提醒。
+    public async Task<int> GmClearInboxAsync(int charId)
+    {
+        var st = await EnsureAuctionStateAsync();
+        int removed;
+        await _auctionLock.WaitAsync();
+        try
+        {
+            var mine = st.Mails.Where(m => m.ToCharId == charId).ToList();
+            removed = st.Mails.RemoveAll(m => m.ToCharId == charId);
+            if (removed > 0 && !SaveAuctionState(st))
+            {
+                st.Mails.AddRange(mine);
+                throw new InvalidDataException("郵箱清空保存失敗，什麼都沒改。");
+            }
+        }
+        finally { _auctionLock.Release(); }
+        _log.Write($"DIAG gm-inbox-clear char={charId} removed={removed}");
+        await AlarmMailboxAsync(charId);
+        return removed;
+    }
+
     // noti 99 MAILBOX_ALARM：U16 未读数（2 字节），每次都发。
     private async Task SendMailboxAlarmAsync(Stream stream, GameSession s, int unread)
     {

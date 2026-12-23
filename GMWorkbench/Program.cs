@@ -14,11 +14,14 @@ using System.Threading.Tasks;
 namespace GMWorkbench
 {
     // Old B-version GM panel (GmHttpHost UI + API), ported to a standalone
-    // service editing the 1.1 local-file saves. The old panel ran inside
-    // the game server with online hot-refresh; this one cannot, and the
-    // game server holds saves in memory and overwrites external edits on
-    // its next save. So every write op automatically stops the game
-    // service, writes, and starts it again (RunWrite below).
+    // service for the 1.1 local-file saves. Writes go through the game
+    // server's in-process GM hot channel first (GmChannel -> FreshRoot
+    // GmHttpHost on loopback, token auth): applied in memory, persisted
+    // via the normal save path, online town characters refreshed live,
+    // nobody disconnects. Only when the channel is unavailable (game
+    // server down / old build) does it fall back to the old flow of
+    // stopping the game service, editing save files, and restarting
+    // (RunWrite below) — and the response says so explicitly.
     // BCL only (HttpListener), no NuGet, builds offline. No login password:
     // forced loopback bind, LAN access via nginx allow-list proxy.
     public static class Program
@@ -158,6 +161,7 @@ namespace GMWorkbench
                     ? "/opt/dnf100-cloud/game-11"
                     : Directory.GetCurrentDirectory();
             _store = new GameStore(_cfg.GameRoot);
+            GmChannel.Init(_store.GameRoot);
 
             string prefix = "http://" + _cfg.Bind + ":" + _cfg.Port + "/";
             using (HttpListener listener = new HttpListener())
@@ -388,8 +392,20 @@ namespace GMWorkbench
             }
             if (method == "GET" && (path == "/api/health" || path == "/api/status"))
             {
-                JsonObject node = JsonSerializer.SerializeToNode(_store.StatusData(), JsonOpts) as JsonObject
-                                  ?? new JsonObject();
+                JsonObject node;
+                if (GmChannel.TryCall("status", default, out JsonElement hotStatus, out _)
+                    && JsonNode.Parse(hotStatus.GetRawText()) is JsonObject hotNode)
+                {
+                    node = hotNode;
+                    node["gameRunning"] = true;
+                    node["gmChannel"] = true;
+                }
+                else
+                {
+                    node = JsonSerializer.SerializeToNode(_store.StatusData(), JsonOpts) as JsonObject
+                           ?? new JsonObject();
+                    node["gmChannel"] = false;
+                }
                 node["catalogCount"] = _catalog.Length;
                 node["catalogLoading"] = _catalogLoading;
                 node["catalogSource"] = _catalogSource;
@@ -398,7 +414,11 @@ namespace GMWorkbench
             }
             if (method == "GET" && path == "/api/characters")
             {
-                WriteJson(ctx, 200, new { ok = true, data = _store.CharactersData() });
+                object data = GmChannel.TryCall("workbench-characters", default,
+                                    out JsonElement hotChars, out _)
+                    ? (object)hotChars
+                    : _store.CharactersData();
+                WriteJson(ctx, 200, new { ok = true, data });
                 return;
             }
             if (method == "GET" && path == "/api/items/search")
@@ -408,7 +428,11 @@ namespace GMWorkbench
             }
             if (method == "GET" && path == "/api/guild/status")
             {
-                WriteJson(ctx, 200, new { ok = true, data = _store.GuildStatusData() });
+                object data = GmChannel.TryCall("guild-status", default,
+                                    out JsonElement hotGuild, out _)
+                    ? (object)hotGuild
+                    : _store.GuildStatusData();
+                WriteJson(ctx, 200, new { ok = true, data });
                 return;
             }
             if (method == "POST")
@@ -421,9 +445,17 @@ namespace GMWorkbench
                     {
                         data = DispatchGm(body, actor);
                     }
+                    else if (HotOpForPath(path) != null
+                             && GmChannel.TryCall(HotOpForPath(path), body,
+                                    out JsonElement hotData, out _))
+                    {
+                        data = MarkHot(hotData);
+                    }
                     else
                     {
-                        data = RunWrite(() =>
+                        string fallbackReason = HotOpForPath(path) == null
+                            ? null : LastHotError(path, body);
+                        data = WrapFallback(RunWrite(() =>
                         {
                             switch (path)
                             {
@@ -445,7 +477,7 @@ namespace GMWorkbench
                                 default:
                                     throw new InvalidDataException("not found");
                             }
-                        });
+                        }), fallbackReason);
                     }
                     WriteJson(ctx, 200, new { ok = true, data });
                     return;
@@ -465,8 +497,67 @@ namespace GMWorkbench
             string op = (GameStore.PStr(body, "op") ?? "").Trim();
             if (op.Length == 0) throw new InvalidDataException("缺少 op 參數。");
             JsonElement payload = body.TryGetProperty("payload", out JsonElement p) ? p : body;
+            // 熱更新優先：業務錯誤由 GmChannel 直接拋出（不回退停服）。
+            if (GmChannel.TryCall(op, payload, out JsonElement hotData,
+                                  out string hotError))
+                return MarkHot(hotData);
+            Console.WriteLine("[gm-hot] channel unavailable for " + op
+                + ": " + hotError + " (falling back)");
             if (ReadOnlyOps.Contains(op)) return DispatchGmOp(op, payload, actor);
-            return RunWrite(() => DispatchGmOp(op, payload, actor));
+            return WrapFallback(
+                RunWrite(() => DispatchGmOp(op, payload, actor)), hotError);
+        }
+
+        // 非 /api/gm 的寫入路徑對應的熱更新操作名。
+        private static string HotOpForPath(string path)
+        {
+            switch (path)
+            {
+                case "/api/create-account": return "create-account";
+                case "/api/tutorial/finish": return "tutorial-finish";
+                case "/api/guild/max": return "guild-max";
+                case "/api/guild/create": return "guild-create";
+                case "/api/guild/join": return "guild-join";
+                case "/api/guild/leave": return "guild-leave";
+                case "/api/inbox-clear": return "inbox-clear";
+                default: return null;
+            }
+        }
+
+        // 上面 TryCall 失敗時的原因（重查一次健康狀態給面板提示用；
+        // 寫入本身已由回退流程完成，這裡不重送操作）。
+        private static string LastHotError(string path, JsonElement body)
+        {
+            return GmChannel.Enabled
+                ? "GM 熱更新通道不可用，遊戲服可能未啟動或仍是舊版"
+                : "GM 熱更新通道已停用";
+        }
+
+        private static object MarkHot(JsonElement data)
+        {
+            if (data.ValueKind == JsonValueKind.Object
+                && JsonNode.Parse(data.GetRawText()) is JsonObject node)
+            {
+                node["hotUpdate"] = true;
+                return node;
+            }
+            return data;
+        }
+
+        // 回退停服寫入時在回應中明確標記，面板會跳提示，不靜默。
+        private static object WrapFallback(object data, string reason)
+        {
+            if (reason == null) return data;
+            Console.WriteLine("[gm-hot] fallback stop-service write: " + reason);
+            JsonNode node = JsonSerializer.SerializeToNode(data, JsonOpts);
+            if (node is JsonObject obj)
+            {
+                obj["hotUpdate"] = false;
+                obj["fallbackNote"] = reason
+                    + "；本次已改走停服寫入（遊戲服已自動重啟，玩家需重新登入）。";
+                return obj;
+            }
+            return data;
         }
 
         private static object DispatchGmOp(string op, JsonElement payload, string actor)
@@ -490,7 +581,7 @@ namespace GMWorkbench
                     // grow/awaken/event exclusion rules; not replicated
                     // offline. Manual quest complete/uncomplete works.
                     throw new InvalidDataException(
-                        "離線工作台不支援一鍵完成等級範圍任務（需服務端任務目錄與排除規則），請用手動完成/取消任務。");
+                        "GM 熱更新通道不可用，離線模式不支援一鍵完成等級範圍任務（需服務端任務目錄與排除規則），請用手動完成/取消任務，或等遊戲服啟動後再試。");
                 case "mail": return _store.MailOp(payload, actor);
                 case "inbox": return _store.InboxData(payload);
                 case "inbox-clear":
