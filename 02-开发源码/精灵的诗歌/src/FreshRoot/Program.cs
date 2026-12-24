@@ -80,6 +80,7 @@ public static class Program
 				return 0;
 			case "growth-selftest":
 				Console.WriteLine(AdventureRules.RecommendedSelfTest());
+				Console.WriteLine(GameServer.WisdomClearSelfTest());
 				return 0;
 			case "pet-selftest":
 			{

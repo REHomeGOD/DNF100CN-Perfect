@@ -426,6 +426,21 @@ public sealed partial class GameServer
         }
         if (newDay) state.MissionDay = day;
         if (newWeek) state.MissionWeek = week;
+        // 2026-12-24 追溯：日志证实今日 18:29 通关剧情版智慧的引导
+        // 100000197（当时条件表漏收、未计）、18:33 通关普通版 100000151
+        // （已计 1）。仅今日、且 12176 已完成时，把同条件任务下限校准
+        // 为 2（每日任务 2 与累计 20/21/24/25/29/30/34/35）；下限校准
+        // 幂等，不重复加，今日再刷照常 +1，隔日自动失效。
+        int wisdomFloor = WisdomStoryRetroFloor(day, completed.Contains(12176u));
+        if (wisdomFloor > 0)
+            foreach (var mission in BladeSongCatalog.Missions.Where(m =>
+                         m.Type == "dungeon clear" && m.Conditions.Contains(100000197)))
+            {
+                var stored = state.Mission(mission.Id);
+                int floor = Math.Min(wisdomFloor, mission.Target);
+                if (!stored.Claimed && stored.Progress < floor)
+                { stored.Progress = floor; changed = true; }
+            }
         // 按原表顺序先计算 6、11，再计算 16。任务 17 自身没有物品，领奖条件
         // 写在 17 上，实际奖品在汇总行 16，不能一到满级便跳过 11。
         foreach (var mission in BladeSongCatalog.Missions.Where(m => m.Type == "clear mission"))
@@ -448,6 +463,34 @@ public sealed partial class GameServer
             }
         }
         return changed;
+    }
+
+    // 见 RefreshBladeSongProgress 追溯注释：仅 2026-12-24 当日有效。
+    internal static int WisdomStoryRetroFloor(string day, bool quest12176Done) =>
+        day == "20261224" && quest12176Done ? 2 : 0;
+
+    internal static string WisdomClearSelfTest()
+    {
+        // 每日任务 2 与同条件累计任务须认剧情版 100000197 和普通版三图，
+        // 成长资源每日任务 3 不认智慧图；追溯下限仅今日且 12176 已完成。
+        int[] wisdom = [2, 20, 21, 24, 25, 29, 30, 34, 35];
+        foreach (int id in wisdom)
+        {
+            var mission = BladeSongCatalog.MissionById(id);
+            if (mission == null || mission.Type != "dungeon clear" ||
+                !mission.Conditions.Contains(100000197) ||
+                !mission.Conditions.Contains(100000151) ||
+                !mission.Conditions.Contains(100002511) ||
+                !mission.Conditions.Contains(100002512))
+                throw new InvalidOperationException("growth-selftest FAIL wisdom-mission " + id);
+        }
+        if (BladeSongCatalog.MissionById(3).Conditions.Contains(100000197))
+            throw new InvalidOperationException("growth-selftest FAIL wisdom-growth-resource");
+        if (WisdomStoryRetroFloor("20261224", true) != 2 ||
+            WisdomStoryRetroFloor("20261224", false) != 0 ||
+            WisdomStoryRetroFloor("20261225", true) != 0)
+            throw new InvalidOperationException("growth-selftest FAIL wisdom-retro-floor");
+        return "growth-selftest PASS wisdom-story-clear missions/retro-floor";
     }
 
     private static bool GrowthPrerequisiteMet(CharStore.BladeSongState state, BladeSongCatalog.Mission mission)
