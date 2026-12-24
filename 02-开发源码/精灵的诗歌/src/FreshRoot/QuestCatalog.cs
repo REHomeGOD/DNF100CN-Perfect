@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text.Json;
 
@@ -86,14 +87,17 @@ public static partial class QuestCatalog
     }
 
     // Effective accepted quest ids for SENDING to the client.
+    // 接取資格只管新接取（CanAccept/Available 的 offer 側）：已接任務
+    // 不因覺醒階段、寵物卸下、活動角色轉換、事件活動關閉等資格變化
+    // 從投影消失，否則重登後手冊顯示未接、玩家以為進度丟了。
+    // retainUnequippedPet 保留簽名相容舊呼叫，現在所有已接一律保留。
     public static IReadOnlyList<uint> EffectiveAccepted(CharRow? row, IReadOnlyList<uint> accepted,
         bool retainUnequippedPet = false)
     {
         var completed=row==null?new HashSet<uint>():EffectiveCompleted(row).ToHashSet();
         var active=accepted.ToHashSet();
-        return accepted.Where(id=>!completed.Contains(id) && EpicQuests.CanUseStep(id,active,completed)
-            && (row==null || (retainUnequippedPet && PetProgress.Steps.ContainsKey(id)) ||
-                CharacterEligible(row,id))).Distinct().ToArray();
+        return accepted.Where(id=>!completed.Contains(id) && EpicQuests.CanUseStep(id,active,completed))
+            .Distinct().ToArray();
     }
     public static bool CharacterEligible(CharRow row,uint id)
     {
@@ -247,9 +251,17 @@ public static partial class QuestCatalog
     public static byte[] Completed(CharRow row, IEnumerable<uint>? extraUnlocks = null)
     {
         var bytes=new byte[30004];BitConverter.GetBytes(30000u).CopyTo(bytes,0);
-        if(row!=null)foreach(uint id in EffectiveCompleted(row))if(id>0&&id<30000)bytes[4+id]=1;
+        // 已接未完成的任務不能同時在完成位圖亮起：加速通行疊加與合成
+        // 完成標記若蓋到正在做的任務，客戶端手冊/引導會把它當已完成
+        // 或未接。真完成（存檔 completed_quests）優先，不受影響。
+        var real=row==null?new HashSet<uint>():CharStore.GetCompletedQuests(row).ToHashSet();
+        var active=row==null?new HashSet<uint>()
+            :CharStore.GetAcceptedQuests(row).Where(id=>!real.Contains(id)).ToHashSet();
+        if(row!=null)foreach(uint id in EffectiveCompleted(row))
+            if(id>0&&id<30000&&!active.Contains(id))bytes[4+id]=1;
         // 加速角色的区域通行标记只叠加在下发位图上，存档 completed_quests 不变。
-        if(extraUnlocks!=null)foreach(uint id in extraUnlocks)if(id>0&&id<30000)bytes[4+id]=1;
+        if(extraUnlocks!=null)foreach(uint id in extraUnlocks)
+            if(id>0&&id<30000&&!active.Contains(id))bytes[4+id]=1;
         return Wire.ZlibCompress(bytes);
     }
     public static IReadOnlyList<uint> Available(CharRow row, ActivityControl activities)
@@ -264,7 +276,7 @@ public static partial class QuestCatalog
         var blade = BladeSongRestrictions.Parse(row);
         // 20698-20701 決鬥稱號任務在客戶端 PVF 無名稱, 投影到可接列表會顯示
         // 空名「角色」任務; 只保留愛莎旁聊天接取路徑, 不進可接投影。
-        return Quests.Value.Where(q => q.Id is not (>=20698 and <=20701)
+        var offered = Quests.Value.Where(q => q.Id is not (>=20698 and <=20701)
             && !complete.Contains(q.Id) && !EpicQuests.IsSubOfCompletedParent(q.Id,complete)
             && (!Sanctuary.Quest(q.Id) || Sanctuary.Unlocked(q.Id,sanctuaryWeek))
             && EpicQuests.CanUseStep(q.Id,accepted,complete)
@@ -275,7 +287,49 @@ public static partial class QuestCatalog
                 && q.Grade != "`[invisible]`" && q.Grade != "`[system]`" && RequirementsMet(row, q.Id)))
             && CharacterEligible(row, q, grow) && FactionQuests.Visible(row, q.Id)
             && BladeSongRestrictions.AllowsQuest(blade,row.Level,q.Id))
-            .Select(q=>q.Id).Distinct().Order().ToArray();
+            .Select(q=>q.Id).ToList();
+        // 手冊候選（N21）必須包含全部已接任務，客戶端才會把 N561 的
+        // 已接狀態顯示出來。事件活動關閉、聖域週次未開、資格變化只
+        // 擋新接取，不能讓已接的事件/活動任務重登後變回未接。
+        foreach (uint id in accepted)
+        {
+            if (id is >=20698 and <=20701 || complete.Contains(id)
+                || EpicQuests.IsSubOfCompletedParent(id,complete)
+                || !EpicQuests.CanUseStep(id,accepted,complete)) continue;
+            if (ById.Value.TryGetValue(id,out var q)
+                && q.Grade is "`[invisible]`" or "`[system]`") continue;
+            offered.Add(id);
+        }
+        return offered.Distinct().Order().ToArray();
+    }
+
+    // 接取持久化投影自測：事件任務、聖域任務、資格已變的任務在
+    // 活動全關時仍須同時出現在 N561 已接與 N21 手冊候選，且完成
+    // 位圖不能把已接任務標成完成（加速通行疊加亦然）。
+    internal static string SelfTest()
+    {
+        var row = new CharRow(1,"selftest",0,"quest-selftest",100,0,
+            "{\"grow_type\":49,\"accepted_quests\":[8886,17004,12450,8665],"
+            +"\"completed_quests\":[8884,8885,17000]}");
+        var active = EffectiveAccepted(row, CharStore.GetAcceptedQuests(row));
+        foreach (uint id in new uint[]{8886,17004,12450,8665})
+            if (!active.Contains(id))
+                throw new InvalidOperationException("quest-selftest FAIL active "+id);
+        string dir = Path.Combine(Path.GetTempPath(),
+            "quest-selftest-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var manual = Available(row, new ActivityControl(dir));
+            foreach (uint id in new uint[]{8886,17004,12450,8665})
+                if (!manual.Contains(id))
+                    throw new InvalidOperationException("quest-selftest FAIL manual "+id);
+        }
+        finally { Directory.Delete(dir, true); }
+        var bitmap = Wire.ZlibDecompress(Completed(row, new uint[]{8665,12168}));
+        if (bitmap[4+8665] != 0 || bitmap[4+12168] != 1 || bitmap[4+8884] != 1)
+            throw new InvalidOperationException("quest-selftest FAIL bitmap");
+        return "quest-selftest PASS accepted-projection event/sanctuary/ineligible/bitmap";
     }
     // The existing solo campaign boost belongs to a completed episode.
     // Only a direct successor in a satisfied route can set the level floor.

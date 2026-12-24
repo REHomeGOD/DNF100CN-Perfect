@@ -451,6 +451,13 @@ public sealed partial class GameServer
 		{
 			return false;
 		}
+		// 會話列表可能落後於存檔（副本自動接取、完成鏈補步、GM 等
+		// 路徑只更新存檔行）：寫回前與存檔取聯集再扣真完成，避免
+		// 一次普通接取把先前已接的任務整批洗掉、重登變未接。
+		var completedSave = CharStore.GetCompletedQuests(s.Selected).ToHashSet();
+		s.AcceptedQuests = s.AcceptedQuests
+			.Union(CharStore.GetAcceptedQuests(s.Selected))
+			.Where(id => !completedSave.Contains(id)).Distinct().ToList();
 		CharRow updated = _store.CommitQuestList(s.Selected, s.AcceptedQuests);
 		if ((object)updated == null)
 		{
@@ -3208,12 +3215,17 @@ public sealed partial class GameServer
 			s.AcceptedQuests = CharStore.GetAcceptedQuests(s.Selected);
             if (EpicQuests.AddNextSteps(s.AcceptedQuests,CharStore.GetCompletedQuests(s.Selected)))
                 PersistAcceptedQuests(s);
-            var retained=QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests,retainUnequippedPet:true).ToList();
+            // 登入只清真完成與重複項。投影過濾（資格/活動開關/週次）
+            // 絕不能回寫存檔，否則資格一時不符的已接任務（事件任務
+            // 尤其）會在重登時被永久刪除、變回未接。
+            var completedSave=CharStore.GetCompletedQuests(s.Selected).ToHashSet();
+            var retained=s.AcceptedQuests.Where(id=>!completedSave.Contains(id)).Distinct().ToList();
             if(!retained.SequenceEqual(s.AcceptedQuests)) {
+                var pruned=s.AcceptedQuests.Except(retained).ToArray();
                 var cleaned=_store.CommitQuestList(s.Selected,retained);
                 if(cleaned==null)throw new IOException("Quest reconciliation failed");
                 s.Selected=cleaned;s.AcceptedQuests=retained;s.Roster[num32]=cleaned;
-                _log.Write($"DIAG login-quest-reconcile char={cleaned.Id} active={string.Join(",",retained)}");
+                _log.Write($"DIAG login-quest-reconcile char={cleaned.Id} pruned=[{string.Join(",",pruned)}] active={string.Join(",",retained)}");
             }
             ApplyTicketRow(s,_store.ResumeStoryHuntEvents(s.Selected));
             s.Perks = SoloPerks.Read(_store.StateDir);

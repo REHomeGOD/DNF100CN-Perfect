@@ -72,6 +72,9 @@ public static class Program
 			case "awakening-selftest":
 				Console.WriteLine(AwakeningSp.SelfTest());
 				return 0;
+			case "quest-selftest":
+				Console.WriteLine(QuestCatalog.SelfTest());
+				return 0;
 			case "pet-selftest":
 			{
 				string petTest = CharStore.PetSelfTest();
