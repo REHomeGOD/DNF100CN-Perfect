@@ -489,7 +489,7 @@ namespace GMWorkbench
         private static readonly HashSet<string> ReadOnlyOps = new HashSet<string>
         {
             "status", "characters", "fatigue-status", "gold-status", "cera-status",
-            "quests", "inbox", "gm-counts", "gm-gear", "gm-history", "events-status",
+            "quests", "inbox", "gm-counts", "gm-gear", "gm-history", "events-status", "duel-status",
         };
 
         private static object DispatchGm(JsonElement body, string actor)
@@ -572,6 +572,7 @@ namespace GMWorkbench
                 case "gold": return _store.GoldOp(payload, actor);
                 case "cera": return _store.CeraOp(payload, actor);
                 case "level": return _store.LevelOp(payload, actor);
+                case "duel": return _store.DuelOp(payload, actor);
                 case "quests": return _store.QuestsData(payload);
                 case "quest-complete": return _store.QuestCompleteOp(payload, actor);
                 case "quest-uncomplete": return _store.QuestUncompleteOp(payload, actor);

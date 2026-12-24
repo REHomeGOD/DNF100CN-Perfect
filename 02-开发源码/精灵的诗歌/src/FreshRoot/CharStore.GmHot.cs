@@ -79,6 +79,9 @@ public sealed partial class CharStore
                         cera = GetCera(c),
                         fatigue = GetFatigue(c),
                         fatigueLimit = GetFatigueLimit(c),
+                        duelGrade = GetDuel(c).Grade,
+                        duelWinPoint = GetDuel(c).WinPoint,
+                        duelWins = GetDuel(c).Wins,
                     };
                 }).ToArray();
         }

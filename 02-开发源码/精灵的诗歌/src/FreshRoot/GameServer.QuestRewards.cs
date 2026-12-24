@@ -99,7 +99,7 @@ public sealed partial class GameServer
         ApplyTicketRow(s, row);
         if (result.Experience > 0)
             await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)row.Level, CharStore.GetExp(row),
-                (ushort)AvailableSp(s, row.Level)), "quest-exp37");
+                (ushort)AvailableSp(s, row.Level), CharStore.GetDuel(row).WinPoint), "quest-exp37");
 
         var ack = new List<byte> { 1 };
         Wire.PutU16(ack, id);

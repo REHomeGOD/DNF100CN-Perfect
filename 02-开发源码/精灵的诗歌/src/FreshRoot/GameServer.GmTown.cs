@@ -107,6 +107,14 @@ public sealed partial class GameServer
             await SendAsync(stream,s,0,36,FatiguePacketFor(s),"gm-fatigue36");
         if (gear || quests) await SendCraftChangesAsync(stream,s,before);
         if (gear || quests) await SendQuestCharacterStateAsync(stream,s);
+        if (op == "duel" || undo)
+        {
+            // Duel grade lives in mode0, win point in NOTI37: resend both
+            // so an online town character updates without relogging.
+            if (op == "duel") await SendQuestCharacterStateAsync(stream,s);
+            await SendAsync(stream,s,0,37,Packets.ExpBody((byte)row.Level,CharStore.GetExp(row),
+                (ushort)AvailableSp(s,row.Level),CharStore.GetDuel(row).WinPoint),"gm-duel37");
+        }
         if (quests)
         {
             await SendQuestSnapshotAsync(stream,s,row,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row,s.AcceptedQuests),row),

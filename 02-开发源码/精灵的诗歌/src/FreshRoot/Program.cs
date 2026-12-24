@@ -45,6 +45,18 @@ public static class Program
 			case "party-selftest":
 				Console.WriteLine(GameServer.PartySelfTest());
 				return 0;
+			case "gift-selftest":
+			{
+				string giftTest = GiftCatalog.SelfTest();
+				Console.WriteLine(giftTest);
+				return giftTest.Contains(" PASS ") ? 0 : 1;
+			}
+			case "duel-data-selftest":
+			{
+				string duelTest = CharStore.DuelDataSelfTest();
+				Console.WriteLine(duelTest);
+				return duelTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "duel-selftest":
 				Console.WriteLine(GameServer.DuelSelfTest());
 				return 0;

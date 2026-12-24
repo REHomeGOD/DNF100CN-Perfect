@@ -403,44 +403,74 @@ public static partial class GiftCatalog
             {if(chosen!=null)throw new InvalidDataException("Ambiguous gift category");chosen=block.Groups[1].Value[header.Length..];}
         }
         if(chosen==null)throw new InvalidDataException("Gift category or color is not in the resource");
+        // Category modifiers are native booster fields, not a reason to
+        // reject the box (the client shows the generic failure as
+        // "物品栏空间不足"): upgrade = enhancement/remodel level (255 =
+        // weighted draw from [random probability]), separate = forge,
+        // grade/recommend/default select/broadcast are display labels.
+        // Parsed values ride the reward and are stamped at commit.
         int upgrade=0;
         byte forge=0;
-        if(DarkDimensionCN.RemodelGift(source))
+        int grade=-1;
+        string upgradeText=Section(chosen,"booster equipment upgrade");
+        string randomText=Section(chosen,"random probability");
+        if(upgradeText.Length!=0)
         {
-            if (!int.TryParse(Section(chosen,"booster equipment upgrade"),out upgrade) ||
-                upgrade!=DarkDimensionCN.RemodelStep(source))
-                throw new InvalidDataException("轮回装备的改造阶段与原礼盒不符。");
-            chosen=Regex.Replace(chosen,@"(?m)^\[booster equipment upgrade\]\s*\d+\s*","");
+            if(!int.TryParse(upgradeText,out int declared))
+                throw new InvalidDataException("礼盒强化等级不符。");
+            if(declared==255)
+            {
+                long[] table=Numbers(randomText);
+                if(table.Length==0 || table.Length%2!=0)
+                    throw new InvalidDataException("礼盒随机强化表不符。");
+                long total=0;
+                for(int i=0;i<table.Length;i+=2)
+                {
+                    if(table[i] is <0 or >31 || table[i+1]<=0)
+                        throw new InvalidDataException("礼盒随机强化表不符。");
+                    total=checked(total+table[i+1]);
+                }
+                long ticket=RandomNumberGenerator.GetInt32(checked((int)total));
+                for(int i=0;i<table.Length;i+=2)
+                {
+                    if(ticket<table[i+1]){upgrade=(int)table[i];break;}
+                    ticket-=table[i+1];
+                }
+            }
+            else if(declared is <0 or >31 || randomText.Length!=0)
+                throw new InvalidDataException("礼盒强化等级不符。");
+            else upgrade=declared;
         }
-        else if(source is >=10325863 and <=10325865)
+        else if(randomText.Length!=0)
+            throw new InvalidDataException("礼盒随机强化表不符。");
+        string separateText=Section(chosen,"booster equipment separate");
+        if(separateText.Length!=0 &&
+            (!byte.TryParse(separateText,out forge) || forge>8))
+            throw new InvalidDataException("礼盒锻造等级不符。");
+        string gradeText=Section(chosen,"booster equipment grade");
+        if(gradeText.Length!=0 &&
+            (!int.TryParse(gradeText,out grade) || grade is <0 or >9))
+            throw new InvalidDataException("礼盒品级不符。");
+        foreach(string label in new[]{"broadcast upgrade","recommend","default select"})
         {
-            if (Section(chosen,"booster equipment grade")!="5")
-                throw new InvalidDataException("奥兹玛史诗自选礼盒品级不符。");
-            chosen=Regex.Replace(chosen,@"(?m)^\[booster equipment grade\]\s*5\s*","");
+            string labelText=Section(chosen,label);
+            if(labelText.Length!=0)Numbers(labelText);
         }
-        else if(source==490015890)
-        {
-            // Grade 3 is a category label on this STK-only selection.
-            if(Section(chosen,"booster equipment grade")!="3")
-                throw new InvalidDataException("杜罗西武器宝珠礼盒等级不符。");
-            chosen=Regex.Replace(chosen,@"(?m)^\[booster equipment grade\]\s*3\s*","");
-        }
-        else if(source==490018657)
-        {
-            if(Section(chosen,"booster equipment grade")!="4" ||
-               !int.TryParse(Section(chosen,"booster equipment upgrade"),out upgrade) || upgrade!=10 ||
-               !byte.TryParse(Section(chosen,"booster equipment separate"),out forge) || forge!=3)
-                throw new InvalidDataException("租赁武器属性与本版数据不符。");
-            chosen=Regex.Replace(chosen,@"(?m)^\[booster equipment (?:grade|upgrade|separate)\]\s*\d+\s*","");
-        }
-        else if(source==490025833 || GrowingRelic.Forge(source)>0)
-        {
-            if(!int.TryParse(Section(chosen,"booster equipment upgrade"),out upgrade) ||
-               !byte.TryParse(Section(chosen,"booster equipment separate"),out forge) ||
-               (source==490025833 ? (upgrade!=12||forge!=8) : (upgrade!=10||forge!=GrowingRelic.Forge(source))))
-                throw new InvalidDataException("成长活动武器属性与本版数据不符。");
-            chosen=Regex.Replace(chosen,@"(?m)^\[booster equipment (?:upgrade|separate)\]\s*\d+\s*","");
-        }
+        chosen=Regex.Replace(chosen,@"(?ms)^\[random probability\].*?^\[/random probability\]\s*","");
+        chosen=Regex.Replace(chosen,@"(?m)^\[(?:booster equipment (?:upgrade|separate|grade)|broadcast upgrade|recommend|default select)\]\s*[-\d ]*\r?\n","");
+        if(DarkDimensionCN.RemodelGift(source) && upgrade!=DarkDimensionCN.RemodelStep(source))
+            throw new InvalidDataException("轮回装备的改造阶段与原礼盒不符。");
+        if(source is >=10325863 and <=10325865 && grade!=5)
+            throw new InvalidDataException("奥兹玛史诗自选礼盒品级不符。");
+        if(source==490015890 && grade!=3)
+            throw new InvalidDataException("杜罗西武器宝珠礼盒等级不符。");
+        if(source==490018657 && (grade!=4 || upgrade!=10 || forge!=3))
+            throw new InvalidDataException("租赁武器属性与本版数据不符。");
+        if(source==490025833 && (upgrade!=12 || forge!=8))
+            throw new InvalidDataException("成长活动武器属性与本版数据不符。");
+        if(GrowingRelic.Forge(source)>0 &&
+            (upgrade!=10 || forge!=GrowingRelic.Forge(source)))
+            throw new InvalidDataException("成长活动武器属性与本版数据不符。");
         var products=new List<Reward>();
         foreach(Match block in Regex.Matches(chosen,@"(?ms)^\[([^/\]\r\n]+)\]\s*(.*?)^\[/\1\]"))
         {
@@ -564,7 +594,9 @@ public static partial class GiftCatalog
                 throw new InvalidDataException("熊猫装扮没有可选属性。");
             int ability=product.Kind=="avatar" && SewingCatalogCN.Box(source)
                 ? AvatarOptionRules.SewingOption(id,selected) : AvatarOptionRules.GiftOption(id,selected,source);
-            rewards.Add(product with { Ability=ability,Upgrade=upgrade,Forge=forge });
+            rewards.Add(product with { Ability=ability,
+                Upgrade=product.Kind=="equipment"?upgrade:0,
+                Forge=product.Kind=="equipment"?forge:(byte)0 });
         }
     }
     private static void ReadRandom(string text,List<Reward> rewards)
@@ -596,6 +628,53 @@ public static partial class GiftCatalog
                 }
             }
         }
+    }
+    // Regression: 490015982 (+12改造过往时光的轮回礼盒) was rejected with
+    // "unsupported category modifiers" and the client showed it as
+    // 物品栏空间不足 despite a mostly empty equipment tab. The exact
+    // client payload from the server log must now plan one support item
+    // with upgrade 1 into the equipment tab, and the commit stamp must
+    // carry upgrade + 30-day expiry. Random-upgrade and grade/forge
+    // categories of the same class are covered too.
+    public static string SelfTest()
+    {
+        static CharRow Row(long box) => new(1,"selftest",0,"test",100,0,
+            CharStore.NewState(0,100).Replace("\"inventory\":[]",
+                $"\"inventory\":[[82,{box},1]]"));
+        static byte[] Body(long item)
+        {
+            var body=new byte[14];
+            BitConverter.GetBytes((ushort)82).CopyTo(body,0);
+            BitConverter.GetBytes(1u).CopyTo(body,2);
+            BitConverter.GetBytes((uint)item).CopyTo(body,8);
+            return body;
+        }
+        var row=Row(490015982);
+        var plan=Build(row,Body(400340428),160,0,0);
+        if(plan.Rewards.Count!=1 || plan.Rewards[0] is not
+            {Item:400340428,Count:1,Kind:"equipment",Upgrade:1,Forge:0})
+            return "gift-selftest FAIL reward";
+        if(plan.Inventory.Any(i=>i.ItemId==490015982) ||
+           !plan.Inventory.Any(i=>i.ItemId==400340428 && i.Slot is >=9 and <=64))
+            return "gift-selftest FAIL placement";
+        string stamped=CharStore.ApplyGiftCraft(row,plan,row.StateJson);
+        var craft=CharStore.GetCraftState(row with {StateJson=stamped});
+        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        if(!craft.Values.Any(c=>c.Item==400340428 && c.Upgrade==1 &&
+            c.GrowthUntil>now+29*86400 && c.GrowthUntil<=now+30*86400))
+            return "gift-selftest FAIL stamp";
+        // Random upgrade (255 + probability table) draws 1..5.
+        var random=Build(Row(10012555),Body(101000159),160,0,0);
+        if(random.Rewards.Count!=1 || random.Rewards[0].Upgrade is <1 or >5)
+            return "gift-selftest FAIL random-upgrade";
+        // Grade label + fixed upgrade/forge category.
+        string text=Definitions.Value[10004493];
+        var category=Categories(text).Cast<Match>().First();
+        long gear=Numbers(Section(category.Groups[1].Value,"equipment"))[0];
+        var graded=Build(Row(10004493),Body(gear),160,0,0);
+        if(graded.Rewards.Count!=1 || graded.Rewards[0] is not {Upgrade:7,Forge:3})
+            return "gift-selftest FAIL grade-forge";
+        return "gift-selftest PASS upgrade/random/grade-forge";
     }
     public static byte[] Opened(Plan plan)
     {

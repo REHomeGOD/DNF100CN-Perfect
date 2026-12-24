@@ -580,6 +580,7 @@ public sealed partial class GameServer
 		array[15] = 0; // raw profile reservation-event flag, not character level.
         array[155]=(byte)(s.Selected?.Job??0);array[156]=s.Selected==null?(byte)0:CharStore.GetGrowType(s.Selected);
         byte value = (array[157] = (byte)(s.Selected?.Level ?? 1));
+        array[158]=(byte)CharStore.GetDuel(s.Selected).Grade; // duel grade after job/grow/level
 		FillMode0Shoulder(array, s);
         ExpertJobs.WriteScene(array, s.Selected);
         WriteExpeditionDisguise(array,s);
@@ -614,6 +615,7 @@ public sealed partial class GameServer
 		array[15] = 0; // raw profile reservation-event flag, not character level.
         array[155]=(byte)(s.Selected?.Job??0);array[156]=s.Selected==null?(byte)0:CharStore.GetGrowType(s.Selected);
         byte value = (array[157] = (byte)(s.Selected?.Level ?? 1));
+        array[158]=(byte)CharStore.GetDuel(s.Selected).Grade; // duel grade after job/grow/level
 		FillMode0Shoulder(array, s);
         ExpertJobs.WriteScene(array, s.Selected);
         WriteExpeditionDisguise(array,s);
@@ -2899,7 +2901,7 @@ public sealed partial class GameServer
 					_log.Write($"DIAG exp-levelup id={s.Selected.Id} level={level2}->{lvl475} totalExp={totExp475}");
 				}
 			}
-			await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)lvl475, totExp475, (ushort)AvailableSp(s, lvl475)), "op475-exp37");
+			await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)lvl475, totExp475, (ushort)AvailableSp(s, lvl475), CharStore.GetDuel(s.Selected).WinPoint), "op475-exp37");
 			if (lvl475 > previous475) await SendLevelUpSkillsAsync(stream, s);
 			if (s.Selected != null)
 				await SendAsync(stream, s, 0, 21, Packets.QuestList(lvl475, QuestCatalog.Available(s.Selected, Activities)), "op475-levelup21");
@@ -3660,6 +3662,9 @@ public sealed partial class GameServer
             break;
         case 778:
             await HandleQuickSlotSortAsync(stream,s,body);
+            break;
+        case 375:
+            await HandleDuelScoreAsync(stream,s,body);
             break;
         case 50:
             await HandleDuelPracticeCreateAsync(stream,s,body);
@@ -5503,7 +5508,7 @@ public sealed partial class GameServer
 				}
 
 			}
-			await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)num59, advExpb, (ushort)AvailableSp(s, num59)), "exp37");
+			await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)num59, advExpb, (ushort)AvailableSp(s, num59), CharStore.GetDuel(s.Selected).WinPoint), "exp37");
 			if (num59 > previous39) await SendLevelUpSkillsAsync(stream, s);
 			// Character progress uses 37. The account projection after dispatch
 			// independently sends a length-prefixed adventure block on 1337.
@@ -6073,7 +6078,7 @@ public sealed partial class GameServer
 			_log.Write($"DIAG op46-settle id={s.Selected.Id} dungeon={s.DungeonId} clearExp={clearExp} totalExp={newTotalExp} rank={rankPoint} elapsedMs={elapsedMs}");
 			// Native result state must be installed before experience/reward projection.
 			await SendAsync(stream, s, 0, 34, Packets.PlayResult((ushort)s.Selected.Id, (uint)elapsedMs, rankPoint,CardMembers(s).Select(p=>(ushort)p.Selected.Id).ToArray()), "settle-play34");
-			await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)newLevel, newTotalExp, (ushort)AvailableSp(s, newLevel)), "settle-exp37");
+			await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)newLevel, newTotalExp, (ushort)AvailableSp(s, newLevel), CharStore.GetDuel(s.Selected).WinPoint), "settle-exp37");
 			var clearMaterials = s.Grief!=null ? s.Grief.Display
                 : s.CardRound is { HopeCounts.Count:>0 } hopeRound
                 ? OperationHope.FragmentDisplay(hopeRound)

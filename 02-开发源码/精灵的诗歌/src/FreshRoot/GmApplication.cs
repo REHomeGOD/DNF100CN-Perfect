@@ -27,7 +27,7 @@ public sealed class GmApplication
 
 	public Task<object?> Dispatch(string operation, JsonElement payload)
 	{
-        if (operation is "fatigue" or "gold" or "cera" or "level" or "quest-dungeons" or
+        if (operation is "fatigue" or "gold" or "cera" or "level" or "duel" or "quest-dungeons" or
             "quest-complete" or "quest-uncomplete" or "quest-level" or "gm-undo" or
             "gm-count-set" or "gm-gear-set" or "gm-panel-edit")
             return _game.EditGmCharacterAsync(RequireCharacterId(payload),operation,payload,
@@ -160,6 +160,10 @@ public sealed class GmApplication
 			return _store.GmWrite(RequireCharacterId(payload),"点券",()=>Cera(payload));
 		case "level":
 			return _store.GmWrite(RequireCharacterId(payload),"等级",()=>Level(payload));
+		case "duel-status":
+			return DuelStatus(payload);
+		case "duel":
+			return _store.GmWrite(RequireCharacterId(payload),"决斗数据",()=>Duel(payload));
 		case "quests":
 			return Quests(payload);
         case "quest-dungeons":
@@ -539,6 +543,54 @@ public sealed class GmApplication
 			afterLevel = value2,
 			afterExp = exp2,
 			note = "SP 按等级派生，改级后 SP 自动对上；TP 在 50 级以下本来就是 0。"
+		};
+	}
+
+	private object DuelStatus(JsonElement payload)
+	{
+		CharRow charRow = RequireCharacter(RequireCharacterId(payload));
+		var duel = CharStore.GetDuel(charRow);
+		return new
+		{
+			characterId = charRow.Id,
+			duelGrade = duel.Grade,
+			duelGradeName = CharStore.DuelGradeNames[duel.Grade],
+			duelWinPoint = duel.WinPoint,
+			duelWins = duel.Wins,
+			duelLosses = duel.Losses,
+			online = _game.IsOnline(charRow.Id)
+		};
+	}
+
+	private object Duel(JsonElement payload)
+	{
+		CharRow charRow = RequireCharacter(RequireCharacterId(payload));
+		int Read(string key,int max)
+		{
+			if (!payload.TryGetProperty(key, out var value) || !value.TryGetInt32(out int n) || n < 0 || n > max)
+				throw new InvalidDataException(key + " 超出范围。");
+			return n;
+		}
+		int grade = Read("duelGrade", 34);
+		int winPoint = Read("duelWinPoint", 999999999);
+		int wins = Read("duelWins", 999999999);
+		RequireEditable(charRow.Id);
+		var before = CharStore.GetDuel(charRow);
+		var after = CharStore.GetDuel(_store.SetDuel(charRow.AccountId, charRow.Id, grade, winPoint, wins)
+			?? throw new InvalidDataException("决斗数据修改没有生效，什么都没改。"));
+		if (after.Grade != grade || after.WinPoint != winPoint || after.Wins != wins)
+			throw new InvalidDataException("决斗数据修改没有生效，什么都没改。");
+		return new
+		{
+			characterId = charRow.Id,
+			beforeGrade = before.Grade,
+			beforeWinPoint = before.WinPoint,
+			beforeWins = before.Wins,
+			duelGrade = after.Grade,
+			duelGradeName = CharStore.DuelGradeNames[after.Grade],
+			duelWinPoint = after.WinPoint,
+			duelWins = after.Wins,
+			note = "决斗等级/胜点/胜场已保存，城镇角色同步刷新。"
 		};
 	}
 

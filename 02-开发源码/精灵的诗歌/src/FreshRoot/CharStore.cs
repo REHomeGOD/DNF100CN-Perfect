@@ -743,6 +743,10 @@ public sealed partial class CharStore
 			exp = TotalExpForLevel(level),
 			gold = 0,
 			cera = 0,
+			duel_grade = DuelGradeSupreme1, // 新角色決鬥等級直接至尊1
+			duel_win_point = DuelNewWinPoint,
+			duel_wins = DuelNewWins,
+			duel_losses = 0,
 			fatigue = 156,
             fatigue_day = FatigueDay(DateTimeOffset.UtcNow),
 			tutorial_finished = false,

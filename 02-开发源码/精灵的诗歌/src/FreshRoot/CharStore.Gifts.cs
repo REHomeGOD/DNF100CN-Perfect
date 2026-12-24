@@ -110,6 +110,18 @@ public sealed partial class CharStore
             state=ApplyDarkProduct(expected,plan,state);
             if (state==null) return null;
         }
+        // Generic booster modifiers (upgrade/forge) on selection boxes
+        // outside the dedicated growth/rental/relic/remodel paths above:
+        // stamp them onto the received gear or the box stays unopened.
+        // 490015982's reward is the 30-day support item, so it also gets
+        // the timed-gear expiry.
+        if((plan.Source==490015982 || plan.Rewards.Any(r=>r.Kind=="equipment"&&(r.Upgrade>0||r.Forge>0))) &&
+           !DarkDimensionCN.RemodelGift(plan.Source) && !GiftCatalog.GrowthBoundGear(plan.Source) &&
+           !PcRoomRental.Box(plan.Source) && !GrowingRelic.Box(plan.Source) && plan.Source!=10302653)
+        {
+            state=ApplyGiftCraft(expected,plan,state);
+            if(state==null)return null;
+        }
         var candidate=expected with {StateJson=state};
         if(!GetInventory(candidate).OrderBy(i=>i.Slot).SequenceEqual(invClean.OrderBy(i=>i.Slot))
             || !GetAvatarInventory(candidate).OrderBy(i=>i.Slot).SequenceEqual(plan.Avatars.OrderBy(i=>i.Slot))
@@ -121,6 +133,39 @@ public sealed partial class CharStore
             return CommitAdventureRewards(expected, state, plan.Rewards.Select(r => (r.Item,r.Count)),
                 premium ? plan.Rewards : null);
         return premium ? CommitPremiumGift(expected,state,plan.Rewards) : CommitCharacterState(expected,state);
+    }
+    // Stamp booster upgrade/forge (and the 30-day expiry of 490015982)
+    // onto each newly received equipment row. Existing craft fields of
+    // the same fresh row (myth/quality rolls) are preserved; any reward
+    // that cannot be located in a new bag slot fails the whole commit,
+    // leaving the box untouched.
+    internal static string ApplyGiftCraft(CharRow expected,GiftCatalog.Plan plan,string state)
+    {
+        var occupied=GetInventory(expected).Select(i=>i.Slot).ToHashSet();
+        var craft=GetCraftState(expected with {StateJson=state});
+        long until=plan.Source==490015982
+            ? DateTimeOffset.UtcNow.AddDays(30).ToUnixTimeSeconds() : 0;
+        foreach(var reward in plan.Rewards.Where(r=>r.Kind=="equipment" &&
+            (r.Upgrade>0 || r.Forge>0 || until>0)))
+        {
+            if(reward.Count!=1)return null;
+            var gear=plan.Inventory.FirstOrDefault(i=>i.ItemId==reward.Item && i.Count==1 &&
+                i.Slot is >=9 and <=64 && !occupied.Contains(i.Slot));
+            if(gear.ItemId==0)return null;
+            occupied.Add(gear.Slot);
+            craft.TryGetValue(gear.Slot,out var fresh);
+            craft[gear.Slot]=fresh!=null && fresh.Item==reward.Item
+                ? fresh with {Upgrade=reward.Upgrade,Forge=reward.Forge,
+                    GrowthUntil=until>0?until:fresh.GrowthUntil}
+                : new CraftState(reward.Item,Upgrade:reward.Upgrade,Forge:reward.Forge,
+                    GrowthUntil:until);
+        }
+        string next=WithCraftState(state,craft);
+        var stored=GetCraftState(expected with {StateJson=next});
+        return plan.Rewards.Where(r=>r.Kind=="equipment" &&
+                (r.Upgrade>0 || r.Forge>0 || until>0))
+            .All(r=>stored.Values.Any(c=>c.Item==r.Item && c.Upgrade==r.Upgrade &&
+                c.Forge==r.Forge && (until==0 || c.GrowthUntil==until))) ? next : null;
     }
     private CharRow CommitCharacterState(CharRow expected,string state) =>
         CommitCharacterState(expected, state, expected.Level);

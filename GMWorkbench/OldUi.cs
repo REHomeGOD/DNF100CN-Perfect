@@ -226,6 +226,16 @@ th{background:#f8fafc;color:#475569;font-weight:600}
             <button id="btn-tut-all" type="button">全部角色跳過教學</button>
           </div>
         </div>
+        <div class="card">
+          <h3>決鬥數據調整</h3>
+          <div class="row">
+            <label class="field">決鬥等級<select id="r-duel-grade"></select></label>
+            <label class="field">決鬥勝點<input id="r-duel-winpoint" type="number" min="0" max="999999999" value="5000" style="width:130px"></label>
+            <label class="field">勝場<input id="r-duel-wins" type="number" min="0" max="999999999" value="100" style="width:110px"></label>
+            <button id="btn-duel" class="pri" type="button">保存決鬥數據</button>
+          </div>
+          <div class="hint" style="margin-top:8px">在線城鎮角色即時刷新決鬥等級與勝點；修改會記入修改記錄，可撤銷。</div>
+        </div>
       </div>
     </section>
 
@@ -392,8 +402,12 @@ function renderChars(){
       '<div>金幣：<b>'+fmt(cur.gold)+'</b></div>'+
       '<div>點券：<b>'+fmt(cur.cera)+'</b></div>'+
       '<div>疲勞：<b>'+(cur.fatigue??0)+'/'+(cur.fatigueLimit??156)+'</b></div>'+
+      '<div>決鬥：<b>'+(DUEL_GRADES[cur.duelGrade??0]||('等級'+(cur.duelGrade??0)))+' · 勝點'+fmt(cur.duelWinPoint)+' · '+fmt(cur.duelWins)+'勝</b></div>'+
       '<div>教學：<b>'+(cur.tutorialFinished?'已跳過':'未完成')+'</b></div>'+
       '<div style="grid-column:1/-1">公會：<b>'+(cur.guildName?(esc(cur.guildName)+' (Lv.'+cur.guildLevel+')'):'未加入')+'</b></div>';
+    $('r-duel-grade').value = String(cur.duelGrade??0);
+    $('r-duel-winpoint').value = cur.duelWinPoint??0;
+    $('r-duel-wins').value = cur.duelWins??0;
   }
 }
 window.selectChar = id => { selId = id; renderChars(); };
@@ -491,6 +505,26 @@ window.doFtg = async amt => {
   try{ const cid=needChar(); await gm('fatigue',{characterId:cid, fatigue:amt, amount:amt, set:true}); toast('疲勞值已設為 '+amt); refreshAll(); }catch(e){ toast(e.message,'err'); }
 };
 $('btn-ftg').onclick = () => doFtg(Number($('r-ftg').value));
+
+const DUEL_GRADES = ['10級','9級','8級','7級','6級','5級','4級','3級','2級','1級',
+  '1段','2段','3段','4段','5段','6段','7段','8段','9段','10段',
+  '至尊1','至尊2','至尊3','至尊4','至尊5','至尊6','至尊7','至尊8','至尊9','至尊10',
+  '達人','名人','小霸王','霸王','鬥神'];
+$('r-duel-grade').innerHTML = DUEL_GRADES.map((n,i)=>'<option value="'+i+'">'+n+'</option>').join('');
+$('r-duel-grade').value = '20';
+$('btn-duel').onclick = async () => {
+  try{
+    const cid=needChar();
+    const duelGrade=Number($('r-duel-grade').value);
+    const duelWinPoint=Number($('r-duel-winpoint').value);
+    const duelWins=Number($('r-duel-wins').value);
+    if(!Number.isInteger(duelWinPoint)||duelWinPoint<0||duelWinPoint>999999999) throw new Error('決鬥勝點須為 0 至 999999999 的整數');
+    if(!Number.isInteger(duelWins)||duelWins<0||duelWins>999999999) throw new Error('勝場須為 0 至 999999999 的整數');
+    await gm('duel',{characterId:cid, duelGrade, duelWinPoint, duelWins});
+    toast('決鬥數據已保存：'+DUEL_GRADES[duelGrade]+' · 勝點'+fmt(duelWinPoint)+' · '+fmt(duelWins)+'勝');
+    refreshAll();
+  }catch(e){ toast(e.message,'err'); }
+};
 
 $('btn-tut-one').onclick = async () => {
   try{ const cid=needChar(); await api('/api/tutorial/finish',{characterId:cid}); toast('已標記此角色完成新手教學'); refreshAll(); }catch(e){ toast(e.message,'err'); }

@@ -11097,7 +11097,7 @@ public static partial class Packets
 	public static ulong ClientExperience(int level, ulong storedExperience)
 		=> level >= 100 ? 5317313722UL : storedExperience;
 
-	public static byte[] ExpBody(byte level, ulong totalExp, ushort sp)
+	public static byte[] ExpBody(byte level, ulong totalExp, ushort sp, int duelWinPoint = 0)
 	{
 		List<byte> list = new List<byte>();
 		PutU8(list, level);
@@ -11107,12 +11107,45 @@ public static partial class Packets
 		Wire.PutU16(list, sp);
 		Wire.PutU16(list, 0);
 		Wire.PutU16(list, 0);
-		PutZ(list, 13);
+		// Offset 21: duel victory points （决斗胜点） wallet.
+		Wire.PutU32(list, (uint)Math.Clamp(duelWinPoint, 0, 999999999));
+		PutZ(list, 9);
 		Wire.PutU32(list, 0u);
 		PutZ(list, 21);
 		Wire.PutU32(list, 0u);
 		PutU64(list, 0uL);
 		PutZ(list, 20);
+		return list.ToArray();
+	}
+
+	// CMD375 FAIR_PVP_SCORE reply: result, character id, view, self flag,
+	// two icon frames, wins, second-mode wins, recent W/L/D, win streak,
+	// two unused counters, highest streak; self adds losses, draws, five
+	// zero counters and a zero category count (63 bytes total).
+	internal static byte[] DuelScore(int characterId, byte view, bool self, CharStore.DuelRecord duel)
+	{
+		List<byte> list = new List<byte> { 1 };
+		Wire.PutU16(list, (ushort)Math.Clamp(characterId, 0, 65535));
+		list.Add(view);
+		list.Add(self ? (byte)1 : (byte)0);
+		list.Add(0);
+		list.Add(0);
+		Wire.PutU32(list, (uint)Math.Clamp(duel.Wins, 0, 999999999));
+		Wire.PutU32(list, 0u);
+		list.Add(0);
+		list.Add(0);
+		list.Add(0);
+		Wire.PutU32(list, 0u);
+		Wire.PutU32(list, 0u);
+		Wire.PutU32(list, 0u);
+		Wire.PutU32(list, 0u);
+		if (self)
+		{
+			Wire.PutU32(list, (uint)Math.Clamp(duel.Losses, 0, 999999999));
+			Wire.PutU32(list, 0u);
+			PutZ(list, 20);
+			list.Add(0);
+		}
 		return list.ToArray();
 	}
 

@@ -90,7 +90,7 @@ public sealed partial class GameServer
                 body.Length > 10 ? body[10] : (byte)0, [(ushort)saved.Id]), "level-acc-result34");
         }
         await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)saved.Level, CharStore.GetExp(saved),
-            (ushort)AvailableSp(s, saved.Level)), "level-acc-exp37");
+            (ushort)AvailableSp(s, saved.Level), CharStore.GetDuel(saved).WinPoint), "level-acc-exp37");
         if (body.Length > 0)
             await SendAsync(stream, s, 0, 35, Packets.ClearReward(credited,
                 partyRewards: new Dictionary<int, uint>()), "level-acc-no-cards35");

@@ -461,7 +461,7 @@ public sealed partial class GameServer
     {
         var row = s.Selected;
         await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)row.Level, CharStore.GetExp(row),
-            (ushort)AvailableSp(s, row.Level)), "adventure-character37");
+            (ushort)AvailableSp(s, row.Level), CharStore.GetDuel(row).WinPoint), "adventure-character37");
         await SendAsync(stream, s, 0, 19, SkillPacketFor(s), "adventure-skills19");
         await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row, s.AcceptedQuests), row),
             "adventure-active-quests561");

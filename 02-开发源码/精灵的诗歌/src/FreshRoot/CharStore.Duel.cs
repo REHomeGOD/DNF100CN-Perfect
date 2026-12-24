@@ -1,0 +1,91 @@
+#nullable enable
+using System;
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace FreshRoot;
+
+public sealed partial class CharStore
+{
+    // Duel (PvP) record stored per character. Grade is the native u8
+    // after job/grow/level in NOTI2 mode 0: 0=10级 .. 9=1级, 10=1段 ..
+    // 19=10段, 20=至尊1 .. 29=至尊10, 30=达人, 31=名人, 32=小霸王,
+    // 33=霸王, 34=斗神 (the classic pvp_grade range; GM tools cap at 34).
+    // Win point rides NOTI37 at offset 21; wins/losses answer CMD375.
+    // Existing characters without the fields read as 0 and are not
+    // retroactively changed; new characters start at 至尊1/5000/100.
+    internal static readonly string[] DuelGradeNames =
+    {
+        "10级","9级","8级","7级","6级","5级","4级","3级","2级","1级",
+        "1段","2段","3段","4段","5段","6段","7段","8段","9段","10段",
+        "至尊1","至尊2","至尊3","至尊4","至尊5","至尊6","至尊7","至尊8","至尊9","至尊10",
+        "达人","名人","小霸王","霸王","斗神"
+    };
+    internal const int DuelGradeSupreme1 = 20;
+    internal const int DuelNewWinPoint = 5000;
+    internal const int DuelNewWins = 100;
+
+    internal sealed record DuelRecord(int Grade, int WinPoint, int Wins, int Losses);
+
+    internal static DuelRecord GetDuel(CharRow? row)
+    {
+        if(row==null) return new(0,0,0,0);
+        try
+        {
+            using var doc=JsonDocument.Parse(row.StateJson);
+            int Read(string key,int max) =>
+                doc.RootElement.TryGetProperty(key,out var v) &&
+                v.ValueKind==JsonValueKind.Number && v.TryGetInt32(out int n)
+                    ? Math.Clamp(n,0,max) : 0;
+            return new(Read("duel_grade",34),Read("duel_win_point",999_999_999),
+                Read("duel_wins",999_999_999),Read("duel_losses",999_999_999));
+        }
+        catch { return new(0,0,0,0); }
+    }
+
+    internal static string WithDuel(string state,int grade,int winPoint,int wins)
+    {
+        if(grade is <0 or >34) throw new InvalidDataException("决斗等级应在 0 至 34 之间。");
+        if(winPoint is <0 or >999_999_999) throw new InvalidDataException("决斗胜点超出范围。");
+        if(wins is <0 or >999_999_999) throw new InvalidDataException("决斗胜场超出范围。");
+        var root=JsonNode.Parse(state)!.AsObject();
+        root["duel_grade"]=grade;
+        root["duel_win_point"]=winPoint;
+        root["duel_wins"]=wins;
+        return root.ToJsonString();
+    }
+
+    internal CharRow? SetDuel(string accountId,int charId,int grade,int winPoint,int wins) =>
+        MutateState(accountId,charId,st=>WithDuel(st,grade,winPoint,wins));
+
+    public static string DuelDataSelfTest()
+    {
+        if(DuelGradeNames.Length!=35 || DuelGradeNames[DuelGradeSupreme1]!="至尊1" ||
+           DuelGradeNames[0]!="10级" || DuelGradeNames[34]!="斗神")
+            return "duel-data-selftest FAIL grade-names";
+        var fresh=new CharRow(1,"selftest",0,"test",1,0,NewState(0));
+        var duel=GetDuel(fresh);
+        if(duel is not {Grade:DuelGradeSupreme1,WinPoint:DuelNewWinPoint,Wins:DuelNewWins,Losses:0})
+            return "duel-data-selftest FAIL new-character";
+        // Existing characters without duel fields stay at zero.
+        var legacy=new CharRow(2,"selftest",0,"old",100,0,"{\"job\":0,\"level\":100}");
+        if(GetDuel(legacy) is not {Grade:0,WinPoint:0,Wins:0})
+            return "duel-data-selftest FAIL legacy";
+        string edited=WithDuel(legacy.StateJson,34,12345,678);
+        if(GetDuel(legacy with {StateJson=edited}) is not {Grade:34,WinPoint:12345,Wins:678})
+            return "duel-data-selftest FAIL edit";
+        try { WithDuel(legacy.StateJson,35,0,0); return "duel-data-selftest FAIL range"; }
+        catch(InvalidDataException) { }
+        // NOTI37 win-point offset and CMD375 wins offset.
+        var exp=Packets.ExpBody(100,0,0,DuelNewWinPoint);
+        if(exp.Length!=91 || BitConverter.ToInt32(exp,21)!=DuelNewWinPoint)
+            return "duel-data-selftest FAIL exp37-winpoint";
+        var score=Packets.DuelScore(1,2,true,duel);
+        if(score.Length!=63 || score[0]!=1 ||
+           BitConverter.ToInt32(score,7)!=DuelNewWins ||
+           BitConverter.ToInt32(score,34)!=0)
+            return "duel-data-selftest FAIL score375";
+        return "duel-data-selftest PASS grade/winpoint/wins";
+    }
+}

@@ -49,6 +49,25 @@ public sealed partial class GameServer
 
     private bool FreeDuelChannel(GameSession s) => LoginChannelType(s) == 13;
 
+    // CMD375 FAIR_PVP_SCORE: target u16 + self u8 + view u8 + team i32.
+    // Answers the stored wins (and losses for self) so the duel record
+    // panel shows the same numbers GM edits and new characters start with.
+    private async Task HandleDuelScoreAsync(System.IO.Stream stream,GameSession s,byte[] body)
+    {
+        int target=body.Length>=2 ? BitConverter.ToUInt16(body,0) : 0;
+        bool self=body.Length<3 || body[2]!=0 || target==0 || target==s.Selected.Id;
+        byte view=body.Length>=4 ? body[3] : (byte)0;
+        CharRow row=self ? (_store.FindCharacter(s.Selected.Id) ?? s.Selected)
+            : _store.FindCharacter(target);
+        if(row==null)
+        {
+            await SendAsync(stream,s,1,375,new byte[]{0},"duel-score375-fail");
+            return;
+        }
+        await SendAsync(stream,s,1,375,
+            Packets.DuelScore(row.Id,view,self,CharStore.GetDuel(row)),"duel-score375");
+    }
+
     // 解析C50: 練習/AI長包(kind1/3)與自由房6字節包(kind=2, freeMode=請求模式)。
     // 本版變長房名與110cn定長128房名都認。
     internal static bool ParseDuelCreate(byte[] body, out byte kind, out byte difficulty, out byte freeMode)

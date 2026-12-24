@@ -196,6 +196,9 @@ namespace GMWorkbench
                                 cera = AccountCeraOf(root, account, chars),
                                 fatigue = (int)GetLong(state, "fatigue", 156),
                                 fatigueLimit = (int)GetLong(state, "fatigue_limit", 156),
+                                duelGrade = (int)GetLong(state, "duel_grade", 0),
+                                duelWinPoint = GetLong(state, "duel_win_point", 0),
+                                duelWins = GetLong(state, "duel_wins", 0),
                             };
                         }).ToArray();
         }
@@ -291,6 +294,38 @@ namespace GMWorkbench
                     characterId = charId, beforeLevel, beforeExp,
                     afterLevel = level, afterExp = TotalExpForLevel(level),
                     note = "SP 按等級派生，改級後 SP 自動對上；TP 在 50 級以下本來就是 0。",
+                };
+            });
+        }
+
+        // Duel grade 0..34 （10級..斗神， 20=至尊1), win point and wins.
+        // Offline fallback mirrors the hot-channel "duel" op; the snapshot
+        // label matches the server so history/undo read the same.
+        public object DuelOp(JsonElement p, string actor)
+        {
+            int charId = RequireCharId(p);
+            int grade = PInt(p, "duelGrade", -1);
+            long winPoint = PLong(p, "duelWinPoint", -1);
+            long wins = PLong(p, "duelWins", -1);
+            if (grade < 0 || grade > 34)
+                throw new InvalidDataException("决斗等级应在 0 至 34 之间。");
+            if (winPoint < 0 || winPoint > 999999999)
+                throw new InvalidDataException("决斗胜点超出范围。");
+            if (wins < 0 || wins > 999999999)
+                throw new InvalidDataException("决斗胜场超出范围。");
+            return EditChar(charId, "决斗数据", actor, (root, c, state) =>
+            {
+                long beforeGrade = GetLong(state, "duel_grade", 0);
+                long beforeWinPoint = GetLong(state, "duel_win_point", 0);
+                long beforeWins = GetLong(state, "duel_wins", 0);
+                state["duel_grade"] = grade;
+                state["duel_win_point"] = winPoint;
+                state["duel_wins"] = wins;
+                return new
+                {
+                    characterId = charId, beforeGrade, beforeWinPoint, beforeWins,
+                    duelGrade = grade, duelWinPoint = winPoint, duelWins = wins,
+                    note = "决斗等级/胜点/胜场已保存，啟服後進遊戲生效。",
                 };
             });
         }

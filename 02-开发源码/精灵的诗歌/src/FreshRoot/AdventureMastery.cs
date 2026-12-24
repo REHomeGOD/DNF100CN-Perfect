@@ -95,7 +95,7 @@ public sealed partial class GameServer
         ulong total = _store.CharacterMastery(row);
         if (total == s.LastMasteryExperience && (!force || total == 0)) return;
         await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)row.Level, CharStore.GetExp(row),
-            (ushort)AvailableSp(s, row.Level)), "adventure-mastery37");
+            (ushort)AvailableSp(s, row.Level), CharStore.GetDuel(row).WinPoint), "adventure-mastery37");
     }
 
     private async Task UseMasteryCapsuleAsync(Stream stream, GameSession s, ushort slot, uint instance)
