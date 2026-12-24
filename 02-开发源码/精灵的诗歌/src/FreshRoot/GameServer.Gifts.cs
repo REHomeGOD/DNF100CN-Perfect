@@ -43,7 +43,7 @@ public sealed partial class GameServer
         _=>null
     };
 
-    private async Task OpenGiftAsync(Stream stream, GameSession s, byte[] body, ushort opcode)
+    private async Task OpenGiftAsync(Stream stream, GameSession s, byte[] body, ushort opcode, bool chatCommand=false)
     {
         GiftCatalog.Plan plan;
         string timedGift=null;
@@ -135,7 +135,10 @@ public sealed partial class GameServer
         catch(Exception ex) when(ex is InvalidDataException or ArgumentException or OverflowException or FormatException or InvalidOperationException)
         {
             _log.Write($"DIAG gift-open-rejected op={opcode} account={s.Account} char={s.Selected?.Id} slot={(body.Length>=2?System.BitConverter.ToUInt16(body,0):-1)} length={body.Length} payload={System.Convert.ToHexString(body)} reason={ex.Message}");
-            await SendAsync(stream,s,1,opcode,Packets.CeraPackageFailed510(4),"gift-open-rejected");
+            // A chat-synthesized open has no client request to answer;
+            // the feedback text below is the reply, no unsolicited ack.
+            if(!chatCommand)
+                await SendAsync(stream,s,1,opcode,Packets.CeraPackageFailed510(4),"gift-open-rejected");
             if (ex.Message=="Gift cannot fit in unlocked inventory slots" && CurrentPlayer(s) &&
                 body.Length>=2 && CharStore.RaidEntryBox(previous.FirstOrDefault(
                     i=>i.Slot==BitConverter.ToUInt16(body,0)).ItemId))
@@ -193,7 +196,8 @@ public sealed partial class GameServer
         CharRow updated=_store.CommitGift(prior,plan);
         if(updated==null)
         {
-            await SendAsync(stream,s,1,opcode,Packets.CeraPackageFailed510(4),"gift-open-persist-failed");
+            if(!chatCommand)
+                await SendAsync(stream,s,1,opcode,Packets.CeraPackageFailed510(4),"gift-open-persist-failed");
             if(ModCatalog.Data.Gifts.ContainsKey(plan.Source) && plan.Rewards.Any(r=>r.Kind=="growth-medal"))
                 await ActivityFeedbackAsync(stream,s,"勋章未存入。请检查勋章栏空位，礼盒已保留。");
             else if(timedGift=="阿拉德探险记" && PassItems.MedalBox(plan.Source))
@@ -218,7 +222,8 @@ public sealed partial class GameServer
         int index=s.Roster.FindIndex(c=>c.Id==updated.Id);
         if(index>=0)s.Roster[index]=updated;
         if(EpicPieceCN.SelectBox(plan.Source))await SendEpicPieceListAsync(stream,s);
-        await SendAsync(stream,s,1,opcode,opcode==510?Packets.CeraPackageOpened510(plan.Slot):GiftCatalog.Opened(plan),"gift-open-ack");
+        if(!chatCommand)
+            await SendAsync(stream,s,1,opcode,opcode==510?Packets.CeraPackageOpened510(plan.Slot):GiftCatalog.Opened(plan),"gift-open-ack");
         // Publish only changed slots: an unrelated quickbar item must not be re-announced.
         var seals=CharStore.GetUnsealed(updated);var durability=CharStore.GetDurability(updated);
         var finalInv=CharStore.GetInventory(updated);
@@ -329,6 +334,9 @@ public sealed partial class GameServer
         }
         else if(timedGift!=null)
             await PublishBagReceiptAsync(stream,s,timedGift,prior,updated,id=>FestivalName(id));
+        if(chatCommand && plan.Source==490026346)
+            await ActivityFeedbackAsync(stream,s,
+                $"聖域降臨 · 已開外盒，{FestivalName(plan.Rewards[0].Item)}已放入消耗品欄，右鍵它即可選Lv105武器。");
         _log.Write($"DIAG gift-open-ok op={opcode} account={s.Account} char={updated.Id} source={plan.Source} rewards={plan.Rewards.Count} avatars={plan.NewAvatarSlots.Count}");
     }
 

@@ -146,6 +146,21 @@ public static partial class GiftCatalog
     });
     internal static bool SanctuaryWeapon(long id)=>SanctuaryWeapons.Value.Contains(id);
     internal static bool SanctuaryWeaponBox(long id)=>id is 490026350 or 490026351;
+    // The client defines the outer box 490026346 as [etc], not
+    // [booster selection], so right-clicking it pops no selection UI and
+    // sends no op160 at all (2026-12-24 17:03 log: only the op19 move).
+    // The town chat command synthesizes the exact op160 selection body
+    // the client would have sent; Build/CommitGift validate it as usual.
+    internal static byte[] SanctuaryOuterBody(ushort slot,long subBox)
+    {
+        if(!SanctuaryWeaponBox(subBox))
+            throw new InvalidDataException("Lv105武器盒只能選勝負之役或本源子盒。");
+        var body=new byte[14];
+        BitConverter.GetBytes(slot).CopyTo(body,0);
+        BitConverter.GetBytes(1u).CopyTo(body,2);
+        BitConverter.GetBytes((uint)subBox).CopyTo(body,8);
+        return body;
+    }
     internal static bool GrowthItem(long id) => id is >=490025807 and <=490025875 or 490025990 or 490025991
         or >=490026027 and <=490026030 or >=490026170 and <=490026173;
     // The two attendance choices, Danjin and May choices share both flags.
@@ -740,7 +755,32 @@ public static partial class GiftCatalog
                 c.Item==weapon && c.NoDisassembly))
                 return "gift-selftest FAIL sanctuary-stamp-"+box;
         }
-        return "gift-selftest PASS upgrade/random/grade-forge/sanctuary-105";
+        // Chat-command path: the synthesized body opens the outer box at
+        // its real bag slot, and the command words map to the right
+        // sub-box (350=勝負之役, 351=本源武器 per the item name table).
+        var chatRow=new CharRow(1,"selftest",0,"test",100,0,
+            CharStore.NewState(0,100).Replace("\"inventory\":[]",
+                "\"inventory\":[[108,490026346,1]]"));
+        foreach(var (word,sub) in new[]{("開105武器盒勝負",490026350L),
+            ("开105武器盒胜负之役",490026350L),("開105武器盒本源",490026351L),
+            ("开105武器盒吞噬本源",490026351L)})
+        {
+            if(Sanctuary.WeaponBoxChoice(word)!=sub)
+                return "gift-selftest FAIL sanctuary-command-"+word;
+            var chat=Build(chatRow,SanctuaryOuterBody(108,sub),160,0,0);
+            if(chat.Rewards.Count!=1 || chat.Rewards[0].Item!=sub ||
+                chat.Inventory.Any(i=>i.ItemId==490026346) ||
+                !chat.Inventory.Any(i=>i.ItemId==sub))
+                return "gift-selftest FAIL sanctuary-chat-"+sub;
+        }
+        if(Sanctuary.WeaponBoxChoice("開105武器盒")!=0 ||
+            Sanctuary.WeaponBoxChoice("開105武器盒隨便")!=-1)
+            return "gift-selftest FAIL sanctuary-command-prompt";
+        bool badSub=false;
+        try{SanctuaryOuterBody(108,490026352);}
+        catch(InvalidDataException){badSub=true;}
+        if(!badSub)return "gift-selftest FAIL sanctuary-chat-bad-sub";
+        return "gift-selftest PASS upgrade/random/grade-forge/sanctuary-105/sanctuary-chat";
     }
     public static byte[] Opened(Plan plan)
     {

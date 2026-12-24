@@ -27,6 +27,18 @@ internal static partial class Sanctuary
     // rather than granting invented contents.
     internal static bool MissingRewards(long item) =>
         item is 490026539 or 490026540;
+    // Town chat words for the Lv105 outer box (client type [etc]: right
+    // click never pops the selection UI). 0 = prompt only, -1 = not a
+    // weapon-box command, otherwise the chosen nested box id.
+    internal static long WeaponBoxChoice(string text) => text switch
+    {
+        "開105武器盒" or "开105武器盒" => 0,
+        "開105武器盒勝負" or "开105武器盒胜负" or
+        "開105武器盒勝負之役" or "开105武器盒胜负之役" => 490026350,
+        "開105武器盒本源" or "开105武器盒本源" or
+        "開105武器盒吞噬本源" or "开105武器盒吞噬本源" => 490026351,
+        _ => -1
+    };
 
     // Bhan stands in Seria's inn (38/1), a single small room. The old
     // (118,226)+-180/100 anchor rejected the real click spot (426,281),
@@ -121,5 +133,41 @@ public sealed partial class GameServer
         await SendAsync(stream,s,1,21,ack.ToArray(),"sanctuary-shop21");
         if (CurrentPlayer(s) && s.Selected?.Id==before?.Id)
             await ActivityFeedbackAsync(stream,s,$"圣域商店 · {FestivalName(item)} ×{qty} 已放入背包");
+    }
+
+    // Lv105史詩武器自選禮盒 (490026346) is [etc] in the client PVF, so
+    // right-clicking pops no frame and sends nothing. Open it from town
+    // chat instead: 「開105武器盒」 explains, adding 勝負/本源 spends one
+    // outer box for that nested box through the normal gift transaction
+    // (failure keeps the outer box). The nested boxes are real
+    // [booster selection] items, so they open by right-click as usual.
+    private async Task<bool> TrySanctuaryWeaponBoxChatAsync(Stream stream,GameSession s,byte[] body)
+    {
+        if(body.Length<17 || body[0] is not (2 or 3) || s.Phase!="Town" ||
+            !CurrentPlayer(s) || DuelChannel(s) || s.Selected is not {} selected) return false;
+        int at=7;
+        if(!NativeSocialText.Read(body,ref at,24,out string text) || at!=body.Length)
+            return false;
+        long choice=Sanctuary.WeaponBoxChoice(text);
+        if(choice<0) return false;
+        var held=CharStore.GetInventory(selected)
+            .Where(i=>i.ItemId==490026346 && i.Count>0).ToArray();
+        if(choice==0)
+        {
+            await ActivityFeedbackAsync(stream,s,held.Length==0
+                ? "聖域降臨 · 背包沒有Lv105史詩武器自選禮盒。"
+                : $"聖域降臨 · 外盒右鍵不會彈框，請城鎮聊天輸入「開105武器盒勝負」換勝負之役子盒，或「開105武器盒本源」換本源武器子盒（持有外盒×{held.Sum(i=>i.Count)}，一次開一個，子盒到手後右鍵選武器）。");
+            return true;
+        }
+        var source=held.OrderBy(i=>i.Slot).FirstOrDefault();
+        if(source.ItemId!=490026346)
+        {
+            await ActivityFeedbackAsync(stream,s,"聖域降臨 · 背包沒有Lv105史詩武器自選禮盒，未消耗任何物品。");
+            return true;
+        }
+        _log.Write($"DIAG sanctuary-weapon-box-chat char={selected.Id} slot={source.Slot} choice={choice}");
+        await OpenGiftAsync(stream,s,
+            GiftCatalog.SanctuaryOuterBody((ushort)source.Slot,choice),160,chatCommand:true);
+        return true;
     }
 }

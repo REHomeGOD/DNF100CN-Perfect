@@ -22,6 +22,7 @@ public sealed partial class GameServer
         "決鬥任務：愛莎旁輸入「決鬥接取/決鬥挑戰/決鬥交付」，修煉、進階、勇士、單挑、擂台、配合、個人同理（名稱加接取/挑戰/交付）。",
         "決鬥任務：愛莎旁輸入「爱莎指引」看全部決鬥任務說明；勝點/段位達標的任務也可直接在任務面板交付。",
         "公會：城鎮聊天輸入「公会帮助」看公會指令；新角色創建即自動加入滿級公會。",
+        "聖域降臨：Lv105史詩武器自選禮盒右鍵不會彈框，城鎮聊天輸入「開105武器盒」看說明，再輸入「開105武器盒勝負」或「開105武器盒本源」換子盒，子盒右鍵選武器。",
     };
 
     internal static string[] NormalizeAnnouncementLines(string[]? lines) =>
@@ -86,6 +87,7 @@ public sealed partial class GameServer
         Assert(DefaultAnnouncementLines.Any(l => l.Contains("转换成长加速")), "growth-command");
         Assert(DefaultAnnouncementLines.Any(l => l.Contains("鷹吉請教")), "duel-meet");
         Assert(DefaultAnnouncementLines.Any(l => l.Contains("決鬥交付")), "duel-deliver");
+        Assert(DefaultAnnouncementLines.Any(l => l.Contains("開105武器盒勝負")), "sanctuary-weapon-box");
         Assert(NormalizeAnnouncementLines(new[] { "  一  ", "", "二" }).SequenceEqual(new[] { "一", "二" }), "normalize");
         Assert(NormalizeAnnouncementLines(Enumerable.Range(0, 20).Select(i => "行" + i).ToArray()).Length == 12, "cap-lines");
         Assert(NormalizeAnnouncementLines(new[] { new string('字', 200) })[0].Length == 120, "cap-length");
