@@ -54,6 +54,8 @@ public sealed partial class GameServer
         if (result == null)
         {
             await SendAsync(stream, s, 1, 34, Packets.Fail(7), "quest-finish-rejected34");
+            if (QuestRewards.Resolve(before, id, choice)?.Items.Any(i => CharStore.IsPetTabItem(i.Item)) == true)
+                await ActivityFeedbackAsync(stream, s, "任务奖励含宠物物品，未能交付：请检查宠物栏空位后再次交付，任务进度已保留。");
             if (missing > 0 && id is 3145 or 3146 or 3149 or 3150 or 3151 or 3169 or 3170)
                 await ActivityFeedbackAsync(stream, s, $"装备栏还差 {missing} 格。任务进度已保留，腾出空位后可再次交付。");
             if (SoulTournament.Lesson(id))
