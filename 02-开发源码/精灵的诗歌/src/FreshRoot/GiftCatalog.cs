@@ -761,21 +761,18 @@ public static partial class GiftCatalog
         var chatRow=new CharRow(1,"selftest",0,"test",100,0,
             CharStore.NewState(0,100).Replace("\"inventory\":[]",
                 "\"inventory\":[[108,490026346,1]]"));
-        foreach(var (word,sub) in new[]{("開105武器盒勝負",490026350L),
-            ("开105武器盒胜负之役",490026350L),("開105武器盒本源",490026351L),
-            ("开105武器盒吞噬本源",490026351L)})
+        foreach(var sub in new[]{490026350L,490026351L})
         {
-            if(Sanctuary.WeaponBoxChoice(word)!=sub)
-                return "gift-selftest FAIL sanctuary-command-"+word;
             var chat=Build(chatRow,SanctuaryOuterBody(108,sub),160,0,0);
             if(chat.Rewards.Count!=1 || chat.Rewards[0].Item!=sub ||
                 chat.Inventory.Any(i=>i.ItemId==490026346) ||
                 !chat.Inventory.Any(i=>i.ItemId==sub))
                 return "gift-selftest FAIL sanctuary-chat-"+sub;
         }
-        if(Sanctuary.WeaponBoxChoice("開105武器盒")!=0 ||
-            Sanctuary.WeaponBoxChoice("開105武器盒隨便")!=-1)
-            return "gift-selftest FAIL sanctuary-command-prompt";
+        foreach(var word in new[]{"開105武器盒","开105武器盒胜负",
+            "開105武器盒本源","开105武器盒吞噬本源"})
+            if(Sanctuary.WeaponBoxChoice(word)!=-1)
+                return "gift-selftest FAIL sanctuary-command-disabled-"+word;
         bool badSub=false;
         try{SanctuaryOuterBody(108,490026352);}
         catch(InvalidDataException){badSub=true;}

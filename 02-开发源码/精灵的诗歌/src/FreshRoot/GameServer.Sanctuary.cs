@@ -27,18 +27,11 @@ internal static partial class Sanctuary
     // rather than granting invented contents.
     internal static bool MissingRewards(long item) =>
         item is 490026539 or 490026540;
-    // Town chat words for the Lv105 outer box (client type [etc]: right
-    // click never pops the selection UI). 0 = prompt only, -1 = not a
-    // weapon-box command, otherwise the chosen nested box id.
-    internal static long WeaponBoxChoice(string text) => text switch
-    {
-        "開105武器盒" or "开105武器盒" => 0,
-        "開105武器盒勝負" or "开105武器盒胜负" or
-        "開105武器盒勝負之役" or "开105武器盒胜负之役" => 490026350,
-        "開105武器盒本源" or "开105武器盒本源" or
-        "開105武器盒吞噬本源" or "开105武器盒吞噬本源" => 490026351,
-        _ => -1
-    };
+    // Lv105 weapon-box chat command disabled 2026-12-24 at the owner's
+    // request: this 100-cap build lacks the Lv105 weapon definitions, so
+    // opening the nested box crashes the client. Always -1 (not a
+    // command) so the words fall through as normal chat.
+    internal static long WeaponBoxChoice(string text) => -1;
 
     // Bhan stands in Seria's inn (38/1), a single small room. The old
     // (118,226)+-180/100 anchor rejected the real click spot (426,281),
