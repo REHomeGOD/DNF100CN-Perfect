@@ -30,7 +30,7 @@ public sealed partial class GameServer {
     if(AeternaStory.HarborTalk(quest))return AeternaStory.AtHarbor(s);
   }
   if(DestinyCN.Quest(quest))return DestinyConversation(s,quest);
-  if(Sanctuary.Quest(quest))return SanctuaryConversation(s,quest);
+  if(Sanctuary.Quest(quest))return SanctuaryConversation(s,quest,handIn);
   if(NeoDimensionCN.QuestBit(quest)!=0)return NeoConversation(s,quest);
   if(GrowthCommand.IsQuest(quest))return GrowthCommandDialogue(s,quest);
   // CN100 destination dialogue only. 3734/3741 use NPC 78 at the

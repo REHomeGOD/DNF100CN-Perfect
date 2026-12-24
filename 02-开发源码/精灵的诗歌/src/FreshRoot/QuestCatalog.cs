@@ -346,7 +346,28 @@ public static partial class QuestCatalog
             || Sanctuary.AtBhan(new GameSession { Phase="Town", Town=39, Area=1, X=426, Y=281 })
             || Sanctuary.AtBhan(new GameSession { Phase="Dungeon", Town=38, Area=1, X=426, Y=281 }))
             throw new InvalidOperationException("quest-selftest FAIL sanctuary-bhan-inn");
-        return "quest-selftest PASS accepted-projection event/sanctuary/ineligible/bitmap siroco-dup-ack-only sanctuary-bhan-inn";
+        // 聖域劇情出本落點教團前哨 155/0: 會面仍須回旅館, 交付在城鎮
+        // 任意處可按完成 (17001 1/1 在 155 按完成曾被位置門檻拒絕);
+        // 地下城內交付仍拒絕。
+        var outpost = new GameSession { Phase="Town", Town=155, Area=0, X=340, Y=344 };
+        if (Sanctuary.ConversationPlace(outpost,handIn:false)
+            || !Sanctuary.ConversationPlace(outpost,handIn:true)
+            || !Sanctuary.ConversationPlace(inn,handIn:true)
+            || Sanctuary.ConversationPlace(new GameSession { Phase="Dungeon", Town=155, Area=0 },handIn:true))
+            throw new InvalidOperationException("quest-selftest FAIL sanctuary-handin-town");
+        // 獵殺 remaining 逐目標 9-bit 打包: 17004 全未殺須 1|1<<9|1<<18
+        // (舊總和 3 顯示第一目標 -2/1), 部分達成與全達成欄位正確;
+        // 一般三目標 3203 (4/6/7) 同理。
+        CharRow HuntRow(string counts) => new CharRow(1,"selftest",0,"quest-selftest",100,0,
+            "{\"accepted_quests\":[17004,3203],\"completed_quests\":[17000]"
+            +(counts=="" ? "" : ",\"epic_hunt_counts\":{"+counts+"}")+"}");
+        if (EpicQuests.HuntRemaining(HuntRow(""),17004) != (1u|1u<<9|1u<<18)
+            || EpicQuests.HuntRemaining(HuntRow("\"17004\":[1,0,1]"),17004) != 1u<<9
+            || EpicQuests.HuntRemaining(HuntRow("\"17004\":[1,1,1]"),17004) != 0
+            || EpicQuests.HuntRemaining(HuntRow(""),3203) != (4u|6u<<9|7u<<18)
+            || EpicQuests.HuntRemaining(HuntRow("\"3203\":[4,3,7]"),3203) != 3u<<9)
+            throw new InvalidOperationException("quest-selftest FAIL hunt-remaining-packed");
+        return "quest-selftest PASS accepted-projection event/sanctuary/ineligible/bitmap siroco-dup-ack-only sanctuary-bhan-inn sanctuary-handin-town hunt-remaining-packed";
     }
     // The existing solo campaign boost belongs to a completed episode.
     // Only a direct successor in a satisfied route can set the level floor.

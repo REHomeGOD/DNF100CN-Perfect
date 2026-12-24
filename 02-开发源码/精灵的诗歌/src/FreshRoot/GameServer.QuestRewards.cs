@@ -36,10 +36,12 @@ public sealed partial class GameServer
         }
         if (before == null || !s.Authed || s.Account != before.AccountId ||
             (DestinyCN.Quest(id) && !DestinyConversation(s,id)) ||
-            (Sanctuary.Quest(id) && !SanctuaryConversation(s,id)) ||
+            (Sanctuary.Quest(id) && !SanctuaryConversation(s,id,handIn:true)) ||
             ((ExpertJobs.Route(id) != null || PetProgress.Steps.ContainsKey(id)) && (s.Phase != "Town" || !CurrentPlayer(s))) ||
             (NpcQuests.Handles(id) && (!NpcQuestSession(s, id, handIn: true) || !WorldTreeStory.CanSpeak(s, id))))
         {
+            if (Sanctuary.Quest(id))
+                _log.Write($"DIAG sanctuary-handin-rejected quest={id} phase={s.Phase} town={s.Town}/{s.Area} level={before?.Level} remaining={(before==null ? -1 : (long)CharStore.QuestRemaining(before,id))}");
             await SendAsync(stream, s, 1, 34, Packets.Fail(7), "quest-session-rejected34");
             return;
         }

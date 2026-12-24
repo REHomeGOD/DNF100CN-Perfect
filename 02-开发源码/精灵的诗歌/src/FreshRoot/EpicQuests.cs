@@ -163,10 +163,15 @@ public static partial class EpicQuests
     {
         if (row == null || !HuntMap.Value.TryGetValue(quest, out var def)) return 1u;
         var counts = GetHuntCounts(row, quest);
-        long rem = 0;
-        for (int i = 0; i < def.Targets.Length; i++)
-            rem += Math.Max(0, def.Targets[i].Count - counts[i]);
-        return (uint)Math.Min(uint.MaxValue, rem);
+        // Client unpacks per target: each remaining count is a 9-bit
+        // field (same layout as the SoulTournament chain / NpcQuests
+        // bit 9), displayed as goal - field. The old plain sum put 3
+        // into field 0 for an untouched 17004, showing 1-3=-2 on the
+        // first boss and 1/1 on the rest. Single target unchanged.
+        uint rem = 0;
+        for (int i = 0; i < def.Targets.Length && i < 3; i++)
+            rem |= (uint)Math.Min(511, Math.Max(0, def.Targets[i].Count - counts[i])) << (9 * i);
+        return rem;
     }
 }
 

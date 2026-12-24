@@ -32,6 +32,16 @@ internal static partial class Sanctuary
     // like DestinyCN.AtInn; level/activity/requirements still apply.
     internal static bool AtBhan(GameSession s) =>
         s.Phase=="Town" && s.Town==38 && s.Area==1;
+
+    // Meet (C33) and the shop happen at Bhan in the inn, but a hand-in
+    // (C34) is opened from the quest dialog wherever the player stands
+    // in town: clearing a sanctuary story dungeon exits to town 155,
+    // and gating the hand-in on the inn silently rejected 17001 there
+    // (quest-session-rejected34) even at 1/1. Like other recorded
+    // conversations, a town hand-in is allowed; level, activity week
+    // and requirements still apply in SanctuaryConversation.
+    internal static bool ConversationPlace(GameSession s,bool handIn) =>
+        handIn ? s.Phase=="Town" : AtBhan(s);
 }
 
 public sealed partial class GameServer
@@ -41,9 +51,9 @@ public sealed partial class GameServer
         public Dictionary<uint,ShopCount> SanctuaryPurchases { get; init; }=new();
     }
 
-    private bool SanctuaryConversation(GameSession s,uint quest) =>
+    private bool SanctuaryConversation(GameSession s,uint quest,bool handIn=false) =>
         !_store.PostgresUp && CurrentPlayer(s) && s.Selected is { Level: >=100 } row &&
-        Sanctuary.AtBhan(s) && Sanctuary.Unlocked(quest,Activities.MayWeek(Sanctuary.Event,DateTimeOffset.UtcNow)) &&
+        Sanctuary.ConversationPlace(s,handIn) && Sanctuary.Unlocked(quest,Activities.MayWeek(Sanctuary.Event,DateTimeOffset.UtcNow)) &&
         QuestCatalog.RequirementsMet(row,quest);
 
     private bool SanctuaryAccess(GameSession s) =>
