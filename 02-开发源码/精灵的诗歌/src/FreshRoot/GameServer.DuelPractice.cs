@@ -21,13 +21,10 @@ namespace FreshRoot;
 // ACK50[1] -> N41房列表(map50036, 自己座位狀態1+角色ID, 其餘FF/FFFF)。
 // C52退出序對照110cn: N42 state1 -> N43清座位 -> N42 state0 -> N23 -> N24,
 // mode字節須與建房一致。無獎勵; 勇士全勝記風卷流雲2679, 連續技/壓制走C33房內回調。
-// 自由房三次閃退後止血, 2026-12-24 依用戶提供的 95JP PKC 修復流程解除:
-// 95JP 實機驗證的建房序為 ACK50 -> Actor(NOTI2子類型0) -> 完整Player
-// (NOTI2子類型1) -> 11/26端點/主機 -> 41; 席位回調在缺完整Player時
-// 提前返回/場景裝配失敗。我們此前只有 ACK50+N41, 缺 Actor/Player/N26。
-// 加入序: 全員Actor/Player -> 11/26 -> 僅本人占席41 -> 成功ACK51(17B,
-// 八席準備位+HP讓分100) -> 完整43。95JP與100客戶端同源封包, 據此實施;
-// 完整多人對戰(開戰/結算)仍未開放, 房內操作回明確提示。
+// 自由房建房止血(2026-12-24三次閃退): ACK50+N41(mode1/回填皆然)後
+// 客戶端loading約1秒斷線; 110cn無自由房建房實現(只有練習kind1/AI kind3),
+// 無確定進房包依據, 不再讓用戶試錯。自由建房/加入回失敗+明確提示,
+// 安全留大廳; AI決鬥/練習/排位大廳不受影響。定位到原生進房序再開放。
 // AI對手由客戶端原生管理器按PVF etc/pvparcade 名單選(固定回合表+隨機池),
 // N41房包沒有可傳APC模板ID的字段(110cn原生分析同結論); 服務端能控制的
 // 只有房號/地圖/座位。此前房號恆為1(退出清零後重建), 客戶端選角種子恆定,
@@ -159,43 +156,6 @@ public sealed partial class GameServer
         }
     }
 
-    // 95JP: 席位事件前必須先有完整Player, 否則席位回調提前返回。
-    // Actor=NOTI2 mode0(UserInfo637), Player=NOTI2 mode1全量(TownUserInfo549)。
-    private async Task SendDuelActorPlayerAsync(Stream stream, GameSession viewer, GameSession member)
-    {
-        await SendAsync(stream, viewer, 0, 2, UserInfo637For(member, 1, peer: member != viewer), "duel-free-actor2");
-        await SendAsync(stream, viewer, 0, 2, TownUserInfo549For(member), "duel-free-player2");
-    }
-
-    private async Task SendDuelActorPlayerToAsync(GameSession viewer, GameSession member)
-    {
-        await SendToSessionAsync(viewer, 0, 2, UserInfo637For(member, 1, peer: member != viewer), "duel-free-actor2");
-        await SendToSessionAsync(viewer, 0, 2, TownUserInfo549For(member), "duel-free-player2");
-    }
-
-    // ACK51成功17B(95JP): [0]=1, 每席準備位+HP讓分百分比100(空席亦100,
-    // 寫0會使後入者開局零血)。
-    internal static byte[] DuelJoinAck51(IReadOnlyList<bool> ready)
-    {
-        var ack = new byte[17];
-        ack[0] = 1;
-        for (int seat = 0; seat < 8; seat++)
-        {
-            ack[1 + 2 * seat] = seat < ready.Count && ready[seat] ? (byte)1 : (byte)0;
-            ack[2 + 2 * seat] = 100;
-        }
-        return ack;
-    }
-
-    // N43席位包(110cn退出序同格式): 房號+mode+1+座位+狀態+角色ID。
-    private static byte[] DuelSeatPacket(ushort roomId, byte mode, int seat, byte state, ushort charId)
-    {
-        var w = new List<byte>();
-        Wire.PutU16(w, roomId); w.Add(mode); w.Add(1); w.Add((byte)seat);
-        w.Add(state); Wire.PutU16(w, charId);
-        return w.ToArray();
-    }
-
     private async Task HandleDuelPracticeCreateAsync(Stream stream, GameSession s, byte[] body)
     {
         bool parsed = ParseDuelCreate(body, out byte kind, out byte difficulty, out byte freeMode);
@@ -203,6 +163,14 @@ public sealed partial class GameServer
             && s.Phase == "Town" && s.Town == 10 && s.Selected.Level >= 50
             && (kind != DuelFreeKind || FreeDuelChannel(s));
         _log.Write($"DIAG duel-room-create char={s.Selected?.Id} port={s.GamePort} kind={kind} diff={difficulty} freeMode={freeMode} body={Convert.ToHexString(body)} ok={ok}");
+        if (parsed && kind == DuelFreeKind)
+        {
+            // 止血: 自由房進房包未定位, 回失敗+提示留在大廳, 不閃退。
+            await SendAsync(stream, s, 1, 50, new byte[] { 0, 0, 0 }, "duel-free-create-blocked50");
+            await ActivityFeedbackAsync(stream, s,
+                "自由決鬥房間暫不可用，請使用 AI 決鬥/決鬥練習。");
+            return;
+        }
         if (!ok)
         {
             await SendAsync(stream, s, 1, 50, new byte[] { 0, 0, 0 }, "duel-room-reject50");
@@ -234,13 +202,11 @@ public sealed partial class GameServer
             var free = new FreeDuelRoom { Id = room, Mode = mode, Host = s };
             free.Seats.Add(s);
             _freeDuelRooms[room] = free;
-            // 95JP建房序: ACK50後先Actor+完整Player, 再N26房主席, 最後41。
-            // 缺Player時席位回調提前返回、等待室裝配失敗(此前三次閃退)。
-            await SendDuelActorPlayerAsync(stream, s, s);
-            await SendAsync(stream, s, 0, 26, PartyUdp.BuildHost26(0), "duel-free-host26");
             await SendAsync(stream, s, 0, 41, DuelRoomListPacketFor(s), "duel-free-room41");
             await BroadcastFreeDuelRoomsAsync(s);
-            // 建房loading期間不下發N488活動提示(2026-12-24實測觸發崩潰)。
+            // 建房後客戶端立即進房間 loading, 此時下發 N488 活動提示會讓
+            // 決鬥場景解析崩潰閃退(2026-12-24實測: ACK50+N41+488x2 後1秒斷線);
+            // 練習/AI建房不發提示且正常。房間狀態由房間UI本身顯示, 不再提示。
         }
         else
         {
@@ -258,6 +224,13 @@ public sealed partial class GameServer
     {
         ushort roomId = body.Length >= 2 ? BitConverter.ToUInt16(body, 0) : (ushort)0;
         _log.Write($"DIAG duel-free-join char={s.Selected?.Id} room={roomId} body={Convert.ToHexString(body)}");
+        // 同建房止血: 自由房進房未定位, 加入同樣提示留在大廳。
+        await SendAsync(stream, s, 1, 51, Packets.Fail(20), "duel-free-join-blocked51");
+        await ActivityFeedbackAsync(stream, s,
+            "自由決鬥房間暫不可用，請使用 AI 決鬥/決鬥練習。");
+        return;
+#pragma warning disable CS0162 // 止血期間下方加入邏輯保留待開放
+
         FreeDuelRoom room = null;
         bool ok = FreeDuelChannel(s) && s.Selected != null && s.Account == s.Selected.AccountId
             && s.Phase == "Town" && s.Town == 10 && s.DuelPracticeRoom == 0
@@ -268,12 +241,17 @@ public sealed partial class GameServer
             return;
         }
         int seat;
-        GameSession[] members;
         lock (room.Seats)
         {
-            if (room.Seats.Count >= 8 || room.Seats.Contains(s)) seat = -1;
-            else { seat = room.Seats.Count; room.Seats.Add(s); }
-            members = room.Seats.ToArray();
+            if (room.Seats.Count >= 8 || room.Seats.Contains(s))
+            {
+                seat = -1;
+            }
+            else
+            {
+                seat = room.Seats.Count;
+                room.Seats.Add(s);
+            }
         }
         if (seat < 0)
         {
@@ -282,34 +260,17 @@ public sealed partial class GameServer
         }
         s.DuelPracticeRoom = room.Id; s.DuelRoomMode = room.Mode; s.DuelRoomDifficulty = 0;
         s.DuelLastRoomId = room.Id;
-        int hostSeat = Math.Max(0, Array.IndexOf(members, room.Host));
-        // 95JP加入序: 全員Actor/Player -> N26房主席 -> 僅本人占席41
-        // -> 成功ACK51(17B) -> 完整43逐席。41先裝全員會使遠端連接
-        // 創建分支因席位無變化而不觸發, 故41只放本人真實席號。
-        foreach (var member in members)
-            await SendDuelActorPlayerAsync(stream, s, member);
-        await SendAsync(stream, s, 0, 26, PartyUdp.BuildHost26((byte)Math.Min(hostSeat, 3)), "duel-free-host26");
-        var selfSeats = new ushort[seat + 1];
-        selfSeats[seat] = (ushort)s.Selected.Id;
-        var self41 = new List<byte>();
-        Wire.PutU16(self41, 1);
-        self41.AddRange(DuelRoomRow(room.Id, room.Mode, selfSeats));
-        await SendAsync(stream, s, 0, 41, self41.ToArray(), "duel-free-join-self41");
-        await SendAsync(stream, s, 1, 51,
-            DuelJoinAck51(members.Select(_ => false).ToArray()), "duel-free-join-ack51");
-        for (int i = 0; i < members.Length; i++)
-            await SendAsync(stream, s, 0, 43,
-                DuelSeatPacket(room.Id, room.Mode, i, 1, (ushort)members[i].Selected.Id),
-                "duel-free-join-seat43");
-        // 已有成員: 先補新客Actor/Player, 再43觸發遠端加入。
-        foreach (var peer in members.Where(p => p != s))
-        {
-            await SendDuelActorPlayerToAsync(peer, s);
-            await SendToSessionAsync(peer, 0, 43,
-                DuelSeatPacket(room.Id, room.Mode, seat, 1, (ushort)s.Selected.Id),
-                "duel-free-seat43");
-        }
+        await SendAsync(stream, s, 1, 51, new byte[] { 1 }, "duel-free-join-ack51");
+        await SendAsync(stream, s, 0, 41, DuelRoomListPacketFor(s), "duel-free-join41");
+        var seatPacket = new List<byte>();
+        Wire.PutU16(seatPacket, room.Id); seatPacket.Add(room.Mode); seatPacket.Add(1);
+        seatPacket.Add((byte)seat); seatPacket.Add(1); Wire.PutU16(seatPacket, (ushort)s.Selected.Id);
+        GameSession[] others;
+        lock (room.Seats) others = room.Seats.Where(p => p != s).ToArray();
+        foreach (var peer in others)
+            await SendToSessionAsync(peer, 0, 43, seatPacket.ToArray(), "duel-free-seat43");
         await BroadcastFreeDuelRoomsAsync(s);
+#pragma warning restore CS0162
     }
 
     // 自由房內開始/準備/換座等請求(C54..C59): 完整多人PVP對戰未開放,
@@ -535,10 +496,6 @@ public sealed partial class GameServer
         // 多座位行
         byte[] row = DuelRoomRow(5, 1, new ushort[] { 7, 8 });
         Assert(row.Length == 41 && row[11] == 1 && row[15] == 1 && BitConverter.ToUInt16(row, 16) == 8, "room-row-seats");
-        // ACK51 17B: 成功位+八席準備位/HP讓分100(95JP, 空席亦100)
-        byte[] ack51 = DuelJoinAck51(new[] { false, true });
-        Assert(ack51.Length == 17 && ack51[0] == 1 && ack51[1] == 0 && ack51[3] == 1, "ack51-ready");
-        Assert(Enumerable.Range(0, 8).All(i => ack51[2 + 2 * i] == 100), "ack51-hp100");
         return "duel-selftest PASS";
     }
 }
