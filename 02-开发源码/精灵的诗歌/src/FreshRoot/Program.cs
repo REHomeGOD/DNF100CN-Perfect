@@ -57,6 +57,9 @@ public static class Program
 				Console.WriteLine(duelTest);
 				return duelTest.Contains(" PASS ") ? 0 : 1;
 			}
+			case "guild-selftest":
+				Console.WriteLine(GameServer.GuildSelfTest());
+				return 0;
 			case "duel-selftest":
 				Console.WriteLine(GameServer.DuelSelfTest());
 				return 0;

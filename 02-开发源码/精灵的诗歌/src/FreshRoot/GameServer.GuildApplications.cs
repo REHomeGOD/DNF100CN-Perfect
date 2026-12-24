@@ -1,0 +1,139 @@
+#nullable enable
+using System;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading.Tasks;
+
+namespace FreshRoot;
+
+// Ported from hackno0/dnf100-cn-mysql (100CN snapshot 32f1b58) guild
+// applications/invitations, adapted to the local file store and the
+// 110cn guild window sequence already in GameServer.Guild.cs.
+
+public sealed partial class GameServer
+{
+    private async Task PublishGuildPendingAsync(GameSession session)
+    {
+        if(!CurrentPlayer(session)||session.Selected is not {} row)return;
+        await SendToSessionAsync(session,0,308,GuildApplicationPackets.Pending(_store.PendingGuildApplication(row,DateTimeOffset.UtcNow)),"guild-pending308");
+    }
+    private async Task PublishGuildApplicationsAsync(int owner)
+    {
+        if(!_online.TryGetValue(owner,out var session)||!CurrentPlayer(session)||session.Selected is not {} row)return;
+        if(_store.GuildApplications(row) is {} applications)
+            await SendToSessionAsync(session,1,352,GuildApplicationPackets.Applications(applications),"guild-applications352");
+    }
+    private async Task RefreshGuildViewsAsync(int guild,GameSession? except=null)
+    {
+        foreach(var session in _online.Values.Where(CurrentPlayer).ToArray()) {
+            if(session!=except&&session.Stream!=null&&_store.GuildFor(session.Selected,DateTimeOffset.UtcNow) is {} view&&view.Group.Id==guild)
+                await GuildShowAsync(session.Stream,session,view);
+        }
+    }
+    private (byte Group,byte Channel)? GuildPresence(int actor)
+    {
+        if(!_online.TryGetValue(actor,out var session)||!CurrentPlayer(session)||session.Phase is not ("Town" or "Dungeon"))return null;
+        var channel=ChannelOp1For(session);return(channel[7],channel[9]);
+    }
+    private async Task<bool> TryGuildDirectoryAsync(Stream stream,GameSession sender,ushort opcode,byte[] body)
+    {
+        if(!GuildApplicationPackets.Command(opcode))return false;
+        async Task Reply(byte[] packet)=>await SendAsync(stream,sender,1,opcode,packet,"guild-directory");
+        if(!CurrentPlayer(sender)||sender.Selected is not {} row||sender.Phase!="Town") {
+            await Reply(Packets.Fail(23));return true;
+        }
+        var now=DateTimeOffset.UtcNow;
+        switch(opcode) {
+            case 1445:
+                if(GuildApplicationPackets.ReadSearch(body) is not {} filter)break;
+                var search=_store.SearchGuilds(filter.Mode,filter.Name,filter.Tags,filter.Page,now);
+                await Reply(GuildApplicationPackets.SearchReply(search.Total,filter.Page,search.Rows));return true;
+            case 347:case 737:
+                if(!GuildApplicationPackets.Name(body,out var name)||_store.FindGuild(name,now) is not {} directory)break;
+                await Reply(opcode==737?GuildApplicationPackets.Details(directory):GuildApplicationPackets.Check(directory));return true;
+            case 348:
+                if(!GuildApplicationPackets.Application(body,out var guildName,out var message))break;
+                var applied=_store.SubmitGuildApplication(row,guildName,message,ChannelOp1For(sender)[7],now);
+                if(!applied.Ok||applied.Guild==null) {
+                    await Reply(Packets.Fail(23));await ActivityFeedbackAsync(stream,sender,applied.Message);return true;
+                }
+                await Reply(GuildApplicationPackets.Applied(applied.Guild));
+                if(applied.Joined) {
+                    await GuildLoginAsync(stream,sender);
+                    await RefreshGuildViewsAsync(applied.Guild.Group.Id,sender);
+                }else await PublishGuildPendingAsync(sender);
+                await PublishGuildApplicationsAsync(applied.Guild.Group.Leader);return true;
+            case 349:
+                if(body.Length<4||!GuildApplicationPackets.Padding(body,4)||
+                    !_store.CancelGuildApplication(row,BitConverter.ToInt32(body)))break;
+                await Reply(Packets.Ack());await PublishGuildPendingAsync(sender);return true;
+            case 352:
+                if(body.Length!=0||_store.GuildApplications(row) is not {} applications)break;
+                await Reply(GuildApplicationPackets.Applications(applications));return true;
+            case 365:
+                if(body.Length!=0)break;
+                await PublishGuildPendingAsync(sender);return true;
+            case 350:case 351:
+                bool approve=opcode==350;int width=approve?5:8;
+                if(body.Length<width||!GuildApplicationPackets.Padding(body,width))break;
+                int actor=BitConverter.ToInt32(body);uint group=approve?body[4]:BitConverter.ToUInt32(body,4);
+                if(actor is <=0 or >ushort.MaxValue||group>byte.MaxValue||group!=ChannelOp1For(sender)[7])break;
+                var decision=_store.DecideGuildApplication(row,actor,(byte)group,approve,now);
+                if(!decision.Ok) {
+                    await Reply(approve?[..Packets.Fail(23),..body.AsSpan(0,width)]:Packets.Fail(23));
+                    await ActivityFeedbackAsync(stream,sender,decision.Message);return true;
+                }
+                await Reply([1,..body.AsSpan(0,width)]);
+                await PublishGuildApplicationsAsync(row.Id);
+                if(_online.TryGetValue(actor,out var member)&&CurrentPlayer(member)&&member.Selected?.AccountId==decision.Target?.AccountId) {
+                    if(approve&&member.Stream!=null)await GuildLoginAsync(member.Stream,member);
+                    else await PublishGuildPendingAsync(member);
+                }
+                if(decision.Guild!=null)await RefreshGuildViewsAsync(decision.Guild.Group.Id,sender);
+                return true;
+        }
+        await Reply(Packets.Fail(23));return true;
+    }
+
+    // Self-test: directory packet parsing/layout, lifetime contribution,
+    // and old-save compatibility (guild book without the new fields).
+    internal static string GuildSelfTest()
+    {
+        void Check(bool ok,string name){if(!ok)throw new InvalidOperationException("guild-selftest FAIL "+name);}
+        byte[] Dstr(string value,int max=240)
+        {
+            using var ms=new MemoryStream();using var w=new BinaryWriter(ms);
+            Check(NativeSocialText.Write(w,value,max),"dstr");return ms.ToArray();
+        }
+        Check(GuildApplicationPackets.Command(348)&&GuildApplicationPackets.Command(1445)&&!GuildApplicationPackets.Command(67),"commands");
+        Check(GuildApplicationPackets.Padding([1,0,0],1)&&!GuildApplicationPackets.Padding([1,2],1),"padding");
+        var search=GuildApplicationPackets.ReadSearch([2,3,0,0,0,1,0,0]);
+        Check(search is {Mode:2,Tags:3,Page:1},"search-tags");
+        Check(GuildApplicationPackets.ReadSearch([0,..Dstr("测试公会",49)]) is {Mode:0,Name:"测试公会"},"search-name");
+        Check(GuildApplicationPackets.Application([..Dstr("测试公会",49),..Dstr("想加入",240)],out var guildName,out var message)
+            &&guildName=="测试公会"&&message=="想加入","application-parse");
+        var leader=new CharRow(7,"acc",0,"会长",100,0,"{}");
+        var entry=new GuildDirectoryEntry(new GuildGroup(3,"测试公会",7,123,Tier:5,Introduction:"简介",JoinMode:0,Tags:5),leader,2);
+        Check(GuildApplicationPackets.SearchReply(1,0,[entry])[0]==1,"search-reply");
+        Check(GuildApplicationPackets.Details(entry)[0]==1,"details");
+        Check(GuildApplicationPackets.Check(entry)[0]==1,"check");
+        Check(GuildApplicationPackets.Applied(entry)[0]==1,"applied");
+        Check(GuildApplicationPackets.Pending(null).SequenceEqual(new byte[]{0}),"pending-empty");
+        Check(GuildApplicationPackets.Pending(entry)[0]==1,"pending");
+        var applicant=new CharRow(8,"acc2",0,"申请人",100,0,"{}");
+        Check(GuildApplicationPackets.Applications([(applicant,new GuildApplication(3,8,"acc2","留言",1,456))])[0]==1,"applications");
+        var view=new GuildView(7,entry.Group,new GuildMember(Guild:3),leader,[(leader,new GuildMember(Guild:3))],0);
+        Check(GuildApplicationPackets.Invitation(view,"会长").Length>20,"invitation");
+        Check(GuildApplicationPackets.InvitationResult(true,"申请人")[0]==1,"invitation-result");
+        var rolled=GuildCN.Roll(new GuildMember(Points:300,Monthly:500),DateTimeOffset.UtcNow);
+        Check(rolled.Total>=500,"total-floor");
+        Check(GuildCN.Earn(rolled,50).Total==rolled.Total+50,"total-earn");
+        var old=JsonSerializer.Deserialize<GuildBook>("{\"Serial\":1,\"Groups\":{},\"People\":{}}");
+        Check(old!=null&&old.Applications==null&&old.Copy().Applications!.Count==0,"old-book");
+        var oldGroup=JsonSerializer.Deserialize<GuildGroup>(
+            "{\"Id\":3,\"Name\":\"测试公会\",\"Leader\":7,\"Created\":123,\"Tier\":5}");
+        Check(oldGroup is {Tier:5,Introduction:"",JoinMode:0,Tags:0},"old-group");
+        return "guild-selftest PASS";
+    }
+}

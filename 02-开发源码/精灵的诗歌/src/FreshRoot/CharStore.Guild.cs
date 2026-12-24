@@ -59,8 +59,10 @@ public sealed partial class CharStore
     private static bool GuildDeletionBlocked(FileDb db,int id)=>db.Guilds?.People.GetValueOrDefault(id)?.Guild>0;
     private static void DropGuildLedger(FileDb db,int id)
     {
-        if(db.Guilds is not {} book||!book.People.ContainsKey(id))return;
+        if(db.Guilds is not {} book)return;
         db.Guilds=book.Copy();db.Guilds.People.Remove(id);
+        foreach(var key in db.Guilds.Applications!.Where(p=>p.Value.Character==id).Select(p=>p.Key).ToArray())
+            db.Guilds.Applications!.Remove(key);
     }
     private static CharRow? GuildTake(CharRow row,int item,int amount,int position=-1)
     {
@@ -153,8 +155,10 @@ public sealed partial class CharStore
                 if(op==GuildAction.Join)
                 {
                     if(found==null||!_file.Characters.Any(c=>c.AccountId==row.AccountId&&c.Id==found.Leader))
-                        return No("请填写本账号已有的公会名。");
+                        return No("跨账号加入请先在公会界面申请，等待会长批准；本账号公会请填会名。");
+                    if(b.People.Count(p=>p.Value.Guild==found.Id)>=GuildCN.MemberLimit)return No("公会人数已满。");
                     m=m with {Guild=found.Id,Memo="",SoloGoal=false};
+                    foreach(var key in b.Applications!.Where(p=>p.Value.Character==who).Select(p=>p.Key).ToArray())b.Applications!.Remove(key);
                     return Save($"已加入 {found.Name}。");
                 }
                 if(!GuildCN.Eligible(row))return No(GuildCN.Solo?"角色满 10 级后才能建会。":"需要 100 级并达到 7743 名望。");
@@ -174,7 +178,7 @@ public sealed partial class CharStore
             bool owner=g.Leader==who;
             GuildReply Commit(string message){b.Groups[g.Id]=g;return Save(message);}
             var people=b.People.Where(p=>p.Value.Guild==g.Id).Select(p=>p.Key).ToArray();
-            GuildMember Exit(GuildMember member)=>member with {Guild=0,Left=today,SoloGoal=false,Memo=""};
+            GuildMember Exit(GuildMember member,bool voluntary=true)=>member with {Guild=0,Left=voluntary?today:member.Left,SoloGoal=false,Memo=""};
             switch(op)
             {
                 case GuildAction.Status:
@@ -184,17 +188,20 @@ public sealed partial class CharStore
                     if(op==GuildAction.Disband&&!owner)return No("只有会长可以解散。");
                     if(owner&&people.Length!=1)return No("请先转让会长或移除其他角色。");
                     if(owner&&op==GuildAction.Leave)return No("会长请转让职位，或输入“解散公会 公会名”。");
-                    if(owner)b.Groups.Remove(g.Id);
+                    if(owner)
+                    {
+                        b.Groups.Remove(g.Id);
+                        foreach(var key in b.Applications!.Where(p=>p.Value.Guild==g.Id).Select(p=>p.Key).ToArray())b.Applications!.Remove(key);
+                    }
                     m=Exit(m);
                     return Save(owner?"公会已解散，次日早上 6 点后可以重新建会。":"已退出公会，次日早上 6 点后可重新加入。");
                 case GuildAction.Delegate:
                 case GuildAction.Expel:
                     if(!owner)return No("仅会长可操作。");
-                    var target=_file.Characters.FirstOrDefault(c=>people.Contains(c.Id)&&c.Id!=who&&
-                        c.AccountId==row.AccountId&&c.Name==text);
+                    var target=_file.Characters.FirstOrDefault(c=>people.Contains(c.Id)&&c.Id!=who&&c.Name==text);
                     if(target==null)return No("请选择本公会的另一名角色。");
                     if(op==GuildAction.Delegate)g=g with {Leader=target.Id};
-                    else b.People[target.Id]=Exit(GuildCN.Roll(b.People[target.Id],now));
+                    else b.People[target.Id]=Exit(GuildCN.Roll(b.People[target.Id],now),false);
                     return Commit(op==GuildAction.Delegate?$"已转让给 {text}。":$"已移除 {text}。");
                 case GuildAction.Announce:
                     if(!owner||!GuildCN.Line(text,160))return No("只有会长可以发布公告，最多 80 个汉字。");

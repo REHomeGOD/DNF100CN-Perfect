@@ -11,14 +11,23 @@ internal sealed record GuildMember(int Guild=0, int Left=-1, int Login=-1, int S
     int Week=-1, int Points=0, int Month=0, int Monthly=0, int ClaimedMonth=0,
     int Due=0, long LastClear=0, bool SoloGoal=false, string Memo="",
     Dictionary<int,int>? Bought=null, int ScrollDay=-1, int[]? Scrolls=null,
-    long ElixirUntil=0, long ElixirNext=0, int HallDay=-1, Dictionary<int,GuildExpiry>? Timed=null);
+    long ElixirUntil=0, long ElixirNext=0, int HallDay=-1, Dictionary<int,GuildExpiry>? Timed=null, long Total=0);
 internal sealed record GuildExpiry(int Week,int Count);
 internal sealed record GuildGroup(int Id, string Name, int Leader, int Created, string Notice="",
-    int Xp=0, int Funds=0, int Crystals=0, int Tier=1, long Promotion=0, int Wins=0);
-internal sealed record GuildBook(int Serial,Dictionary<int,GuildGroup> Groups,Dictionary<int,GuildMember> People)
+    int Xp=0, int Funds=0, int Crystals=0, int Tier=1, long Promotion=0, int Wins=0,
+    string Introduction="", byte JoinMode=0, uint Tags=0);
+// Guild applications/directory ported from hackno0/dnf100-cn-mysql
+// (100CN snapshot 32f1b58), adapted to the local file store. New save
+// fields are optional with defaults, so existing guilds load unchanged:
+// JoinMode 0 = leader approval, 1 = instant join.
+internal sealed record GuildApplication(int Guild,int Character,string Account,string Message,byte Group,long Created);
+internal sealed record GuildDirectoryEntry(GuildGroup Group,CharRow Leader,int Members);
+internal sealed record GuildApplicationReply(bool Ok,string Message,GuildDirectoryEntry? Guild=null,bool Joined=false,CharRow? Target=null);
+internal sealed record GuildBook(int Serial,Dictionary<int,GuildGroup> Groups,Dictionary<int,GuildMember> People,
+    Dictionary<string,GuildApplication>? Applications=null)
 {
-    internal static GuildBook Empty()=>new(0,[],[]);
-    internal GuildBook Copy()=>new(Serial,new(Groups),new(People));
+    internal static GuildBook Empty()=>new(0,[],[],[]);
+    internal GuildBook Copy()=>new(Serial,new(Groups),new(People),Applications==null?[]:new(Applications));
 }
 internal sealed record GuildView(int Character,GuildGroup Group, GuildMember Self, CharRow Leader,
     (CharRow Row,GuildMember Member)[] Members, int Coins);
@@ -31,6 +40,7 @@ internal sealed record GuildReply(bool Ok,string Message,CharRow Row,int Slot=-1
 internal sealed record GuildOffer(int Item,int Currency,int Cost,int Limit=0,int Output=0,int Amount=0);
 internal static partial class GuildCN
 {
+    internal const int MemberLimit=300,ApplicationLimit=32;
     internal const int Cost=300000,Coin=490011648,Potion=10153528,Shop=241,Merchant=400001061;
     internal const int MonthlyGoal=1100;
     internal static readonly int Minimum=100;
@@ -77,6 +87,9 @@ internal static partial class GuildCN
     }
     internal static GuildMember Roll(GuildMember member,DateTimeOffset now)
     {
+        // Older saves have no lifetime total; floor it at the known
+        // weekly/monthly counters, then keep it through period resets.
+        member=member with {Total=Math.Max(member.Total,Math.Max(member.Points,member.Monthly))};
         var (day,week,month)=Period(now);
         if(week>member.Week)
             member=member with {Week=week,Due=checked(member.Due+Weekly(member.Points)),Points=0,Bought=null};
@@ -86,7 +99,7 @@ internal static partial class GuildCN
     }
     internal static GuildGroup Roll(GuildGroup group,long unix)=>group.Promotion>0&&unix>=group.Promotion&&group.Tier<5
         ?group with {Tier=group.Tier+1,Promotion=0}:group;
-    internal static GuildMember Earn(GuildMember m,int amount)=>m with {Points=checked(m.Points+amount),Monthly=checked(m.Monthly+amount)};
+    internal static GuildMember Earn(GuildMember m,int amount)=>m with {Points=checked(m.Points+amount),Monthly=checked(m.Monthly+amount),Total=checked(m.Total+amount)};
     // NPC 400001061, ItemShop/Agitwar_Reward.shp and the item [need material] rows.
     internal static GuildOffer? Offer(int id)=>id switch {
         490011953=>new(id,Coin,500,3),

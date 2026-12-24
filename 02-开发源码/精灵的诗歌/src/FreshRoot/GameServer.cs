@@ -80,6 +80,7 @@ public sealed partial class GameServer
 	private void UnregisterOnline(GameSession s)
 	{
         CleanupFreeDuelRoomOnDisconnect(s);
+        ClearGuildInvitations(s);
         if (_clocks03.TryGetValue(s,out var previousClock))
         {
             previousClock.PixelBeforeLogin=null;
