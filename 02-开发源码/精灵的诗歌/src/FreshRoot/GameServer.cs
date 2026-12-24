@@ -79,6 +79,7 @@ public sealed partial class GameServer
 
 	private void UnregisterOnline(GameSession s)
 	{
+        CleanupFreeDuelRoomOnDisconnect(s);
         if (_clocks03.TryGetValue(s,out var previousClock))
         {
             previousClock.PixelBeforeLogin=null;
@@ -2233,7 +2234,7 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 23, array, "town-area23");
 		await SendAsync(stream, s, 0, 24, Packets.AreaUsersSelf(s.Town, s.Area, (uint)(s.Selected?.Id ?? 0), s.X, s.Y, s.Dir), "town-areausers24");
 		// 决斗大厅房间列表 NOTI41: U16 房间数,本地无 PVP 房间回 0(110cn DuelLoading 同序)。
-		if (DuelChannel(s)) await SendAsync(stream, s, 0, 41, new byte[2], "duel-rooms41");
+		if (DuelChannel(s)) await SendAsync(stream, s, 0, 41, DuelRoomListPacketFor(s), "duel-rooms41");
 		if (s.PartyId == 0) await SendAsync(stream, s, 0, 9, NativePartyInfo(s), "town-party9");
 		await SendAsync(stream, s, 0, 105, S100LogBytes.TownParty105.ToArray(), "town-party105");
 		await SendAsync(stream, s, 0, 2, UserInfo637For(s, 2), "town-userinfo637");
@@ -3639,7 +3640,7 @@ public sealed partial class GameServer
                 // PK 配點首次初始化: 以刷圖配點複製, 之後兩套獨立。
                 ApplyTicketRow(s,_store.InitializeDuelSkills(s.Selected));
                 await SendAsync(stream, s, 0, 2, TownUserInfo549For(s), "duel-ready-mode1");
-                await SendAsync(stream, s, 0, 41, new byte[2], "duel-ready-rooms41");
+                await SendAsync(stream, s, 0, 41, DuelRoomListPacketFor(s), "duel-ready-rooms41");
                 await SendAsync(stream, s, 0, 19, SkillPacketFor(s), "duel-ready-skills19");
                 // 全量 Mode1 重建角色會清掉任務冊, 重建後補發任務投影,
                 // 否則決鬥場任務手冊全空、愛莎任務做不了。
@@ -3663,9 +3664,16 @@ public sealed partial class GameServer
         case 50:
             await HandleDuelPracticeCreateAsync(stream,s,body);
             break;
+        case 51:
+            await HandleDuelFreeJoinAsync(stream,s,body);
+            break;
         case 52:
             await HandleDuelPracticeLeaveAsync(stream,s,body);
             break;
+        case 54: case 55: case 56: case 57: case 58: case 59:
+            // 自由房內開始/準備類請求; 非自由房走原未知包記錄。
+            if (InFreeDuelRoom(s)) { await HandleDuelFreeRoomOpAsync(stream,s,(ushort)op,body); break; }
+            goto default;
         case 1279:
             await HandleDuelArcadeRoundAsync(stream,s,body);
             break;
@@ -3675,7 +3683,7 @@ public sealed partial class GameServer
         case 53:
             // 退出決鬥房後客戶端刷新房間列表: 大廳無房時回空列表N41。
             if (DuelChannel(s) && s.DuelPracticeRoom==0)
-                await SendAsync(stream,s,0,41,new byte[2],"duel-rooms53-41");
+                await SendAsync(stream,s,0,41,DuelRoomListPacketFor(s),"duel-rooms53-41");
             break;
         case 485:
             if(body.Length>0 && body[0]==1)

@@ -90,6 +90,8 @@ public sealed class GameSession
     // 決鬥房模式6練習/10AI決鬥與難度1普通2冒險3勇士, 及AI決鬥回合進度。
     internal byte DuelRoomMode;
     internal byte DuelRoomDifficulty;
+    // 上一場決鬥房號, 新房隨機分配時避開, 避免AI對手種子連續重複。
+    internal ushort DuelLastRoomId;
     internal int DuelArcadeWins;
     internal int DuelArcadeTotal;
     internal int DuelArcadeRound;

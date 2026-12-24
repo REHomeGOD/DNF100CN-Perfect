@@ -31,7 +31,7 @@ public sealed partial class GameServer {
   await SendAsync(stream,s,0,23,Packets.UserArea((uint)s.Selected.Id,s.Town,s.Area,s.X,s.Y,s.Dir),"duel-area23");
   await SendAsync(stream,s,0,53,Packets.CeraWallet53(CharStore.GetCera(s.Selected)),"duel-wallet53");
   await SendAsync(stream,s,0,24,Packets.AreaUsersSelf(s.Town,s.Area,(uint)s.Selected.Id,s.X,s.Y,s.Dir),"duel-areausers24");
-  await SendAsync(stream,s,0,41,new byte[2],"duel-rooms41");
+  await SendAsync(stream,s,0,41,DuelRoomListPacketFor(s),"duel-rooms41");
   // 任務投影(110cn DuelLoading 後同樣補 561/21): 不發則愛莎等 NPC
   // 無任務標記、點了無反應。只發任務三包, 城鎮活動/探險記仍擋。
   // 注意: 這次下發在場景/C120 全量 Mode1 重建之前, 客戶端建決鬥場景時

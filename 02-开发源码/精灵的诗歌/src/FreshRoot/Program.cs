@@ -39,6 +39,9 @@ public static class Program
 			appConfig.PublicAddress = IPAddress.Loopback.ToString();
 			switch (text)
 			{
+			case "duel-selftest":
+				Console.WriteLine(GameServer.DuelSelfTest());
+				return 0;
 			case "run":
 				return await RunAsync(root, appConfig, fileLog);
 			case "start":
