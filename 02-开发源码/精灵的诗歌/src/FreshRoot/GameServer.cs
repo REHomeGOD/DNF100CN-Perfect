@@ -6252,7 +6252,7 @@ public sealed partial class GameServer
             bool savedRaidReturn=s.SettlementPublished && s.Phase=="Dungeon" &&
                 CharStore.UsesSavedRaidCard(s) && CharStore.RaidCardSaved(s.Selected,s.DungeonEnteredAt);
             if(s.SettlementPublished && s.CardLayoutReady && s.Phase=="Dungeon" && !s.FreeCardClaimed) {
-                if(await ClaimFreeCardAsync(stream,s,"continue")) await SendCardOwnersAsync(stream,s);
+                if(await ClaimFreeCardAsync(stream,s,"continue",linkPaid:true)) await SendCardOwnersAsync(stream,s);
                 else if(!savedRaidReturn) {
                     await SendAsync(stream,s,1,72,new byte[]{0,22,0,body.Length>1?body[1]:(byte)0},"card-full72");
                     break;

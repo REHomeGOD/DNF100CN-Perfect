@@ -62,9 +62,16 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond)
             File.WriteAllText(Path.Combine(root,"solo-perks.json"),"not json");
             Check(Read(state).BlackDiamond,"broken-file-on");
             Check(SettlementCardRound.PaidCost==0,"paid-card-free");
+            for(int i=0;i<4;i++)
+                Check(GameServer.LinkedPaidIndex(i,false,false,false)==i,"linked-same-index-"+i);
+            Check(GameServer.LinkedPaidIndex(0,true,false,false)==-1,"linked-no-duplicate");
+            Check(GameServer.LinkedPaidIndex(1,false,true,false)==-1,"linked-no-paid-row");
+            Check(GameServer.LinkedPaidIndex(2,false,false,true)==-1,"linked-slot-taken");
+            Check(GameServer.LinkedPaidIndex(-1,false,false,false)==-1,"linked-bad-index-neg");
+            Check(GameServer.LinkedPaidIndex(4,false,false,false)==-1,"linked-bad-index-big");
         }
         finally { Directory.Delete(root,true); }
-        return "perks-selftest PASS black-diamond-always-on missing/file-off/broken paid-card-cost-0";
+        return "perks-selftest PASS black-diamond-always-on missing/file-off/broken paid-card-cost-0 linked-flip-same-index/no-duplicate";
     }
 
 }
