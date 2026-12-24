@@ -43,6 +43,8 @@ public sealed partial class GameServer
             if (Sanctuary.Quest(id))
                 _log.Write($"DIAG sanctuary-handin-rejected quest={id} phase={s.Phase} town={s.Town}/{s.Area} level={before?.Level} remaining={(before==null ? -1 : (long)CharStore.QuestRemaining(before,id))}");
             await SendAsync(stream, s, 1, 34, Packets.Fail(7), "quest-session-rejected34");
+            if (Sanctuary.Quest(id) && Sanctuary.Closed(Activities) && CurrentPlayer(s))
+                await ActivityFeedbackAsync(stream,s,Sanctuary.ClosedNotice);
             return;
         }
         if (id is 20737 or 20738 && (!CurrentPlayer(s) || !AtWeddingPriest(s) || before.Level<30 ||

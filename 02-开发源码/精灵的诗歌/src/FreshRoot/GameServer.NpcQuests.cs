@@ -162,7 +162,9 @@ public sealed partial class GameServer {
  }
  private async Task HandleQuestNpcAsync(Stream stream,GameSession s,ushort quest,byte[] body){
   var row=NpcQuestSession(s,quest)&&WorldTreeStory.CanSpeak(s,quest)&&body[^1]==0&&(quest!=6229||IsOculusChannel(s)&&s.Town==81&&s.Area==3)?_store.MeetQuestNpc(s.Selected,quest):null;
-  if(row==null){await SendAsync(stream,s,1,33,Packets.Fail(7),"npc-quest33-rejected");return;}
+  if(row==null){await SendAsync(stream,s,1,33,Packets.Fail(7),"npc-quest33-rejected");
+   if(Sanctuary.Quest(quest)&&Sanctuary.Closed(Activities)&&CurrentPlayer(s))
+    await ActivityFeedbackAsync(stream,s,Sanctuary.ClosedNotice);return;}
   ApplyTicketRow(s,row);var ack=new List<byte>{1};Wire.PutU16(ack,quest);Wire.PutU32(ack,NpcQuests.Remaining(row,quest));
   await SendAsync(stream,s,1,33,ack.ToArray(),"npc-quest33");
   if(NpcQuests.Remaining(row,quest)!=0)await ExplainStoryCostAsync(stream,s,quest);

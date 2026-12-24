@@ -320,10 +320,25 @@ public static partial class QuestCatalog
         Directory.CreateDirectory(dir);
         try
         {
-            var manual = Available(row, new ActivityControl(dir));
+            var activities = new ActivityControl(dir);
+            var manual = Available(row, activities);
             foreach (uint id in new uint[]{8886,17004,12450,8665})
                 if (!manual.Contains(id))
                     throw new InvalidOperationException("quest-selftest FAIL manual "+id);
+            // 巴恩是 PVF 城鎮常駐錨點, 活動 2646 關閉藏不了人; 服務端須
+            // 保證入口全關: 未接的聖域任務不下發、17000..17004 全不可接
+            // (含已接 17004 的重接同步)、Closed 判定與關閉提示就緒供
+            // C33/C34/商店拒絕回覆。重新開啟後判定須翻回開放。
+            if (!Sanctuary.Closed(activities)
+                || manual.Any(id => id is >=17000 and <=17003)
+                || Sanctuary.Quests.Any(id => CanAccept(row,id,activities)
+                    || Sanctuary.Unlocked(id,-1))
+                || !Sanctuary.ClosedNotice.Contains("已关闭"))
+                throw new InvalidOperationException("quest-selftest FAIL sanctuary-closed");
+            activities.Update(activities.Read().Revision,true,
+                new[]{new ActivityControl.Entry(Sanctuary.Event,"圣域降临",true)});
+            if (Sanctuary.Closed(activities) || !CanAccept(row,17001,activities))
+                throw new InvalidOperationException("quest-selftest FAIL sanctuary-reopen");
         }
         finally { Directory.Delete(dir, true); }
         var bitmap = Wire.ZlibDecompress(Completed(row, new uint[]{8665,12168}));
@@ -395,7 +410,7 @@ public static partial class QuestCatalog
                         (uint)hunt17004.Targets[i].Dungeon,difficulty,
                         (uint)hunt17004.Targets[i].Monster,1,true))
                     throw new InvalidOperationException("quest-selftest FAIL sanctuary-hunt-targets");
-        return "quest-selftest PASS accepted-projection event/sanctuary/ineligible/bitmap siroco-dup-ack-only sanctuary-bhan-inn sanctuary-handin-town hunt-remaining-packed sanctuary-hunt-targets";
+        return "quest-selftest PASS accepted-projection event/sanctuary/ineligible/bitmap siroco-dup-ack-only sanctuary-bhan-inn sanctuary-handin-town hunt-remaining-packed sanctuary-hunt-targets sanctuary-closed";
     }
     // The existing solo campaign boost belongs to a completed episode.
     // Only a direct successor in a satisfied route can set the level floor.

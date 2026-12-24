@@ -50,6 +50,20 @@ internal static partial class Sanctuary
     // and requirements still apply in SanctuaryConversation.
     internal static bool ConversationPlace(GameSession s,bool handIn) =>
         handIn ? s.Phase=="Town" : AtBhan(s);
+
+    // Bhan himself is a resident [NPC] anchor in the client PVF town
+    // map (map/common/(r)gate_seria.map, Seria's inn) with no
+    // condition fields, next to the other event NPCs, and the server
+    // never sends a town-NPC spawn packet: closing event 2646 only
+    // drops it from the packet-108 visibility list ([show quest on
+    // event]), it cannot hide the body without a PVF edit. What the
+    // server owns is every entry behind him -- quest offer/accept/
+    // meet/hand-in, the shop and dungeon entry all stay gated on
+    // the event week, so a click after close gets the standard fail
+    // reply plus this notice instead of silence or a stale reason.
+    internal const string ClosedNotice="圣域降临活动已关闭，巴恩的任务与商店入口已停用。";
+    internal static bool Closed(ActivityControl activities) =>
+        activities.MayWeek(Event,DateTimeOffset.UtcNow)<0;
 }
 
 public sealed partial class GameServer
@@ -76,7 +90,8 @@ public sealed partial class GameServer
         uint item=BitConverter.ToUInt32(body,0), qty=BitConverter.ToUInt32(body,4);
         int price=item switch {490026352=>3,490026420=>120,490026540=>600,_=>0};
         bool weekly=item is 490026420 or 490026540;
-        string reason=Sanctuary.MissingRewards(item) ? "本版缺少对应的 Lv105 装备，无法兑换此盒" :
+        string reason=Sanctuary.Closed(Activities) ? "圣域降临活动已关闭" :
+            Sanctuary.MissingRewards(item) ? "本版缺少对应的 Lv105 装备，无法兑换此盒" :
             weekly && qty!=1 ? "该商品每周限兑一件" : "请在活动商店重新选择商品";
         int slot=-1;
         long count=0;
