@@ -11,9 +11,9 @@ public sealed partial class GameServer
 {
     // 回城自動處理裝備：登入進城（op4 選角進城）與地下城返回城鎮
     // （op42 / 結算 op72->42 / 森林撤退等 Dungeon->Town 邊）後各執行一次。
-    // 背包白裝（rarity 0 普通）自動賣店，藍裝（rarity 1 高級）與紫裝
-    // （rarity 2 稀有）自動分解；此前誤把 rarity 2 當藍裝，真正的藍裝
-    // （rarity 1）從未被選中而在背包累積，每趟只處理偶然掉的白/紫裝一件。
+    // 背包白裝（rarity 0 普通）自動賣店，藍裝（rarity 1 高級）自動分解，
+    // 紫裝（rarity 2 稀有）保留不碰；此前誤把 rarity 2 當藍裝，真正的藍裝
+    // （rarity 1）從未被選中而在背包累積，每趟只處理偶然掉的白裝一件。
     // 分解優先用角色自己的副職業分解機（分解師，ExpertJobs.Current==3，
     // 含耐久消耗與經驗），耐久不足或非分解師才用系統分解機。
     // 城鎮間移動、地下城內都不觸發；同一角色短時間內不重複觸發
@@ -84,7 +84,7 @@ public sealed partial class GameServer
         var parts = new List<string>();
         if (sold > 0) parts.Add($"白裝賣店 {sold} 件，金幣 +{goldGain}");
         if (disjoint.Count > 0)
-            parts.Add($"藍/紫裝分解 {disjoint.Count} 件" +
+            parts.Add($"藍裝分解 {disjoint.Count} 件" +
                 (disjoint.OwnMachine && disjoint.SystemMachine ? "（副職業分解機優先，餘用系統分解機）"
                  : disjoint.OwnMachine ? "（副職業分解機）" : "（系統分解機）"));
         await ActivityFeedbackAsync(stream, s, "回城自動處理 · " + string.Join("；", parts));
@@ -125,7 +125,7 @@ public sealed partial class GameServer
     {
         var row = s.Selected;
         // 1.1 equipment-meta 稀有度：0普通(白) 1高級(藍) 2稀有(紫) 3神器 4史詩 5傳說。
-        // 分解整批選藍+紫（rarity 1/2），一次回城處理整個裝備欄。
+        // 分解整批只選藍裝（rarity 1），紫裝保留，一次回城處理整個裝備欄。
         if (row == null || !TryCollectCleanupTargets(row, rarity: 2, disjoint: true, out var targets) || targets.Length == 0)
             return (0, false, false, false);
 
@@ -286,7 +286,7 @@ public sealed partial class GameServer
     private static bool CleanupGear(long id, int rarity, bool disjoint)
     {
         int itemRarity = EquipmentMetadata.Rarity(id);
-        if ((disjoint ? itemRarity is not (1 or 2) : itemRarity != rarity) ||
+        if ((disjoint ? itemRarity != 1 : itemRarity != rarity) ||
             EquipmentMetadata.WornSlot(id) is < 11 or 17 or > 23 ||
             GiftCatalog.IsTitle(id) || GiftCatalog.IsCreature(id) || CharStore.AvatarWornSlot(id) >= 0 ||
             QuestCollectionDrops.IsQuestItem(id) ||
