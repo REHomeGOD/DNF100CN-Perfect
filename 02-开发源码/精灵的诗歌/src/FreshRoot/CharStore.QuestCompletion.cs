@@ -35,8 +35,13 @@ public sealed partial class CharStore
             if (goal>0) return (uint)(goal-SeriesWins(row,id));
             if (id is 4742 or 4744)
             {
-                int grade=JsonNode.Parse(row.StateJson)?["solo_duel_grade"]?.GetValue<int>() ?? 0;
-                return grade >= (id==4742 ? 1 : 2) ? 0u : 1u;
+                // 4742 要決鬥9級、4744 要8級。段位枚舉 0=10級、1=9級、
+                // 2=8級，數值越大段位越高。真實 duel_grade（新角色至尊1、
+                // GM 調整、真人決鬥）與單人對練旗標任一達標即完成；
+                // 只認單人旗標會讓已是至尊1的角色永遠卡在未完成。
+                int need=id==4742 ? 1 : 2;
+                int solo=JsonNode.Parse(row.StateJson)?["solo_duel_grade"]?.GetValue<int>() ?? 0;
+                return solo >= need || GetDuel(row).Grade >= need ? 0u : 1u;
             }
             if (id==4745) return ReservedMedals(row)+QuestCollectionDrops.Held(row,2)>=30 ? 0u : 1u;
             // 風雲兒三段條件是 9-bit 打包計數：自動加點 | 連續技<<9 | 壓制<<18。

@@ -86,6 +86,28 @@ public sealed partial class CharStore
            BitConverter.ToInt32(score,7)!=DuelNewWins ||
            BitConverter.ToInt32(score,34)!=0)
             return "duel-data-selftest FAIL score375";
-        return "duel-data-selftest PASS grade/winpoint/wins";
+        // 決鬥任務 4742（9級）/4744（8級）：真實段位或單人旗標任一
+        // 達標即完成。0=10級未達、1=9級只完成4742、2=8級與至尊1
+        // 兩者皆完成；舊存檔無 duel_grade 欄位視為10級未完成。
+        CharRow QuestRow(string extra) => new(3,"selftest",0,"quest",100,0,
+            "{\"job\":0,\"level\":100,\"accepted_quests\":[4742,4744],"
+            +"\"completed_quests\":[4740,4741,4743]"+extra+"}");
+        if(QuestRemaining(QuestRow(",\"duel_grade\":0"),4742)!=1 ||
+           QuestRemaining(QuestRow(",\"duel_grade\":0"),4744)!=1 ||
+           QuestRemaining(QuestRow(""),4742)!=1)
+            return "duel-data-selftest FAIL quest-grade10";
+        if(QuestRemaining(QuestRow(",\"duel_grade\":1"),4742)!=0 ||
+           QuestRemaining(QuestRow(",\"duel_grade\":1"),4744)!=1)
+            return "duel-data-selftest FAIL quest-grade9";
+        if(QuestRemaining(QuestRow(",\"duel_grade\":2"),4742)!=0 ||
+           QuestRemaining(QuestRow(",\"duel_grade\":2"),4744)!=0 ||
+           QuestRemaining(QuestRow(",\"duel_grade\":20"),4742)!=0 ||
+           QuestRemaining(QuestRow(",\"duel_grade\":20"),4744)!=0)
+            return "duel-data-selftest FAIL quest-grade8-supreme";
+        if(QuestRemaining(QuestRow(",\"duel_grade\":0,\"solo_duel_grade\":1"),4742)!=0 ||
+           QuestRemaining(QuestRow(",\"duel_grade\":0,\"solo_duel_grade\":1"),4744)!=1 ||
+           QuestRemaining(QuestRow(",\"duel_grade\":0,\"solo_duel_grade\":2"),4744)!=0)
+            return "duel-data-selftest FAIL quest-solo-grade";
+        return "duel-data-selftest PASS grade/winpoint/wins/quest-grade";
     }
 }
