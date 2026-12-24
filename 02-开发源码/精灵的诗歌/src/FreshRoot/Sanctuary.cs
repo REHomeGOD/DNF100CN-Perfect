@@ -18,6 +18,27 @@ internal static partial class Sanctuary
         400002115=>109013881,400002116=>109014572,400002117=>407004417,_=>0
     };
 
+    // 15% of normal runs draw maze 1, where this hidden boss replaces
+    // the named 17004 target in the boss room. The player still cleared
+    // that dungeon's boss, so the kill credits the dungeon's target
+    // instead of silently counting nothing.
+    internal const uint HiddenBoss=109013890;
+
+    // 17004 target index credited by a boss kill, or -1. Only the three
+    // normal dungeons count (quest int data 400002115/116/117, any
+    // difficulty >= 0); the story-dungeon bosses are different monsters
+    // and never credit, which is why clearing 113/114 left 0/1.
+    internal static int HuntIndex(uint dungeon,uint monster,bool boss) =>
+        boss && Target(dungeon)!=0 && (monster==Target(dungeon) || monster==HiddenBoss)
+            ? (int)(dungeon-Normal) : -1;
+
+    // Stage whose story boss was just killed, or -1; used to tell the
+    // player the 17004 target waits in the normal dungeon unlocked by
+    // handing in this stage's story quest.
+    internal static int StoryStage(uint dungeon,uint monster,bool boss) =>
+        boss && dungeon>=First && dungeon<Normal && monster==BossId(dungeon,0)
+            ? (int)(dungeon-First) : -1;
+
     internal sealed class Run
     {
         internal readonly int Character;
@@ -49,7 +70,7 @@ internal static partial class Sanctuary
     internal static uint BossId(uint dungeon,byte maze) => dungeon switch
     {
         400002112=>109014009,400002113=>407004419,400002114=>109013885,
-        >=Normal and <=400002117 when maze==1=>109013890,
+        >=Normal and <=400002117 when maze==1=>HiddenBoss,
         _=>Target(dungeon)
     };
 

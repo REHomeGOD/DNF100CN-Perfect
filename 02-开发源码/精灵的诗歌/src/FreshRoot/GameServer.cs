@@ -5431,6 +5431,14 @@ public sealed partial class GameServer
                         await FinishStoryEventAsync(stream,s,step);
                     await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"epic-hunt-kill561");
                 }
+                if (s.SanctuaryRun!=null && Packets.RoomBossPlacement(s.MapId,placement.Item1,dropMonster,placement.Item4)) {
+                    int huntIndex=Sanctuary.HuntIndex(s.DungeonId,dropMonster,true);
+                    int storyStage=Sanctuary.StoryStage(s.DungeonId,dropMonster,true);
+                    _log.Write($"DIAG sanctuary-boss-kill dungeon={s.DungeonId} monster={dropMonster} difficulty={s.DungeonDifficulty} huntIndex={huntIndex} storyStage={storyStage} changed={ehunt.Changed}");
+                    if (storyStage>=0 && s.AcceptedQuests.Contains(17004u) &&
+                        EpicQuests.GetHuntCounts(s.Selected,17004u) is {Length:3} huntCounts && huntCounts[storyStage]==0)
+                        await ActivityFeedbackAsync(stream,s,"圣域降临 · 「降临终结」目标是交付剧情后普通地下城的BOSS，剧情地下城击杀不计入；回城镇交付本阶段剧情后，再从同一入口进入普通地下城击杀。");
+                }
             }
 			if (s.AccelerationRun != null || s.DungeonId == CharStore.RevelationDungeon || StoryEntry.NoCombatExp(s.DungeonId) || sceneRemoval || Packets.IsExtendedFriend(s.MapId,sid)) killExp = 0;
 			if (killExp>0 && monCode!=0 && OpalExp(s)) killExp=OpalExpAmount(killExp,true);

@@ -200,16 +200,18 @@ public sealed partial class CharStore
             if (def == null) continue;
             completed ??= GetCompletedQuests(expected).ToHashSet();
             if (completed.Contains(qid) || !EpicQuests.CanUseStep(qid, accepted, completed)) continue;
-            if (qid==17004 && (!boss || monsterCode==0 || Sanctuary.Target(dungeonId)!=monsterCode ||
+            if (qid==17004 && (Sanctuary.HuntIndex(dungeonId,monsterCode,boss)<0 ||
                 !QuestCatalog.RequirementsMet(expected,qid))) continue;
             if (!QuestCatalog.CharacterEligible(expected, qid)) continue;
+            // A hidden-maze boss kill credits the dungeon's named target.
+            uint code = qid==17004 ? Sanctuary.Target(dungeonId) : monsterCode;
 
             int[]? counts = null;
             bool questChanged = false;
             for (int i = 0; i < def.Targets.Length; i++)
             {
                 var t = def.Targets[i];
-                if (!EpicQuests.MatchesTarget(t, dungeonId, difficulty, monsterCode, kind, boss)) continue;
+                if (!EpicQuests.MatchesTarget(t, dungeonId, difficulty, code, kind, boss)) continue;
                 counts ??= EpicQuests.GetHuntCounts(expected, qid);
                 if (counts[i] >= t.Count) continue;
                 counts[i]++;
@@ -229,7 +231,7 @@ public sealed partial class CharStore
         }
 
         if (!changed || root == null) return (expected, false);
-        if (Sanctuary.Target(dungeonId)==monsterCode && boss && monsterCode!=0 &&
+        if (Sanctuary.HuntIndex(dungeonId,monsterCode,boss)>=0 &&
             accepted.Contains(17004u) && !completed.Contains(17004u))
             return (CommitSanctuaryHunt(expected,root.ToJsonString(),dungeonId),true);
         return (CommitCharacterState(expected, root.ToJsonString()), true);

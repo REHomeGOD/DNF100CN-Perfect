@@ -367,7 +367,35 @@ public static partial class QuestCatalog
             || EpicQuests.HuntRemaining(HuntRow(""),3203) != (4u|6u<<9|7u<<18)
             || EpicQuests.HuntRemaining(HuntRow("\"3203\":[4,3,7]"),3203) != 3u<<9)
             throw new InvalidOperationException("quest-selftest FAIL hunt-remaining-packed");
-        return "quest-selftest PASS accepted-projection event/sanctuary/ineligible/bitmap siroco-dup-ack-only sanctuary-bhan-inn sanctuary-handin-town hunt-remaining-packed";
+        // 17004 三目標只在普通本 115/116/117 的命名 BOSS (普通級以上)
+        // 計數: 劇情本 112/113/114 的 BOSS 是不同怪物不計 (實測打完劇情
+        // 113/114 仍 0/1), 錯本目標與非 BOSS 不計; 隱藏迷宮 BOSS
+        // 109013890 取代目標時計入該本目標, 不再打完普通本也不計數。
+        var hunt17004 = EpicQuests.GetHunt(17004);
+        if (hunt17004 == null || hunt17004.Targets.Length != 3
+            || Sanctuary.HuntIndex(400002115,109013881,true) != 0
+            || Sanctuary.HuntIndex(400002116,109014572,true) != 1
+            || Sanctuary.HuntIndex(400002117,407004417,true) != 2
+            || Sanctuary.HuntIndex(400002115,Sanctuary.HiddenBoss,true) != 0
+            || Sanctuary.HuntIndex(400002116,Sanctuary.HiddenBoss,true) != 1
+            || Sanctuary.HuntIndex(400002117,Sanctuary.HiddenBoss,true) != 2
+            || Sanctuary.HuntIndex(400002112,109014009,true) != -1
+            || Sanctuary.HuntIndex(400002113,407004419,true) != -1
+            || Sanctuary.HuntIndex(400002114,109013885,true) != -1
+            || Sanctuary.HuntIndex(400002116,109013881,true) != -1
+            || Sanctuary.HuntIndex(400002116,109014572,false) != -1
+            || Sanctuary.StoryStage(400002112,109014009,true) != 0
+            || Sanctuary.StoryStage(400002113,407004419,true) != 1
+            || Sanctuary.StoryStage(400002114,109013885,true) != 2
+            || Sanctuary.StoryStage(400002116,109014572,true) != -1)
+            throw new InvalidOperationException("quest-selftest FAIL sanctuary-hunt-targets");
+        for (int i = 0; i < 3; i++)
+            foreach (int difficulty in new[]{0,1,2})
+                if (!EpicQuests.MatchesTarget(hunt17004.Targets[i],
+                        (uint)hunt17004.Targets[i].Dungeon,difficulty,
+                        (uint)hunt17004.Targets[i].Monster,1,true))
+                    throw new InvalidOperationException("quest-selftest FAIL sanctuary-hunt-targets");
+        return "quest-selftest PASS accepted-projection event/sanctuary/ineligible/bitmap siroco-dup-ack-only sanctuary-bhan-inn sanctuary-handin-town hunt-remaining-packed sanctuary-hunt-targets";
     }
     // The existing solo campaign boost belongs to a completed episode.
     // Only a direct successor in a satisfied route can set the level floor.
