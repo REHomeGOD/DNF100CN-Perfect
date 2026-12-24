@@ -11,17 +11,17 @@ public sealed partial class GameServer
 {
     // 回城自動處理裝備：登入進城（op4 選角進城）與地下城返回城鎮
     // （op42 / 結算 op72->42 / 森林撤退等 Dungeon->Town 邊）後各執行一次。
-    // 只自動分解藍裝（rarity 1 高級），白裝（rarity 0）與紫裝（rarity 2）
-    // 及其他裝備一律保留不碰；此前誤把 rarity 2 當藍裝，真正的藍裝
-    // （rarity 1）從未被選中而在背包累積。
+    // 背包白裝（rarity 0 普通）自動賣店，藍裝（rarity 1 高級）自動分解，
+    // 紫裝（rarity 2 稀有）保留不碰；此前誤把 rarity 2 當藍裝，真正的藍裝
+    // （rarity 1）從未被選中而在背包累積，每趟只處理偶然掉的白裝一件。
     // 分解優先用角色自己的副職業分解機（分解師，ExpertJobs.Current==3，
     // 含耐久消耗與經驗），耐久不足或非分解師才用系統分解機。
     // 城鎮間移動、地下城內都不觸發；同一角色短時間內不重複觸發
     // （巢狀 dispatch 的內外層都會看到同一條 Dungeon->Town 邊）。
     // 只處理裝備欄（9..擴展上限）未穿戴、未鎖定、無打造/封裝/異界氣息
     // 記錄的單件裝備；穿戴（不在背包欄）、鎖定、任務物品、郵件一律不動。
-    // 分解走手動操作的同一原子提交（CommitDisassemblyWithPieces）：
-    // 分解產物入包在同一存檔內
+    // 賣店與分解都走手動操作的同一原子提交（TryPrepareSale/CommitSale、
+    // CommitDisassemblyWithPieces）：金幣入帳、分解產物入包在同一存檔內
     // 完成；產物放不下時該批提交被拒，逐件重試後仍放不下的留在背包，
     // 與手動分解一致（不走郵件、不丟棄）。
     private async Task AutoCleanupOnTownEntryAsync(Stream stream, GameSession s, string source)
@@ -60,10 +60,19 @@ public sealed partial class GameServer
             _log.Write($"DIAG pet-migration source={source} char={row.Id} moved={migration.Moved} blocked={migration.Blocked}");
         }
 
+        int goldBefore = CharStore.GetGold(row);
+
+        int sold = AutoSellWhiteGear(stream, s);
+        row = _store.FindCharacter(s.Selected.Id) ?? s.Selected;
+        ApplyTicketRow(s, row);
         var disjoint = AutoDisassembleBlueGear(s);
-        if (disjoint.Count <= 0) return;
+        if (sold <= 0 && disjoint.Count <= 0) return;
 
         await SendItemMain13Async(stream, s);
+        long goldGain = Math.Max(0L, (long)CharStore.GetGold(s.Selected) - goldBefore);
+        if (sold > 0)
+            await SendAsync(stream, s, 0, 14, Packets.GoldWallet14((uint)Math.Max(0, CharStore.GetGold(s.Selected))),
+                "town-cleanup-wallet14");
         if (disjoint.Count > 0)
         {
             if (disjoint.EpicPieces) await SendEpicPieceListAsync(stream, s);
@@ -73,12 +82,43 @@ public sealed partial class GameServer
             await PublishJourneyAsync(stream, s, rollover: true);
         }
         var parts = new List<string>();
+        if (sold > 0) parts.Add($"白裝賣店 {sold} 件，金幣 +{goldGain}");
         if (disjoint.Count > 0)
             parts.Add($"藍裝分解 {disjoint.Count} 件" +
                 (disjoint.OwnMachine && disjoint.SystemMachine ? "（副職業分解機優先，餘用系統分解機）"
                  : disjoint.OwnMachine ? "（副職業分解機）" : "（系統分解機）"));
         await ActivityFeedbackAsync(stream, s, "回城自動處理 · " + string.Join("；", parts));
-        _log.Write($"DIAG town-cleanup source={source} char={s.Selected.Id} disjoint={disjoint.Count} own={disjoint.OwnMachine} system={disjoint.SystemMachine}");
+        _log.Write($"DIAG town-cleanup source={source} char={s.Selected.Id} sold={sold} gold+{goldGain} disjoint={disjoint.Count} own={disjoint.OwnMachine} system={disjoint.SystemMachine}");
+    }
+
+    private int AutoSellWhiteGear(Stream stream, GameSession s)
+    {
+        var row = s.Selected;
+        if (row == null || !TryCollectCleanupTargets(row, rarity: 0, disjoint: false, out var targets) || targets.Length == 0)
+            return 0;
+        var items = targets.Select(i => (List: (byte)0, Slot: (ushort)i.Slot, Count: 1u)).ToArray();
+        if (TryCommitWhiteSale(stream, s, items)) return items.Length;
+        // 整批被一件異常裝備擋下時逐件重試，能賣的先賣，賣不掉的留背包。
+        int sold = 0;
+        foreach (var item in items)
+            if (TryCommitWhiteSale(stream, s, [item])) sold++;
+        return sold;
+    }
+
+    private bool TryCommitWhiteSale(Stream stream, GameSession s,
+        IReadOnlyList<(byte List, ushort Slot, uint Count)> items)
+    {
+        var row = s.Selected;
+        if (row == null || items.Count == 0 ||
+            !CharStore.TryPrepareSale(row, items, out var next, out long total, out var detail) || total <= 0)
+            return false;
+        if (!CurrentPlayer(s) || s.Stream != stream || s.Selected.Id != row.Id || s.Phase != "Town")
+            return false;
+        var after = _store.CommitSale(row, next);
+        if (after == null) return false;
+        ApplyTicketRow(s, after);
+        _log.Write($"DIAG town-cleanup-sale char={after.Id} items={detail} gold+{total} balance={CharStore.GetGold(after)}");
+        return true;
     }
 
     private (int Count, bool OwnMachine, bool SystemMachine, bool EpicPieces) AutoDisassembleBlueGear(GameSession s)
