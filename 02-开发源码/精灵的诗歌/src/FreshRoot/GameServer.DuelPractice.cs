@@ -190,8 +190,9 @@ public sealed partial class GameServer
             _freeDuelRooms[room] = free;
             await SendAsync(stream, s, 0, 41, DuelRoomListPacketFor(s), "duel-free-room41");
             await BroadcastFreeDuelRoomsAsync(s);
-            await ActivityFeedbackAsync(stream, s,
-                "自由決鬥 · 房間已建立，等待對手加入；無對手時無法開始，可隨時退出房間。");
+            // 建房後客戶端立即進房間 loading, 此時下發 N488 活動提示會讓
+            // 決鬥場景解析崩潰閃退(2026-12-24實測: ACK50+N41+488x2 後1秒斷線);
+            // 練習/AI建房不發提示且正常。房間狀態由房間UI本身顯示, 不再提示。
         }
         else
         {
