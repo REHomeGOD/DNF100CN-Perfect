@@ -248,6 +248,26 @@ public static partial class QuestCatalog
             && (active.Contains(id)
             || (InOfferRange(row.Level, q, completed, dungeonEntry) && RequirementsMet(row, q.Id)));
     }
+    // 任務鏈後繼表（Previous/OtherPrevious 反向），供完成位圖判斷
+    // 加速通行標記是否落在正在進行的任務鏈後面。
+    private static readonly Lazy<Dictionary<uint, List<uint>>> Successors = new(() =>
+    {
+        var map = new Dictionary<uint, List<uint>>();
+        void Link(uint from, uint to)
+        {
+            if (!map.TryGetValue(from, out var list)) map[from] = list = new List<uint>();
+            if (!list.Contains(to)) list.Add(to);
+        }
+        foreach (var q in Quests.Value)
+        {
+            foreach (uint prev in q.Previous) Link(prev, q.Id);
+            if (q.OtherPrevious != null)
+                foreach (var group in q.OtherPrevious)
+                    foreach (uint prev in group) Link(prev, q.Id);
+        }
+        return map;
+    });
+
     public static byte[] Completed(CharRow row, IEnumerable<uint>? extraUnlocks = null)
     {
         var bytes=new byte[30004];BitConverter.GetBytes(30000u).CopyTo(bytes,0);
@@ -259,9 +279,27 @@ public static partial class QuestCatalog
             :CharStore.GetAcceptedQuests(row).Where(id=>!real.Contains(id)).ToHashSet();
         if(row!=null)foreach(uint id in EffectiveCompleted(row))
             if(id>0&&id<30000&&!active.Contains(id))bytes[4+id]=1;
+        // 加速通行標記也不能蓋到已接任務的後續步：12171[風暴航路]/
+        // 12176[智慧的引導]已接時若位圖仍標 12172/12177 完成，客戶端
+        // 在同一入口只給普通本（需先交付 12172/12177）不給劇情本，
+        // 進圖被服務端擋下、出圖同步後任務看起來變未接。鏈進行中
+        // 只抑制該鏈後續步的疊加，其他區域通行標記照舊；真完成後
+        // 由存檔完成位圖接手。
+        var blocked = new HashSet<uint>(active);
+        if (extraUnlocks != null && active.Count != 0)
+        {
+            var queue = new Queue<uint>(active);
+            while (queue.Count != 0)
+            {
+                uint current = queue.Dequeue();
+                if (!Successors.Value.TryGetValue(current, out var next)) continue;
+                foreach (uint id in next)
+                    if (!real.Contains(id) && blocked.Add(id)) queue.Enqueue(id);
+            }
+        }
         // 加速角色的区域通行标记只叠加在下发位图上，存档 completed_quests 不变。
         if(extraUnlocks!=null)foreach(uint id in extraUnlocks)
-            if(id>0&&id<30000&&!active.Contains(id))bytes[4+id]=1;
+            if(id>0&&id<30000&&!blocked.Contains(id))bytes[4+id]=1;
         return Wire.ZlibCompress(bytes);
     }
     public static IReadOnlyList<uint> Available(CharRow row, ActivityControl activities)
@@ -344,6 +382,17 @@ public static partial class QuestCatalog
         var bitmap = Wire.ZlibDecompress(Completed(row, new uint[]{8665,12168}));
         if (bitmap[4+8665] != 0 || bitmap[4+12168] != 1 || bitmap[4+8884] != 1)
             throw new InvalidOperationException("quest-selftest FAIL bitmap");
+        // 已接劇情步的後續步不能被加速通行標記蓋成完成，否則同一入口
+        // 客戶端只給普通本不給劇情本（12171->12172 風暴航路、
+        // 12176->12177 智慧的引導）；無關分支通行標記（12124）照舊。
+        var chainRow = new CharRow(1,"selftest",0,"quest-selftest",100,0,
+            "{\"accepted_quests\":[12171,12176],\"completed_quests\":[12170,12175]}");
+        var chainBitmap = Wire.ZlibDecompress(Completed(chainRow,
+            new uint[]{12171,12172,12176,12177,12124}));
+        if (chainBitmap[4+12171] != 0 || chainBitmap[4+12172] != 0
+            || chainBitmap[4+12176] != 0 || chainBitmap[4+12177] != 0
+            || chainBitmap[4+12124] != 1 || chainBitmap[4+12170] != 1)
+            throw new InvalidOperationException("quest-selftest FAIL bitmap-successor");
         // 已 ready 重複 C33 只 ACK 無 561 (12383 閃退); 未 ready 首次仍走正常下發。
         var readyRow = new CharRow(1,"selftest",0,"quest-selftest",100,0,
             "{\"accepted_quests\":[12383],\"wisdom_map_ready\":{\"12383\":true}}");
@@ -410,7 +459,7 @@ public static partial class QuestCatalog
                         (uint)hunt17004.Targets[i].Dungeon,difficulty,
                         (uint)hunt17004.Targets[i].Monster,1,true))
                     throw new InvalidOperationException("quest-selftest FAIL sanctuary-hunt-targets");
-        return "quest-selftest PASS accepted-projection event/sanctuary/ineligible/bitmap siroco-dup-ack-only sanctuary-bhan-inn sanctuary-handin-town hunt-remaining-packed sanctuary-hunt-targets sanctuary-closed";
+        return "quest-selftest PASS accepted-projection event/sanctuary/ineligible/bitmap siroco-dup-ack-only sanctuary-bhan-inn sanctuary-handin-town hunt-remaining-packed sanctuary-hunt-targets sanctuary-closed bitmap-successor";
     }
     // The existing solo campaign boost belongs to a completed episode.
     // Only a direct successor in a satisfied route can set the level floor.
