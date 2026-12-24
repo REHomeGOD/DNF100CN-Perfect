@@ -905,6 +905,8 @@ public sealed partial class GameServer
 		if (!s.BackpackInitSent && (object)s.Selected != null && !(s.Phase != "Town"))
 		{
 			await EnsureLevel100MailAsync(s);
+			// Same beamsword-mastery order as the town burst: skills first.
+			await SendAsync(stream, s, 0, 19, SkillPacketFor(s), "town-skill19-lazy-early");
 			await SendAsync(stream, s, 0, 2, TownUserInfo549For(s), "town-userinfo549-lazy");
 			uint gold = (uint)Math.Max(0, CharStore.GetGold(s.Selected));
 			List<(int Slot, long ItemId, long Count)> inv = CharStore.GetInventory(s.Selected);
@@ -912,7 +914,6 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 0, 13, Packets.ItemMain13Town(gold, inv, extra, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected)), "town-item13-main-lazy");
 			await SendQuickbarReconcileAsync(stream, s);
             await SendJadesAsync(stream,s);
-			await SendAsync(stream, s, 0, 19, SkillPacketFor(s), "town-skill19-lazy");
 			s.BackpackInitSent = true;
 			_log.Write($"DIAG backpack-init-lazy id={s.Selected?.Id} op2=dynamic op13 count={2 + inv.Count + ((!inv.Any(((int Slot, long ItemId, long Count) i) => i.ItemId == 8474)) ? 1 : 0)} gold={gold} extraSlots={extra} op19 sp={AvailableSp(s, s.Selected.Level)}");
 		}
@@ -1481,10 +1482,22 @@ public sealed partial class GameServer
 			{
 				int wornEquipSlot = WornPacketSlot(wornActorSlot);
 				var wornEq = CharStore.GetEquipment(s.Selected).FirstOrDefault(e => e.EquipSlot == wornEquipSlot);
+				var wornAvatar = CharStore.GetWornAvatars(s.Selected)
+					.FirstOrDefault(a => a.Slot == wornEquipSlot && a.ItemId == wornEq.ItemId);
 				byte[] worn14 = (wornEq.ItemId > 0)
-					? Packets.WornUpdate14(wornActorSlot, wornEquipSlot, wornEq.ItemId, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected))
+					? Packets.WornUpdate14(wornActorSlot, wornEquipSlot, wornEq.ItemId, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected),
+						wornAvatar.ItemId > 0 ? (wornAvatar.Period, wornAvatar.PurchasedAt, wornAvatar.Ability) : null)
 					: Packets.WornUpdate14(wornActorSlot, wornEquipSlot, 0, null);
 				await SendAsync(stream, s, 0, 14, worn14, "op19-worn14");
+				// Weapon avatar (actor 10) and the weapon (actor 12) coexist:
+				// reassert the worn weapon row after the avatar delta so the
+				// client keeps the weapon instance under the fashion.
+				if (wornEquipSlot == 10)
+				{
+					var weapon = CharStore.GetEquipment(s.Selected).FirstOrDefault(e => e.EquipSlot == 11);
+					await SendAsync(stream, s, 0, 14, Packets.WornUpdate14(12, 11, weapon.ItemId,
+						CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected)), "op19-weapon-avatar-weapon14");
+				}
 				if (armorChanged)
 				{
 					byte[] skillInfo = SkillPacketFor(s);
@@ -3658,9 +3671,14 @@ public sealed partial class GameServer
                 s.DuelReadySent = true;
                 // PK 配點首次初始化: 以刷圖配點複製, 之後兩套獨立。
                 ApplyTicketRow(s,_store.InitializeDuelSkills(s.Selected));
+                // Skills before the full Mode1: parsing the worn weapon
+                // (actor 12) checks the weapon-mastery passive, and a
+                // beamsword without it known yet makes the client send
+                // C19 to unequip the weapon on duel entry. Same order as
+                // the town burst early-skills path.
+                await SendAsync(stream, s, 0, 19, SkillPacketFor(s), "duel-ready-skills19");
                 await SendAsync(stream, s, 0, 2, TownUserInfo549For(s), "duel-ready-mode1");
                 await SendAsync(stream, s, 0, 41, DuelRoomListPacketFor(s), "duel-ready-rooms41");
-                await SendAsync(stream, s, 0, 19, SkillPacketFor(s), "duel-ready-skills19");
                 // 全量 Mode1 重建角色會清掉任務冊, 重建後補發任務投影,
                 // 否則決鬥場任務手冊全空、愛莎任務做不了。
                 await SendDuelQuestProjectionAsync(stream, s, "duel-ready");

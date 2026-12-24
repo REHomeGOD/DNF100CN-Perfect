@@ -11678,7 +11678,7 @@ public static partial class Packets
         result.AddRange(petRows.AsSpan(3).ToArray());return result.ToArray();
     }
 
-	public static byte[] WornUpdate14(int actorSlot, int equipSlot, long itemId, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null)
+	public static byte[] WornUpdate14(int actorSlot, int equipSlot, long itemId, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, (int Period, long PurchasedAt, int Ability)? avatar = null)
 	{
 		List<byte> list = new List<byte> { 3 };
 		Wire.PutU16(list, 1);
@@ -11701,9 +11701,18 @@ public static partial class Packets
 		}
 		list.AddRange(row);
         // The client resolves avatar type from the template even in list3.
-        // Native avatar blocks and update value must follow the 153-byte row.
+        // Native avatar blocks follow the 153-byte row. The row value is the
+        // avatar expiry value (0 = permanent, uint.MaxValue = expired, same
+        // as AvatarRow168), ability U16@11 and expiry U32@56; writing
+        // uint.MaxValue here marked every worn avatar expired, which hid
+        // the weapon under a weapon avatar.
         if(itemId>0 && itemId<uint.MaxValue && GiftCatalog.AvatarSlot(itemId)>=0) {
-            BitConverter.GetBytes(uint.MaxValue).CopyTo(row,6);
+            var detail = avatar ?? (3, 0L, 0);
+            var (avatarValue, expiresAt) = AvatarExpiry(detail.Period, detail.PurchasedAt,
+                DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            BitConverter.GetBytes(avatarValue).CopyTo(row,6);
+            BitConverter.GetBytes((ushort)Math.Clamp(detail.Ability,0,65535)).CopyTo(row,11);
+            BitConverter.GetBytes(expiresAt).CopyTo(row,56);
             list.Clear();list.Add(3);Wire.PutU16(list,1);list.AddRange(row);
             list.AddRange(new byte[12]);
         }
