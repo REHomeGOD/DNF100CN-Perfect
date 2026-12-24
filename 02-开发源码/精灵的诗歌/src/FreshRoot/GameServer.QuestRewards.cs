@@ -213,7 +213,7 @@ public sealed partial class GameServer
         }
         if (id==17004)
             await PublishBagReceiptAsync(stream,s,"圣域降临",before,row,
-                item=>item==490026346 ? "Lv105史诗武器自选礼盒（本版暂缺盒内装备）" : FestivalName(item));
+                item=>item==490026346 ? "Lv105史诗武器自选礼盒" : FestivalName(item));
         _log.Write($"DIAG quest-finish id={row.Id} quest={id} level={before.Level}->{row.Level} exp={result.Experience} goldDelta={CharStore.GetGold(row) - CharStore.GetGold(before)}");
     }
 

@@ -21,9 +21,12 @@ internal static partial class Sanctuary
         week is >=0 and <3 && Quest(id) && (!ScenarioQuest(id) || id-17001<=week);
     internal static bool DelayedGift(long item) =>
         item is 490026346 or 490026350 or 490026351 or 490026539 or 490026540;
-    // The 100CN catalog contains the preview boxes, but none of the later
-    // equipment/material targets. Use the same decision before paying and opening.
-    internal static bool MissingRewards(long item) => DelayedGift(item);
+    // 490026346/350/351 open into the Lv105 weapons listed in the nested
+    // boxes' own pools. 490026539/540 have no definition in the frozen
+    // extraction at all, so they stay blocked before paying and opening
+    // rather than granting invented contents.
+    internal static bool MissingRewards(long item) =>
+        item is 490026539 or 490026540;
 
     // Bhan stands in Seria's inn (38/1), a single small room. The old
     // (118,226)+-180/100 anchor rejected the real click spot (426,281),

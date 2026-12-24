@@ -25,6 +25,15 @@ public static partial class GiftCatalog
             FestivalTradeGoods.AddJoustBoxes(result);
             SummerFruit.AddBoxes(result);
             GoldenDust.Add(result);
+            // 圣域降临 Lv105史诗武器自选礼盒: the frozen extraction has
+            // both nested weapon boxes (490026350/351) but not this outer
+            // box, so opening it was rejected as an unknown gift. Its
+            // tooltip promises exactly one of the two nested boxes.
+            result.TryAdd(490026346,
+                "[minimum level]\n1 \n[stackable type]\n`[booster selection]` 0 \n"+
+                "[booster selection num]\n1 \n[booster select category]\n0 0 \n"+
+                "[stackable]\n490026350 1 490026351 1 \n[/stackable]\n\n"+
+                "[/booster select category]\n");
         }
         foreach(var entry in name=="equipment-kinds" ? ModCatalog.Data.Kinds : ModCatalog.Data.Gifts)
             result.TryAdd(entry.Key,entry.Value);
@@ -118,6 +127,25 @@ public static partial class GiftCatalog
         SealCatalog.AutoOpen(id) && Definitions.Value.TryGetValue(id,out var text) &&
         Section(text,"random option unseal")=="1";
     public static bool Contains(long id)=>Definitions.Value.ContainsKey(id);
+    // The Lv105 weapons inside the two sanctuary nested boxes are absent
+    // from the equipment index, so classify them from the boxes' own
+    // pools: they belong in the equipment tab and carry the boxes'
+    // [set disjoint instance type] restriction.
+    private static readonly Lazy<HashSet<long>> SanctuaryWeapons=new(() =>
+    {
+        var result=new HashSet<long>();
+        foreach(long box in new[]{490026350L,490026351L})
+            if(Definitions.Value.TryGetValue(box,out var text))
+                foreach(Match block in Regex.Matches(text,@"(?ms)^\[equipment\]\s*(.*?)^\[/equipment\]"))
+                {
+                    long[] values=Numbers(block.Groups[1].Value);
+                    for(int i=0;i+1<values.Length;i+=2)
+                        if(values[i+1]==1)result.Add(values[i]);
+                }
+        return result;
+    });
+    internal static bool SanctuaryWeapon(long id)=>SanctuaryWeapons.Value.Contains(id);
+    internal static bool SanctuaryWeaponBox(long id)=>id is 490026350 or 490026351;
     internal static bool GrowthItem(long id) => id is >=490025807 and <=490025875 or 490025990 or 490025991
         or >=490026027 and <=490026030 or >=490026170 and <=490026173;
     // The two attendance choices, Danjin and May choices share both flags.
@@ -175,7 +203,7 @@ public static partial class GiftCatalog
         foreach(var policy in new[]{"usable date","enable period","usable count","use limit","set epic exchange instance type","set disjoint instance type","set ban transport stone"})
         {
             if(RestrictedChoiceBox(source.ItemId) && policy is "set disjoint instance type" or "set ban transport stone")continue;
-            if(policy=="set disjoint instance type" && (source.ItemId==ElfRewards.SetBox||GrowingRelic.Box(source.ItemId)||GrowthBoundGear(source.ItemId)||runeBox!=null||PcRoomRental.Box(source.ItemId)))continue;
+            if(policy=="set disjoint instance type" && (source.ItemId==ElfRewards.SetBox||GrowingRelic.Box(source.ItemId)||GrowthBoundGear(source.ItemId)||runeBox!=null||PcRoomRental.Box(source.ItemId)||SanctuaryWeaponBox(source.ItemId)))continue;
             if(policy=="set epic exchange instance type" && (BlockEpicExchange(source.ItemId) || AssaultExchange.BoundGift(source.ItemId)))continue;
             if(Regex.IsMatch(text,@"(?m)^\["+Regex.Escape(policy)+@"\]"))
                 throw new InvalidDataException("Gift requires an unavailable source policy: "+policy);
@@ -402,6 +430,8 @@ public static partial class GiftCatalog
             if(header.Success && int.Parse(header.Groups[1].Value)==body[6] && int.Parse(header.Groups[2].Value)==body[7])
             {if(chosen!=null)throw new InvalidDataException("Ambiguous gift category");chosen=block.Groups[1].Value[header.Length..];}
         }
+        if(chosen==null && source==490026346 && categories.Count==1)
+            chosen=Regex.Replace(categories[0].Groups[1].Value,@"^\s*\d+\s+\d+\s+","");
         if(chosen==null)throw new InvalidDataException("Gift category or color is not in the resource");
         // Category modifiers are native booster fields, not a reason to
         // reject the box (the client shows the generic failure as
@@ -674,7 +704,43 @@ public static partial class GiftCatalog
         var graded=Build(Row(10004493),Body(gear),160,0,0);
         if(graded.Rewards.Count!=1 || graded.Rewards[0] is not {Upgrade:7,Forge:3})
             return "gift-selftest FAIL grade-forge";
-        return "gift-selftest PASS upgrade/random/grade-forge";
+        // 圣域降临 nested Lv105 weapon boxes: outer 490026346 yields
+        // exactly one nested box (either category byte pair), each
+        // nested box yields one equipment-tab weapon, an outside id is
+        // rejected, and the disjoint stamp lands on the received copy.
+        var outer=Build(Row(490026346),Body(490026350),160,0,0);
+        if(outer.Rewards.Count!=1 || outer.Rewards[0] is not
+            {Item:490026350,Count:1,Kind:"stackable"} ||
+            outer.Inventory.Any(i=>i.ItemId==490026346) ||
+            !outer.Inventory.Any(i=>i.ItemId==490026350 && i.Slot is >=65 and <=120))
+            return "gift-selftest FAIL sanctuary-outer";
+        var outerAlt=Body(490026351);outerAlt[7]=1;
+        var outer2=Build(Row(490026346),outerAlt,160,0,0);
+        if(outer2.Rewards.Count!=1 || outer2.Rewards[0].Item!=490026351)
+            return "gift-selftest FAIL sanctuary-outer-alt";
+        bool rejected=false;
+        try{Build(Row(490026346),Body(490026352),160,0,0);}
+        catch(InvalidDataException){rejected=true;}
+        if(!rejected)return "gift-selftest FAIL sanctuary-outside-id";
+        foreach(var (box,weapon) in new[]{(490026350L,401040101L),(490026351L,101001027L)})
+        {
+            var innerRow=Row(box);
+            var inner=Build(innerRow,Body(weapon),160,0,0);
+            if(inner.Rewards.Count!=1 || inner.Rewards[0] is not
+                {Count:1,Kind:"equipment"} || inner.Rewards[0].Item!=weapon ||
+                inner.Inventory.Any(i=>i.ItemId==box) ||
+                !inner.Inventory.Any(i=>i.ItemId==weapon && i.Slot is >=9 and <=64) ||
+                !SanctuaryWeapon(weapon) ||
+                CharStore.CategoryRange(weapon)!=(9,64))
+                return "gift-selftest FAIL sanctuary-inner-"+box;
+            string stampedInner=CharStore.ApplySanctuaryWeaponGift(innerRow,inner,innerRow.StateJson);
+            var innerCraft=stampedInner==null?null:
+                CharStore.GetCraftState(innerRow with {StateJson=stampedInner});
+            if(innerCraft==null || !innerCraft.Values.Any(c=>
+                c.Item==weapon && c.NoDisassembly))
+                return "gift-selftest FAIL sanctuary-stamp-"+box;
+        }
+        return "gift-selftest PASS upgrade/random/grade-forge/sanctuary-105";
     }
     public static byte[] Opened(Plan plan)
     {

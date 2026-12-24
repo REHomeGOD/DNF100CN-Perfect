@@ -83,10 +83,10 @@ public sealed partial class GameServer
                 if ((item==AssaultGiftBox && !Activities.Enabled(320)) ||
                     (GiftCatalog.GrowthItem(item) && !BladeSongOpen()))
                     throw new InvalidDataException("活动未开放，已持有的礼盒保留。");
-                if (Sanctuary.DelayedGift(item) && (!CurrentPlayer(s) || !Activities.SanctuaryGiftPeriod(DateTimeOffset.UtcNow)))
+                // An earned Lv105 weapon box stays openable after the
+                // activity window; only the undefined 539/540 stay shut.
+                if (Sanctuary.MissingRewards(item) && !CurrentPlayer(s))
                     throw new InvalidDataException("圣域活动尚未开启，保留原礼盒。");
-                // The level-100 list contains the preview boxes but none of
-                // their 105 equipment / 110 material targets. Keep the box.
                 if (Sanctuary.MissingRewards(item))
                     throw new InvalidDataException("本版未收录圣域后期开箱的目标物品，保留原礼盒。");
                 if ((item is >=490710156 and <=490710160 or >=490710174 and <=490710177) &&
@@ -143,9 +143,8 @@ public sealed partial class GameServer
             else if(timedGift=="阿拉德探险记" && CurrentPlayer(s))
                 await ExplainPassGiftFailureAsync(stream,s,ex.Message);
             else if(timedGift=="圣域降临" && CurrentPlayer(s))
-                await ActivityFeedbackAsync(stream,s,Activities.Enabled(Sanctuary.Event)
-                    ? "圣域降临 · 本版缺少后续等级对应的装备或材料，无法开出内容，原礼盒已保留。"
-                    : "圣域降临 · 活动当前未开启，原礼盒已保留。");
+                await ActivityFeedbackAsync(stream,s,
+                    "圣域降临 · 礼盒未打开，原礼盒已保留。请确认背包有空位、礼盒未锁定后在城镇重试。");
             else if(timedGift=="合金战士初上阵" && !Activities.Enabled(320))
                 await ActivityFeedbackAsync(stream,s,"合金战士初上阵当前未开启，礼盒已保留。");
             else if(timedGift=="土罐礼盒" && !Activities.Enabled(DanjinClassic.Event))

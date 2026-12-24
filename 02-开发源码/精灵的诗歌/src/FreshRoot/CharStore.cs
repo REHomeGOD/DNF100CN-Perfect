@@ -1918,6 +1918,7 @@ public sealed partial class CharStore
 		{
 			return (Start: fixedSlot, End: fixedSlot);
 		}
+		if (GiftCatalog.SanctuaryWeapon(itemId)) return (Start: 9, End: 64);
 		if (EquipmentMetadata.WornSlot(itemId) >= 0 || MailEquipIds.Contains(itemId))
 		{
 			return (Start: 9, End: 64);

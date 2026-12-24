@@ -87,6 +87,11 @@ public sealed partial class CharStore
             state=ApplyPurifiedSoulGift(expected,plan,state);
             if(state==null)return null;
         }
+        if(GiftCatalog.SanctuaryWeaponBox(plan.Source))
+        {
+            state=ApplySanctuaryWeaponGift(expected,plan,state);
+            if(state==null)return null;
+        }
         if(PassItems.CargoTool(plan.Source) is >0 and var tool)
         {
             var old=previous.SingleOrDefault(p=>p.Slot==plan.Slot);
@@ -133,6 +138,34 @@ public sealed partial class CharStore
             return CommitAdventureRewards(expected, state, plan.Rewards.Select(r => (r.Item,r.Count)),
                 premium ? plan.Rewards : null);
         return premium ? CommitPremiumGift(expected,state,plan.Rewards) : CommitCharacterState(expected,state);
+    }
+    // The sanctuary Lv105 nested boxes carry [set disjoint instance
+    // type]: stamp NoDisassembly on the one received weapon in the same
+    // save that spends the box. The weapon is absent from the equipment
+    // index, so validate against the box pool and the equipment tab
+    // instead of AllowedBagPosition.
+    internal static string ApplySanctuaryWeaponGift(CharRow expected,GiftCatalog.Plan plan,string state)
+    {
+        if(plan.OpenCount!=1 || plan.Rewards.Count!=1 || LockedInBag(expected,plan.Slot))return null;
+        var choice=plan.Rewards[0];
+        if(choice.Kind!="equipment" || choice.Count!=1 ||
+            !GiftCatalog.SanctuaryWeapon(choice.Item))return null;
+        var before=GetInventory(expected);
+        var source=before.SingleOrDefault(p=>p.Slot==plan.Slot);
+        if(source.ItemId!=plan.Source || source.Count<=0)return null;
+        var added=plan.Inventory.Where(p=>p.ItemId==choice.Item && p.Count==1 &&
+            p.Slot is >=9 and <=64 && before.All(old=>old.Slot!=p.Slot)).ToArray();
+        if(added.Length!=1)return null;
+        var values=GetCraftState(expected with{StateJson=state});
+        if(values.TryGetValue(added[0].Slot,out var existing) && existing.Item!=choice.Item)
+            return null;
+        values[added[0].Slot]=existing!=null
+            ? existing with {NoDisassembly=true}
+            : new CraftState(choice.Item,NoDisassembly:true);
+        string next=WithCraftState(state,values);
+        var stored=GetCraftState(expected with{StateJson=next});
+        return stored.TryGetValue(added[0].Slot,out var stamped) &&
+            stamped.Item==choice.Item && stamped.NoDisassembly ? next : null;
     }
     // Stamp booster upgrade/forge (and the 30-day expiry of 490015982)
     // onto each newly received equipment row. Existing craft fields of
