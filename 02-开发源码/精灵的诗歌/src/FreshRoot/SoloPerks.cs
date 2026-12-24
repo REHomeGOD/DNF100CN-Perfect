@@ -6,10 +6,12 @@ using System.Text.Json.Nodes;
 
 namespace FreshRoot;
 
-// These settings belong to the local launcher. No per-account timed contracts are edited.
+// PcRoom tier belongs to the local launcher. Black diamond is always on for
+// every character and never expires: no switch file, missing file or broken
+// file can turn it off (type 56 is sent with uint.MaxValue remaining).
 internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond)
 {
-    public static readonly SoloPerks Legacy = new(2, false);
+    public static readonly SoloPerks Legacy = new(2, true);
     // 0.8.12 stored the two QQ reward grades as 1 (A) and 2 (S).
     // The independent room identity has no QQ reward grade.
     public bool HasRoom => PcRoom is 1 or 2 or 3;
@@ -23,26 +25,48 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond)
         try
         {
             string file = Path.Combine(Directory.GetParent(Path.GetFullPath(stateDir))!.FullName, "solo-perks.json");
-            if ((File.GetAttributes(file) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0) return default;
+            if ((File.GetAttributes(file) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0) return Legacy;
             using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            if (stream.Length is < 2 or > 4096) return default;
+            if (stream.Length is < 2 or > 4096) return Legacy;
             using var doc = JsonDocument.Parse(stream);
             var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object) return default;
+            if (root.ValueKind != JsonValueKind.Object) return Legacy;
             int count = 0;
             foreach (var field in root.EnumerateObject()) ++count;
-            if (count != 3 || !root.TryGetProperty("version",out var version) || version.ValueKind!=JsonValueKind.Number ||
+            // blackDiamond in the file is ignored on purpose: always on.
+            if (count is <2 or >3 || !root.TryGetProperty("version",out var version) || version.ValueKind!=JsonValueKind.Number ||
                 !version.TryGetInt32(out int v) || v!=1 ||
                 !root.TryGetProperty("pcRoom",out var room) || room.ValueKind!=JsonValueKind.Number ||
-                !room.TryGetInt32(out int tier) || tier is <0 or >3 ||
-                !root.TryGetProperty("blackDiamond",out var diamond) ||
-                diamond.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return default;
-            return new(tier,diamond.GetBoolean());
+                !room.TryGetInt32(out int tier) || tier is <0 or >3) return Legacy;
+            return new(tier,true);
         }
         catch (FileNotFoundException) { return Legacy; }
         catch (DirectoryNotFoundException) { return Legacy; }
-        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return default; }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return Legacy; }
     }
+    internal static string SelfTest()
+    {
+        static void Check(bool ok,string name)
+        { if(!ok)throw new InvalidOperationException("perks-selftest FAIL "+name); }
+        Check(Legacy.BlackDiamond && Legacy.PcRoom==2,"legacy-on");
+        string root=Path.Combine(Path.GetTempPath(),"perks-selftest-"+Guid.NewGuid().ToString("N"));
+        string state=Path.Combine(root,"state");
+        Directory.CreateDirectory(state);
+        try
+        {
+            Check(Read(state).BlackDiamond,"missing-file-on");
+            File.WriteAllText(Path.Combine(root,"solo-perks.json"),
+                "{\"version\":1,\"pcRoom\":1,\"blackDiamond\":false}");
+            var off=Read(state);
+            Check(off.BlackDiamond && off.PcRoom==1,"file-off-still-on");
+            File.WriteAllText(Path.Combine(root,"solo-perks.json"),"not json");
+            Check(Read(state).BlackDiamond,"broken-file-on");
+            Check(SettlementCardRound.PaidCost==0,"paid-card-free");
+        }
+        finally { Directory.Delete(root,true); }
+        return "perks-selftest PASS black-diamond-always-on missing/file-off/broken paid-card-cost-0";
+    }
+
 }
 
 public sealed partial class CharStore

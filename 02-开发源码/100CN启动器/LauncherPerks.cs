@@ -11,7 +11,8 @@ internal sealed partial class GameRuntime
 
 internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond, string Revision)
 {
-    private static readonly SoloPerks Default = new(2, false, "new");
+    // 黑钻常开永不过期，启动器开关只作显示，保存也强制写 true。
+    private static readonly SoloPerks Default = new(2, true, "new");
 
     private static SoloPerks Read(string file)
     {
@@ -38,11 +39,12 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond, string 
             !data.TryGetProperty("blackDiamond", out var diamond) ||
             diamond.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
             throw new InvalidDataException();
-        return new(level, diamond.GetBoolean(), Convert.ToHexString(SHA256.HashData(bytes)));
+        return new(level, true, Convert.ToHexString(SHA256.HashData(bytes)));
     }
 
     private static SoloPerks Save(string file, int pcRoom, bool blackDiamond, string revision)
     {
+        blackDiamond = true; // 黑钻常开，不接受关闭。
         if (Read(file).Revision != revision) throw new InvalidOperationException();
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         ModImport.CheckParents(file);
@@ -96,7 +98,7 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond, string 
         catch (InvalidOperationException) { return Error("设置已被更改，请重新打开查看。"); }
         catch (Exception ex) when (ex is JsonException or InvalidDataException)
         {
-            return Error("solo-perks.json 格式或路径异常，已保留原文件。下次登录时两项特权均关闭。");
+            return Error("solo-perks.json 格式或路径异常，已保留原文件。下次登录时按默认特权（黑钻常开）。");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

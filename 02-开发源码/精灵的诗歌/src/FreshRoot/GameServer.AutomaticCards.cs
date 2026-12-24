@@ -13,7 +13,9 @@ public sealed class SettlementCardRound {
  internal readonly HashSet<int> FieldCardMail = new();
  internal readonly HashSet<int> PublishedRaidLoot = new();
  public readonly Dictionary<int,uint> Gold;
- public const int PaidCost=4000;
+ // Lower-row flip is free for everyone (same effect as black diamond):
+ // N35 shows 0 and ClaimPaidCard deducts 0 gold/cera, reward still granted.
+ public const int PaidCost=0;
  public readonly Dictionary<int,uint> PaidRewards;
  public readonly Dictionary<int,int> FreeOwners=new(),PaidOwners=new();
  public readonly Dictionary<GameSession,HashSet<int>> PublishedFree=new(),PublishedPaid=new();
