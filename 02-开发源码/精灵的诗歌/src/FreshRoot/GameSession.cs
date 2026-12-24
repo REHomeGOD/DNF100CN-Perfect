@@ -14,6 +14,7 @@ public sealed class GameSession
 	public SirocoQuestChain.Layout ActiveDungeonRoute;
     internal SoulTournament SoulTournament;
     internal int AishaHintCharacter;
+    internal uint LessonMeetHintQuest;
     internal WatcherDungeons.Run WatcherRun;
     internal Sanctuary.Run SanctuaryRun;
     internal DarkDimensionCN.Run DarkRun;

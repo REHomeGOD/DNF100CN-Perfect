@@ -181,6 +181,26 @@ public sealed partial class GameServer
     private static bool BesideAisha(GameSession s) => s.Phase=="Town" && s.Town==39 && s.Area==0 &&
         Math.Abs((long)s.X-1934)<=160 && Math.Abs((long)s.Y-162)<=110;
 
+    // 決鬥鏈會面任務的目的地 NPC(157/158/159/323)在決鬥大廳, 不在
+    // 赫頓瑪爾廣場, 任務文本卻寫廣場, 地圖也不標記。已接未會面時
+    // 在廣場給一次明確引導(每會話每任務一次), 不改 PVF。
+    internal static readonly uint[] LessonMeetQuests = { 4740, 4741, 4743, 2670, 2671, 2675 };
+    internal static uint PendingLessonMeet(CharRow row)
+    {
+        if (row==null) return 0;
+        var accepted=CharStore.GetAcceptedQuests(row);
+        var done=CharStore.GetCompletedQuests(row);
+        foreach (uint id in LessonMeetQuests)
+            if (accepted.Contains(id) && !done.Contains(id) && NpcQuests.Handles(id) &&
+                !AwakeningDialogue.Ready(row,id) && CharStore.QuestRemaining(row,id)>0)
+                return id;
+        return 0;
+    }
+    internal static string LessonMeetHint(uint quest) =>
+        (quest==4743 ? "鹰吉不在赫顿玛尔广场，他在决斗频道大厅。" :
+         "决斗任务的目标 NPC 不在赫顿玛尔广场，在决斗频道大厅。") +
+        $"进自由/排位决斗场找他；或在广场爱莎旁用普通聊天输入“{LessonName(quest)}请教”完成会面。";
+
     private static string LessonName(uint id) => id switch
     {
         6592 => "独胜", 6593 => "双胜", 6594 => "助阵",

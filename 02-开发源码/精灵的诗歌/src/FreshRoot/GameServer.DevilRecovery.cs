@@ -127,16 +127,21 @@ public sealed partial class GameServer
         if (n==0) rest.Reset(0,false);
     }
 
+    // 修煉場(5000)是練習場, 進出不算撤退, 不套虛弱; 其餘特殊副本同理。
+    internal static bool IsPracticeDungeon(uint id) => id==5000;
+    internal static bool RetreatDungeonWeakens(uint id) =>
+        id!=0 && !IsPracticeDungeon(id) && !TutorialCatalog.IsTutorial(id) &&
+        id!=CharStore.RevelationDungeon && id!=100000151u &&
+        SpecialDungeons.Find(id)==null;
+
     private bool RetreatBeforeClear(GameSession s) =>
         CurrentPlayer(s) && s.Phase=="Dungeon" && s.DungeonEnteredAt!=default &&
-        s.DungeonId!=0 && !s.SettlementStarted && !s.SettlementPublished &&
-        !s.Op31Sent && !PendingClearOnExit(s) && !TutorialCatalog.IsTutorial(s.DungeonId) &&
+        RetreatDungeonWeakens(s.DungeonId) && !s.SettlementStarted && !s.SettlementPublished &&
+        !s.Op31Sent && !PendingClearOnExit(s) &&
         s.Gathering==null &&
         s.SpecialRunKind==0 && s.SpecialRunPartyId==0 && s.SpecialPartyMode==0 && !IsAnyRaidChannel(s) &&
         s.ForestRun==null && s.AccelerationRun==null && s.GrowthRun==null && s.SoulTournament==null &&
-        s.WatcherRun==null && s.SanctuaryRun==null && s.MiangRun==null && s.DarkRun==null && s.Hope==null &&
-        s.DungeonId!=CharStore.RevelationDungeon && s.DungeonId!=100000151u &&
-        SpecialDungeons.Find(s.DungeonId)==null;
+        s.WatcherRun==null && s.SanctuaryRun==null && s.MiangRun==null && s.DarkRun==null && s.Hope==null;
 
     private void RecordRetreat(GameSession s)
     {

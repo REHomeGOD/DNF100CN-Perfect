@@ -4027,7 +4027,15 @@ public sealed partial class GameServer
                     break;
                 }
 			}
-            if (CurrentPlayer(s) && s.Selected.Level>=35 && BesideAisha(s) && s.AishaHintCharacter!=s.Selected.Id)
+            uint meetQuest=CurrentPlayer(s) && s.Phase=="Town" && s.Town==39 && s.Area==0 &&
+                LessonMeetQuests.Any(q=>q!=s.LessonMeetHintQuest && s.AcceptedQuests.Contains(q))
+                ? PendingLessonMeet(s.Selected) : 0;
+            if (meetQuest!=0 && s.LessonMeetHintQuest!=meetQuest)
+            {
+                s.LessonMeetHintQuest=meetQuest;
+                await ActivityTextAsync(stream,s,LessonMeetHint(meetQuest));
+            }
+            else if (CurrentPlayer(s) && s.Selected.Level>=35 && BesideAisha(s) && s.AishaHintCharacter!=s.Selected.Id)
             {
                 s.AishaHintCharacter=s.Selected.Id;
                 await ActivityTextAsync(stream,s,"爱莎 · 想单人对练，请在我旁边用普通聊天输入“爱莎指引”。");

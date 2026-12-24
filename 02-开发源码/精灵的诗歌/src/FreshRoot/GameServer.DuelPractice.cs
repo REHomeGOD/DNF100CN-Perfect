@@ -515,6 +515,21 @@ public sealed partial class GameServer
         // 多座位行
         byte[] row = DuelRoomRow(5, 1, new ushort[] { 7, 8 });
         Assert(row.Length == 41 && row[11] == 1 && row[15] == 1 && BitConverter.ToUInt16(row, 16) == 8, "room-row-seats");
+        // 練習場(修煉場5000)撤退不虛弱, 普通副本仍虛弱
+        Assert(IsPracticeDungeon(5000) && !RetreatDungeonWeakens(5000), "practice-no-weaken");
+        Assert(RetreatDungeonWeakens(5), "normal-dungeon-weakens");
+        Assert(!RetreatDungeonWeakens(0), "no-dungeon-no-weaken");
+        // 4743 已接未會面觸發引導; 已會面/未接不觸發
+        var meetRow=new CharRow(1,"selftest",0,"selftest",35,0,
+            "{\"accepted_quests\":[4743],\"completed_quests\":[]}");
+        Assert(PendingLessonMeet(meetRow)==4743, "meet-4743-pending");
+        Assert(LessonMeetHint(4743).Contains("鹰吉") && LessonMeetHint(4743).Contains("决斗请教"), "meet-4743-hint");
+        var metRow=new CharRow(1,"selftest",0,"selftest",35,0,
+            "{\"accepted_quests\":[4743],\"completed_quests\":[],\"npc_quest_ready\":{\"4743\":true}}");
+        Assert(PendingLessonMeet(metRow)==0, "meet-4743-done-no-hint");
+        var noneRow=new CharRow(1,"selftest",0,"selftest",35,0,
+            "{\"accepted_quests\":[],\"completed_quests\":[]}");
+        Assert(PendingLessonMeet(noneRow)==0, "meet-none-no-hint");
         return "duel-selftest PASS";
     }
 }
