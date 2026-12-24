@@ -160,7 +160,7 @@ public sealed partial class CharStore
         if (run.Quest==4745)
         {
             int old=ReservedMedals(row);
-            long need=30L-old-QuestCollectionDrops.Held(row,2);
+            long need=30L-old-QuestCollectionDrops.Held(row,2)-GetDuel(row).WinPoint;
             if (need<=0) return null;
             root["duel_4745"]=new JsonObject { ["2"]=old+(int)Math.Min(15L,need) };
         }
@@ -270,7 +270,7 @@ public sealed partial class GameServer
         }
         int count=SoulTournament.Chain(quest);
         string target=count>0 ? $"每次相隔不超过 12 秒，连续使用 {count} 种已学主动技能，打赢四轮。" :
-            quest==4745 ? $"胜利的证明 {CharStore.ReservedMedals(row)+QuestCollectionDrops.Held(row,2)}/30。每次四轮全胜最多获得 15 个。" :
+            quest==4745 ? $"胜利的证明 {CharStore.ReservedMedals(row)+QuestCollectionDrops.Held(row,2)+CharStore.GetDuel(row).WinPoint}/30（决斗胜点可直接抵，交付扣30）。" :
             quest==2679 ? "单人打赢勇士难度的四轮对手。" : "单人打赢四轮对手。";
         return $"在赫顿玛尔广场爱莎旁输入“{name}挑战”。{target}";
     }

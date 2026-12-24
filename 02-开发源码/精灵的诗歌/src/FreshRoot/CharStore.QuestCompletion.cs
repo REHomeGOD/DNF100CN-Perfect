@@ -43,7 +43,12 @@ public sealed partial class CharStore
                 int solo=JsonNode.Parse(row.StateJson)?["solo_duel_grade"]?.GetValue<int>() ?? 0;
                 return solo >= need || GetDuel(row).Grade >= need ? 0u : 1u;
             }
-            if (id==4745) return ReservedMedals(row)+QuestCollectionDrops.Held(row,2)>=30 ? 0u : 1u;
+            // 4745 原文「将30点决斗胜点交给鹰吉」: 收集物道具2的客戶端
+            // 計數就是 NOTI37 的決鬥勝點(面板顯示 5000/30)。真實勝點、
+            // 背包道具2、單人對練保留獎章三者合計達30即可交付; 只認
+            // 後兩者會讓勝點5000的角色永遠卡在未完成。
+            if (id==4745) return ReservedMedals(row)+QuestCollectionDrops.Held(row,2)
+                +GetDuel(row).WinPoint>=30 ? 0u : 1u;
             // 風雲兒三段條件是 9-bit 打包計數：自動加點 | 連續技<<9 | 壓制<<18。
             // 單人對練全勝同時達成連續技與壓制兩段，自動加點單獨登記。
             if (SoulTournament.Chain(id)>0)
@@ -144,11 +149,17 @@ public sealed partial class CharStore
         var inventory = GetInventory(row);
         var costs = PetProgress.Cost(id) ?? ExpertJobs.Cost(id) ?? (NpcQuests.Handles(id) ? NpcQuests.Items(id)
             : QuestCollectionDrops.Get(id)?.Requirements ?? Array.Empty<int>());
+        int winPointCost=0;
         if (id==4745)
         {
             if (costs is not [2,30]) return null;
+            // 扣除順序: 單人保留獎章先抵, 其次背包道具2, 不足部分
+            // 扣真實決鬥勝點(原版交付30勝點)。合計不足整筆拒絕。
             int owed=30-ReservedMedals(row);
-            costs=owed==0 ? Array.Empty<int>() : new[]{2,owed};
+            int bag=(int)Math.Min(QuestCollectionDrops.Held(row,2),owed);
+            winPointCost=owed-bag;
+            if (GetDuel(row).WinPoint<winPointCost) return null;
+            costs=bag==0 ? Array.Empty<int>() : new[]{2,bag};
         }
         int gold = GetGold(row);
         if (!ConsumeQuestItems(row, inventory, costs, ref gold)) return null;
@@ -236,7 +247,11 @@ public sealed partial class CharStore
         if (SoulTournament.Chain(id)>0) { (root["solo_duel_autoadd"] as JsonObject)?.Remove(id.ToString());
             (root["solo_duel_combo"] as JsonObject)?.Remove(id.ToString());
             (root["solo_duel_suppress"] as JsonObject)?.Remove(id.ToString()); }
-        if (id==4745) root.Remove("duel_4745");
+        if (id==4745)
+        {
+            root.Remove("duel_4745");
+            if (winPointCost>0) root["duel_win_point"]=GetDuel(row).WinPoint-winPointCost;
+        }
         if (id==2674) root["solo_duel_tp"]=2; // single-player rule, not a PVF quantity
         if (TitleBook.Handles(id) && !TitleBook.PlanSectionMail(root,id,completed)) return null;
         MarkGuideReward(root, id);

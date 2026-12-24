@@ -97,7 +97,9 @@ public sealed partial class GameServer
 
         var row = result.Row;
         ApplyTicketRow(s, row);
-        if (result.Experience > 0)
+        // 勝點變化(如4745交付扣30)也要刷新 NOTI37, 滿級經驗為0時
+        // 客戶端勝點顯示才不會停在舊值。
+        if (result.Experience > 0 || CharStore.GetDuel(before).WinPoint != CharStore.GetDuel(row).WinPoint)
             await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)row.Level, CharStore.GetExp(row),
                 (ushort)AvailableSp(s, row.Level), CharStore.GetDuel(row).WinPoint), "quest-exp37");
 

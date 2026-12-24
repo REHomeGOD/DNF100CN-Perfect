@@ -108,6 +108,18 @@ public sealed partial class CharStore
            QuestRemaining(QuestRow(",\"duel_grade\":0,\"solo_duel_grade\":1"),4744)!=1 ||
            QuestRemaining(QuestRow(",\"duel_grade\":0,\"solo_duel_grade\":2"),4744)!=0)
             return "duel-data-selftest FAIL quest-solo-grade";
+        // 4745 交付30決鬥勝點: 真實勝點即客戶端道具2計數, 與單人
+        // 保留獎章合計達30可交付; 勝點5000不應卡未完成, 29仍未達。
+        CharRow MedalRow(string extra) => new(4,"selftest",0,"medal",100,0,
+            "{\"job\":0,\"level\":100,\"accepted_quests\":[4745],"
+            +"\"completed_quests\":[4740,4741,4742,4743,4744]"+extra+"}");
+        if(QuestRemaining(MedalRow(",\"duel_win_point\":5000"),4745)!=0 ||
+           QuestRemaining(MedalRow(",\"duel_win_point\":30"),4745)!=0 ||
+           QuestRemaining(MedalRow(",\"duel_win_point\":29"),4745)!=1 ||
+           QuestRemaining(MedalRow(""),4745)!=1 ||
+           QuestRemaining(MedalRow(",\"duel_win_point\":15,\"duel_4745\":{\"2\":15}"),4745)!=0 ||
+           QuestRemaining(MedalRow(",\"duel_win_point\":14,\"duel_4745\":{\"2\":15}"),4745)!=1)
+            return "duel-data-selftest FAIL quest-winpoint";
         return "duel-data-selftest PASS grade/winpoint/wins/quest-grade";
     }
 }
