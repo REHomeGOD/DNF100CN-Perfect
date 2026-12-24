@@ -77,7 +77,7 @@ public sealed class AuthPending
         Take(null, mac ?? "", null, out account, out _);
 
     internal bool Take(SoloLogin.Client? client, string? report, string? requested,
-        out string account, out string mac, string? remoteIp = null)
+        out string account, out string mac, string? remoteIp = null, bool ipFallback = false)
     {
         account = mac = "";
         string key = NormalizeMac(report);
@@ -105,7 +105,7 @@ public sealed class AuthPending
                     // back to the password-verified source IP, but only when
                     // exactly one account is pending from that IP.
                     string ip = IpOf(remoteIp);
-                    if (ip.Length == 0 || (report == null && requested == null)) return false;
+                    if (ip.Length == 0 || (report == null && requested == null && !ipFallback)) return false;
                     var byIp = entries.FindAll(x => x.Bridge == null && x.Mac.Length != 0 && x.Ip == ip);
                     if (byIp.Count == 0 || byIp.Select(x => x.Account).Distinct().Count() != 1) return false;
                     if (requested != null && requested != byIp[0].Account) return false;
@@ -124,6 +124,38 @@ public sealed class AuthPending
             Remove(found);
             return true;
         }
+    }
+
+    internal static string SelfTest()
+    {
+        void Check(bool cond, string name)
+        {
+            if (!cond) throw new InvalidOperationException("login-selftest FAIL " + name);
+        }
+        // Roster request without C585 report: IP fallback binds, one-use.
+        var p = new AuthPending();
+        p.Set("acct", "d8bbc1dc3069", null, "61.0.0.1");
+        p.Set("acct", "0a0027000003", null, "61.0.0.1");
+        Check(p.Take(null, null, null, out var a1, out _, "61.0.0.1:5000", ipFallback: true) && a1 == "acct", "roster-ip-fallback");
+        Check(!p.Take(null, null, null, out _, out _, "61.0.0.1:5001", ipFallback: true), "one-use");
+        // Without the explicit roster flag, a bare take never binds by IP.
+        var q = new AuthPending();
+        q.Set("acct", "d8bbc1dc3069", null, "61.0.0.1");
+        Check(!q.Take(null, null, null, out _, out _, "61.0.0.1:5000"), "bare-take-no-ip");
+        // Two accounts pending from one IP: ambiguous, refuse.
+        var r = new AuthPending();
+        r.Set("acct", "d8bbc1dc3069", null, "61.0.0.1");
+        r.Set("other", "aabbccddeeff", null, "61.0.0.1");
+        Check(!r.Take(null, null, null, out _, out _, "61.0.0.1:5000", ipFallback: true), "ambiguous-ip");
+        // Different IP never binds.
+        var s = new AuthPending();
+        s.Set("acct", "d8bbc1dc3069", null, "61.0.0.1");
+        Check(!s.Take(null, null, null, out _, out _, "62.0.0.1:5000", ipFallback: true), "wrong-ip");
+        // C585 MAC mismatch still binds by IP (previous fix retained).
+        var u = new AuthPending();
+        u.Set("acct", "d8bbc1dc3069", null, "61.0.0.1");
+        Check(u.Take(null, "112233445566", null, out var a2, out _, "61.0.0.1:5000") && a2 == "acct", "c585-ip-fallback");
+        return "login-selftest PASS";
     }
 
     private static string IpOf(string? remote)

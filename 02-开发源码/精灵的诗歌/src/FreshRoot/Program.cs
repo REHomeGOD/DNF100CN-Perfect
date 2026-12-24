@@ -39,6 +39,9 @@ public static class Program
 			appConfig.PublicAddress = IPAddress.Loopback.ToString();
 			switch (text)
 			{
+			case "login-selftest":
+				Console.WriteLine(AuthPending.SelfTest());
+				return 0;
 			case "party-selftest":
 				Console.WriteLine(GameServer.PartySelfTest());
 				return 0;
