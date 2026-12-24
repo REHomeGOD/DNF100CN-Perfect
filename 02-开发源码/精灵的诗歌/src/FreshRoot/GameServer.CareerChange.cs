@@ -55,6 +55,7 @@ public sealed partial class CharStore
         root[CareerChanges]=count==int.MaxValue ? count : count+1;
         root["gold"]=gold-price;
         WriteSkills(root,skills,0);
+        root.Remove("duel_skills");root.Remove("duel_sp_spent"); // 換職業後 PK 套下次進決鬥按新職業複製
         var after=row with { StateJson=root.ToJsonString() };
         if (CareerConflict(row,after) is {} conflict)
         {

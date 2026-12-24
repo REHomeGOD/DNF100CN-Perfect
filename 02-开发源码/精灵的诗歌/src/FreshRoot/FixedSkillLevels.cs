@@ -28,9 +28,9 @@ internal static partial class FixedSkillLevels
 
 public sealed partial class CharStore
 {
-    internal Dictionary<int,(int Level,int Slot)> DisplaySkills(CharRow row)
+    internal Dictionary<int,(int Level,int Slot)> DisplaySkills(CharRow row,bool duel=false)
     {
-        var skills = GetSkills(row);
+        var skills = GetSkillsFor(row,duel);
         int awakening = FixedSkillLevels.Awakening(row.Job,GetGrowType(row));
         if (skills.TryGetValue(FixedSkillLevels.BasicAttack,out var basic))
             skills[FixedSkillLevels.BasicAttack] =

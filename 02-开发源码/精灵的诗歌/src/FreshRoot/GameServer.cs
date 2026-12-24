@@ -460,9 +460,9 @@ public sealed partial class GameServer
 		return true;
 	}
 
-	private static int AvailableSp(GameSession s, int level)
+	private int AvailableSp(GameSession s, int level)
 	{
-		return (int)Math.Max(0L, CharStore.PanelSp(s.Selected,level) - (((object)s.Selected == null) ? 0 : CharStore.GetSpSpent(s.Selected)));
+		return (int)Math.Max(0L, CharStore.PanelSp(s.Selected,level) - (((object)s.Selected == null) ? 0 : CharStore.GetSpSpent(s.Selected,DuelChannel(s))));
 	}
 
 	private List<(int Slot, int Skill, int Level)> SkillList(GameSession s)
@@ -471,7 +471,7 @@ public sealed partial class GameServer
 		{
 			return Packets.DefaultSkills.Select(((ushort Slot, uint Skill, ushort Level) d) => ((int, int, int))(d.Slot, (int)d.Skill, d.Level)).ToList();
 		}
-		return (from kv in _store.DisplaySkills(s.Selected)
+		return (from kv in _store.DisplaySkills(s.Selected,DuelChannel(s))
 			orderby kv.Value.Slot
 			select (Slot: kv.Value.Slot, Key: kv.Key, Level: kv.Value.Level)).ToList();
 	}
@@ -717,7 +717,7 @@ public sealed partial class GameServer
 				orderby t[0]
 				select (t[0], t[1])).ToList();
 		}
-		return (from kv in _store.DisplaySkills(s.Selected)
+		return (from kv in _store.DisplaySkills(s.Selected,DuelChannel(s))
 			orderby kv.Key
 			select (Key: kv.Key, Level: kv.Value.Level)).ToList();
 	}
@@ -1237,7 +1237,8 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 1, 28, Packets.Fail(20), "skillslot28-badbody");
 			return;
 		}
-		var skills = CharStore.GetSkills(s.Selected);
+		bool duel28 = DuelChannel(s);
+		var skills = CharStore.GetSkillsFor(s.Selected,duel28);
 		// 找到 src / dst 槽上的技能（按 Slot 匹配）
 		int srcSkill = -1, dstSkill = -1;
 		foreach (var kv in skills)
@@ -1278,8 +1279,8 @@ public sealed partial class GameServer
 			// 只有 dst 有技能、src 空：把 dst 的技能移到 src（等价于反向拖动）
 			updated[dstSkill] = (updated[dstSkill].Level, src);
 		}
-		long spSpent = CharStore.GetSpSpent(s.Selected);
-		var row = _store.CommitSkillPlan(s.Selected, updated, spSpent);
+		long spSpent = CharStore.GetSpSpent(s.Selected,duel28);
+		var row = _store.CommitSkillPlan(s.Selected, updated, spSpent, duel28);
 		if (row == null)
 		{
 			await SendAsync(stream, s, 1, 28, Packets.Fail(20), "skillslot28-persistfail");
@@ -3635,6 +3636,8 @@ public sealed partial class GameServer
             if (DuelChannel(s) && !s.DuelReadySent && s.Selected != null && s.Phase == "Town")
             {
                 s.DuelReadySent = true;
+                // PK 配點首次初始化: 以刷圖配點複製, 之後兩套獨立。
+                ApplyTicketRow(s,_store.InitializeDuelSkills(s.Selected));
                 await SendAsync(stream, s, 0, 2, TownUserInfo549For(s), "duel-ready-mode1");
                 await SendAsync(stream, s, 0, 41, new byte[2], "duel-ready-rooms41");
                 await SendAsync(stream, s, 0, 19, SkillPacketFor(s), "duel-ready-skills19");

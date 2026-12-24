@@ -11,10 +11,10 @@ public sealed partial class CharStore
     private static Dictionary<int,(int Level,int Slot)> StartingSkills(int job, byte grow, int level) =>
         SkillBranches.Initial(grow,level,job).ToDictionary(r => r[0], r => (r[1],r[2]));
 
-    private static Dictionary<int,(int Level,int Slot)> StoredSkills(JsonElement root)
+    private static Dictionary<int,(int Level,int Slot)> StoredSkills(JsonElement root,string key="skills")
     {
         var result = new Dictionary<int,(int Level,int Slot)>();
-        if (!root.TryGetProperty("skills",out var entries) || entries.ValueKind != JsonValueKind.Array)
+        if (!root.TryGetProperty(key,out var entries) || entries.ValueKind != JsonValueKind.Array)
             return result;
         foreach (var e in entries.EnumerateArray())
         {
@@ -27,26 +27,62 @@ public sealed partial class CharStore
         return result;
     }
 
-    private static void WriteSkills(JsonObject root, IReadOnlyDictionary<int,(int Level,int Slot)> skills, long spent)
+    private static void WriteSkills(JsonObject root, IReadOnlyDictionary<int,(int Level,int Slot)> skills, long spent,
+        string key="skills", string spentKey="sp_spent")
     {
         var rows = new JsonArray();
         foreach (var (id,skill) in skills.OrderBy(k => k.Key))
             rows.Add(new JsonArray(id,skill.Level,skill.Slot));
-        root["skills"] = rows;
-        root["sp_spent"] = Math.Max(0L,spent);
+        root[key] = rows;
+        root[spentKey] = Math.Max(0L,spent);
+    }
+
+    // PK 配點與刷圖配點分離(110cn DuelSkills): duel_skills 缺失是遷移標記,
+    // 首次進決鬥頻道以當前刷圖配點複製初始化, 之後兩套獨立保存。
+    internal static bool HasDuelSkills(CharRow row)
+    {
+        var doc=ReadState(row.StateJson);
+        return doc.RootElement.TryGetProperty("duel_skills",out var e) && e.ValueKind==JsonValueKind.Array;
+    }
+
+    internal static Dictionary<int,(int Level,int Slot)> GetDuelSkills(CharRow row)
+    {
+        var doc=ReadState(row.StateJson);
+        var skills=StoredSkills(doc.RootElement,"duel_skills");
+        return skills.Count!=0 ? skills : GetSkills(row);
+    }
+
+    internal static Dictionary<int,(int Level,int Slot)> GetSkillsFor(CharRow row,bool duel)=>
+        duel ? GetDuelSkills(row) : GetSkills(row);
+
+    internal CharRow InitializeDuelSkills(CharRow row)
+    {
+        if (HasDuelSkills(row)) return row;
+        var root=JsonNode.Parse(row.StateJson)!.AsObject();
+        WriteSkills(root,GetSkills(row),GetSpSpent(row),"duel_skills","duel_sp_spent");
+        return CommitCharacterState(row,root.ToJsonString()) ?? row;
     }
 
     // A branch may give a free rank at level 5, 10 or 15 even if the player
     // chose that branch at creation. A single EXP award may span all three.
     private static void GrantGrowthSkills(JsonObject root, int job, byte before, int oldLevel, byte grow, int level)
     {
+        GrantGrowthSkillsFor(root,job,before,oldLevel,grow,level,"skills","sp_spent");
+        // PK 套已初始化時贈技同步到兩套, 否則轉職/覺醒後 PK 套缺技能。
+        if (root["duel_skills"] is JsonArray)
+            GrantGrowthSkillsFor(root,job,before,oldLevel,grow,level,"duel_skills","duel_sp_spent");
+    }
+
+    private static void GrantGrowthSkillsFor(JsonObject root, int job, byte before, int oldLevel, byte grow, int level,
+        string key, string spentKey)
+    {
         if (!SkillBranches.HasBranch(job,grow & 15)) return;
         using var doc = JsonDocument.Parse(root.ToJsonString());
-        var skills = StoredSkills(doc.RootElement);
-        long spent = root["sp_spent"]?.GetValue<long>() ?? 0;
+        var skills = StoredSkills(doc.RootElement,key);
+        long spent = root[spentKey]?.GetValue<long>() ?? 0;
         if (skills.Count == 0)
         {
-            WriteSkills(root,StartingSkills(job,grow,level),spent);
+            WriteSkills(root,StartingSkills(job,grow,level),spent,key,spentKey);
             return;
         }
 
@@ -67,7 +103,7 @@ public sealed partial class CharStore
             for (int rank=start+1;rank<=end;rank++) spent-=AwakeningSp.Cost(discount,job,id,def,rank);
         }
         SkillBranches.Grant(skills,grow,level,job);
-        WriteSkills(root,skills,spent);
+        WriteSkills(root,skills,spent,key,spentKey);
     }
 
     // explain_43: over-level ranks are returned on the login after contract

@@ -72,14 +72,17 @@ public sealed partial class GameServer
     private byte[] SkillPacketFor(GameSession s)
     {
         var row=s.Selected;
+        bool duel=DuelChannel(s);
+        // 決鬥頻道下發 PK 配點, 普通城鎮/副本下發刷圖配點; 指令鍵只屬刷圖頁。
         return Packets.BuildSkillInfo(AvailableSp(s,row?.Level??1),SkillList(s),
-            row==null ? 0 : CharStore.AvailableTp(row), row==null ? null : CharStore.SkillCommands(row));
+            row==null ? 0 : CharStore.AvailableTp(row,duel),
+            row==null || duel ? null : CharStore.SkillCommands(row));
     }
 
     private async Task HandleSkillCommandsAsync(Stream stream,GameSession s,byte[] body)
     {
         var before=s.Selected;
-        var updated=before!=null && CurrentPlayer(s) && s.Phase is ("Town" or "Dungeon")
+        var updated=before!=null && !DuelChannel(s) && CurrentPlayer(s) && s.Phase is ("Town" or "Dungeon")
             ? _store.SaveSkillCommands(before,body) : null;
         if (updated!=null && updated!=before) ApplyTicketRow(s,updated);
         // 03028228 clears the editor wait state. On success the native client

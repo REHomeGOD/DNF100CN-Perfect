@@ -16,7 +16,7 @@ public sealed partial class GameServer
 
     private async Task HandleSkillResetAsync(Stream stream,GameSession s,byte[] body) {
         bool valid=s.Selected!=null&&s.Account==s.Selected.AccountId&&s.Phase=="Town"&&body.Length==2&&body[0]<=1&&body[1]<=1;
-        var updated=valid?_store.ResetLearnedSkills(s.Selected):null;
+        var updated=valid?_store.ResetLearnedSkills(s.Selected,DuelChannel(s)):null;
         if(updated!=null)ApplyTicketRow(s,updated);
         // 自動加點: C483 action=1 重置後客戶端緊跟 C29 批量加點, 先登記待提交任務。
         s.PendingAutoAddQuest=0;
@@ -39,10 +39,10 @@ public sealed partial class GameServer
                 await SendLevelUpSkillsAsync(stream,s);
         }
         if(!s.Authed||s.Selected==null||s.Account!=s.Selected.AccountId||s.Phase!="Town"||body.Length<7){await Fail("context/body");return;}
-        var row=s.Selected;int tree=body[0],count=body[1];
+        var row=s.Selected;int tree=body[0],count=body[1];bool duel=DuelChannel(s);
         if((tree!=0&&tree!=1&&tree!=255)||count<1||(body.Length!=3+4*count&&body.Length!=7+4*count)){await Fail("tree/length");return;}
         int mode=body[2+4*count];if(mode!=0&&mode!=1&&mode!=3){await Fail("mode");return;}
-        var skills=CharStore.GetSkills(row);var planned=new Dictionary<int,(int Level,int Slot)>(skills);
+        var skills=CharStore.GetSkillsFor(row,duel);var planned=new Dictionary<int,(int Level,int Slot)>(skills);
         var changed=new List<(int Slot,int Skill,int Level)>();var used=skills.Values.Select(v=>v.Slot).ToHashSet();
         long spDelta=0;int tpDelta=0;var seen=new HashSet<int>();
         byte grow=CharStore.GetGrowType(row);
@@ -78,11 +78,11 @@ public sealed partial class GameServer
                 if(seen.Contains(pair.Key)||seen.Contains(d.Prereq[i])){await Fail("prerequisite");return;}
             }
         }
-        long spent=CharStore.GetSpSpent(row)+spDelta;
-        if(spent<0||spent>CharStore.PanelSp(row,row.Level)||tpDelta>CharStore.AvailableTp(row)){await Fail("points");return;}
-        var updated=_store.CommitSkillPlan(row,planned,spent);if(updated==null){await Fail("persist");return;}
+        long spent=CharStore.GetSpSpent(row,duel)+spDelta;
+        if(spent<0||spent>CharStore.PanelSp(row,row.Level)||tpDelta>CharStore.AvailableTp(row,duel)){await Fail("points");return;}
+        var updated=_store.CommitSkillPlan(row,planned,spent,duel);if(updated==null){await Fail("persist");return;}
         s.Selected=updated;int index=s.Roster.FindIndex(c=>c.Id==row.Id);if(index>=0)s.Roster[index]=updated;
-        int sp=(int)CharStore.AvailableSp(updated),tp=CharStore.AvailableTp(updated);
+        int sp=(int)CharStore.AvailableSp(updated,duel),tp=CharStore.AvailableTp(updated,duel);
         await SendAsync(stream,s,1,29,Packets.BuySkillAck(tree,sp,tp,changed,mode),"skill29-ack");
         await SendAsync(stream,s,0,19,SkillPacketFor(s),"skill29-sync");
         if(s.PendingAutoAddQuest!=0&&Environment.TickCount64<=s.PendingAutoAddUntil)

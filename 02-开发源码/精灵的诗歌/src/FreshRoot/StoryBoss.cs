@@ -58,6 +58,10 @@ internal sealed record StoryBoss(uint Dungeon,uint Map,ushort Actor,uint Code)
         s.ActiveDungeonRoute is { } route && route.Quest == s.SirocoChainQuest &&
         route.Dungeon == s.DungeonId && (route.Quest,s.DungeonId,s.MapId,actor) switch
         {
+            // 延遲終點電影隱藏銷毀占位怪, 零經驗/掉落 (3204 電影227 等)。
+            (3204,24,53486,456) => true,
+            (3206,25,53500,456) => true,
+            (3243,35,91428,448) => true,
             // Nested GROUP INFO members and confirmed die-cinematic targets.
             // Skasa's opening uses the entire group. The last room keeps its parent.
             (3327,45,92171,402 or 407 or 408 or 409) => true,  // CMT 544

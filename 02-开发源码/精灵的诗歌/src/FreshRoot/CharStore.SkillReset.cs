@@ -3,8 +3,8 @@ using System.Linq;
 using System.Collections.Generic;
 namespace FreshRoot;
 public sealed partial class CharStore {
- public CharRow ResetLearnedSkills(CharRow expected) {
-  var skills=GetSkills(expected);var planned=new Dictionary<int,(int Level,int Slot)>(skills);
+ public CharRow ResetLearnedSkills(CharRow expected,bool duel=false) {
+  var skills=GetSkillsFor(expected,duel);var planned=new Dictionary<int,(int Level,int Slot)>(skills);
   byte grow=GetGrowType(expected);
   var floors=SkillBranches.Initial(grow,expected.Level,expected.Job).ToDictionary(x=>x[0],x=>x[1]);
   var shared=StartingSkills(expected.Job,0,expected.Level);
@@ -23,9 +23,9 @@ public sealed partial class CharStore {
   // A complete known-skill reset leaves only free ranks. Remove legacy SP
   // bookkeeping residue too; retain the residual charge for unknown skills.
   bool unknown=planned.Keys.Any(id=>!ExpertJobs.IsSkill(id)&&SkillBranches.Get(expected.Job,id,grow)==null);
-  long remaining=unknown?Math.Max(0,GetSpSpent(expected)-refund):0;
+  long remaining=unknown?Math.Max(0,GetSpSpent(expected,duel)-refund):0;
   if(planned.Count>byte.MaxValue || remaining<0)return null;
-  var state=WithSkillsAndSpSpent(expected.StateJson,planned,remaining);
+  var state=WithSkillsAndSpSpent(expected.StateJson,planned,remaining,duel);
   // Repeating an empty request must not count as another reset.
   if(skills.Any(p=>p.Value.Level>Math.Max(planned.GetValueOrDefault(p.Key).Level,shared.GetValueOrDefault(p.Key).Level)))
    state=TitleBook.Advance(expected,state,6577);

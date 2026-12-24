@@ -18,6 +18,15 @@ public sealed partial class GameServer {
     bool whiteNightReturn = packet[2] == 2 && packet[0] == 2 && packet[1] == 2 &&
         s.DungeonId == 24 && s.MapId == 53480 && s.ActiveDungeonRoute is { Quest:3204, Dungeon:24 };
     if (packet[2] != 0 && !whiteNightReturn) return packet;
+    if (whiteNightReturn)
+    {
+        // 不依賴 LoadedRooms 登記: 首房 C37 時序未登記時完整包會重建房間、
+        // 重跑開場電影 213 無限循環。路由吻合即發 mode2/create0 快取包。
+        byte[] back = new byte[16];
+        Array.Copy(packet, back, 13);
+        back[15] = byte.MaxValue;
+        return back;
+    }
     var cell = (packet[0], packet[1]);
     if (!s.LoadedRooms.TryGetValue(cell, out uint loaded) || loaded != s.MapId)
     {
@@ -136,20 +145,32 @@ public sealed partial class GameServer {
  }
  private async Task<bool> HandleSirocoChainMoveAsync(Stream stream,GameSession s,byte[] body){
   var layout=s.ActiveDungeonRoute;if(layout==null||layout.Dungeon!=s.DungeonId)return false;
-  if(!CurrentPlayer(s)||s.Phase!="Dungeon"||body.Length is not (64 or 100)||body[10]>1)return true;
+  if(!CurrentPlayer(s)||s.Phase!="Dungeon"||body.Length is not (64 or 100)||body[10]>1){
+    // 靜默吞包會讓客戶端切換等待不解除; 回失敗清 pending。
+    _log.Write($"DIAG chain-move45-rejected quest={layout.Quest} dungeon={s.DungeonId} map={s.MapId} phase={s.Phase} len={body.Length}");
+    await SendAsync(stream,s,1,45,Packets.Fail(4),"chain-move-denied45");return true;
+  }
   if(StoryScene.For(layout.Quest) is {Terminal:>0} &&
       (s.SettlementStarted||s.SettlementPublished||s.PlayerDead))return true;
   byte x=body[0],y=body[1],transition=0;SirocoQuestChain.Room target;
   if(body[10]==1){
    var here=SirocoQuestChain.CurrentRoom(layout,s);
-   if(here==null||here.X!=x||here.Y!=y)return true;
+   if(here==null||here.X!=x||here.Y!=y){
+    _log.Write($"DIAG chain-move45-rejected quest={layout.Quest} dungeon={s.DungeonId} map={s.MapId} layer-from={x},{y}");
+    await SendAsync(stream,s,1,45,Packets.Fail(4),"chain-move-denied45");return true;
+   }
    target=SirocoQuestChain.NextLayer(layout,here);
-   if(target==null)return true;
+   if(target==null){
+    await SendAsync(stream,s,1,45,Packets.Fail(4),"chain-move-denied45");return true;
+   }
    transition=(byte)(target.Layer?1:2);
   }
   else target=layout.Rooms.FirstOrDefault(r=>r.X==x&&r.Y==y&&!r.Layer);
   if(target==null || (target.Id==s.MapId &&
-     !SirocoQuestChain.SameMapWarp(layout,SirocoQuestChain.CurrentRoom(layout,s),target)))return true;
+     !SirocoQuestChain.SameMapWarp(layout,SirocoQuestChain.CurrentRoom(layout,s),target))){
+    _log.Write($"DIAG chain-move45-rejected quest={layout.Quest} dungeon={s.DungeonId} map={s.MapId} to={x},{y}");
+    await SendAsync(stream,s,1,45,Packets.Fail(4),"chain-move-denied45");return true;
+  }
   if(s.DungeonId==GatheringRun.Dungeon && s.Gathering?.CanMove(s,target)!=true){
     await SendAsync(stream,s,1,45,Packets.Fail(20),"gathering-room-denied45");return true;
   }

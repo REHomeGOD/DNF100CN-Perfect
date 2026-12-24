@@ -2311,12 +2311,14 @@ public sealed partial class CharStore
         return StartingSkills(row.Job, GetGrowType(row), row.Level);
     }
 
-	public static long GetSpSpent(CharRow row)
+	public static long GetSpSpent(CharRow row,bool duel=false)
 	{
 		try
 		{
 			var jsonDocument = ReadState(row.StateJson);
-			if (jsonDocument.RootElement.TryGetProperty("sp_spent", out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var value2))
+			if (duel && !jsonDocument.RootElement.TryGetProperty("duel_sp_spent", out _))
+				return GetSpSpent(row);
+			if (jsonDocument.RootElement.TryGetProperty(duel ? "duel_sp_spent" : "sp_spent", out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var value2))
 			{
 				return Math.Max(0L, value2);
 			}
@@ -2327,24 +2329,25 @@ public sealed partial class CharStore
 		return 0L;
 	}
 
-	public static long AvailableSp(CharRow row)
+	public static long AvailableSp(CharRow row,bool duel=false)
 	{
-		return Math.Max(0L, PanelSp(row,row.Level) - GetSpSpent(row));
+		return Math.Max(0L, PanelSp(row,row.Level) - GetSpSpent(row,duel));
 	}
 
-    private static string WithSkillsAndSpSpent(string stateJson, IReadOnlyDictionary<int,(int Level,int Slot)> skills, long spSpent)
+    private static string WithSkillsAndSpSpent(string stateJson, IReadOnlyDictionary<int,(int Level,int Slot)> skills, long spSpent,bool duel=false)
     {
         var root = JsonNode.Parse(stateJson)!.AsObject();
-        WriteSkills(root, skills, spSpent);
+        if (duel) WriteSkills(root, skills, spSpent, "duel_skills", "duel_sp_spent");
+        else WriteSkills(root, skills, spSpent);
         return root.ToJsonString();
     }
 
     // Dragging a shortcut and training a rank both require the exact skill plan
     // and point balance from which the change was calculated.
-    internal CharRow? CommitSkillPlan(CharRow expected, IReadOnlyDictionary<int,(int Level,int Slot)> skills, long spSpent)
+    internal CharRow? CommitSkillPlan(CharRow expected, IReadOnlyDictionary<int,(int Level,int Slot)> skills, long spSpent,bool duel=false)
     {
         if (skills.Count > byte.MaxValue || spSpent < 0) return null;
-        return CommitCharacterState(expected, WithSkillsAndSpSpent(expected.StateJson, skills, spSpent));
+        return CommitCharacterState(expected, WithSkillsAndSpSpent(expected.StateJson, skills, spSpent, duel));
     }
 
 	public static List<uint> GetCompletedQuests(CharRow row)

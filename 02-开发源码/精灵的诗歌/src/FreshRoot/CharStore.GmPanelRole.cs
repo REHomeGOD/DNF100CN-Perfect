@@ -83,6 +83,7 @@ public sealed partial class CharStore
                 var next=CareerSkills(row,career)??throw new InvalidDataException("技能栏存在无法转换的记录，未修改。");
                 root["grow_type"]=career;
                 WriteSkills(root,next,0);
+                root.Remove("duel_skills");root.Remove("duel_sp_spent"); // 換職業後 PK 套下次進決鬥按新職業複製
                 var after=row with{StateJson=root.ToJsonString()};
                 if(!reset&&(GetEquipment(row).Any(eq=>eq.ItemId>0&&eq.EquipSlot is 11 or OffHandSlot&&!CanPutOn(after,eq.ItemId,eq.EquipSlot))||
                    GetWornTalismans(row).Any(t=>RuneBook.Find(t.Item)?.CanWear(after)!=true)||

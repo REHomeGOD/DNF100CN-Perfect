@@ -6,7 +6,7 @@ namespace FreshRoot;
 public sealed partial class CharStore
 {
     // PVF etc/sptable.etc: one TP per level 50 through 100 inclusive.
-    public static int AvailableTp(CharRow row)
+    public static int AvailableTp(CharRow row,bool duel=false)
     {
         if (row == null || row.Level < 50) return 0;
         byte grow = GetGrowType(row);
@@ -15,7 +15,7 @@ public sealed partial class CharStore
         // 2674. A level ticket or repeated skill refresh cannot grant TP.
         if (GetCompletedQuests(row).Contains(2674u) &&
             JsonNode.Parse(row.StateJson)?["solo_duel_tp"]?.GetValue<int>()==2) available+=2;
-        foreach (var (id,skill) in GetSkills(row))
+        foreach (var (id,skill) in GetSkillsFor(row,duel))
         {
             var def = SkillBranches.Get(row.Job,id,grow);
             if (def?.UsesTp!=true) continue;
