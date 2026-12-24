@@ -123,12 +123,25 @@ public sealed partial class ActivityControl
         return true;
     }
 
+    // 服務端有實裝（窗口數據/計數/領取）的活動編號全集，含下發別名
+    // 312/322/4179 與常開團本。GM 清單裡若有表外編號（例如舊版
+    // 「回歸勇士送好禮」這類本版未實裝活動），客戶端只會按 PVF 開出
+    // 使命名稱 Static Text、進度全 0 的空窗口，故一律不下發入口；
+    // 開關本身保留在存檔，實裝後把編號加進本表即可開放。
+    private static readonly HashSet<ushort> ImplementedEventIds = new()
+    {
+        143,312,313,320,322,368,389,414,427,462,482,601,615,851,2107,
+        2208,2347,2365,2370,2403,2449,2483,2484,2520,2535,2552,2557,
+        2615,2631,2636,2637,2646,4171,4179,4180,4181,4182,4188,10003
+    };
+
     internal ushort[] VisibleEventIds() => VisibleEventIds(Read());
     internal static ushort[] VisibleEventIds(Snapshot snapshot)
     {
         var now=DateTimeOffset.UtcNow;
         var activeEvents=snapshot.MasterEnabled
-            ? snapshot.Events.Where(e=>e.Enabled).Select(e=>e.Id) : Array.Empty<ushort>();
+            ? snapshot.Events.Where(e=>e.Enabled && ImplementedEventIds.Contains(e.Id)).Select(e=>e.Id)
+            : Array.Empty<ushort>();
         if (snapshot.MasterEnabled && snapshot.Events.Any(e=>e.Enabled && e.Id==HoneyTimeCN.Id) && !HoneyTimeCN.RewardsPresent)
             activeEvents=activeEvents.Where(id=>id!=HoneyTimeCN.Id);
         // Native SongOfBlade HUD (A1D8BD) and info2085 (58F8F3) use event851.
