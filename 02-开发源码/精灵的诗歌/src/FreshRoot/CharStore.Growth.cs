@@ -49,7 +49,7 @@ public sealed partial class CharStore
             int slot;
             try{slot=skills.TryGetValue(id,out old)?old.Slot:
                 SkillCatalog.AllocateSlot(skills.Values.Select(s=>s.Slot).ToHashSet(),def.Active);}
-            catch(InvalidDataException){continue;}
+            catch(System.IO.InvalidDataException){continue;}
             skills[id]=(rank,slot);
         }
     }
