@@ -812,7 +812,7 @@ public sealed partial class GameServer
 
     private async Task CompleteEntryQuestSyncAsync(Stream stream, GameSession s)
     {
-        if (!s.EntryQuestSyncPending || s.Selected == null || s.Phase != "Town") return;
+        if (!s.EntryQuestSyncPending || s.Selected == null || s.Phase != "Town" || DuelChannel(s)) return;
         await SendQuestSnapshotAsync(stream, s, s.Selected, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected),
             "entry-post-ready-active561", "entry-post-ready-completed342");
         var available = QuestCatalog.Available(s.Selected, Activities);
@@ -2366,7 +2366,7 @@ public sealed partial class GameServer
         // Dungeon->Town 邊）與登入進城（op4 選角，非城鎮->城鎮）各觸發一次。
         // 城鎮間移動 phaseBefore 已是 Town、智慧引導重試最終回到 Dungeon，
         // 都不觸發；巢狀 dispatch 的重複邊由 session 時間戳擋下。
-        if (s.Phase=="Town" && (phaseBefore=="Dungeon" || (op==4 && phaseBefore!="Town")))
+        if (s.Phase=="Town" && !DuelChannel(s) && (phaseBefore=="Dungeon" || (op==4 && phaseBefore!="Town")))
             await AutoCleanupOnTownEntryAsync(stream,s,phaseBefore=="Dungeon" ? "dungeon-return" : "login");
         // 地下城回城同樣重建場景，重發已保存快捷鍵/選項（登入進城由 TownBurst 尾部處理）。
         if (s.Phase=="Town" && phaseBefore=="Dungeon")
@@ -3236,6 +3236,14 @@ public sealed partial class GameServer
 			_log.Write($"DIAG select-ack246 id={noti} created={num34} char={s.Selected?.Id} name={s.Selected?.Name}");
             array5 = SelectPerks(array5,s.Perks);
 			await SendAsync(stream, s, 1, 4, array5, "ack-select246");
+            if (s.Selected != null && DuelChannel(s))
+            {
+                s.Phase = "Town";
+                s.TownAvatarRefreshPending = false;
+                await DuelBurstAsync(stream, s);
+                await SendAsync(stream, s, 0, 1, ChannelOp1For(s), "channel-reconnect-ready");
+                break;
+            }
 			await SelectBurstAsync(stream, s);
             if (s.Selected != null)
             {
@@ -3599,6 +3607,14 @@ public sealed partial class GameServer
             await EditSocialBlocksAsync(stream,s,op,body);break;
 		case 120:
             await SendSocialBlocksAsync(stream,s);
+            // 决斗大厅就绪(110cn DuelReady): 补全量 Mode1 与空房间列表，只发一次。
+            if (DuelChannel(s) && !s.DuelReadySent && s.Selected != null && s.Phase == "Town")
+            {
+                s.DuelReadySent = true;
+                await SendAsync(stream, s, 0, 2, TownUserInfo549For(s), "duel-ready-mode1");
+                await SendAsync(stream, s, 0, 41, new byte[2], "duel-ready-rooms41");
+                _log.Write($"DIAG duel-ready char={s.Selected.Id} port={s.GamePort}");
+            }
             await BeginTutorialIfPendingAsync(stream,s);
 			break;
         case 777:

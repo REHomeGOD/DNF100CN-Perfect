@@ -82,6 +82,7 @@ public sealed class GameSession
     internal bool AdventureRosterSent;
 
     public bool EntryQuestSyncPending;
+    public bool DuelReadySent;
     // 世界树任务已接但人在活动城镇外时，每会话只自动传送一次，避免出村后被拉回。
     internal bool WorldTreeQuestTeleported;
 
