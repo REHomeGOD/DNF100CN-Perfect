@@ -209,7 +209,7 @@ public sealed partial class GameServer
             }
         }
         await SendAsync(stream, s, 0, 2085, missions, "blade-song-missions2085");
-        _log.Write($"DIAG blade-song publish1589-2085 account={s.Account} char={s.Selected?.Id} participating={participating} first={info[4] == 0} claimedLevel={(participating ? state.ClaimedLevelReward : 0)} guide={state.GuidePreference}");
+        _log.Write($"DIAG blade-song publish1589-2085 account={s.Account} char={s.Selected?.Id} participating={participating} first={info[4] == 0} claimedLevel={(participating ? state.ClaimedLevelReward : 0)} guide={state.GuidePreference} missions1-5=[{string.Join(",",state.Missions.Where(m=>m.Id is >=1 and <=5).OrderBy(m=>m.Id).Select(m=>m.Progress))}] day={state.MissionDay} week={state.MissionWeek}");
     }
 
     // 进城发布（TownBurstAsync 末尾调用，仿 PublishBattlePassAsync 的门控：

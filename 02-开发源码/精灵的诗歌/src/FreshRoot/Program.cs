@@ -78,6 +78,9 @@ public static class Program
 			case "quest-selftest":
 				Console.WriteLine(QuestCatalog.SelfTest());
 				return 0;
+			case "growth-selftest":
+				Console.WriteLine(AdventureRules.RecommendedSelfTest());
+				return 0;
 			case "pet-selftest":
 			{
 				string petTest = CharStore.PetSelfTest();
