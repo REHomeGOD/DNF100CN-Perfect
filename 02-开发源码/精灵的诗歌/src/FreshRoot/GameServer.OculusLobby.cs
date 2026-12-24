@@ -34,12 +34,25 @@ public sealed partial class GameServer {
   await SendAsync(stream,s,0,41,new byte[2],"duel-rooms41");
   // 任務投影(110cn DuelLoading 後同樣補 561/21): 不發則愛莎等 NPC
   // 無任務標記、點了無反應。只發任務三包, 城鎮活動/探險記仍擋。
-  await SendQuestSnapshotAsync(stream,s,s.Selected,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"duel-quest561","duel-snapshot342");
-  await SendAsync(stream,s,0,21,Packets.QuestList(s.Selected.Level,QuestCatalog.Available(s.Selected,Activities)),"duel-questlist21");
+  // 注意: 這次下發在場景/C120 全量 Mode1 重建之前, 客戶端建決鬥場景時
+  // 會清掉任務冊(2026-12-24 實測 32 已接下發後手冊仍 0/30), 必須在
+  // C63 就緒與 C120 DuelReady 後各補發一次, 見 CompleteEntryQuestSyncAsync
+  // 與 case 120。普通城鎮同理靠 EntryQuestSyncPending 在就緒後重發。
+  await SendDuelQuestProjectionAsync(stream,s,"duel");
   await RestoreNativeOptionsAsync(stream,s,"duel-restore");
   // 标记已初始化: C36 区域切换只回 23/24，不重放 TownBurst；也不触发背包懒初始化。
-  s.BackpackInitSent=true;s.DuelReadySent=false;s.EntryQuestSyncPending=false;
+  s.BackpackInitSent=true;s.DuelReadySent=false;s.EntryQuestSyncPending=true;
   _log.Write($"DIAG duel-entry char={s.Selected.Id} port={s.GamePort} type={LoginChannelType(s)} town={s.Town}/{s.Area} xy={s.X},{s.Y}");
+ }
+ // 決鬥場任務投影三包: 已接561+已完成342+可接21, 與普通城鎮同格式。
+ // 只發任務包, 不帶城鎮活動/探險記等會讓決鬥場景崩潰的下發。
+ private async Task SendDuelQuestProjectionAsync(Stream stream,GameSession s,string tag)
+ {
+  var active=QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests);
+  var available=QuestCatalog.Available(s.Selected,Activities);
+  await SendQuestSnapshotAsync(stream,s,s.Selected,Packets.ActiveQuestList(active,s.Selected),tag+"-quest561",tag+"-snapshot342");
+  await SendAsync(stream,s,0,21,Packets.QuestList(s.Selected.Level,available),tag+"-questlist21");
+  _log.Write($"DIAG duel-quest-projection tag={tag} char={s.Selected.Id} active={active.Count} available={available.Count}");
  }
  private void SetChannelEntryTown(GameSession s){if(DuelChannel(s)){s.Town=10;s.Area=0;s.X=474;s.Y=234;s.Dir=5;}else if(ExpeditionChannel(s)){s.Town=AeternaStory.Town;s.Area=0;s.X=474;s.Y=234;s.Dir=5;}else if(NeoChannel(s)){s.Town=NeoDimensionCN.Town;s.Area=0;s.X=474;s.Y=234;s.Dir=5;}else if(IsOculusChannel(s)){var spawn=OculusRules.For(s.SpecialPartyMode).Recruiting;s.Town=(uint)spawn[0];s.Area=(uint)spawn[1];s.X=spawn[2];s.Y=spawn[3];s.Dir=5;}else if(IsSpecialChannel(s,111)){s.Town=67;s.Area=1;s.X=891;s.Y=291;s.Dir=5;}else if(DarkShip(s)){s.Town=79;s.Area=0;s.X=1080;s.Y=360;s.Dir=5;}else if(IsSpecialChannel(s,105)){s.Town=93;s.Area=0;s.X=474;s.Y=234;s.Dir=5;}else if(RevelationChannel(s)&&CharStore.RevelationUnlocked(s.Selected)){s.Town=94;s.Area=0;s.X=474;s.Y=234;s.Dir=5;}else if(IsSpecialChannel(s,107)){s.Town=85;s.Area=1;s.X=680;s.Y=130;s.Dir=5;}else if(IsSpecialChannel(s,110)){s.Town=40;s.Area=8;s.X=78;s.Y=225;s.Dir=5;}else if(IsSpecialChannel(s,115)){s.Town=57;s.Area=1;s.X=500;s.Y=230;s.Dir=5;}else if(IsSpecialChannel(s,114)){s.Town=59;s.Area=1;s.X=500;s.Y=230;s.Dir=5;}else if(IsSpecialChannel(s,113)){s.Town=83;s.Area=1;s.X=500;s.Y=230;s.Dir=5;}else if(IsSpecialChannel(s,108)){s.Town=126;s.Area=1;s.X=679;s.Y=224;s.Dir=5;}else if(IsSpecialChannel(s,109)){s.Town=98;s.Area=1;s.X=500;s.Y=230;s.Dir=5;}else if(IsAntonChannel(s)){s.Town=19;s.Area=2;s.X=400;s.Y=300;s.Dir=5;}else{s.Town=38;s.Area=1;s.X=450;s.Y=234;s.Dir=5;}}
  private bool IsSpecialChannel(GameSession s,uint group)=>_table?.Endpoints.Any(e=>e.Port==s.GamePort&&e.Def.Group==group)==true;

@@ -825,7 +825,16 @@ public sealed partial class GameServer
 
     private async Task CompleteEntryQuestSyncAsync(Stream stream, GameSession s)
     {
-        if (!s.EntryQuestSyncPending || s.Selected == null || s.Phase != "Town" || DuelChannel(s)) return;
+        if (!s.EntryQuestSyncPending || s.Selected == null || s.Phase != "Town") return;
+        if (DuelChannel(s))
+        {
+            // 決鬥場景建好後(C63/C1715 就緒)補發任務投影: DuelBurst 那次在
+            // 場景重建前下發會被清掉, 手冊全空。只補任務三包, 其餘城鎮
+            // 活動/探險記下發仍擋(決鬥場景解析會崩)。
+            s.EntryQuestSyncPending = false;
+            await SendDuelQuestProjectionAsync(stream, s, "duel-post-ready");
+            return;
+        }
         await SendQuestSnapshotAsync(stream, s, s.Selected, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected),
             "entry-post-ready-active561", "entry-post-ready-completed342");
         var available = QuestCatalog.Available(s.Selected, Activities);
@@ -3628,6 +3637,9 @@ public sealed partial class GameServer
                 s.DuelReadySent = true;
                 await SendAsync(stream, s, 0, 2, TownUserInfo549For(s), "duel-ready-mode1");
                 await SendAsync(stream, s, 0, 41, new byte[2], "duel-ready-rooms41");
+                // 全量 Mode1 重建角色會清掉任務冊, 重建後補發任務投影,
+                // 否則決鬥場任務手冊全空、愛莎任務做不了。
+                await SendDuelQuestProjectionAsync(stream, s, "duel-ready");
                 _log.Write($"DIAG duel-ready char={s.Selected.Id} port={s.GamePort}");
             }
             await BeginTutorialIfPendingAsync(stream,s);
