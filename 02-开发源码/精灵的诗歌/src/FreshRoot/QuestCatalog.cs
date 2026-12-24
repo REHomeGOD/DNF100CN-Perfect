@@ -329,7 +329,16 @@ public static partial class QuestCatalog
         var bitmap = Wire.ZlibDecompress(Completed(row, new uint[]{8665,12168}));
         if (bitmap[4+8665] != 0 || bitmap[4+12168] != 1 || bitmap[4+8884] != 1)
             throw new InvalidOperationException("quest-selftest FAIL bitmap");
-        return "quest-selftest PASS accepted-projection event/sanctuary/ineligible/bitmap";
+        // 已 ready 重複 C33 只 ACK 無 561 (12383 閃退); 未 ready 首次仍走正常下發。
+        var readyRow = new CharRow(1,"selftest",0,"quest-selftest",100,0,
+            "{\"accepted_quests\":[12383],\"wisdom_map_ready\":{\"12383\":true}}");
+        if (!CharStore.WisdomReady(readyRow,12383)
+            || !GameServer.SirocoRangeDupAckOnly(true,true,CharStore.WisdomReady(readyRow,12383))
+            || GameServer.SirocoRangeDupAckOnly(true,true,false)
+            || GameServer.SirocoRangeDupAckOnly(false,true,true)
+            || GameServer.SirocoRangeDupAckOnly(true,false,true))
+            throw new InvalidOperationException("quest-selftest FAIL siroco-dup-ack-only");
+        return "quest-selftest PASS accepted-projection event/sanctuary/ineligible/bitmap siroco-dup-ack-only";
     }
     // The existing solo campaign boost belongs to a completed episode.
     // Only a direct successor in a satisfied route can set the level floor.

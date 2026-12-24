@@ -145,7 +145,8 @@ public sealed partial class GameServer
         var before = s.Selected!;
         // 3260 needs 15 + 10 actual kills. The ending object closes the
         // dungeon but does not give any of those kills or finish the hunts.
-        if (scene.Quest != 3260 && CharStore.QuestRemaining(before,scene.Quest) != 0)
+        if (scene.Quest != 3260 && CharStore.QuestRemaining(before,scene.Quest) != 0
+            && !CharStore.WisdomReady(before,scene.Quest))
         {
             var ready = _store.SetWisdomReady(before,scene.Quest,true);
             if (ready == null) return;

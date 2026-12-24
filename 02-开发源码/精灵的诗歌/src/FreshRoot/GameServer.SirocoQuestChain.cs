@@ -117,6 +117,8 @@ public sealed partial class GameServer {
   // A late C35/C623 must actually put this character in the PVF destination.
   if(!SirocoQuestChain.RangeReached(s,pending.Quest))return;
   s.PendingStoryWalk=null;
+  // 冪等: 已 ready 不再重下 561/提示, 避免與 C33 競爭時劇情重入閃退。
+  if(CharStore.WisdomReady(s.Selected,pending.Quest))return;
   var saved=_store.SetWisdomReady(s.Selected,pending.Quest,true);
   if(saved==null){
    await ActivityFeedbackAsync(stream,s,"主线 · 到达记录未能保存，请重新走入任务地点。");
@@ -128,9 +130,21 @@ public sealed partial class GameServer {
   await ActivityTextAsync(stream,s,"主线 · 已到达任务地点，请按任务栏指引继续。");
  }
 
+ // 已 ready 的重複 C33 只回 ACK33: 再 SetWisdomReady+下發 561 會讓
+ // 客戶端劇情重入閃退 (2026-12-24 12383, RetryStoryWalk 先下 561 後 C33 再下)。
+ internal static bool SirocoRangeDupAckOnly(bool valid,bool accepted,bool alreadyReady)=>
+  valid && accepted && alreadyReady;
+
  private async Task HandleSirocoRangeAsync(Stream stream,GameSession s,uint quest,byte[] body){
   bool valid=CurrentPlayer(s) && body.Length==6 && body[0]==33 && body[1]==0 &&
       BitConverter.ToUInt16(body,2)==quest && body[4]==0 && body[5]==0;
+  if(SirocoRangeDupAckOnly(valid,s.AcceptedQuests.Contains(quest),
+      CharStore.WisdomReady(s.Selected,quest))){
+   if(s.PendingStoryWalk?.Quest==quest)s.PendingStoryWalk=null;
+   var dupAck=new List<byte>{1};Wire.PutU16(dupAck,(ushort)quest);Wire.PutU32(dupAck,0);
+   await SendAsync(stream,s,1,33,dupAck.ToArray(),"siroco-range-dup33");
+   return;
+  }
   bool reached=valid && SirocoQuestChain.RangeReached(s,quest);
   if(valid && StoryWalkStep(quest)){
    if(reached && s.PendingStoryWalk?.Quest==quest)s.PendingStoryWalk=null;

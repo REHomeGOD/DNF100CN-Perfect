@@ -3970,13 +3970,17 @@ public sealed partial class GameServer
                       s.ActiveDungeonRoute is { Quest:3494, Dungeon:163 } &&
                       s.AcceptedQuests.Contains(3494u) && s.Selected!=null &&
                       EpicQuests.NextStep(3494,CharStore.GetCompletedQuests(s.Selected))==3817;
-              var ready=reached&&s.Authed&&s.Selected!=null&&s.Account==s.Selected.AccountId&&s.AcceptedQuests.Contains(quest)?_store.SetWisdomReady(s.Selected,quest,true):null;
+              // 冪等: 已 ready 不再 Set/重下 561/重入場景; 僅保留 FinishStoryEvent
+              // 重試 (上次因背包等失敗時仍可推進, 推進成功才下 561)。
+              bool alreadyReady=s.Selected!=null&&CharStore.WisdomReady(s.Selected,quest);
+              var ready=reached&&s.Authed&&s.Selected!=null&&s.Account==s.Selected.AccountId&&s.AcceptedQuests.Contains(quest)?(alreadyReady?s.Selected:_store.SetWisdomReady(s.Selected,quest,true)):null;
               if(ready==null){await SendAsync(stream,s,1,33,Packets.Fail(7),"epic-simple-rejected33");break;}
               ApplyTicketRow(s,ready);var ack=new List<byte>{1};Wire.PutU16(ack,quest);Wire.PutU32(ack,0);
-              await SendAsync(stream,s,1,33,ack.ToArray(),"epic-simple33");
-              await FinishStoryEventAsync(stream,s,quest);
-              await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"epic-simple561");
-              if(scene!=null){
+              await SendAsync(stream,s,1,33,ack.ToArray(),alreadyReady?"epic-simple-dup33":"epic-simple33");
+              bool progressed=await FinishStoryEventAsync(stream,s,quest);
+              if(!alreadyReady||progressed)
+                await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"epic-simple561");
+              if(scene!=null&&!alreadyReady){
                 s.StoryCinematicQuest=quest;
                 await FinishStorySceneAsync(stream,s,scene);
               }
@@ -3992,9 +3996,10 @@ public sealed partial class GameServer
                 break;
             }
                         if(quest==12196){
-              var ready=s.Authed&&s.Selected!=null&&s.Account==s.Selected.AccountId&&s.Phase=="Town"&&s.Town==76&&s.Area==0&&s.AcceptedQuests.Contains(quest)&&body[^1]==0?_store.SetWisdomReady(s.Selected,quest,true):null;
+              bool alreadyReady=s.Selected!=null&&CharStore.WisdomReady(s.Selected,quest);
+              var ready=s.Authed&&s.Selected!=null&&s.Account==s.Selected.AccountId&&s.Phase=="Town"&&s.Town==76&&s.Area==0&&s.AcceptedQuests.Contains(quest)&&body[^1]==0?(alreadyReady?s.Selected:_store.SetWisdomReady(s.Selected,quest,true)):null;
               if(ready==null){await SendAsync(stream,s,1,33,Packets.Fail(7),"bilar-ui-rejected33");break;}
-              ApplyTicketRow(s,ready);var ack=new List<byte>{1};Wire.PutU16(ack,quest);Wire.PutU32(ack,0);await SendAsync(stream,s,1,33,ack.ToArray(),"bilar-ui33");await SendAsync(stream,s,0,561,Packets.ActiveQuestList(s.AcceptedQuests,ready),"bilar-ui561");break;
+              ApplyTicketRow(s,ready);var ack=new List<byte>{1};Wire.PutU16(ack,quest);Wire.PutU32(ack,0);await SendAsync(stream,s,1,33,ack.ToArray(),alreadyReady?"bilar-ui-dup33":"bilar-ui33");if(!alreadyReady)await SendAsync(stream,s,0,561,Packets.ActiveQuestList(s.AcceptedQuests,ready),"bilar-ui561");break;
             }
 			if (s.Selected == null || !s.AcceptedQuests.Contains(quest) || !(TitleBook.Handles(quest) || PetProgress.Steps.ContainsKey(quest) || ExpertJobs.Route(quest) != null || QuestCatalog.ReadyOnAccept(quest) || CharStore.WisdomReady(s.Selected,quest) || quest==SirocoStory.Quest&&CharStore.SirocoStoryReady(s.Selected) || QuestCollectionDrops.Handles(quest) || EpicQuests.IsHunt(quest) || EpicQuests.ClearObjective(quest)!=null || (EpicQuests.IsQuestClear(quest) && EpicQuests.QuestClearReady(s.Selected,quest))))
 			{ await SendAsync(stream,s,1,33,Packets.Fail(7),"quest-trigger33-unproven"); break; }
@@ -5643,7 +5648,8 @@ public sealed partial class GameServer
                         (MiangPrologue,MiangPrologueBoss) => 8720,
                         _ => 0
                     };
-                    if(wisdomQuest!=0&&s.Selected!=null&&s.Account==s.Selected.AccountId&&s.AcceptedQuests.Contains(wisdomQuest)) {
+                    if(wisdomQuest!=0&&s.Selected!=null&&s.Account==s.Selected.AccountId&&s.AcceptedQuests.Contains(wisdomQuest)
+                        &&!CharStore.WisdomReady(s.Selected,wisdomQuest)) {
                         var ready=_store.SetWisdomReady(s.Selected,wisdomQuest,true);
                         if(ready==null)break;
                         ApplyTicketRow(s,ready);
