@@ -4027,7 +4027,7 @@ public sealed partial class GameServer
                     break;
                 }
 			}
-            uint meetQuest=CurrentPlayer(s) && s.Phase=="Town" && s.Town==39 && s.Area==0 &&
+            uint meetQuest=CurrentPlayer(s) && LessonMeetPlace(s) &&
                 LessonMeetQuests.Any(q=>q!=s.LessonMeetHintQuest && s.AcceptedQuests.Contains(q))
                 ? PendingLessonMeet(s.Selected) : 0;
             if (meetQuest!=0 && s.LessonMeetHintQuest!=meetQuest)

@@ -16,9 +16,10 @@ public sealed partial class GameServer {
       QuestCatalog.CharacterEligible(s.Selected,quest) && QuestCatalog.RequirementsMet(s.Selected,quest) &&
       (handIn || (LucilleMoved(s.Selected) ? AtChestTownLucille(s) : s.Town==92 && s.Area==0));
   if(!handIn && SoulTournament.Lesson(quest))
-    // Destination NPCs (157/158/159/323) stand in the duel hall and
-    // the client fires C33 beside them there; BesideAisha stays as
-    // the solo-lesson alternative in town 39.
+    // 157/159 stand in the plaza (39,0); 158/323 render nowhere in
+    // this PVF (duel hall town10 has no NPC anchors), so their meet
+    // goes through the 请教 chat command. Keep the C33 gate permissive
+    // for plaza/duel-hall clicks if a client ever fires it.
     return (BesideAisha(s) || (DuelChannel(s) && s.Phase=="Town" && s.Town==10)) &&
       SoulTournament.EligibleLesson(s.Selected,quest);
   if(!handIn && AeternaStory.Episode(quest)){

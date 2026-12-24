@@ -523,7 +523,27 @@ public sealed partial class GameServer
         var meetRow=new CharRow(1,"selftest",0,"selftest",35,0,
             "{\"accepted_quests\":[4743],\"completed_quests\":[]}");
         Assert(PendingLessonMeet(meetRow)==4743, "meet-4743-pending");
-        Assert(LessonMeetHint(4743).Contains("鹰吉") && LessonMeetHint(4743).Contains("决斗请教"), "meet-4743-hint");
+        Assert(LessonMeetHint(4743).Contains("鹰吉请教") && LessonMeetHint(4743).Contains("决斗请教")
+            && LessonMeetHint(4743).Contains("不会显示"), "meet-4743-hint");
+        // 繁簡等價; 會面地點=廣場全區/決鬥大廳, 其他城鎮/副本不認
+        Assert(NormalizeLessonPhrase("決鬥請教")=="决斗请教", "meet-trad-duel");
+        Assert(NormalizeLessonPhrase("鷹吉請教")=="鹰吉请教", "meet-trad-yingji");
+        Assert(NormalizeLessonPhrase("修煉請教")=="修炼请教" && NormalizeLessonPhrase("進階請教")=="进阶请教", "meet-trad-chain");
+        Assert(LessonMeetPlace(false,39,0,"Town"), "meet-place-plaza");
+        Assert(LessonMeetPlace(true,10,0,"Town"), "meet-place-duel-hall");
+        Assert(!LessonMeetPlace(false,10,0,"Town"), "meet-place-town10-nonduel");
+        Assert(!LessonMeetPlace(true,39,1,"Town") && !LessonMeetPlace(true,10,0,"Dungeon"), "meet-place-reject");
+        // 請教優先已接會面任務(已接4743、前置未全完成也不誤選4740)
+        var skipRow=new CharRow(1,"selftest",0,"selftest",100,0,
+            "{\"accepted_quests\":[4743],\"completed_quests\":[]}");
+        Assert(PickLessonQuest(skipRow,4740,4745,"请教",new HashSet<uint>())==4743, "meet-pick-accepted");
+        Assert(PickLessonQuest(skipRow,4740,4745,"接取",new HashSet<uint>())==4740, "meet-pick-accept-first");
+        var chainRow=new CharRow(1,"selftest",0,"selftest",100,0,
+            "{\"accepted_quests\":[2671,2675],\"completed_quests\":[2670]}");
+        Assert(PickLessonQuest(chainRow,2670,2674,"请教",new HashSet<uint>{2670})==2671, "meet-pick-2671");
+        Assert(PickLessonQuest(chainRow,2675,2678,"请教",new HashSet<uint>())==2675, "meet-pick-2675");
+        // 同類會面任務目的地核對: 4740/4741/4743/2670/2671/2675 皆有會面定義
+        Assert(LessonMeetQuests.All(q=>NpcQuests.Handles(q)), "meet-chain-handles");
         var metRow=new CharRow(1,"selftest",0,"selftest",35,0,
             "{\"accepted_quests\":[4743],\"completed_quests\":[],\"npc_quest_ready\":{\"4743\":true}}");
         Assert(PendingLessonMeet(metRow)==0, "meet-4743-done-no-hint");
