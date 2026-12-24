@@ -15,6 +15,7 @@ public sealed class GameSession
     internal SoulTournament SoulTournament;
     internal int AishaHintCharacter;
     internal uint LessonMeetHintQuest;
+    internal int AnnouncementShownCharacter;
     internal WatcherDungeons.Run WatcherRun;
     internal Sanctuary.Run SanctuaryRun;
     internal DarkDimensionCN.Run DarkRun;

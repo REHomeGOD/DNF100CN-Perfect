@@ -72,6 +72,9 @@ public static class Program
 			case "awakening-selftest":
 				Console.WriteLine(AwakeningSp.SelfTest());
 				return 0;
+			case "announcement-selftest":
+				Console.WriteLine(GameServer.AnnouncementSelfTest());
+				return 0;
 			case "quest-selftest":
 				Console.WriteLine(QuestCatalog.SelfTest());
 				return 0;

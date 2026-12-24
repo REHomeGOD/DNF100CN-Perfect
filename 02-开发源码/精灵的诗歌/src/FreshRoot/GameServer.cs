@@ -871,6 +871,7 @@ public sealed partial class GameServer
         if (QuestCatalog.ThirdAwakeningEntry(s.Selected, CharStore.EnlightenmentQuest)
             && !s.AcceptedQuests.Contains(CharStore.EnlightenmentQuest))
             await ActivityFeedbackAsync(stream,s,"三次觉醒 · 任务手册角色类已开放领悟者卷轴任务，接取后按指引完成即可三觉。");
+        await PublishAnnouncementAsync(stream,s);
     }
 
 	private async Task CompleteInitialTownAppearanceAsync(Stream stream, GameSession session, ushort readiness, byte[] body)
@@ -2555,6 +2556,7 @@ public sealed partial class GameServer
         if (op is 4 or 36 or 37) _terraniumWindows.Remove(s);
         if (op is 21 or 707 or 885 && await TryTerraniumAsync(stream,s,op,body)) return;
         if (op==17 && await TryEarringTradeAsync(stream,s,body)) return;
+        if (op==17 && await TryAnnouncementChatAsync(stream,s,body)) return;
         if (op==17 && await TryGrowthRegistrationAsync(stream,s,body)) return;
         if (op==17 && await TrySummerJuiceChatAsync(stream,s,body)) return;
         if (op==17 && await TryStormChatAsync(stream,s,body)) return;
