@@ -25,9 +25,13 @@ internal static partial class Sanctuary
     // equipment/material targets. Use the same decision before paying and opening.
     internal static bool MissingRewards(long item) => DelayedGift(item);
 
+    // Bhan stands in Seria's inn (38/1), a single small room. The old
+    // (118,226)+-180/100 anchor rejected the real click spot (426,281),
+    // so quest 17000's meet (C33), the 17000..17004 hand-ins (C34) and
+    // the sanctuary shop all silently failed. Gate on the room only,
+    // like DestinyCN.AtInn; level/activity/requirements still apply.
     internal static bool AtBhan(GameSession s) =>
-        s.Phase=="Town" && s.Town==38 && s.Area==1 &&
-        Math.Abs((long)s.X-118)<=180 && Math.Abs((long)s.Y-226)<=100;
+        s.Phase=="Town" && s.Town==38 && s.Area==1;
 }
 
 public sealed partial class GameServer

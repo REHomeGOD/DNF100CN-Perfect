@@ -338,7 +338,15 @@ public static partial class QuestCatalog
             || GameServer.SirocoRangeDupAckOnly(false,true,true)
             || GameServer.SirocoRangeDupAckOnly(true,false,true))
             throw new InvalidOperationException("quest-selftest FAIL siroco-dup-ack-only");
-        return "quest-selftest PASS accepted-projection event/sanctuary/ineligible/bitmap siroco-dup-ack-only";
+        // 聖域巴恩在賽麗亞旅館 (38/1): 實測點擊點 (426,281) 須通過會面
+        // 判定 (舊座標錚點曾拒絕致 17000 點了不完成), 房外仍拒絕。
+        var inn = new GameSession { Phase="Town", Town=38, Area=1, X=426, Y=281 };
+        if (!Sanctuary.AtBhan(inn)
+            || Sanctuary.AtBhan(new GameSession { Phase="Town", Town=38, Area=0, X=426, Y=281 })
+            || Sanctuary.AtBhan(new GameSession { Phase="Town", Town=39, Area=1, X=426, Y=281 })
+            || Sanctuary.AtBhan(new GameSession { Phase="Dungeon", Town=38, Area=1, X=426, Y=281 }))
+            throw new InvalidOperationException("quest-selftest FAIL sanctuary-bhan-inn");
+        return "quest-selftest PASS accepted-projection event/sanctuary/ineligible/bitmap siroco-dup-ack-only sanctuary-bhan-inn";
     }
     // The existing solo campaign boost belongs to a completed episode.
     // Only a direct successor in a satisfied route can set the level floor.
