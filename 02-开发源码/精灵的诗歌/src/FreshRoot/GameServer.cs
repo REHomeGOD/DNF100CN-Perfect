@@ -844,7 +844,7 @@ public sealed partial class GameServer
         // Keep initial-login readiness unchanged: early entry positions may precede actor creation.
         bool exitMovement = session.NeedTownAvatarResend &&
             (readiness == 35 && body.Length == 7 || readiness == 623 && body.Length == 13);
-        if ((!exitMovement && readiness is not (143 or 1715)) || !session.TownAvatarRefreshPending || session.Selected == null || session.Phase != "Town") return;
+        if ((!exitMovement && readiness is not (143 or 1715)) || !session.TownAvatarRefreshPending || session.Selected == null || session.Phase != "Town" || DuelChannel(session)) return;
         // The room already exists after readiness. Refresh appearance without
         // sending area23/areausers24 again, which rebuild the local actor.
         await SendAsync(stream, session, 0, 2, UserInfo637For(session, 2), "initial-avatar-summary");
@@ -2347,21 +2347,20 @@ public sealed partial class GameServer
 #if CN100_SHORTCUTS
         if (op == 37 && s.Phase == "Dungeon") NoteShortcutRoomLoad(s);
 #endif
-        await ObserveTownTitleAsync(stream,s);
-        await UpdateTownRestAsync(stream,s);
-        if (s.Phase == "Town" && s.Selected is { } actor && _clocks03.TryGetValue(s, out var growthClock) &&
+        if(!DuelChannel(s)){await ObserveTownTitleAsync(stream,s);await UpdateTownRestAsync(stream,s);}
+        if (!DuelChannel(s) && s.Phase == "Town" && s.Selected is { } actor && _clocks03.TryGetValue(s, out var growthClock) &&
             growthClock.Character == actor.Id && growthClock.AccelerationOffered &&
             (actor.Level >= 100 || growthClock.AccelerationPending &&
                 growthClock.AccelerationEligible != CanOfferAcceleration(s)))
             await PublishAccelerationEntryAsync(stream,s,refreshActor:actor.Level >= 100);
         await MaybeRefreshDevilAsync(stream,s);
-        if (s.Phase=="Town" && (op is 42 or 72 || !ReferenceEquals(before,s.Selected)))
+        if (!DuelChannel(s) && s.Phase=="Town" && (op is 42 or 72 || !ReferenceEquals(before,s.Selected)))
         {
             await RecoverRaidCardsAsync(stream,s);
             await RecoverHopeCardAsync(stream,s);
             await RecoverStoryCardsAsync(stream,s);
         }
-        await MaybeAutomaticCardAsync(stream,s,DateTimeOffset.UtcNow);await MaybePublishOculusAsync(s,DateTimeOffset.UtcNow);await MaybePublishExileAsync(s,DateTimeOffset.UtcNow);
+        if(!DuelChannel(s)){await MaybeAutomaticCardAsync(stream,s,DateTimeOffset.UtcNow);await MaybePublishOculusAsync(s,DateTimeOffset.UtcNow);await MaybePublishExileAsync(s,DateTimeOffset.UtcNow);}
         // 回城自動處理裝備：地下城返回城鎮（op42、結算 op72->42、森林撤退等
         // Dungeon->Town 邊）與登入進城（op4 選角，非城鎮->城鎮）各觸發一次。
         // 城鎮間移動 phaseBefore 已是 Town、智慧引導重試最終回到 Dungeon，
@@ -2392,17 +2391,17 @@ public sealed partial class GameServer
             ExpertJobs.Current(before)!=0 && ExpertJobs.State(before)?["level"]?.GetValue<int>() !=
                 ExpertJobs.State(s.Selected)?["level"]?.GetValue<int>())
             await SendAsync(stream,s,0,205,ExpertJobs.Details(s.Selected),"expert-level205");
-        await SyncAdventureAfterCommandAsync(stream, s, before, op);
+        if(!DuelChannel(s)) await SyncAdventureAfterCommandAsync(stream, s, before, op);
         if (walletBefore is {} prior && CurrentPlayer(s) && s.Selected.Id==before.Id &&
             _store.AdventureMaterials(s.Account) is {} balance && balance.Festival!=prior &&
             (s.AdventureOwner!=s.Selected.Id || op is 21 or 680 or 681 || balance!=s.Adventure.Materials))
             await SendAsync(stream,s,0,13,Packets.AradInventory(balance),"festival-settled44-13");
-        if (op!=1421 && before!=null && s.Selected?.Id==before.Id && s.Phase=="Town" &&
+        if (op!=1421 && before!=null && s.Selected?.Id==before.Id && s.Phase=="Town" && !DuelChannel(s) &&
             before.StateJson!=s.Selected.StateJson && SkillSwitchCN.Has(before))
             await SyncSwitchChangesAsync(stream,s,before);
         // 角色重建（N2 mode1）或物品移動/房間加載後，客戶端登記已被清掉或脫鉤；
         // 在城鎮/副本內完整恢復，保證重登與進副本後窗口和換裝加成保持。
-        if ((s.SwitchRestorePending || op is 19 or 20 or 37) && s.Phase is "Town" or "Dungeon" &&
+        if ((s.SwitchRestorePending || op is 19 or 20 or 37) && !DuelChannel(s) && s.Phase is "Town" or "Dungeon" &&
             s.Selected!=null && SkillSwitchCN.Has(s.Selected))
             await SendSwitchInventoryAsync(stream,s,"switch-restore-after-rebuild");
         // Explicit manual turn-ins use a town interaction. Only a committed,
@@ -6497,12 +6496,14 @@ public sealed partial class GameServer
 					0
 				}, "heartbeat1715");
                 await CompleteEntryQuestSyncAsync(stream, s);
-                await RefreshForestSpiceAsync(stream,s,FestivalDay(DateTimeOffset.UtcNow));
+                // 決鬥場景只回心跳ACK: 城鎮活動/任務/探險記包在決鬥場景解析會彈英文斷言框閃退
+                // (2026-12-24 08:23 排位進場5秒後心跳觸發整套下發,1秒後C682崩)。Phase同為Town需顯式擋。
+                if(!DuelChannel(s)) await RefreshForestSpiceAsync(stream,s,FestivalDay(DateTimeOffset.UtcNow));
                 if (s.SpecialRunKind==8) await CampSanityAsync(s);
                 if (s.SpecialRunKind==9) await PublishFlightAsync(s);
                 if (s.FestivalSample==null || Environment.TickCount64-s.FestivalSample.Tick>=60_000)
                     await RecordFestivalTimeAsync(s);
-                if (CurrentPlayer(s) && s.Phase is "Town" or "Dungeon" or "DungeonSelect")
+                if (!DuelChannel(s) && CurrentPlayer(s) && s.Phase is "Town" or "Dungeon" or "DungeonSelect")
                 {
                     await PublishActivityDisplayAsync(stream,s,"changed-activities108",changedOnly:true);
                     Task pulse03=Task.CompletedTask;

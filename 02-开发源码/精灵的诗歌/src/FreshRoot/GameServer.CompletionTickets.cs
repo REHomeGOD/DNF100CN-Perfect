@@ -51,7 +51,7 @@ public sealed partial class GameServer {
   s.TicketProjectionCharacter=s.Selected.Id;
  }
  private async Task ReconcileTicketProjectionAsync(Stream stream,GameSession s,ushort op) {
-  if(op is not (1715 or 485 or 29 or 31) || s.Phase!="Town" || s.Selected==null || s.Account!=s.Selected.AccountId || s.TicketProjectionCharacter==s.Selected.Id)return;
+  if(op is not (1715 or 485 or 29 or 31) || s.Phase!="Town" || DuelChannel(s) || s.Selected==null || s.Account!=s.Selected.AccountId || s.TicketProjectionCharacter==s.Selected.Id)return;
   var before=_store.FindCharacter(s.Selected.Id);if(before==null)return;
   var complete=CharStore.GetCompletedQuests(before);
   var events=AwakeningProfiles.SlotChains.Where(c=>complete.Contains(c[1])).SelectMany(c=>c).ToArray();
