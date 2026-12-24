@@ -360,8 +360,12 @@ public sealed partial class GameServer
                     else await Send(Packets.Fail(106));
                     return true;
                 }
-                byte ChannelOf(int id)=>id==row.Id||_online.TryGetValue(id,out var peer)&&CurrentPlayer(peer)
-                    ?ChannelGroupId(id==row.Id?s:peer).Id:(byte)255;
+                byte ChannelOf(int id)
+                {
+                    if(id==row.Id)return ChannelGroupId(s).Id;
+                    return _online.TryGetValue(id,out var peer)&&CurrentPlayer(peer)
+                        ?ChannelGroupId(peer).Id:(byte)255;
+                }
                 await Send(Packets.GuildMembers(list,ChannelOf,op is 140 or 141));
                 return true;
             }
