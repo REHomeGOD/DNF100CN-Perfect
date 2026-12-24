@@ -2304,6 +2304,7 @@ public sealed partial class GameServer
 		ushort num = (ushort)(((object)s.Selected == null) ? 8 : CharStore.GetCargoCapacity(s.Selected));
         await SendAsync(stream,s,0,13,Packets.PersonalCargo13(s.Selected),"town-item13-c2");
 		await SendAsync(stream, s, 0, 13, AccountCargo13(s), "town-item13-c12");
+        if (s.Selected != null) await SendTitleBookAsync(stream, s, s.Selected);
 		await SendAsync(stream, s, 0, 205, ExpertJobs.Details(s.Selected), "town-205");
 		await SendAsync(stream, s, 0, 537, S100LogBytes.Town537_0.ToArray(), "town-537-0");
 		await SendAsync(stream, s, 0, 537, S100LogBytes.Town537_1.ToArray(), "town-537-1");
@@ -6789,6 +6790,18 @@ public sealed partial class GameServer
 			break;
 		case 38:
             await RecordEventSkillAsync(stream,s,body);
+            break;
+        case 404:
+            await HandleTitleBookPutAsync(stream,s,body);
+            break;
+        case 405:
+            await HandleTitleBookGetAsync(stream,s,body);
+            break;
+        case 415:
+            await HandleTitleBookOtherAsync(stream,s,body);
+            break;
+        case 560:
+            await HandleCloneTitleAsync(stream,s,body);
             break;
         case 409:
         {
