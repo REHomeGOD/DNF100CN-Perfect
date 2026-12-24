@@ -39,6 +39,9 @@ public static class Program
 			appConfig.PublicAddress = IPAddress.Loopback.ToString();
 			switch (text)
 			{
+			case "party-selftest":
+				Console.WriteLine(GameServer.PartySelfTest());
+				return 0;
 			case "duel-selftest":
 				Console.WriteLine(GameServer.DuelSelfTest());
 				return 0;

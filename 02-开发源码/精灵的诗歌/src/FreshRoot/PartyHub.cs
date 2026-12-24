@@ -75,6 +75,19 @@ public sealed class PartyHub
 		}
 	}
 
+	public List<(string, uint)> MakeLeader(uint partyId, int slot)
+	{
+		lock (_gate)
+		{
+			if (!_parties.TryGetValue(partyId, out List<(string, uint)> value) || slot <= 0 || slot >= value.Count)
+				return value?.ToList() ?? new List<(string, uint)>();
+			var leader = value[slot];
+			value.RemoveAt(slot);
+			value.Insert(0, leader);
+			return value.ToList();
+		}
+	}
+
 	public List<(string, uint)> Members(uint partyId)
 	{
 		lock (_gate)

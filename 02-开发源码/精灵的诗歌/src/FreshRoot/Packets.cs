@@ -12848,16 +12848,15 @@ private static readonly Dictionary<uint, int> DungeonBasisLevel = new Dictionary
 		return list.ToArray();
 	}
 
-	public static byte[] PartyRealtime(uint partyId, IReadOnlyList<(uint CharId, int X, int Y)> members)
+	// 110cn N153 Realtime: count U8, then 6B/row (uid U16 + 4 raw bytes).
+	public static byte[] PartyRealtime(IReadOnlyList<uint> members)
 	{
 		List<byte> list = new List<byte>();
-		Wire.PutU32(list, partyId);
-		Wire.PutU32(list, (uint)members.Count);
-		foreach (var (v, v2, v3) in members)
+		list.Add((byte)Math.Min(members.Count, 4));
+		foreach (uint id in members.Take(4))
 		{
-			Wire.PutU32(list, v);
-			Wire.PutI32(list, v2);
-			Wire.PutI32(list, v3);
+			Wire.PutU16(list, (ushort)id);
+			list.AddRange(new byte[4]);
 		}
 		return list.ToArray();
 	}

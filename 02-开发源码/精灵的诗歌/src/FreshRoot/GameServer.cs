@@ -2805,11 +2805,11 @@ public sealed partial class GameServer
 		case 2:
 		{
             // Some channels reconnect via C2 then C4 without C585.
-            var udpEndpoint = body.Length is 19 or 31 ? PartyUdp.ParseReport(body) : null;
+            var udpEndpoint = body.Length>=19 ? PartyUdp.ParseReport(body) : null;
             if (udpEndpoint != null && BindChannel(s, remote,
                 body.Length == 31 ? Encoding.ASCII.GetString(body, 19, 12) : null))
                 await FinishLoginListAsync(stream, s);
-			if (body.Length == 31 || (udpEndpoint != null && s.Authed && s.Mac == string.Empty))
+			if (body.Length == 31 || (udpEndpoint != null && s.Authed))
 			{
 				if (udpEndpoint != null)
 				{
@@ -6486,11 +6486,16 @@ public sealed partial class GameServer
         case 13:
             await HandlePartyLeaveAsync(stream,s,body);
             break;
+        case 14:
+            await HandlePartyKickAsync(stream,s,body);
+            break;
+        case 121:
+            await HandlePartyTransferLeaderAsync(stream,s,body);
+            break;
 		case 166:
 		{
-			List<(uint, int, int)> members = (from m in _parties.Members(s.PartyId)
-				select (m.Item2, X: s.X, Y: s.Y)).ToList();
-			await SendAsync(stream, s, 0, 153, Packets.PartyRealtime(s.PartyId, members), "party-realtime153");
+			var members = _parties.Members(s.PartyId).Select(m => m.Item2).ToList();
+			await SendAsync(stream, s, 0, 153, Packets.PartyRealtime(members), "party-realtime153");
 			break;
 		}
 		case 1430:
