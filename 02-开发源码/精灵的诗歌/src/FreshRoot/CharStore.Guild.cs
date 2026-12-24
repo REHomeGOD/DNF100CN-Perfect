@@ -56,6 +56,39 @@ public sealed partial class CharStore
         }
     }
 
+    // 新角色自動入會（用戶設定）：創角即加入滿級「阿拉德公会」。
+    // 公會不存在時以滿級建立、首位新角色為會長；清檔保留公會但
+    // 會長角色已刪時，下一位新角色自動接任會長（GuildFor 需要
+    // 會長角色存在才下發公會資料）。已有會長時只加成員，不改
+    // 公會等級/資金。純函數供 guild-selftest 斷言。
+    internal static GuildBook AutoJoinDefaultGuild(GuildBook? current,
+        IReadOnlyCollection<int> existingCharIds, int newCharId, long unix)
+    {
+        var book=current?.Copy()??GuildBook.Empty();
+        var group=book.Groups.Values.FirstOrDefault(g=>
+            string.Equals(g.Name,GmDefaultGuildName,StringComparison.OrdinalIgnoreCase));
+        if(group==null)
+        {
+            int id=checked(book.Serial+1);
+            group=new GuildGroup(id,GmDefaultGuildName,newCharId,checked((int)unix),
+                GmDefaultGuildNotice,GuildCN.Goals[^1],10000000,25000,5,0,0);
+            book=book with {Serial=id};
+            book.Groups[id]=group;
+        }
+        else if(group.Leader!=newCharId&&!existingCharIds.Contains(group.Leader))
+        {
+            group=group with {Leader=newCharId};
+            book.Groups[group.Id]=group;
+        }
+        bool already=book.People.GetValueOrDefault(newCharId)?.Guild==group.Id;
+        if(!already&&book.People.Count(p=>p.Value.Guild==group.Id)>=GuildCN.MemberLimit)
+            return book;
+        book.People[newCharId]=book.People.TryGetValue(newCharId,out var m)
+            ?m with {Guild=group.Id,Left=-1}
+            :new GuildMember(Guild:group.Id);
+        return book;
+    }
+
     private static bool GuildDeletionBlocked(FileDb db,int id)=>db.Guilds?.People.GetValueOrDefault(id)?.Guild>0;
     private static void DropGuildLedger(FileDb db,int id)
     {

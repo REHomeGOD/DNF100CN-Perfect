@@ -2863,6 +2863,11 @@ public sealed partial class CharStore
                 next.AccountCargoCapacity[accountId] = accountCargoMax;
             }
             next.NextCharId = id + 1;
+            // 新角色自動入滿級公會（用戶設定，清檔保留公會時
+            // 首位新角色接任會長）。與創角同一存檔提交。
+            next.Guilds = AutoJoinDefaultGuild(_file.Guilds,
+                _file.Characters.Select(c => c.Id).ToArray(), id,
+                DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             next.Characters.Add(charRow);
             SaveFile(next);
 			return charRow;

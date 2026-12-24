@@ -134,6 +134,20 @@ public sealed partial class GameServer
         var oldGroup=JsonSerializer.Deserialize<GuildGroup>(
             "{\"Id\":3,\"Name\":\"测试公会\",\"Leader\":7,\"Created\":123,\"Tier\":5}");
         Check(oldGroup is {Tier:5,Introduction:"",JoinMode:0,Tags:0},"old-group");
+        // 新角色自動入會：無公會時建滿級會、首角為會長。
+        var auto1=CharStore.AutoJoinDefaultGuild(null,[],11,1700000000);
+        var autoGroup=auto1.Groups.Values.Single();
+        Check(autoGroup is {Name:"阿拉德公会",Leader:11,Tier:5,Funds:10000000,Crystals:25000}
+            &&GuildCN.Level(autoGroup)==50&&auto1.People[11].Guild==autoGroup.Id,"autojoin-create-max");
+        // 清檔保留公會、會長已刪：下一位新角色接任，滿級保留。
+        var wiped=new GuildBook(autoGroup.Id,new(){[autoGroup.Id]=autoGroup},[],[]);
+        var auto2=CharStore.AutoJoinDefaultGuild(wiped,[],12,1700000100);
+        Check(auto2.Groups[autoGroup.Id].Leader==12&&GuildCN.Level(auto2.Groups[autoGroup.Id])==50
+            &&auto2.People[12].Guild==autoGroup.Id,"autojoin-leader-succeed");
+        // 會長存在：新角色只加成員，會長不變；第二位同樣入會。
+        var auto3=CharStore.AutoJoinDefaultGuild(auto2,[12],13,1700000200);
+        Check(auto3.Groups[autoGroup.Id].Leader==12&&auto3.People[13].Guild==autoGroup.Id
+            &&auto3.Groups.Count==1,"autojoin-member");
         return "guild-selftest PASS";
     }
 }
