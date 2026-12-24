@@ -83,6 +83,10 @@ public sealed class GameSession
 
     public bool EntryQuestSyncPending;
     public bool DuelReadySent;
+    // 自動加點 C483(action=1) 成功後待 C29 批量加點提交的風雲兒任務與期限。
+    internal uint PendingAutoAddQuest;
+    internal long PendingAutoAddUntil;
+    internal ushort DuelPracticeRoom;
     // 世界树任务已接但人在活动城镇外时，每会话只自动传送一次，避免出村后被拉回。
     internal bool WorldTreeQuestTeleported;
 

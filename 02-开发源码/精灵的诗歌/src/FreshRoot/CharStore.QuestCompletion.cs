@@ -39,6 +39,11 @@ public sealed partial class CharStore
                 return grade >= (id==4742 ? 1 : 2) ? 0u : 1u;
             }
             if (id==4745) return ReservedMedals(row)+QuestCollectionDrops.Held(row,2)>=30 ? 0u : 1u;
+            // 風雲兒三段條件是 9-bit 打包計數：自動加點 | 連續技<<9 | 壓制<<18。
+            // 單人對練全勝同時達成連續技與壓制兩段，自動加點單獨登記。
+            if (SoulTournament.Chain(id)>0)
+                return (AutoAllocated(row,id) ? 0u : 1u) |
+                    (DrillWon(row,id) ? 0u : (1u<<9)|(1u<<18));
             return DrillWon(row,id) ? 0u : 1u;
         }
         if (QuestCatalog.ReadyOnAccept(id)) return GetAcceptedQuests(row).Contains(id) ? 0u : 1u;
@@ -222,6 +227,7 @@ public sealed partial class CharStore
         if (EpicQuests.IsDaily(id)) root["quest_daily_day"] = FatigueDay(DateTimeOffset.UtcNow);
         if (id == BoardAirshipQuest) root.Remove("quest_airship_used");
         if (SoulTournament.Drill(id)) (root["solo_duel_drills"] as JsonObject)?.Remove(id.ToString());
+        if (SoulTournament.Chain(id)>0) (root["solo_duel_autoadd"] as JsonObject)?.Remove(id.ToString());
         if (id==4745) root.Remove("duel_4745");
         if (id==2674) root["solo_duel_tp"]=2; // single-player rule, not a PVF quantity
         if (TitleBook.Handles(id) && !TitleBook.PlanSectionMail(root,id,completed)) return null;

@@ -76,6 +76,22 @@ public sealed partial class CharStore
     internal static bool DrillWon(CharRow row,uint id) => row!=null &&
         JsonNode.Parse(row.StateJson)?["solo_duel_drills"]?[id.ToString()]?.GetValue<bool>()==true;
 
+    // 風雲兒系列第一段條件「道場打開技能欄點擊自動加點」。自動加點是
+    // C483(action=1) 重置後緊跟 C29 批量加點，兩步都成功才登記。
+    internal static bool AutoAllocated(CharRow row,uint id) => row!=null &&
+        JsonNode.Parse(row.StateJson)?["solo_duel_autoadd"]?[id.ToString()]?.GetValue<bool>()==true;
+
+    internal CharRow StoreAutoAllocation(CharRow row,uint id)
+    {
+        if (row==null || SoulTournament.Chain(id)==0 || AutoAllocated(row,id) ||
+            !SoulTournament.EligibleLesson(row,id)) return null;
+        var root=JsonNode.Parse(row.StateJson)!.AsObject();
+        if (root["solo_duel_autoadd"] is not JsonObject flags)
+            root["solo_duel_autoadd"]=flags=new JsonObject();
+        flags[id.ToString()]=true;
+        return CommitCharacterState(row,root.ToJsonString());
+    }
+
     internal static int SeriesWins(CharRow row,uint quest) =>
         Math.Clamp(JsonNode.Parse(row.StateJson)?["solo_duel_wins"]?[quest.ToString()]?.GetValue<int>() ?? 0,
             0,SoulTournament.SeriesGoal(quest));
@@ -214,7 +230,8 @@ public sealed partial class GameServer
         ushort id=first;
         while (id<=last && done.Contains(id)) id++;
         if (id>last) { await Tell("这组任务已交付，不会重复领奖。"); return true; }
-        if (!QuestCatalog.CanAccept(row,id,Activities) || !QuestCatalog.Available(row,Activities).Contains((uint)id) ||
+        if (!QuestCatalog.CanAccept(row,id,Activities) ||
+            (id is not (>=20698 and <=20701) && !QuestCatalog.Available(row,Activities).Contains((uint)id)) ||
             !QuestCatalog.RequirementsMet(row,id) || !PastQuests.CanAcceptKnownQuest(row,id) ||
             !BladeSongRestrictions.CanAcceptQuest(row,id,BladeSongEventEnded()))
         {

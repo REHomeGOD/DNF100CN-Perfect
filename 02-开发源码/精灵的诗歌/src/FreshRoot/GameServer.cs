@@ -3637,6 +3637,7 @@ public sealed partial class GameServer
                 s.DuelReadySent = true;
                 await SendAsync(stream, s, 0, 2, TownUserInfo549For(s), "duel-ready-mode1");
                 await SendAsync(stream, s, 0, 41, new byte[2], "duel-ready-rooms41");
+                await SendAsync(stream, s, 0, 19, SkillPacketFor(s), "duel-ready-skills19");
                 // 全量 Mode1 重建角色會清掉任務冊, 重建後補發任務投影,
                 // 否則決鬥場任務手冊全空、愛莎任務做不了。
                 await SendDuelQuestProjectionAsync(stream, s, "duel-ready");
@@ -3652,6 +3653,15 @@ public sealed partial class GameServer
             await UseCareerBookAsync(stream,s,body);break;
         case 483:
             await HandleSkillResetAsync(stream,s,body);
+            break;
+        case 778:
+            await HandleQuickSlotSortAsync(stream,s,body);
+            break;
+        case 50:
+            await HandleDuelPracticeCreateAsync(stream,s,body);
+            break;
+        case 52:
+            await HandleDuelPracticeLeaveAsync(stream,s,body);
             break;
         case 485:
             if(body.Length>0 && body[0]==1)

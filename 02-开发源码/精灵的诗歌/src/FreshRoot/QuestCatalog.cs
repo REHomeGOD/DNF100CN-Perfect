@@ -262,7 +262,10 @@ public static partial class QuestCatalog
         int sanctuaryWeek=events.Contains(Sanctuary.Event) ? activities.MayWeek(Sanctuary.Event,DateTimeOffset.UtcNow) : -1;
         var books = CharStore.UnlockedStoryBooks(row);
         var blade = BladeSongRestrictions.Parse(row);
-        return Quests.Value.Where(q => !complete.Contains(q.Id) && !EpicQuests.IsSubOfCompletedParent(q.Id,complete)
+        // 20698-20701 決鬥稱號任務在客戶端 PVF 無名稱, 投影到可接列表會顯示
+        // 空名「角色」任務; 只保留愛莎旁聊天接取路徑, 不進可接投影。
+        return Quests.Value.Where(q => q.Id is not (>=20698 and <=20701)
+            && !complete.Contains(q.Id) && !EpicQuests.IsSubOfCompletedParent(q.Id,complete)
             && (!Sanctuary.Quest(q.Id) || Sanctuary.Unlocked(q.Id,sanctuaryWeek))
             && EpicQuests.CanUseStep(q.Id,accepted,complete)
             && EpicQuests.DailyAvailable(q.Id,accepted,complete)
