@@ -58,6 +58,8 @@ public sealed partial class CharStore {
   }
   var accepted=GetAcceptedQuests(expected).Except(complete).ToList();
   var skills=GetSkills(expected);SkillBranches.Grant(skills,GetGrowType(expected),expected.Level,expected.Job);
+  if(AwakeningSp.Enabled(expected))
+   ApplyAutomaticAwakening(skills,expected.Job,GetGrowType(expected),expected.Level);
   string state=WithSkillsAndSpSpent(WithCompletedQuests(WithAcceptedQuests(expected.StateJson,accepted),complete),skills,GetSpSpent(expected));
   if(slots!=GetEquipSlotStat(expected))state=WithEquipSlotStat(state,slots);
   return state==expected.StateJson?expected:CommitCharacterState(expected,state);

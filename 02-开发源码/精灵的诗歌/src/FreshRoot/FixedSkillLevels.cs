@@ -31,16 +31,21 @@ public sealed partial class CharStore
     internal Dictionary<int,(int Level,int Slot)> DisplaySkills(CharRow row,bool duel=false)
     {
         var skills = GetSkillsFor(row,duel);
-        int awakening = FixedSkillLevels.Awakening(row.Job,GetGrowType(row));
+        byte grow=GetGrowType(row);
+        int awakening = FixedSkillLevels.Awakening(row.Job,grow);
+        bool contract = PremiumExpirations(row.AccountId).GetValueOrDefault((byte)27) >
+            DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         if (skills.TryGetValue(FixedSkillLevels.BasicAttack,out var basic))
             skills[FixedSkillLevels.BasicAttack] =
                 (FixedSkillLevels.Rank(FixedSkillLevels.BasicAttack,basic.Level,awakening,row.Level,false),basic.Slot);
         if (awakening > 0 && skills.TryGetValue(awakening,out var first))
-        {
-            bool contract = PremiumExpirations(row.AccountId).GetValueOrDefault((byte)27) >
-                DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             skills[awakening] = (FixedSkillLevels.Rank(awakening,first.Level,awakening,row.Level,contract),first.Slot);
-        }
+        // 二覺主動存檔只存基礎上限，契約 +5 的那一級比照一覺固定等級
+        // 只在下發時抬升，契約到期自動回復，不動存檔與 SP。
+        if (contract && AwakeningSp.Enabled(row))
+            foreach(var (id,rank) in AwakeningSp.AutoRanks(row.Job,grow,row.Level,true))
+                if(skills.TryGetValue(id,out var auto)&&auto.Level<rank)
+                    skills[id]=(rank,auto.Slot);
         return skills;
     }
 }

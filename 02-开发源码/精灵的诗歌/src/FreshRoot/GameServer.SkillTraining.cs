@@ -47,6 +47,8 @@ public sealed partial class GameServer
         long spDelta=0;int tpDelta=0;var seen=new HashSet<int>();
         byte grow=CharStore.GetGrowType(row);
         bool discount=AwakeningSp.Enabled(row);
+        var autoRanks=discount?AwakeningSp.AutoRanks(row.Job,grow,row.Level)
+            :new Dictionary<int,int>();
         var floors=SkillBranches.Initial(grow,row.Level,row.Job).ToDictionary(v=>v[0],v=>v[1]);
         long expires=_store.PremiumExpirations(row.AccountId).GetValueOrDefault((byte)27);
         bool contract=expires>DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -58,7 +60,8 @@ public sealed partial class GameServer
             if(id==FixedSkillLevels.BasicAttack || id==awakening || ExpertJobs.IsSkill(id) ||
                 !seen.Add(id)||refund>1||n==0||def==null){await Fail("skill/direction");return;}
             skills.TryGetValue(id,out var old);int target=old.Level+(refund==1?-n:n);
-            int floor=floors.TryGetValue(id,out var minimum)?minimum:0;
+            int floor=Math.Max(floors.TryGetValue(id,out var minimum)?minimum:0,
+                autoRanks.GetValueOrDefault(id));
             if(target<floor||target<0||(refund==0&&target>SkillCatalog.Cap(def,effectiveLevel))){await Fail("rank bounds");return;}
             long cost=0;for(int r=Math.Min(target,old.Level)+1;r<=Math.Max(target,old.Level);r++)cost+=AwakeningSp.Cost(discount,row.Job,id,def,r);
             if(refund==1)cost=-cost;

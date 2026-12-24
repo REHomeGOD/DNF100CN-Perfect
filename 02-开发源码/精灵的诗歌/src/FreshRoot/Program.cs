@@ -45,6 +45,9 @@ public static class Program
 			case "duel-selftest":
 				Console.WriteLine(GameServer.DuelSelfTest());
 				return 0;
+			case "awakening-selftest":
+				Console.WriteLine(AwakeningSp.SelfTest());
+				return 0;
 			case "pet-selftest":
 			{
 				string petTest = CharStore.PetSelfTest();

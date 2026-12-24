@@ -9,9 +9,11 @@ public sealed partial class CharStore {
   var floors=SkillBranches.Initial(grow,expected.Level,expected.Job).ToDictionary(x=>x[0],x=>x[1]);
   var shared=StartingSkills(expected.Job,0,expected.Level);
   bool discount=AwakeningSp.Enabled(expected);
+  var auto=discount?AwakeningSp.AutoRanks(expected.Job,grow,expected.Level)
+   :new Dictionary<int,int>();
   long refund=0;
   foreach(var pair in skills) {
-   if(ExpertJobs.IsSkill(pair.Key))continue;
+   if(ExpertJobs.IsSkill(pair.Key)||auto.ContainsKey(pair.Key))continue;
    var def=SkillBranches.Get(expected.Job,pair.Key,grow);if(def==null)continue;
    int floor=floors.GetValueOrDefault(pair.Key);
    if(pair.Value.Level<=floor)continue;
@@ -20,6 +22,8 @@ public sealed partial class CharStore {
    if(floor==0)planned.Remove(pair.Key);else planned[pair.Key]=(floor,pair.Value.Slot);
   }
   SkillBranches.Grant(planned,grow,expected.Level,expected.Job);
+  // 洗點保留系統自動加滿的二覺主動，客戶端不接受手動變更它。
+  if(discount)ApplyAutomaticAwakening(planned,expected.Job,grow,expected.Level);
   // A complete known-skill reset leaves only free ranks. Remove legacy SP
   // bookkeeping residue too; retain the residual charge for unknown skills.
   bool unknown=planned.Keys.Any(id=>!ExpertJobs.IsSkill(id)&&SkillBranches.Get(expected.Job,id,grow)==null);

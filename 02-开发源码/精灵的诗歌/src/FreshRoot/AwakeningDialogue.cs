@@ -78,6 +78,21 @@ public sealed partial class CharStore {
       refund+=AwakeningSp.Cost(discount,expected.Job,id,def,rank);
    }
    WriteSkills(root,skills,GetSpSpent(expected)-refund);
+   // PK 套同步移除退役技能並退還其 SP，否則三覺後 PK 欄殘留舊技能。
+   if(root["duel_skills"] is JsonArray)
+   {
+    using var doc=System.Text.Json.JsonDocument.Parse(root.ToJsonString());
+    var duel=StoredSkills(doc.RootElement,"duel_skills");
+    long duelRefund=0;
+    foreach(int id in AwakeningRetiredSkills.For(expected.Job))if(duel.Remove(id,out var old)){
+     var def=SkillBranches.Get(expected.Job,id,oldGrow);
+     if(def!=null&&!def.UsesTp)
+      for(int rank=floors.GetValueOrDefault(id).Level+1;rank<=old.Level;rank++)
+       duelRefund+=AwakeningSp.Cost(discount,expected.Job,id,def,rank);
+    }
+    WriteSkills(root,duel,(root["duel_sp_spent"]?.GetValue<long>()??0)-duelRefund,
+     "duel_skills","duel_sp_spent");
+   }
    byte grow=(byte)((oldGrow&15)|48);
    GrantGrowthSkills(root,expected.Job,oldGrow,expected.Level,grow,expected.Level);
    root["grow_type"]=grow;

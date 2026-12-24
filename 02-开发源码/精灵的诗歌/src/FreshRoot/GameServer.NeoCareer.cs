@@ -63,6 +63,8 @@ public sealed partial class CharStore
             if (place is <0 or >254 || !used.Add(place)) return null;
             next[id]=(p.Level,place);
         }
+        // 已拿卷軸者轉職/重置後新分支二覺主動同樣自動加滿。
+        if(AwakeningSp.Enabled(row))ApplyAutomaticAwakening(next,row.Job,career,row.Level);
         return next.Count<=byte.MaxValue ? next : null;
     }
 

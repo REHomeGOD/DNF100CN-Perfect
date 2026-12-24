@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -109,6 +110,8 @@ public static class SkillBranches
         var asm=typeof(SkillBranches).Assembly;using var input=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith("all-job-skills.json")))!;
         return JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<int,System.Collections.Generic.Dictionary<int,Metadata>>>(input)!;
     });
+    internal static IEnumerable<int> Ids(int job) =>
+        Data.Value.TryGetValue(job,out var skills) ? skills.Keys : Array.Empty<int>();
     public static SkillCatalog.Def Get(int id,byte grow) => Get(0,id,grow);
     public static SkillCatalog.Def Get(int job,int id,byte grow)
     {

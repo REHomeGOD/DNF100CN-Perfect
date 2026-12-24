@@ -181,8 +181,11 @@ public sealed partial class CharStore
         }
         if(discount)
         {
-            root["sp_spent"]=AwakeningSp.Reprice(row with{StateJson=root.ToJsonString()});
+            var priced=row with{StateJson=root.ToJsonString()};
+            root["sp_spent"]=AwakeningSp.Reprice(priced);
+            if(HasDuelSkills(priced))root["duel_sp_spent"]=AwakeningSp.Reprice(priced,true);
             root["completed_quests"]=JsonSerializer.SerializeToNode(completed);
+            ApplyAutomaticAwakening(root,row.Job,grow,row.Level);
         }
         if(ids.Contains(6423u))
             ApplyThirdAwakening(row with{StateJson=root.ToJsonString()},root);

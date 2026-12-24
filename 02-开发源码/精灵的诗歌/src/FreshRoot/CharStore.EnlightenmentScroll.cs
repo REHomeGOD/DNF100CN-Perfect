@@ -30,6 +30,10 @@ public sealed partial class CharStore {
   var root=JsonNode.Parse(state)!.AsObject();
   (root["npc_quest_ready"] as JsonObject)?.Remove("12313");
   root["sp_spent"]=AwakeningSp.Reprice(expected);
+  if(HasDuelSkills(expected))root["duel_sp_spent"]=AwakeningSp.Reprice(expected,true);
+  // 折扣開啟的同一刻二覺主動變成客戶端鎖定技能，必須同步自動加滿，
+  // 否則 Lv0/未滿的角色再也加不了點。先退 SP 再補免費等級。
+  ApplyAutomaticAwakening(root,expected.Job,GetGrowType(expected),expected.Level);
   return(CommitAwakeningHandIn(expected,EnlightenmentQuest,root),slot);
  }
 }
