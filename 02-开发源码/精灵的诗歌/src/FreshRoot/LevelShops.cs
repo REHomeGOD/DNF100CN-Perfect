@@ -182,8 +182,8 @@ public sealed partial class CharStore
                      !PlanLandMaterial(row,3332,(item == 4726 ? 5L : 7L) * quantity,payment) ||
                      !PlanLandMaterial(row,3035,(item == 4726 ? 40L : 50L) * quantity,payment)) return null;
             var root = PrepareBagRemoval(row,payment,out var bag);
-            if (root == null || !PlaceInBag(row,bag,item,quantity,out var gain,gear:palace?.Gear == true) ||
-                ((shonanJade || wisdom || palace != null || raid.Units != 0) && LockedInBag(row,gain.Slot))) return null;
+            if (root == null || !PlaceGrant(row,ref root,bag,item,quantity,out var gain,gear:palace?.Gear == true && !IsPetTabItem(item)) ||
+                (!IsPetTabItem(item) && (shonanJade || wisdom || palace != null || raid.Units != 0) && LockedInBag(row,gain.Slot))) return null;
             if (item is 490023037 or 490023075)
             {
                 var week=DungeonCountsWeek(DateTimeOffset.UtcNow);
@@ -218,9 +218,10 @@ public sealed partial class CharStore
         // A normal shop purchase and its price use the same character write.
         // A new copy of equipment always gets its own position and durability.
         var inv = GetInventory(row);
-        if (!PlaceInBag(row,inv,item,quantity,out var grant,gear:offer.Gear)
-            || grant.Count > offer.Limit || LockedInBag(row,grant.Slot)) return null;
-        string? state = WriteReceivedItems(row,row.StateJson,inv);
+        string grantState = row.StateJson;
+        if (!PlaceGrant(row,ref grantState,inv,item,quantity,out var grant,gear:offer.Gear && !IsPetTabItem(item))
+            || grant.Count > offer.Limit || !IsPetTabItem(item) && LockedInBag(row,grant.Slot)) return null;
+        string? state = WriteReceivedItems(row,grantState,inv);
         if (state == null) return null;
         var saved = CommitCharacterState(row,WithGold(state,wallet - (int)cost));
         // C21 embeds an inventory row, including copies already in a merged stack.
@@ -241,7 +242,7 @@ public sealed partial class CharStore
         var root = JsonNode.Parse(row.StateJson)!.AsObject();
         foreach (var prior in before)
             if (!inv.Any(i=>i.Slot==prior.Slot) && !ClearBagPosition(root,row,prior.Slot,false)) return null;
-        if (!PlaceInBag(row,inv,rule.Result,quantity,out var grant)) return null;
+        if (!PlaceGrant(row,ref root,inv,rule.Result,quantity,out var grant)) return null;
         root["gold"]=gold;
         var state = WriteReceivedItems(row,root.ToJsonString(),inv);
         var saved = state==null ? null : CommitCharacterState(row,state);

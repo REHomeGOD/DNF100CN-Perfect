@@ -48,7 +48,7 @@ public sealed partial class CharStore
         }
         if(need!=0)return null;
         var root=PrepareBagRemoval(row,lines,out var inv);
-        if(root==null || !PlaceInBag(row,inv,item,quantity,out var placement))return null;
+        if(root==null || !PlaceGrant(row,ref root,inv,item,quantity,out var placement))return null;
         var state=WriteReceivedItems(row,root.ToJsonString(),inv);
         if(state==null)return null;
         CharRow? saved;

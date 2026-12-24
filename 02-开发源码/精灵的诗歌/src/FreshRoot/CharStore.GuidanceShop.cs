@@ -42,7 +42,7 @@ public sealed partial class CharStore
             var take=new List<(uint,int,long,long)>();
             if (!PlanLandMaterial(row,price.Material,(long)quantity*price.Price,take) ||
                 PrepareBagRemoval(row,take,out var bag) is not {} root ||
-                !PlaceInBag(row,bag,item,quantity,out var grant) || LockedInBag(row,grant.Slot) ||
+                !PlaceGrant(row,ref root,bag,item,quantity,out var grant) || !IsPetTabItem(item) && LockedInBag(row,grant.Slot) ||
                 WriteReceivedItems(row,root.ToJsonString(),bag) is not {} state) return null;
             var saved=account==null ? CommitCharacterState(row,state) :
                 CommitTeamAndCharacter(row,account,state,row.Level);

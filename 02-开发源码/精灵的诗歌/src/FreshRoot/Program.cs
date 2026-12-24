@@ -45,6 +45,12 @@ public static class Program
 			case "duel-selftest":
 				Console.WriteLine(GameServer.DuelSelfTest());
 				return 0;
+			case "pet-selftest":
+			{
+				string petTest = CharStore.PetSelfTest();
+				Console.WriteLine(petTest);
+				return petTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "run":
 				return await RunAsync(root, appConfig, fileLog);
 			case "start":

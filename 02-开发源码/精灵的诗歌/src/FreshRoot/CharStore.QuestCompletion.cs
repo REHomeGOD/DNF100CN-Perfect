@@ -346,8 +346,10 @@ public sealed partial class CharStore
         for (int i = 0; i < rewards.Count; i++)
         {
             var (item, count) = rewards[i];
-            bool gear = Gear(item);
-            if (!PlaceInBag(row, inventory, item, count, out var receipt, gear: gear))
+            bool gear = Gear(item) && !IsPetTabItem(item);
+            // Pets/eggs/artifacts/food go to the pet tab; a full pet tab
+            // fails the hand-in so the quest and its reward are retained.
+            if (!PlaceGrant(row, ref state, inventory, item, count, out var receipt, gear: gear))
             {
                 // The local inventory already includes the part that fitted. Only count
                 // remaining single pieces, including both copies of a paired weapon.
@@ -362,7 +364,7 @@ public sealed partial class CharStore
                 }
                 return false;
             }
-            if (LockedInBag(row,receipt.Slot)) return false;
+            if (!IsPetTabItem(item) && LockedInBag(row,receipt.Slot)) return false;
         }
         var received = WriteReceivedItems(row, state, inventory);
         if (received == null) return false;

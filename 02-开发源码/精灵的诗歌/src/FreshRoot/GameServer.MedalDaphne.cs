@@ -158,6 +158,11 @@ public sealed partial class GameServer {
   ack.Add(0);
   await SendAsync(stream,s,1,21,ack.ToArray(),"npc-buy21");
   await SendCraftChangesAsync(stream,s,before);
+  if(CharStore.IsPetTabItem(result.Item)){
+      await SendPetsAsync(stream,s);
+      await SendItemMain13Async(stream,s);
+      await ActivityFeedbackAsync(stream,s,"宠物物品已放入宠物栏。");
+  }
   int ceraAdded=CharStore.GetCera(result.Row)-CharStore.GetCera(before);
   if(ceraAdded>0)
   {

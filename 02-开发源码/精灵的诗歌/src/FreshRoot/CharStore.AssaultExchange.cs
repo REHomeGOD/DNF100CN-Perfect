@@ -35,7 +35,7 @@ public sealed partial class CharStore
             if (!PlanLandMaterial(row,price.Material,(long)price.Cost*quantity,payment) ||
                 (price.ExtraCost>0 && !PlanLandMaterial(row,price.ExtraMaterial,(long)price.ExtraCost*quantity,payment)))return null;
             var root=PrepareBagRemoval(row,payment,out var bag);
-            if (root==null || !PlaceInBag(row,bag,item,quantity,out var gain) || LockedInBag(row,gain.Slot))return null;
+            if (root==null || !PlaceGrant(row,ref root,bag,item,quantity,out var gain) || !IsPetTabItem(item) && LockedInBag(row,gain.Slot))return null;
             if (price.Refund==490021299)
             {
                 if (quantity!=1)return null;

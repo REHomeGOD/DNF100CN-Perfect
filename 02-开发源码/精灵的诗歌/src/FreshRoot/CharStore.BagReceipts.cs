@@ -166,9 +166,42 @@ public sealed partial class CharStore
     // serial field as stack count, artifacts take slots 160-215 and
     // creatures/eggs slots 0-159. The generic bag path used to drop shop
     // purchases of pet food into the quickbar instead.
+    // Unified classification: every creature (growth-table Known or
+    // equipment-kinds [creature] only), egg, artifact and pet consumable
+    // belongs to pet_inventory. The old Known-only test let kinds-only
+    // creatures fall into the main bag on paths that did check.
     internal static bool IsPetTabItem(long item) =>
         GiftCatalog.IsCreatureConsumable(item) || GiftCatalog.IsCreatureArtifact(item) ||
-        PetProgress.Known(item);
+        GiftCatalog.IsCreature(item);
+
+    // Generic grant shared by quest rewards, dungeon loot and NPC/exchange
+    // shops: pet-tab items plan into pet_inventory (threading the working
+    // state), everything else into the main bag list. False means the
+    // destination tab cannot hold it; callers abort the whole transaction
+    // so nothing is charged, consumed or lost.
+    internal static bool PlaceGrant(CharRow row, ref string state,
+        List<(int Slot,long ItemId,long Count)> inv, long item, long count,
+        out (int Slot,long Count,bool IsNew) grant, bool gear = false, bool quickFirst = false)
+    {
+        if (IsPetTabItem(item))
+        {
+            var planned = PlanPetTabItem(state,row,item,count,out grant);
+            if (planned == null) return false;
+            state = planned;
+            return true;
+        }
+        return PlaceInBag(row,inv,item,count,out grant,quickFirst:quickFirst,gear:gear);
+    }
+
+    internal static bool PlaceGrant(CharRow row, ref JsonObject root,
+        List<(int Slot,long ItemId,long Count)> inv, long item, long count,
+        out (int Slot,long Count,bool IsNew) grant, bool gear = false, bool quickFirst = false)
+    {
+        string state = root.ToJsonString();
+        if (!PlaceGrant(row,ref state,inv,item,count,out grant,gear,quickFirst)) return false;
+        root = JsonNode.Parse(state)!.AsObject();
+        return true;
+    }
 
     // Plans only against the supplied state; returns the updated state or
     // null when the item is not a pet-tab item or the tab cannot hold it.
@@ -197,7 +230,7 @@ public sealed partial class CharStore
                 pets.Add(new PetItem(slot,(uint)item,(uint)count));
             }
         }
-        // IsCreatureArtifact excludes known creatures, so pets/eggs below
+        // IsCreatureArtifact excludes creatures, so pets/eggs below
         // can never land in artifact slots 160-215.
         else if (GiftCatalog.IsCreatureArtifact(item))
         {
@@ -211,7 +244,7 @@ public sealed partial class CharStore
                 if (i == 0) grant = (slot,1,true);
             }
         }
-        else if (PetProgress.Known(item))
+        else if (GiftCatalog.IsCreature(item))
         {
             var used = pets.Select(p=>p.Slot).ToHashSet();
             uint serial = pets.Where(p=>PetInventory.IsCreatureSlot(p.Slot))

@@ -37,7 +37,7 @@ public sealed partial class CharStore {
  public CharRow GrantDungeonLoot(CharRow expected,string key,List<(long Item,long Count)> rewards,int gold=0,int goldCost=0){
   var state=JsonNode.Parse(expected.StateJson)!.AsObject();var receipts=state["dungeon_reward_receipts"]?.DeepClone() as JsonObject??new JsonObject();if(receipts.ContainsKey(key))return expected;
   if(gold<0 || goldCost<0 || GetGold(expected)<goldCost || (long)GetGold(expected)+gold-goldCost>int.MaxValue)return null;
-  var inv=GetInventory(expected);var special=GetTalismanItems(expected);
+  var inv=GetInventory(expected);var special=GetTalismanItems(expected);string petState=expected.StateJson;
   int songs=0;
   var pendingRaid=!PostgresUp && key.StartsWith("raid-card:",StringComparison.Ordinal)
       ? ReadRaidCard(state,key) : null;
@@ -65,14 +65,16 @@ public sealed partial class CharStore {
     }
     continue;
    }
-   if(!PlaceInBag(expected,inv,reward.Item,reward.Count,out var placed,gear:DungeonRewards.IsEquipment(reward.Item)))return null;
-   if(key.StartsWith("raid-card:",StringComparison.Ordinal) && RaidRewards.NoEpicExchange(reward.Item)){
+   // Pet-tab loot plans into pet_inventory; full tab returns null so the
+   // pickup/card stays unclaimed instead of dropping into the main bag.
+   if(!PlaceGrant(expected,ref petState,inv,reward.Item,reward.Count,out var placed,gear:DungeonRewards.IsEquipment(reward.Item) && !IsPetTabItem(reward.Item)))return null;
+   if(!IsPetTabItem(reward.Item) && key.StartsWith("raid-card:",StringComparison.Ordinal) && RaidRewards.NoEpicExchange(reward.Item)){
     if(!placed.IsNew || reward.Count!=1 || placed.Slot is <9 or >64)return null;
     (bound??=new()).Add((placed.Slot,reward.Item));
    }
   }
   if(delivery.Count!=0){
-   var json=WriteReceivedItems(expected,expected.StateJson,inv);
+   var json=WriteReceivedItems(expected,petState,inv);
    if(json==null)return null;
    if(bound!=null){
     var craft=GetCraftState(expected with { StateJson=json });

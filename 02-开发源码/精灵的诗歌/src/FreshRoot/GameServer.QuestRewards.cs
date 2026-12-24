@@ -125,6 +125,13 @@ public sealed partial class GameServer
         // sending the gold wallet first let the completion handler repaint
         // the pre-quest balance, so quest gold looked like it never arrived.
         await SendQuestInventoryChangesAsync(stream, s, before, row);
+        if (PetInventory.Read(before).Count != PetInventory.Read(row).Count ||
+            PetInventory.Read(before).Select(p => (p.Slot, p.Item, p.Serial))
+                .SequenceEqual(PetInventory.Read(row).Select(p => (p.Slot, p.Item, p.Serial))) == false)
+        {
+            await SendPetsAsync(stream, s);
+            await ActivityFeedbackAsync(stream, s, "任务奖励 · 宠物物品已放入宠物栏。");
+        }
         int questGold = CharStore.GetGold(row) - CharStore.GetGold(before);
         if (questGold > 0)
             await ActivityFeedbackAsync(stream, s, $"任务奖励 · 金币 +{questGold}，当前 {CharStore.GetGold(row)}。");

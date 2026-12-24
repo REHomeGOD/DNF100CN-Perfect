@@ -128,7 +128,7 @@ public sealed partial class CharStore
                     root=paid;
                 }
             }
-            if(!PlaceInBag(row,inv,item,quantity,out var grant))return null;
+            if(!PlaceGrant(row,ref root,inv,item,quantity,out var grant))return null;
             root["gold"]=GetGold(row)-(int)cost;
             string? state=WriteReceivedItems(row,root.ToJsonString(),inv);
             if(state==null || shop==400000109 && !ActivitySwitches.Enabled(2535))return null;

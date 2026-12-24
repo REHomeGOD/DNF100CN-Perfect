@@ -131,7 +131,7 @@ public sealed partial class CharStore
             price.Stones>0 && !Charge(RevelationShop.Aiolite,checked(count*price.Stones))) return null;
         var root=PrepareBagRemoval(row,costs,out var after);
         if (root==null || !ReserveRevelationPurchase(root,item,price,count,(RevelationDay(now)+4)/7) ||
-            !PlaceInBag(row,after,item,count,out var result)) return null;
+            !PlaceGrant(row,ref root,after,item,count,out var result)) return null;
         string? state=WriteReceivedItems(row,root.ToJsonString(),after);
         if (state==null || !GetInventory(row with {StateJson=state}).OrderBy(e=>e.Slot)
             .SequenceEqual(after.OrderBy(e=>e.Slot))) return null;

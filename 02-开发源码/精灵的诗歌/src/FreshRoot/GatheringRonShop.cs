@@ -49,7 +49,7 @@ public sealed partial class CharStore
         // As with other original [refund purchase item] shelves, a real traded
         // box may be returned, but the recorded use never goes below zero.
         root[GatheringRonPurchases]=refund ? Math.Max(0,used-count) : used+count;
-        if(!PlaceInBag(row,after,item,count,out var destination) || LockedInBag(row,destination.Slot))
+        if(!PlaceGrant(row,ref root,after,item,count,out var destination) || !IsPetTabItem(item) && LockedInBag(row,destination.Slot))
             return null;
         string? state=WriteReceivedItems(row,root.ToJsonString(),after);
         if(state==null || !GetInventory(row with {StateJson=state}).OrderBy(e=>e.Slot)

@@ -55,7 +55,7 @@ public sealed partial class CharStore
                 state=root.ToJsonString();
             }
             message=gear ? "请在装备栏留出一个空位。" : "请检查消耗品栏空位与堆叠上限。";
-            if(!PlaceInBag(row,bag,item,quantity,out var gain,gear:gear) || LockedInBag(row,gain.Slot)) return null;
+            if(!PlaceGrant(row,ref state,bag,item,quantity,out var gain,gear:gear && !IsPetTabItem(item)) || !IsPetTabItem(item) && LockedInBag(row,gain.Slot)) return null;
             message="购买未保存，请重新打开商店。";
             if(WriteReceivedItems(row,state,bag) is not {} next) return null;
             var saved=gear ? CommitExpeditionGear(row,WithGold(next,wallet-(int)price),[item]) :

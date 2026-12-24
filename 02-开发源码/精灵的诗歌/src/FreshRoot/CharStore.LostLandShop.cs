@@ -42,7 +42,7 @@ public sealed partial class CharStore
         }
         message="兑换未完成，请检查背包空位和道具锁。未扣材料。";
         var root=PrepareBagRemoval(row,lines,out var inv);
-        if(root==null || !PlaceInBag(row,inv,item,quantity,out var gain,gear:offer.Gear)) return null;
+        if(root==null || !PlaceGrant(row,ref root,inv,item,quantity,out var gain,gear:offer.Gear && !IsPetTabItem(item))) return null;
         string? json=WriteReceivedItems(row,root.ToJsonString(),inv);
         if(json==null || CommitCharacterState(row,json) is not {} saved) return null;
         message=$"消耗{cost}，{offer.Name} ×{quantity}";

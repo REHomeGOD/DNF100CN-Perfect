@@ -108,13 +108,14 @@ public sealed partial class CharStore
                 return row;
             }
             var inventory = GetInventory(row);
-            if (!PlaceInBag(row, inventory, offer.Item, quantity, out var received) ||
-                LockedInBag(row, received.Slot))
+            string grantState = row.StateJson;
+            if (!PlaceGrant(row, ref grantState, inventory, offer.Item, quantity, out var received) ||
+                !IsPetTabItem(offer.Item) && LockedInBag(row, received.Slot))
             {
                 failure?.Invoke("请检查背包对应栏的可用空间和物品锁定状态。");
                 return null;
             }
-            var state = WriteReceivedItems(row, row.StateJson, inventory);
+            var state = WriteReceivedItems(row, grantState, inventory);
             return state == null ? null : CommitTeamAndCharacter(row, next, state, row.Level);
         }
     }

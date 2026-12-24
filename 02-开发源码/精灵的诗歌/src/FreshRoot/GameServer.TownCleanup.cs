@@ -37,6 +37,27 @@ public sealed partial class GameServer
         var row = _store.FindCharacter(s.Selected.Id);
         if (row == null || row.AccountId != s.Account) return;
         ApplyTicketRow(s, row);
+
+        // Rescue pets stranded in the main bag before any sell/disassemble
+        // cleanup can see them. One atomic state write; a full pet tab
+        // leaves the copy in place and says so instead of dropping it.
+        var migration = _store.MigrateBagPets(row);
+        if (migration != null && (migration.Moved > 0 || migration.Blocked > 0))
+        {
+            row = migration.Row;
+            ApplyTicketRow(s, row);
+            if (migration.Moved > 0)
+            {
+                await SendPetsAsync(stream, s);
+                await SendItemMain13Async(stream, s);
+            }
+            await ActivityFeedbackAsync(stream, s, migration.Moved > 0
+                ? $"宠物归位 · {migration.Moved} 件宠物物品已从背包移入宠物栏。" +
+                  (migration.Blocked > 0 ? $"另有 {migration.Blocked} 件因宠物栏已满保留在背包。" : "")
+                : $"宠物归位 · 宠物栏已满，{migration.Blocked} 件宠物物品保留在背包，腾出空位后回城会自动移入。");
+            _log.Write($"DIAG pet-migration source={source} char={row.Id} moved={migration.Moved} blocked={migration.Blocked}");
+        }
+
         int goldBefore = CharStore.GetGold(row);
 
         int sold = AutoSellWhiteGear(stream, s);
