@@ -2,6 +2,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 namespace FreshRoot;
@@ -25,8 +26,45 @@ public sealed partial class GameServer
             ?value.Name:null;
     }
     private static bool GuildHall(GameSession s)=>s.Phase=="Town"&&s.Town==8&&s.Area==0;
-    private Task GuildShowAsync(Stream stream,GameSession s,GuildView view)=>
-        SendAsync(stream,s,0,70,Packets.GuildInfo(view),"guild-info70");
+    // 110cn LocalGuildModule sequence: N70 -> N127[grade] -> N1819 hall.
+    // Without N127 the left panel never refreshes (abcdefghi/000/999
+    // placeholders); without N1819 the hall page stays on Static Text.
+    // Entered also sends N58 first, which builds the joined state.
+    private async Task GuildShowAsync(Stream stream,GameSession s,GuildView view,bool entered=false)
+    {
+        if(entered&&s.Selected is {} row)
+            await SendAsync(stream,s,0,58,Packets.GuildEntered(view.Group,row),"guild-entered58");
+        await SendAsync(stream,s,0,70,Packets.GuildInfo(view),"guild-info70");
+        await SendAsync(stream,s,0,127,new[]{Packets.GuildGrade(view)},"guild-grade127");
+        await SendAsync(stream,s,0,1819,Packets.GuildHall(view.Group),"guild-hall1819");
+    }
+    // 110cn LocalEntryPackets.Mode0 actor guild projection: guild id
+    // after the name-tag/reserved slots and before the pet section,
+    // guild name DSTR + mark after the pet section and before the
+    // U32(1)/expert-job tail. Anchors in the 637 template: name tag
+    // 519, pet 545, U32(1) 570, expert 577, giving guildId 536,
+    // name length 562, mark 566. Without it the client actor guild
+    // cache is empty and the guild window left panel stays on its
+    // placeholders. Written at the fixed-layout stage; later aura,
+    // pet-name and actor-name insertions shift the tail together.
+    private byte[] WriteSceneGuild(byte[] template,GameSession s)
+    {
+        if(template.Length!=637||template[160]!=14||s.Selected is not {} row)return template;
+        if(_store.GuildFor(row,DateTimeOffset.UtcNow) is not {} view||view.Group.Id<=0)return template;
+        byte[] name;
+        try{name=Encoding.GetEncoding(54936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback)
+            .GetBytes(view.Group.Name);}
+        catch(EncoderFallbackException){return template;}
+        if(name.Length==0||name.Length>14)return template;
+        BitConverter.GetBytes((uint)view.Group.Id).CopyTo(template,536);
+        BitConverter.GetBytes(1u).CopyTo(template,566); // mark; no mark in the 1.1 save
+        byte[] result=new byte[template.Length+name.Length];
+        template.AsSpan(0,562).CopyTo(result);
+        BitConverter.GetBytes(name.Length).CopyTo(result,562);
+        name.CopyTo(result,566);
+        template.AsSpan(566).CopyTo(result.AsSpan(566+name.Length));
+        return result;
+    }
     private async Task GuildInventoryAsync(Stream stream,GameSession s,CharRow before,GuildReply result)
     {
         if(before==result.Row)return;
@@ -51,8 +89,7 @@ public sealed partial class GameServer
         var result=_store.GuildDo(row,GuildAction.Login,now);
         await GuildInventoryAsync(stream,s,row,result);
         if(_store.GuildFor(s.Selected,now) is not {} view)return;
-        await SendAsync(stream,s,0,58,Packets.GuildEntered(view.Group,result.Row),"guild-login58");
-        await GuildShowAsync(stream,s,view);
+        await GuildShowAsync(stream,s,view,entered:true);
         if(result.Message.Length!=0)await ActivityTextAsync(stream,s,result.Message);
         if(view.Self.Due>0||view.Self.Monthly>=GuildCN.MonthlyGoal&&view.Self.ClaimedMonth<view.Self.Month)
             await ActivityTextAsync(stream,s,"公会 · 有奖励待领，在城镇输入“公会领奖”。");
@@ -127,12 +164,13 @@ public sealed partial class GameServer
     {
         var before=s.Selected!;
         var now=DateTimeOffset.UtcNow;
+        string guildName=_store.GuildFor(before,now)?.Group.Name??"";
         var result=_store.GuildDo(before,action,now,text,value);
-        byte region=ChannelGroupId(s).Group;
         if(op!=17)
         {
             byte[] reply=!result.Ok?Packets.Fail(106):
-                op==153?Packets.GuildExit(before,text,action==GuildAction.Expel,region):Packets.Ack();
+                op==153?Packets.GuildExit(guildName,
+                    action==GuildAction.Expel?text:before.Name,action==GuildAction.Expel):Packets.Ack();
             await SendAsync(stream,s,1,op,reply,"guild-action");
         }
         if(result.Ok)
@@ -142,17 +180,33 @@ public sealed partial class GameServer
             {
                 _guildIntents.Remove(s);
                 await SendAsync(stream,s,0,(ushort)(action==GuildAction.Leave?151:61),Array.Empty<byte>(),"guild-out");
+                // Refresh the actor projection so the guild nameplate clears.
+                await SendAsync(stream,s,0,2,UserInfo637For(s,2),"guild-out-actor2");
             }
             else if(_store.GuildFor(s.Selected,now) is {} view)
             {
-                if(action==GuildAction.Create)await SendAsync(stream,s,0,71,Packets.GuildCreated(view.Group),"guild-new71");
-                if(action==GuildAction.Join)await SendAsync(stream,s,0,58,Packets.GuildEntered(view.Group,before),"guild-enter58");
-                if(action==GuildAction.Announce)await SendAsync(stream,s,0,141,Packets.GuildLine(text),"guild-news141");
-                if(action==GuildAction.Memo)await SendAsync(stream,s,0,197,Packets.GuildMemo(before.Name,text),"guild-memo197");
-                int gained=view.Coins-GuildCN.Coins(before);
-                if(action==GuildAction.Claim&&gained>0)
-                    await SendAsync(stream,s,0,1714,BitConverter.GetBytes(gained),"guild-week1714");
-                await GuildShowAsync(stream,s,view);
+                // 110cn creation sequence: ACK68, N71, N70, N127, N2 actor
+                // projection, N1819 hall (GuildShowAsync covers 70/127/1819).
+                if(action==GuildAction.Create)
+                {
+                    await SendAsync(stream,s,0,71,Packets.GuildCreated(view.Group),"guild-new71");
+                    await GuildShowAsync(stream,s,view);
+                    await SendAsync(stream,s,0,2,UserInfo637For(s,2),"guild-new-actor2");
+                }
+                else if(action==GuildAction.Join)
+                {
+                    await GuildShowAsync(stream,s,view,entered:true);
+                    await SendAsync(stream,s,0,2,UserInfo637For(s,2),"guild-enter-actor2");
+                }
+                else
+                {
+                    if(action==GuildAction.Announce)await SendAsync(stream,s,0,141,Packets.GuildLine(text),"guild-news141");
+                    if(action==GuildAction.Memo)await SendAsync(stream,s,0,197,Packets.GuildMemo(before.Name,text),"guild-memo197");
+                    int gained=view.Coins-GuildCN.Coins(before);
+                    if(action==GuildAction.Claim&&gained>0)
+                        await SendAsync(stream,s,0,1714,BitConverter.GetBytes(gained),"guild-week1714");
+                    await GuildShowAsync(stream,s,view);
+                }
             }
         }
         if(result.Message.Length>0)await ActivityFeedbackAsync(stream,s,result.Message);
@@ -249,7 +303,7 @@ public sealed partial class GameServer
             await GuildUseAsync(stream,s,op,body,slot,(int)code);
             return true;
         }
-        if(op is not (67 or 68 or 74 or 139 or 140 or 141 or 153 or 154 or 155 or 156 or 158 or 224 or 303 or 339 or 733 or 735 or 1447 or 1448))return false;
+        if(op is not (67 or 68 or 74 or 139 or 140 or 141 or 153 or 154 or 155 or 156 or 158 or 224 or 303 or 339 or 348 or 352 or 365 or 733 or 735 or 736 or 737 or 1294 or 1445 or 1446 or 1447 or 1448 or 1498 or 1761))return false;
         if(!CurrentPlayer(s)||s.Phase!="Town"||s.Selected is not {} row)
         {
             _guildIntents.Remove(s);
@@ -258,7 +312,7 @@ public sealed partial class GameServer
         }
         var now=DateTimeOffset.UtcNow;
         int at=op is 153 or 155 or 733?1:0;
-        bool valid=NativeSocialText.Read(body,ref at,op==154?160:30,out var name)&&at==body.Length;
+        bool valid=NativeSocialText.Read(body,ref at,op==154?255:op==224?20:30,out var name)&&at==body.Length;
         Task Send(byte[] reply)=>SendAsync(stream,s,1,op,reply,"guild-native");
         switch(op)
         {
@@ -289,16 +343,119 @@ public sealed partial class GameServer
                 return true;
             case 303 when body.Length==0:
                 await GuildCommandAsync(stream,s,op,GuildAction.Disband);return true;
-            case 74:case 339:
+            case 74:case 339:case 1761:
                 if(_store.GuildFor(row,now) is not {} view)break;
                 if(body.Length!=0&&(body.Length!=4||BitConverter.ToInt32(body)!=view.Group.Id))break;
                 if(op==339)await Send(Packets.Ack());
                 await GuildShowAsync(stream,s,view);return true;
-            case 67:case 139:case 140:case 141:case 1447:case 1448:
-                if(_store.GuildFor(row,now) is not {} list||body.Length>8)break;
-                byte region=ChannelGroupId(s).Group;
-                await Send(op is 1447 or 1448?Packets.GuildGrades(list,row.Id,region,op):Packets.GuildMembers(list,row.Id,region,op));
+            case 67:case 139:case 140:case 141:
+            {
+                if(body.Length>8)break;
+                if(_store.GuildFor(row,now) is not {} list)
+                {
+                    // No guild: C140 with a zero argument gets the empty
+                    // all-members page, everything else is rejected.
+                    if(op==140&&body.Length==4&&BitConverter.ToUInt32(body)==0)
+                        await Send(Packets.GuildEmptyMembers());
+                    else await Send(Packets.Fail(106));
+                    return true;
+                }
+                byte ChannelOf(int id)=>id==row.Id||_online.TryGetValue(id,out var peer)&&CurrentPlayer(peer)
+                    ?ChannelGroupId(id==row.Id?s:peer).Id:(byte)255;
+                await Send(Packets.GuildMembers(list,ChannelOf,op is 140 or 141));
                 return true;
+            }
+            case 1447:case 1448:
+                if(_store.GuildFor(row,now) is not {} grades||body.Length>8)break;
+                foreach(var page in Packets.GuildGradePages(grades))
+                    await SendAsync(stream,s,1,page.Opcode,page.Body,"guild-grade-page");
+                return true;
+            case 1498:
+            {
+                // Joined-guild ranking; unanswered, the left panel figures
+                // stay on the 999 placeholder.
+                if(_store.GuildFor(row,now) is not {} ranked){await Send(Packets.Fail(106));return true;}
+                await Send(Packets.GuildRanking(_store.GuildRank(ranked.Group.Id)));
+                return true;
+            }
+            case 1294:
+                await Send(Packets.GuildHongbaoEmpty());return true;
+            case 352:
+                // Applicant list; the 1.1 save has no pending applications.
+                await Send(new byte[]{1,0,0,0,0});return true;
+            case 365:
+                await SendAsync(stream,s,0,308,new byte[]{0},"guild-pending308");
+                if(_store.GuildFor(row,now) is {} joined365)
+                    await GuildShowAsync(stream,s,joined365,entered:true);
+                return true;
+            case 736:
+                await Send(new byte[]{1,0});return true;
+            case 1445:
+            {
+                // Directory search: mode 2 is tags+page, modes 0/1 a name
+                // or leader query. Rows are the saved guilds.
+                if(body.Length==0)break;
+                byte mode=body[0],page=0;string query="";
+                if(mode==2){if(body.Length!=6)break;page=body[5];}
+                else if(mode is 0 or 1)
+                {
+                    int q=1;
+                    if(!NativeSocialText.Read(body,ref q,60,out query)||q!=body.Length)break;
+                }
+                else break;
+                var rows=_store.GuildDirectory()
+                    .Where(r=>query.Length==0||r.Group.Name.Contains(query)||r.Leader.Contains(query))
+                    .ToArray();
+                await Send(Packets.GuildDirectory(rows,(uint)rows.Length,page,null));
+                return true;
+            }
+            case 1446:
+            {
+                var members=_store.GuildAccountMembers(s.Account!);
+                var ids=members.Select(m=>m.Guild).ToHashSet();
+                var rows=_store.GuildDirectory().Where(r=>ids.Contains(r.Group.Id)).ToArray();
+                await Send(Packets.GuildDirectory(rows,0,0,members));
+                if(_store.GuildFor(row,now) is {} joined1446)
+                    await GuildShowAsync(stream,s,joined1446,entered:true);
+                return true;
+            }
+            case 737:
+            {
+                int q=0;
+                if(!NativeSocialText.Read(body,ref q,64,out var detailName)||q+4!=body.Length)break;
+                var detail=_store.GuildDirectory()
+                    .FirstOrDefault(r=>string.Equals(r.Group.Name,detailName,StringComparison.OrdinalIgnoreCase));
+                if(detail==null)break;
+                await Send(Packets.GuildDirectoryDetail(detail));
+                return true;
+            }
+            case 348:
+            {
+                // Apply to join. The 1.1 rules only join a guild led by
+                // this account; that joins immediately with the full
+                // entered sequence, anything else is rejected rather
+                // than faking a pending application.
+                int q=0;
+                if(!NativeSocialText.Read(body,ref q,30,out var applyName)||
+                    !NativeSocialText.Read(body,ref q,160,out _)||q!=body.Length)break;
+                var target=_store.GuildDirectory()
+                    .FirstOrDefault(r=>string.Equals(r.Group.Name,applyName,StringComparison.OrdinalIgnoreCase));
+                var result=_store.GuildDo(row,GuildAction.Join,now,applyName);
+                if(!result.Ok||target==null)
+                {
+                    await Send(Packets.Fail(106));
+                    if(result.Message.Length>0)await ActivityFeedbackAsync(stream,s,result.Message);
+                    return true;
+                }
+                await Send(Packets.GuildApplied(target));
+                if(_store.GuildFor(s.Selected,now) is {} joined348)
+                {
+                    await GuildShowAsync(stream,s,joined348,entered:true);
+                    await SendAsync(stream,s,0,2,UserInfo637For(s,2),"guild-apply-actor2");
+                    await SendAsync(stream,s,0,308,new byte[]{0},"guild-apply308");
+                }
+                return true;
+            }
         }
         await Send(Packets.Fail(106));return true;
     }

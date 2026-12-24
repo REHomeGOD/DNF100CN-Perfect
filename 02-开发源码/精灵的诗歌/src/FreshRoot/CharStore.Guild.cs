@@ -25,6 +25,37 @@ public sealed partial class CharStore
         }
     }
 
+    // Read-only directory projection for ACK1445/1446/737 and ACK1498.
+    internal Packets.GuildDirectoryRow[] GuildDirectory()
+    {
+        lock(_gate)
+        {
+            if(_file.Guilds is not {} b)return [];
+            return b.Groups.Values.OrderBy(g=>g.Id).Select(g=>new Packets.GuildDirectoryRow(
+                GuildCN.Roll(g,DateTimeOffset.UtcNow.ToUnixTimeSeconds()),
+                _file.Characters.FirstOrDefault(c=>c.Id==g.Leader)?.Name??"",
+                b.People.Count(p=>p.Value.Guild==g.Id))).ToArray();
+        }
+    }
+    internal (int Guild,string Character)[] GuildAccountMembers(string account)
+    {
+        lock(_gate)
+        {
+            if(_file.Guilds is not {} b)return [];
+            return _file.Characters.Where(c=>c.AccountId==account)
+                .Select(c=>(Guild:b.People.GetValueOrDefault(c.Id)?.Guild??0,c.Name))
+                .Where(x=>x.Guild>0).Select(x=>(x.Guild,x.Name)).ToArray();
+        }
+    }
+    internal uint GuildRank(int guildId)
+    {
+        lock(_gate)
+        {
+            if(_file.Guilds is not {} b||!b.Groups.TryGetValue(guildId,out var g))return 0;
+            return (uint)(1+b.Groups.Values.Count(x=>x.Id!=g.Id&&x.Xp>g.Xp));
+        }
+    }
+
     private static bool GuildDeletionBlocked(FileDb db,int id)=>db.Guilds?.People.GetValueOrDefault(id)?.Guild>0;
     private static void DropGuildLedger(FileDb db,int id)
     {
