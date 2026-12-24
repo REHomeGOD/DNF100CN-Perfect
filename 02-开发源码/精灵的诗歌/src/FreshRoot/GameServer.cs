@@ -2209,6 +2209,8 @@ public sealed partial class GameServer
 		_log.Write($"DIAG op23-layout id={s.Selected?.Id} town={s.Town} area={s.Area} x={s.X} y={s.Y} bytes={BitConverter.ToString(array)}");
 		await SendAsync(stream, s, 0, 23, array, "town-area23");
 		await SendAsync(stream, s, 0, 24, Packets.AreaUsersSelf(s.Town, s.Area, (uint)(s.Selected?.Id ?? 0), s.X, s.Y, s.Dir), "town-areausers24");
+		// 决斗大厅房间列表 NOTI41: U16 房间数,本地无 PVP 房间回 0(110cn DuelLoading 同序)。
+		if (DuelChannel(s)) await SendAsync(stream, s, 0, 41, new byte[2], "duel-rooms41");
 		if (s.PartyId == 0) await SendAsync(stream, s, 0, 9, NativePartyInfo(s), "town-party9");
 		await SendAsync(stream, s, 0, 105, S100LogBytes.TownParty105.ToArray(), "town-party105");
 		await SendAsync(stream, s, 0, 2, UserInfo637For(s, 2), "town-userinfo637");
@@ -2833,6 +2835,14 @@ public sealed partial class GameServer
         case 462:
             await AuraTravelAsync(stream,s,body);
             break;
+        case 195:
+            // 决斗场选择器预检(110cn LocalDuelEntryPackets): result + I32 + U8 count + count*(I32,I32,I32)。
+            // 本地无 PVP 战绩,回空快照让选择器继续;未选角时回 error21 抑制选择器。此前无回复,客户端反复重试。
+            if (s.Selected != null && s.Phase == "Town")
+                await SendAsync(stream, s, 1, 195, new byte[] { 1, 0, 0, 0, 0, 0 }, "duel-channel-info195");
+            else
+                await SendAsync(stream, s, 1, 195, new byte[] { 0, 21, 0 }, "duel-channel-unavailable195");
+            break;
         case 682:
 			_log.Write("DIAG op682 give-up-signal (no reply, S100 behaviour)");
 			break;
@@ -3208,7 +3218,8 @@ public sealed partial class GameServer
             // Select ACK and the two town notifications must agree on the same starting town.
             if(s.Selected!=null)SetChannelEntryTown(s);
             s.InLoginRoom = s.Town==38 && s.Area==1 && LoginChannelType(s)==22;
-            if(IsOculusChannel(s))BitConverter.GetBytes(81u).CopyTo(array5,215);
+            if(DuelChannel(s))BitConverter.GetBytes(10u).CopyTo(array5,215);
+            else if(IsOculusChannel(s))BitConverter.GetBytes(81u).CopyTo(array5,215);
             else if(NeoChannel(s))BitConverter.GetBytes(NeoDimensionCN.Town).CopyTo(array5,215);
             else if(ExpeditionChannel(s))BitConverter.GetBytes(AeternaStory.Town).CopyTo(array5,215);
             else if(IsSpecialChannel(s,111))BitConverter.GetBytes(67u).CopyTo(array5,215);
@@ -4028,7 +4039,7 @@ public sealed partial class GameServer
                 visitPassHall=(s.Town!=prevTown || s.Area!=prevArea) &&
                     (s.Town==8 && s.Area==0 || s.Town==39 && s.Area==4);
             }
-			if(DarkShip(s)&&(s.Town!=79||s.Area>1)||IsOculusChannel(s)&&s.Town!=81||IsSpecialChannel(s,111)&&s.Town!=67||IsSpecialChannel(s,107)&&s.Town!=85||RevelationChannel(s)&&CharStore.RevelationUnlocked(s.Selected)&&s.Town!=94){SetChannelEntryTown(s);_log.Write($"DIAG special-portal-route char={s.Selected.Id} target={s.Town}/{s.Area} xy={s.X},{s.Y}");}
+			if(DuelChannel(s)&&s.Town!=10||DarkShip(s)&&(s.Town!=79||s.Area>1)||IsOculusChannel(s)&&s.Town!=81||IsSpecialChannel(s,111)&&s.Town!=67||IsSpecialChannel(s,107)&&s.Town!=85||RevelationChannel(s)&&CharStore.RevelationUnlocked(s.Selected)&&s.Town!=94){SetChannelEntryTown(s);_log.Write($"DIAG special-portal-route char={s.Selected.Id} target={s.Town}/{s.Area} xy={s.X},{s.Y}");}
             _log.Write($"DIAG op36-set-area id={s.Selected?.Id} town={s.Town} area={s.Area} x={s.X} y={s.Y} dir={s.Dir}");
             RememberPublicTown(s);
 			await SendTownAreaAsync(stream, s);
