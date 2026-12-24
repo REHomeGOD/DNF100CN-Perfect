@@ -112,7 +112,7 @@ public sealed class ChannelServer
 					{
 						byte[] plain = _table.BuildDirectoryPlain(_cfg.PublicAddress, _online);
 						list.Add(Envelope(18, Protect(plain, key)));
-						_log.Write("DIAG channel op17 sent op18, closing channel to=" + remote);
+						_log.Write("DIAG channel op17 sent op18 groups=" + string.Join(",", _table.GroupOrder) + " closing channel to=" + remote);
 						closeAfterReply = true;
 						break;
 					}

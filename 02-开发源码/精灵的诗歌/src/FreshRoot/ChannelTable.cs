@@ -16,14 +16,14 @@ public sealed class ChannelTable
 
 	private const int FieldsPerChannel = 16;
 
-	public static readonly uint[] DirectoryGroupOrder = new uint[25]
+	public static readonly uint[] DirectoryGroupOrder = new uint[26]
 	{
 		1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 99u,
 		100u, 101u, 111u, 103u, 104u, 105u, 106u, 107u, 108u, 110u,
-		102u, 115u, 114u, 113u, 109u
+		102u, 112u, 115u, 114u, 113u, 109u
 	};
 
-	private static readonly HashSet<int> SpecialTypes = new HashSet<int> { 8, 13, 45, 50, 63, 67, 68, 69, 71, 72, 73, 74, 75, 76, 78 };
+	private static readonly HashSet<int> SpecialTypes = new HashSet<int> { 8, 13, 23, 45, 50, 63, 67, 68, 69, 71, 72, 73, 74, 75, 76, 78 };
 
 	private const string Group111Block = "[server]\n111\n1 `魔界大战` 54 `[evildom_war]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.95~100`\n[/server]\n";
 
@@ -88,6 +88,28 @@ public sealed class ChannelTable
             Enumerable.Range(100000231,42),"Lv.100~100");
         text = WithRaidChannel(text,109,76,"混沌之奥兹玛","ozma",
             Enumerable.Range(100000592,21).Concat(Enumerable.Range(400001551,10)),"Lv.100~100");
+        // 半攻堅/特殊頻道同類缺失：部署腳本只有普通頻道時，洞察之眼63/
+        // 流放者69/冥域71/黑鴉72/希洛克征戰73/啟示74/安徒恩23 在頻道表與
+        // 目錄都沒有端點，客戶端切換查無目標只報「擁擠/無可連接頻道」。
+        // 組號/類型對照服務端判定（IsOculusChannel 103/63、DarkChannel
+        // 104/71、RevelationChannel 106/74、征戰 110/73、安徒恩 112/23；
+        // 流放者105/黑鴉107 取 SpecialTypes 剩餘 69/72），副本表取各玩法
+        // 已登記的入場圖，不改磁盤腳本。
+        text = WithRaidChannel(text,103,63,"洞察之眼","oculus",
+            new[]{100000007,100000213,400000389,100002669},"Lv.100~100");
+        text = WithRaidChannel(text,104,71,"冥域时空","darkdimension",
+            new[]{9650}.Concat(Enumerable.Range(400000897,20)),"Lv.100~100");
+        text = WithRaidChannel(text,105,69,"流放者山脉","mtrangeofexile",
+            new[]{100000377,100000490,100000379,100000380,100000381}
+                .Concat(Enumerable.Range(100000382,5)).Concat(Enumerable.Range(100002664,5)),"Lv.100~100");
+        text = WithRaidChannel(text,106,74,"启示之夜","revelation",
+            new[]{100000548},"Lv.100~100");
+        text = WithRaidChannel(text,107,72,"黑鸦之境","blackpurgatory",
+            Enumerable.Range(100000521,7).Append(100002663),"Lv.100~100");
+        text = WithRaidChannel(text,110,73,"希洛克征战模式","sirocochallenge",
+            Enumerable.Range(100000531,9),"Lv.100~100");
+        text = WithRaidChannel(text,112,23,"安徒恩攻坚战","anton",
+            Enumerable.Range(210,7).Concat(Enumerable.Range(218,7)),"Lv.100~100");
         // 00CFF670 按频道类型取精锐组。普通攻坚 67/76 不进入小队组 2。
         // 只给已存在的团本补独立入口，不改本机脚本或占用用户已定义的频道号。
         text = WithSquadChannel(text,113,67,68,"希洛克小队","siroco_squad",100000447,30);
@@ -211,18 +233,21 @@ public sealed class ChannelTable
     internal static string SelfTest()
     {
         var table=new ChannelTable(DefaultScript());
-        (uint Group,int Type)[] raids={(115,45),(114,50),(113,67),(109,76),(113,68),(109,78)};
+        (uint Group,int Type)[] raids={(115,45),(114,50),(113,67),(109,76),(113,68),(109,78),(103,63),(104,71),(105,69),(106,74),(107,72),(110,73),(112,23)};
         foreach(var (group,type) in raids)
             if(!table.Endpoints.Any(e=>e.Def.Group==group&&e.Def.Type==type))
                 return $"channel-selftest FAIL missing group={group} type={type}";
         if(table.Endpoints.Select(e=>e.Port).Distinct().Count()!=table.Endpoints.Count)
             return "channel-selftest FAIL duplicate endpoint port";
-        if(!table.ScriptText.Contains("`[fiendwar]`")||!table.ScriptText.Contains("`[ozma]`"))
+        if(!table.ScriptText.Contains("`[fiendwar]`")||!table.ScriptText.Contains("`[ozma]`")||
+           !table.ScriptText.Contains("`[oculus]`")||!table.ScriptText.Contains("`[sirocochallenge]`"))
             return "channel-selftest FAIL script missing raid dungeon";
         var again=new ChannelTable(table.ScriptText);
-        if(again.Endpoints.Count(e=>e.Def.Type==45)!=1||again.Endpoints.Count(e=>e.Def.Type==76)!=1)
+        if(again.Endpoints.Count(e=>e.Def.Type==45)!=1||again.Endpoints.Count(e=>e.Def.Type==76)!=1||
+           again.Endpoints.Count(e=>e.Def.Type==63)!=1||again.Endpoints.Count(e=>e.Def.Type==73)!=1||
+           !raids.All(r=>table.GroupOrder.Contains(r.Group)&&table.DirectoryEndpoints.Any(e=>e.Def.Group==r.Group)))
             return "channel-selftest FAIL raid channel duplicated";
-        return $"channel-selftest PASS endpoints={table.Endpoints.Count} raids=4 squads=2";
+        return $"channel-selftest PASS endpoints={table.Endpoints.Count} raids=4 squads=2 special=7";
     }
 
     private static string WithSquadChannel(string text,int group,int ordinary,int squad,string name,
