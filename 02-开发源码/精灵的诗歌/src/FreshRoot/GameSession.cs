@@ -87,6 +87,13 @@ public sealed class GameSession
     internal uint PendingAutoAddQuest;
     internal long PendingAutoAddUntil;
     internal ushort DuelPracticeRoom;
+    // 決鬥房模式6練習/10AI決鬥與難度1普通2冒險3勇士, 及AI決鬥回合進度。
+    internal byte DuelRoomMode;
+    internal byte DuelRoomDifficulty;
+    internal int DuelArcadeWins;
+    internal int DuelArcadeTotal;
+    internal int DuelArcadeRound;
+    internal bool DuelArcadeCleared;
     // 世界树任务已接但人在活动城镇外时，每会话只自动传送一次，避免出村后被拉回。
     internal bool WorldTreeQuestTeleported;
 

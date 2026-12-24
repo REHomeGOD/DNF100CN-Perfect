@@ -92,6 +92,35 @@ public sealed partial class CharStore
         return CommitCharacterState(row,root.ToJsonString());
     }
 
+    // 風雲兒連續技/壓制兩段在決鬥房內由C33回調分別登記;
+    // 單人對練全勝(DrillWon)仍同時滿足兩段, 見QuestRemaining。
+    internal static bool TrainingStageDone(CharRow row,uint id,int stage) => row!=null &&
+        JsonNode.Parse(row.StateJson)?[stage==1?"solo_duel_combo":"solo_duel_suppress"]?[id.ToString()]?.GetValue<bool>()==true;
+
+    internal CharRow StoreDuelTrainingStage(CharRow row,uint id,int stage)
+    {
+        if (row==null || SoulTournament.Chain(id)==0 || stage is not (1 or 2) ||
+            TrainingStageDone(row,id,stage) || DrillWon(row,id) ||
+            !SoulTournament.EligibleLesson(row,id)) return null;
+        var root=JsonNode.Parse(row.StateJson)!.AsObject();
+        string key=stage==1?"solo_duel_combo":"solo_duel_suppress";
+        if (root[key] is not JsonObject flags) root[key]=flags=new JsonObject();
+        flags[id.ToString()]=true;
+        return CommitCharacterState(row,root.ToJsonString());
+    }
+
+    // AI決鬥勇士級全勝記風卷流雲2679通關(與愛莎單人對練共用DrillWon旗標)。
+    internal CharRow StoreArcadeClear(CharRow row,uint id)
+    {
+        if (row==null || id!=2679 || DrillWon(row,id) ||
+            !SoulTournament.EligibleLesson(row,id) || QuestRemaining(row,id)==0) return null;
+        var root=JsonNode.Parse(row.StateJson)!.AsObject();
+        if (root["solo_duel_drills"] is not JsonObject flags)
+            root["solo_duel_drills"]=flags=new JsonObject();
+        flags[id.ToString()]=true;
+        return CommitCharacterState(row,root.ToJsonString());
+    }
+
     internal static int SeriesWins(CharRow row,uint quest) =>
         Math.Clamp(JsonNode.Parse(row.StateJson)?["solo_duel_wins"]?[quest.ToString()]?.GetValue<int>() ?? 0,
             0,SoulTournament.SeriesGoal(quest));

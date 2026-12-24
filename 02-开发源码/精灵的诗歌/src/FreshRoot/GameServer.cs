@@ -3663,6 +3663,17 @@ public sealed partial class GameServer
         case 52:
             await HandleDuelPracticeLeaveAsync(stream,s,body);
             break;
+        case 1279:
+            await HandleDuelArcadeRoundAsync(stream,s,body);
+            break;
+        case 862:
+            // 決鬥房建房後客戶端報告(1字節), 無ACK消費者, 吞掉不回。
+            break;
+        case 53:
+            // 退出決鬥房後客戶端刷新房間列表: 大廳無房時回空列表N41。
+            if (DuelChannel(s) && s.DuelPracticeRoom==0)
+                await SendAsync(stream,s,0,41,new byte[2],"duel-rooms53-41");
+            break;
         case 485:
             if(body.Length>0 && body[0]==1)
             {
@@ -3852,6 +3863,8 @@ public sealed partial class GameServer
             {
                 if (!CurrentPlayer(s) || !SoulTournament.EligibleLesson(s.Selected,quest))
                 { await SendAsync(stream,s,1,33,Packets.Fail(7),"solo-lesson-inactive33"); break; }
+                // 決鬥房內連續技/壓制/勇士通關回調先登記, 再回剩餘。
+                await TryDuelRoomQuestTriggerAsync(stream,s,quest,body);
                 var drillStatus=new List<byte>{1};
                 Wire.PutU16(drillStatus,quest);
                 Wire.PutU32(drillStatus,CharStore.QuestRemaining(s.Selected,quest));
@@ -6706,7 +6719,9 @@ public sealed partial class GameServer
 			break;
 		}
 		default:
-			_log.Write($"game unknown opcode={op} from={remote} account={s.Account ?? "-"} body={body.Length} (no reply)");
+			_log.Write(s.DuelPracticeRoom!=0
+                ? $"game unknown opcode={op} from={remote} account={s.Account ?? "-"} duelroom mode={s.DuelRoomMode} diff={s.DuelRoomDifficulty} body={Convert.ToHexString(body)} (no reply)"
+                : $"game unknown opcode={op} from={remote} account={s.Account ?? "-"} body={body.Length} (no reply)");
 			break;
 		case 38:
             await RecordEventSkillAsync(stream,s,body);
