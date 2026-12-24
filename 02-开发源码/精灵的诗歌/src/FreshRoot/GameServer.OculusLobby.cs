@@ -11,7 +11,7 @@ public sealed partial class GameServer {
  // 顺序: 设置173/376/440(防 C197 用默认值覆盖存档) -> 疲劳36 -> 场景索引362
  // -> Mode0 -> Mode1(无装备) -> N124 四字节零 -> N9 演员移除 -> N22 位置
  // -> N23 区域 -> N53 钱包 -> N24 区域玩家 -> N41 空房间 -> 快捷键恢复。
- // 客户端随后发 C120 时补全量 Mode1(DuelReady)。不发背包/任务/活动包。
+ // 客户端随后发 C120 时补全量 Mode1(DuelReady)。不发背包/活动包; 任务投影在 N41 后补。
  private async Task DuelBurstAsync(Stream stream,GameSession s)
  {
   await SendCharacterOptionsAsync(stream,s);
@@ -20,9 +20,9 @@ public sealed partial class GameServer {
   await SendAsync(stream,s,0,2,UserInfo637For(s,1),"duel-mode0");
   await SendAsync(stream,s,0,2,SelectedUserInfo549For(s),"duel-mode1");
   await SendAsync(stream,s,0,124,new byte[4],"duel-scene-complete124");
-  var ch=ChannelOp1For(s);var n9=new List<byte>();
+  var ch=ChannelGroupId(s);var n9=new List<byte>();
   Wire.PutU16(n9,1);Wire.PutU16(n9,9999);Wire.PutU16(n9,(ushort)s.Selected.Id);
-  n9.Add(ch[7]);n9.Add(ch[9]);n9.Add(0);n9.Add(3);
+  n9.Add(ch.Group);n9.Add(ch.Id);n9.Add(0);n9.Add(3);
   await SendAsync(stream,s,0,9,n9.ToArray(),"duel-actor-remove9");
   var n22=new List<byte>();
   Wire.PutU16(n22,(ushort)s.Selected.Id);Wire.PutU16(n22,(ushort)s.X);Wire.PutU16(n22,(ushort)s.Y);
@@ -32,6 +32,10 @@ public sealed partial class GameServer {
   await SendAsync(stream,s,0,53,Packets.CeraWallet53(CharStore.GetCera(s.Selected)),"duel-wallet53");
   await SendAsync(stream,s,0,24,Packets.AreaUsersSelf(s.Town,s.Area,(uint)s.Selected.Id,s.X,s.Y,s.Dir),"duel-areausers24");
   await SendAsync(stream,s,0,41,new byte[2],"duel-rooms41");
+  // 任務投影(110cn DuelLoading 後同樣補 561/21): 不發則愛莎等 NPC
+  // 無任務標記、點了無反應。只發任務三包, 城鎮活動/探險記仍擋。
+  await SendQuestSnapshotAsync(stream,s,s.Selected,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"duel-quest561","duel-snapshot342");
+  await SendAsync(stream,s,0,21,Packets.QuestList(s.Selected.Level,QuestCatalog.Available(s.Selected,Activities)),"duel-questlist21");
   await RestoreNativeOptionsAsync(stream,s,"duel-restore");
   // 标记已初始化: C36 区域切换只回 23/24，不重放 TownBurst；也不触发背包懒初始化。
   s.BackpackInitSent=true;s.DuelReadySent=false;s.EntryQuestSyncPending=false;

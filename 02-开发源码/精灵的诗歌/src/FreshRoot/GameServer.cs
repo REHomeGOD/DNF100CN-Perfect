@@ -731,38 +731,51 @@ public sealed partial class GameServer
 
     private void FillUserChannel(byte[] packet, GameSession session)
     {
-        var channel = ChannelOp1For(session);
-        packet[3] = channel[7];
-        packet[4] = channel[9];
+        var (group, id) = ChannelGroupId(session);
+        packet[3] = group;
+        packet[4] = id;
+    }
+
+    private (byte Group, byte Id) ChannelGroupId(GameSession s)
+    {
+        uint group = 99, id = 14;
+        if (_table != null && _table.TryGetChannelByPort(s.GamePort, out uint g, out uint i) && g <= 255 && i <= 255)
+        {
+            group = g;
+            id = i;
+        }
+        return ((byte)group, (byte)id);
     }
 
 	private byte[] ChannelOp1For(GameSession s)
 	{
-		// N1 carries the current channel and the shared client time reference.
-		// Keep the template and its 24-byte protobuf body unchanged in size.
-		byte[] array = S100LogBytes.SelectOp1_28.ToArray();
-		uint group = 99;
-		uint id = 14;
-		if (_table != null && _table.TryGetChannelByPort(s.GamePort, out uint g, out uint i) && g <= 255 && i <= 255)
+		// N1 是 protobuf: f2=1, f7=组, f8=频道id, f9=0, f11=时间,
+		// f30004/f30005=cmd/noti 包计数(1960/2170, 本客户端实测值)。
+		// 必须按 varint 编码: 决斗频道 id 251/252 超过 127, 此前把 id
+		// 单字节塞进模板, 客户端把后续字节当 varint 续字节, 解出
+		// ch9340 且包计数错位, 弹英文框 "Different from server's cmd
+		// and noti packet count", 角色频道不匹配导致人物/血条不显示。
+		var (group, id) = ChannelGroupId(s);
+		var body = new List<byte>();
+		void Number(uint field, ulong value)
 		{
-			group = g;
-			id = i;
+			ulong tag = (ulong)field << 3;
+			while (tag >= 128) { body.Add((byte)((tag & 127) | 128)); tag >>= 7; }
+			body.Add((byte)tag);
+			while (value >= 128) { body.Add((byte)((value & 127) | 128)); value >>= 7; }
+			body.Add((byte)value);
 		}
-		array[7] = (byte)group;
-		array[9] = (byte)id;
-        // Field 11 (0x58) is a five-byte varint in this build. The original
-        // captured time would make a finished recipe look weeks away.
-        uint seconds=checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-        if(array.Length==28 && array[12]==0x58 && seconds>=1u<<28)
-        {
-            for(int pos=13;pos<17;pos++)
-            {
-                array[pos]=(byte)(0x80u | (seconds&0x7Fu));
-                seconds>>=7;
-            }
-            array[17]=(byte)seconds;
-        }
-		return array;
+		Number(2, 1);
+		Number(7, group);
+		Number(8, id);
+		Number(9, 0);
+		Number(11, (ulong)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+		Number(30004, 1960);
+		Number(30005, 2170);
+		var packet = new List<byte>();
+		Wire.PutU32(packet, (uint)body.Count);
+		packet.AddRange(body);
+		return packet.ToArray();
 	}
 
 	private async Task SelectBurstAsync(Stream stream, GameSession s)
@@ -3239,6 +3252,9 @@ public sealed partial class GameServer
             {
                 s.Phase = "Town";
                 s.TownAvatarRefreshPending = false;
+                // 与普通城鎮一致: N1 必須在 Mode0/Mode1 角色包之前下發,
+                // 否則客戶端尚未綁定頻道身份, 角色實體不顯示。
+                await SendAsync(stream, s, 0, 1, ChannelOp1For(s), "duel-op1");
                 await DuelBurstAsync(stream, s);
                 await SendAsync(stream, s, 0, 1, ChannelOp1For(s), "channel-reconnect-ready");
                 break;

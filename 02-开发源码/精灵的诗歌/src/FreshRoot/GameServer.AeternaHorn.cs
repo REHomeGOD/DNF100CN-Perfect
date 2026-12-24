@@ -53,13 +53,13 @@ public sealed partial class GameServer
 
     private byte[]? HornSpeech(GameSession s,CharRow speaker,string text,byte kind)
     {
-        var channel=ChannelOp1For(s);
+        var channel=ChannelGroupId(s);
         using var ms=new MemoryStream();
         using var w=new BinaryWriter(ms);
         w.Write(kind);
-        w.Write(channel[7]);
+        w.Write(channel.Group);
         w.Write((byte)0); // Unspecified origin server: the client resolves the speaker by name.
-        w.Write(channel[9]);
+        w.Write(channel.Id);
         w.Write((ushort)speaker.Id);
         if(!NativeSocialText.Write(w,speaker.Name,29) || !NativeSocialText.Write(w,text,511) ||
             !NativeSocialText.Write(w,"",16)) return null;

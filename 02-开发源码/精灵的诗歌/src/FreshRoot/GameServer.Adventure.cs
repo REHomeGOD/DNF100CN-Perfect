@@ -391,7 +391,7 @@ public sealed partial class GameServer
             var profile = _store.GetAdventureProfile(s.Account);
             var eligible = profile.Members.Where(c => c.Job == job && AdventureRules.Branch(c) == branch &&
                 AdventureRules.Stage(c) >= stage);
-            await SendAsync(stream, s, 1, op, Packets.AdventureCandidates(ChannelOp1For(s)[7], eligible),
+            await SendAsync(stream, s, 1, op, Packets.AdventureCandidates(ChannelGroupId(s).Group, eligible),
                 "adventure-members1468");
             return;
         }
@@ -400,7 +400,7 @@ public sealed partial class GameServer
             bool set = op == 1469;
             int job = body[^2], branch = job is 9 or 10 ? 1 : body[^1] & 15;
             int character = set ? BitConverter.ToInt32(body, 1) : 0;
-            if (job < 16 && (!set || (character > 0 && body[0] == ChannelOp1For(s)[7])))
+            if (job < 16 && (!set || (character > 0 && body[0] == ChannelGroupId(s).Group)))
             {
                 var chosen = _store.SetAdventureDisplay(s.Account, job, branch, character, set ? (body[^1] >> 4) & 7 : 0);
                 if (chosen != null)

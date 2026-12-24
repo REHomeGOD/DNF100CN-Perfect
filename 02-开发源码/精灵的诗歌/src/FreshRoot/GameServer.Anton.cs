@@ -250,7 +250,7 @@ public sealed partial class GameServer
                         if (string.IsNullOrWhiteSpace(title)) title = DefaultRaidTitle(s);
                         var raid = s.Anton ?? new AntonRaid
                         {
-                            Id = ((uint)ChannelOp1For(s)[9] << 24) | ((uint)ChannelOp1For(s)[7] << 16) | ((uint)s.Selected.Id & 0xFFFFu),
+                            Id = ((uint)ChannelGroupId(s).Id << 24) | ((uint)ChannelGroupId(s).Group << 16) | ((uint)s.Selected.Id & 0xFFFFu),
                             RaidType = raidType,
                             CharacterId = s.Selected.Id,
                             Title = title,

@@ -128,7 +128,7 @@ public sealed partial class GameServer
         var before=s.Selected!;
         var now=DateTimeOffset.UtcNow;
         var result=_store.GuildDo(before,action,now,text,value);
-        byte region=ChannelOp1For(s)[7];
+        byte region=ChannelGroupId(s).Group;
         if(op!=17)
         {
             byte[] reply=!result.Ok?Packets.Fail(106):
@@ -296,7 +296,7 @@ public sealed partial class GameServer
                 await GuildShowAsync(stream,s,view);return true;
             case 67:case 139:case 140:case 141:case 1447:case 1448:
                 if(_store.GuildFor(row,now) is not {} list||body.Length>8)break;
-                byte region=ChannelOp1For(s)[7];
+                byte region=ChannelGroupId(s).Group;
                 await Send(op is 1447 or 1448?Packets.GuildGrades(list,row.Id,region,op):Packets.GuildMembers(list,row.Id,region,op));
                 return true;
         }
