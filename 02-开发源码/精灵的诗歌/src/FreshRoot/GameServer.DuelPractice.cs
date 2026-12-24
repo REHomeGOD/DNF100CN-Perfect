@@ -12,8 +12,11 @@ namespace FreshRoot;
 // + reservedU16 + reserved1 + kind1 + difficulty1。kind=1/diff=0 是連續技練習
 // (房 mode6, 客戶端原生練習UI); kind=3/diff=1普通2冒險3勇士是
 // AI決鬥 (房 mode10, 客戶端原生管理器按PVF名單生成APC對手, 回合以C1279上報)。
-// 自由決鬥創建 C50 包體(2026-12-24實測6字節): mode1 + reserved5零。
-// mode是客戶端在創建對話框選的對戰模式(實測9/1/10), 原樣回填N41房mode。
+// 自由決鬥創建 C50 包體(2026-12-24實測6字節): 首字節 + reserved5零。
+// 首字節每次建房都不同(實測9/1/10/5/9), 不是N41房mode: 練習kind1->mode6、
+// AI kind3->mode10 亦為不同枚舉。原樣回填mode5/9建房loading即閃退
+// (mode9是隱藏排位APC模式); 普通自由房N41 mode固定1(110cn文檔:
+// mode1進普通UI28分支, 排位type8才跳過)。首字節僅記錄待驗。
 // 此前解析只認練習/AI兩種長包, 自由房6字節包被拒(ACK50失敗)故按了無反應。
 // ACK50[1] -> N41房列表(map50036, 自己座位狀態1+角色ID, 其餘FF/FFFF)。
 // C52退出序對照110cn: N42 state1 -> N43清座位 -> N42 state0 -> N23 -> N24,
@@ -30,6 +33,7 @@ public sealed partial class GameServer
     private const byte DuelPracticeMode = 6;   // 連續技練習
     private const byte DuelArcadeMode = 10;    // AI決鬥
     private const byte DuelFreeKind = 2;       // 內部標記: 自由決鬥房
+    private const byte DuelFreeMode = 1;       // 普通自由房N41 mode(普通UI28)
 
     private sealed class FreeDuelRoom
     {
@@ -72,7 +76,7 @@ public sealed partial class GameServer
     }
 
     private static byte DuelRoomModeFor(byte kind, byte freeMode) =>
-        kind == 1 ? DuelPracticeMode : kind == 3 ? DuelArcadeMode : freeMode;
+        kind == 1 ? DuelPracticeMode : kind == 3 ? DuelArcadeMode : DuelFreeMode;
 
     // N41單房行(不含列表計數): 房號/預設房名0/房名長0/狀態1等待/0/地圖/mode/
     // 8座位(狀態+角色ID, 空座FF/FFFF)/0/U32 0, 共41字節。
@@ -458,13 +462,17 @@ public sealed partial class GameServer
         Assert(ParseDuelCreate(practice.ToArray(), out byte k3, out byte d3, out _)
             && k3 == 1 && d3 == 0, "practice");
         Assert(!ParseDuelCreate(Array.Empty<byte>(), out _, out _, out _), "empty-reject");
+        // 自由房N41 mode固定1, 不回填C50首字節(回填5/9建房閃退實測)
+        Assert(DuelRoomModeFor(DuelFreeKind, 9) == DuelFreeMode, "free-room-mode1");
+        Assert(DuelRoomModeFor(DuelFreeKind, 5) == DuelFreeMode, "free-room-mode1-b");
+        Assert(DuelRoomModeFor(1, 0) == DuelPracticeMode && DuelRoomModeFor(3, 0) == DuelArcadeMode, "practice-arcade-mode");
         // N41單房包: 計數1 + 41字節行, mode/地圖/座位字段位置
-        byte[] packet = DuelRoomPacket(4242, 7, 9);
+        byte[] packet = DuelRoomPacket(4242, 7, DuelRoomModeFor(DuelFreeKind, 9));
         Assert(packet.Length == 43, "room-packet-length");
         Assert(BitConverter.ToUInt16(packet, 0) == 1, "room-count");
         Assert(BitConverter.ToUInt16(packet, 2) == 4242, "room-id");
         Assert(BitConverter.ToUInt16(packet, 11) == DuelPracticeMap, "room-map");
-        Assert(packet[13] == 9, "room-mode");
+        Assert(packet[13] == DuelFreeMode, "room-mode");
         Assert(packet[14] == 1 && BitConverter.ToUInt16(packet, 15) == 7, "room-seat0");
         Assert(packet[17] == 255 && BitConverter.ToUInt16(packet, 18) == ushort.MaxValue, "room-seat1-empty");
         // 多座位行
