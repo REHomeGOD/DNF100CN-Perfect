@@ -73,7 +73,9 @@ public sealed partial class GameServer
         if (rankPoint is >=80 and <=100) Count(6);
         // chn_battle_pass_misson_8_93: 通关『风暴航路』. WDM 182 lists
         // 144 routes, each with the same quest unlock and one terminal clear.
-        if (s.SpecialRunKind==0 && StormLane.Is(s.DungeonId)) Count(8,93);
+        // 风暴航路剧情版 100000196（任务 12171）不在 144 条普通路线内，
+        // 战令每周（任务 78）一并认剧情版（2026-12-25 审计漏计）。
+        if (s.SpecialRunKind==0 && StormPassClear(s.DungeonId)) Count(8,93);
         if (s.DungeonId is >=100000176 and <=100000181) Count(52);
         if (s.DungeonId==400000096) Count(51,400000096);
         if (s.SpecialRunKind==5 && EvildomRun.Final(s.DungeonId) && s.Evildom?.Completed==true)
@@ -124,6 +126,10 @@ public sealed partial class GameServer
     internal static bool WisdomPassClear(uint dungeonId) =>
         dungeonId is 100000151 or 100000197 or 100002511 or 100002512;
 
+    // 战令 8_93『风暴航路』：144 条普通路线＋剧情版 100000196。
+    internal static bool StormPassClear(uint dungeonId) =>
+        dungeonId == 100000196 || StormLane.Is(dungeonId);
+
     internal static string WisdomStoryPassJourneySelfTest()
     {
         // 战令 8_95（每日 13/每周 33/赛季累计 57、58）与土罐流浪之旅
@@ -146,6 +152,16 @@ public sealed partial class GameServer
         }
         if (DanjinJourneyTable.Tasks[4].Key != "100 lv dungeon clear")
             throw new InvalidOperationException("growth-selftest FAIL wisdom-journey-task4");
-        return "growth-selftest PASS wisdom-story-pass-journey";
+        // 风暴航路剧情版 100000196：战令每周 8_93（任务 78）與土罐
+        // 累计任务 4 一并认；普通路线照旧，智慧图不混入风暴判定。
+        if (!StormPassClear(100000196) || !StormPassClear(100000003) ||
+            StormPassClear(100000197) || StormPassClear(100000151))
+            throw new InvalidOperationException("growth-selftest FAIL storm-story-pass");
+        if (!DanjinJourneyTable.AirRoute.Contains(100000196u))
+            throw new InvalidOperationException("growth-selftest FAIL storm-story-journey");
+        var stormMission = BattlePassCatalog.MissionById(78);
+        if (stormMission == null || stormMission.Type != 8 || stormMission.Param != 93)
+            throw new InvalidOperationException("growth-selftest FAIL storm-pass-mission 78");
+        return "growth-selftest PASS wisdom-story-pass-journey storm-story-pass-journey";
     }
 }
