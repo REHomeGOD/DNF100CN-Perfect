@@ -11097,7 +11097,7 @@ public static partial class Packets
 	public static ulong ClientExperience(int level, ulong storedExperience)
 		=> level >= 100 ? 5317313722UL : storedExperience;
 
-	public static byte[] ExpBody(byte level, ulong totalExp, ushort sp, int duelWinPoint = 0)
+	public static byte[] ExpBody(byte level, ulong totalExp, ushort sp, int duelWinPointGain = 0)
 	{
 		List<byte> list = new List<byte>();
 		PutU8(list, level);
@@ -11107,8 +11107,12 @@ public static partial class Packets
 		Wire.PutU16(list, sp);
 		Wire.PutU16(list, 0);
 		Wire.PutU16(list, 0);
-		// Offset 21: duel victory points （决斗胜点） wallet.
-		Wire.PutU32(list, (uint)Math.Clamp(duelWinPoint, 0, 999999999));
+		// Offset 21: duel victory points （决斗胜点） GAINED by this
+		// packet, not the wallet total. The client adds it to its
+		// wallet and prints 获得X点决斗胜点, so routine EXP/mastery
+		// packets must pass 0; only a real increase (or the one-time
+		// session sync from a zero client wallet) may pass a delta.
+		Wire.PutU32(list, (uint)Math.Clamp(duelWinPointGain, 0, 999999999));
 		PutZ(list, 9);
 		Wire.PutU32(list, 0u);
 		PutZ(list, 21);

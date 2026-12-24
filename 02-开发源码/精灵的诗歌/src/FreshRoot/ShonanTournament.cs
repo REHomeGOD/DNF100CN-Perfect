@@ -176,7 +176,7 @@ public sealed partial class GameServer
         }
         else await ActivityFeedbackAsync(stream,s,"疲劳不足以开始下一场，按本次胜场结算经验。");
         await SendAsync(stream,s,0,37,Packets.ExpBody((byte)winner.Level,CharStore.GetExp(winner),
-            (ushort)AvailableSp(s,winner.Level),CharStore.GetDuel(winner).WinPoint),"shonan-exp37");
+            (ushort)AvailableSp(s,winner.Level),DuelWinPointGain(s,winner)),"shonan-exp37");
         if (winner.Level>before.Level)
         {
             await SendLevelUpSkillsAsync(stream,s);

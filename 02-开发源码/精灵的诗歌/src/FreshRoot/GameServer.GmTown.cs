@@ -109,11 +109,12 @@ public sealed partial class GameServer
         if (gear || quests) await SendQuestCharacterStateAsync(stream,s);
         if (op == "duel" || undo)
         {
-            // Duel grade lives in mode0, win point in NOTI37: resend both
-            // so an online town character updates without relogging.
+            // Duel grade lives in mode0, win point gain in NOTI37:
+            // resend both so an online town character updates without
+            // relogging (only an increase carries a gain delta).
             if (op == "duel") await SendQuestCharacterStateAsync(stream,s);
             await SendAsync(stream,s,0,37,Packets.ExpBody((byte)row.Level,CharStore.GetExp(row),
-                (ushort)AvailableSp(s,row.Level),CharStore.GetDuel(row).WinPoint),"gm-duel37");
+                (ushort)AvailableSp(s,row.Level),DuelWinPointGain(s,row)),"gm-duel37");
             // 段位達標即完成決鬥任務（4742/4744）：重發已接列表，
             // 在線玩家不用重登就看到任務變完成可交付。
             if (op == "duel")

@@ -12,7 +12,8 @@ public sealed partial class CharStore
     // after job/grow/level in NOTI2 mode 0: 0=10级 .. 9=1级, 10=1段 ..
     // 19=10段, 20=至尊1 .. 29=至尊10, 30=达人, 31=名人, 32=小霸王,
     // 33=霸王, 34=斗神 (the classic pvp_grade range; GM tools cap at 34).
-    // Win point rides NOTI37 at offset 21; wins/losses answer CMD375.
+    // Win point gain rides NOTI37 at offset 21 (delta only, see
+    // DuelWinPointGainDelta); wins/losses answer CMD375.
     // Existing characters without the fields read as 0 and are not
     // retroactively changed; new characters start at 至尊1/5000/100.
     internal static readonly string[] DuelGradeNames =
@@ -59,6 +60,19 @@ public sealed partial class CharStore
     internal CharRow? SetDuel(string accountId,int charId,int grade,int winPoint,int wins) =>
         MutateState(accountId,charId,st=>WithDuel(st,grade,winPoint,wins));
 
+    // NOTI37 offset 21 is the win points gained by that packet: the
+    // client accumulates it and announces 获得X点决斗胜点. Sending the
+    // wallet total on every kill/settlement/mastery packet therefore
+    // re-announced (and client-side re-added) the whole balance, e.g.
+    // 获得4970点 while farming after the 4745 hand-in deducted 30.
+    // Only the first sync of a session (client wallet starts at 0) and
+    // a real increase may carry a value; unchanged or decreased
+    // totals (4745 deduction, GM lowering) carry 0 and take effect on
+    // the client at the next relog sync.
+    internal static int DuelWinPointGainDelta(int? syncedClientTotal,int total) =>
+        syncedClientTotal==null ? Math.Clamp(total,0,999_999_999)
+        : Math.Clamp(total-syncedClientTotal.Value,0,999_999_999);
+
     public static string DuelDataSelfTest()
     {
         if(DuelGradeNames.Length!=35 || DuelGradeNames[DuelGradeSupreme1]!="至尊1" ||
@@ -77,10 +91,20 @@ public sealed partial class CharStore
             return "duel-data-selftest FAIL edit";
         try { WithDuel(legacy.StateJson,35,0,0); return "duel-data-selftest FAIL range"; }
         catch(InvalidDataException) { }
-        // NOTI37 win-point offset and CMD375 wins offset.
+        // NOTI37 win-point gain offset and CMD375 wins offset.
         var exp=Packets.ExpBody(100,0,0,DuelNewWinPoint);
         if(exp.Length!=91 || BitConverter.ToInt32(exp,21)!=DuelNewWinPoint)
             return "duel-data-selftest FAIL exp37-winpoint";
+        // Gain delta: first session sync carries the total once, then
+        // farming packets (same total) carry 0 so no 获得胜点 prompt;
+        // a real increase carries only the difference and a deduction
+        // (5000 -> 4970) carries 0, never the 4970 total again.
+        if(DuelWinPointGainDelta(null,4970)!=4970 ||
+           DuelWinPointGainDelta(4970,4970)!=0 ||
+           DuelWinPointGainDelta(4970,5000)!=30 ||
+           DuelWinPointGainDelta(5000,4970)!=0 ||
+           BitConverter.ToInt32(Packets.ExpBody(100,0,0,DuelWinPointGainDelta(4970,4970)),21)!=0)
+            return "duel-data-selftest FAIL exp37-winpoint-gain";
         var score=Packets.DuelScore(1,2,true,duel);
         if(score.Length!=63 || score[0]!=1 ||
            BitConverter.ToInt32(score,7)!=DuelNewWins ||
@@ -120,6 +144,6 @@ public sealed partial class CharStore
            QuestRemaining(MedalRow(",\"duel_win_point\":15,\"duel_4745\":{\"2\":15}"),4745)!=0 ||
            QuestRemaining(MedalRow(",\"duel_win_point\":14,\"duel_4745\":{\"2\":15}"),4745)!=1)
             return "duel-data-selftest FAIL quest-winpoint";
-        return "duel-data-selftest PASS grade/winpoint/wins/quest-grade";
+        return "duel-data-selftest PASS grade/winpoint/wins/quest-grade/winpoint-gain";
     }
 }

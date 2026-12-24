@@ -97,11 +97,11 @@ public sealed partial class GameServer
 
         var row = result.Row;
         ApplyTicketRow(s, row);
-        // 勝點變化(如4745交付扣30)也要刷新 NOTI37, 滿級經驗為0時
-        // 客戶端勝點顯示才不會停在舊值。
+        // 勝點變化(如4745交付扣30)也要刷新 NOTI37; offset21 只帶
+        // 增量, 扣減帶0, 不再把總量當獲得量提示。
         if (result.Experience > 0 || CharStore.GetDuel(before).WinPoint != CharStore.GetDuel(row).WinPoint)
             await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)row.Level, CharStore.GetExp(row),
-                (ushort)AvailableSp(s, row.Level), CharStore.GetDuel(row).WinPoint), "quest-exp37");
+                (ushort)AvailableSp(s, row.Level), DuelWinPointGain(s,row)), "quest-exp37");
 
         var ack = new List<byte> { 1 };
         Wire.PutU16(ack, id);

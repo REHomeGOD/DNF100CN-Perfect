@@ -64,6 +64,10 @@ public sealed class GameSession
     internal bool ChallengeAwardPending;
     internal int ChallengeMasteryLevel;
     internal ulong LastMasteryExperience;
+    // Client duel win-point wallet as last synced via NOTI37 gain
+    // deltas; null value = not synced yet this session/character.
+    internal int DuelWinPointSyncedCharacter;
+    internal int? DuelWinPointSyncedValue;
 
 	public int Peer;
 
