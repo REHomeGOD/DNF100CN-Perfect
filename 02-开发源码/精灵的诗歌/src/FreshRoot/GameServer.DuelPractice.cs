@@ -21,8 +21,10 @@ namespace FreshRoot;
 // ACK50[1] -> N41房列表(map50036, 自己座位狀態1+角色ID, 其餘FF/FFFF)。
 // C52退出序對照110cn: N42 state1 -> N43清座位 -> N42 state0 -> N23 -> N24,
 // mode字節須與建房一致。無獎勵; 勇士全勝記風卷流雲2679, 連續技/壓制走C33房內回調。
-// 自由房只做房主建房/列表/加入/退出與無對手開始提示; 完整多人PVP對戰
-// (幀同步/結算)不在範圍, 房內開始類請求(C54..C59)回失敗並提示。
+// 自由房建房止血(2026-12-24三次閃退): ACK50+N41(mode1/回填皆然)後
+// 客戶端loading約1秒斷線; 110cn無自由房建房實現(只有練習kind1/AI kind3),
+// 無確定進房包依據, 不再讓用戶試錯。自由建房/加入回失敗+明確提示,
+// 安全留大廳; AI決鬥/練習/排位大廳不受影響。定位到原生進房序再開放。
 // AI對手由客戶端原生管理器按PVF etc/pvparcade 名單選(固定回合表+隨機池),
 // N41房包沒有可傳APC模板ID的字段(110cn原生分析同結論); 服務端能控制的
 // 只有房號/地圖/座位。此前房號恆為1(退出清零後重建), 客戶端選角種子恆定,
@@ -161,6 +163,14 @@ public sealed partial class GameServer
             && s.Phase == "Town" && s.Town == 10 && s.Selected.Level >= 50
             && (kind != DuelFreeKind || FreeDuelChannel(s));
         _log.Write($"DIAG duel-room-create char={s.Selected?.Id} port={s.GamePort} kind={kind} diff={difficulty} freeMode={freeMode} body={Convert.ToHexString(body)} ok={ok}");
+        if (parsed && kind == DuelFreeKind)
+        {
+            // 止血: 自由房進房包未定位, 回失敗+提示留在大廳, 不閃退。
+            await SendAsync(stream, s, 1, 50, new byte[] { 0, 0, 0 }, "duel-free-create-blocked50");
+            await ActivityFeedbackAsync(stream, s,
+                "自由決鬥房間暫不可用，請使用 AI 決鬥/決鬥練習。");
+            return;
+        }
         if (!ok)
         {
             await SendAsync(stream, s, 1, 50, new byte[] { 0, 0, 0 }, "duel-room-reject50");
@@ -214,6 +224,13 @@ public sealed partial class GameServer
     {
         ushort roomId = body.Length >= 2 ? BitConverter.ToUInt16(body, 0) : (ushort)0;
         _log.Write($"DIAG duel-free-join char={s.Selected?.Id} room={roomId} body={Convert.ToHexString(body)}");
+        // 同建房止血: 自由房進房未定位, 加入同樣提示留在大廳。
+        await SendAsync(stream, s, 1, 51, Packets.Fail(20), "duel-free-join-blocked51");
+        await ActivityFeedbackAsync(stream, s,
+            "自由決鬥房間暫不可用，請使用 AI 決鬥/決鬥練習。");
+        return;
+#pragma warning disable CS0162 // 止血期間下方加入邏輯保留待開放
+
         FreeDuelRoom room = null;
         bool ok = FreeDuelChannel(s) && s.Selected != null && s.Account == s.Selected.AccountId
             && s.Phase == "Town" && s.Town == 10 && s.DuelPracticeRoom == 0
@@ -253,6 +270,7 @@ public sealed partial class GameServer
         foreach (var peer in others)
             await SendToSessionAsync(peer, 0, 43, seatPacket.ToArray(), "duel-free-seat43");
         await BroadcastFreeDuelRoomsAsync(s);
+#pragma warning restore CS0162
     }
 
     // 自由房內開始/準備/換座等請求(C54..C59): 完整多人PVP對戰未開放,
