@@ -39,6 +39,12 @@ public static class Program
 			appConfig.PublicAddress = IPAddress.Loopback.ToString();
 			switch (text)
 			{
+			case "channel-selftest":
+			{
+				string channelTest = ChannelTable.SelfTest();
+				Console.WriteLine(channelTest);
+				return channelTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "login-selftest":
 				Console.WriteLine(AuthPending.SelfTest());
 				return 0;

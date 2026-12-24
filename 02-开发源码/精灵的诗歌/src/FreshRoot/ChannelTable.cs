@@ -77,6 +77,17 @@ public sealed class ChannelTable
 			}
 			text=text.TrimEnd()+"\n\n[server]\n117\n1 `永恒大陆` 75 `[ilrustrea]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.100~100`\n[/server]\n";
 		}
+        // 團隊頻道頁按類型找攻堅頻道：漩渦45/普雷50/希洛克67/奧茲瑪76。
+        // 部署腳本只有普通頻道時團隊頁無頻道可進，內存補齊缺失攻堅組
+        // （組號/類型/副本表對照完整 channel_info.etc），不改磁盤腳本。
+        text = WithRaidChannel(text,115,45,"超时空漩涡","fiendwar",
+            Enumerable.Range(291100339,25).Concat(new[]{5346}).Concat(Enumerable.Range(5350,9)).Append(400000016),"Lv.95~100");
+        text = WithRaidChannel(text,114,50,"普雷·伊希斯","prey",
+            Enumerable.Range(4988,12).Concat(new[]{5001,5002,5003}).Concat(Enumerable.Range(400000032,15)),"Lv.95~100");
+        text = WithRaidChannel(text,113,67,"希洛克攻坚战","siroco",
+            Enumerable.Range(100000231,42),"Lv.100~100");
+        text = WithRaidChannel(text,109,76,"混沌之奥兹玛","ozma",
+            Enumerable.Range(100000592,21).Concat(Enumerable.Range(400001551,10)),"Lv.100~100");
         // 00CFF670 按频道类型取精锐组。普通攻坚 67/76 不进入小队组 2。
         // 只给已存在的团本补独立入口，不改本机脚本或占用用户已定义的频道号。
         text = WithSquadChannel(text,113,67,68,"希洛克小队","siroco_squad",100000447,30);
@@ -185,6 +196,34 @@ public sealed class ChannelTable
 			return result3;
 		}
 	}
+
+    private static string WithRaidChannel(string text,int group,int type,string name,
+        string key,IEnumerable<int> maps,string level)
+    {
+        if (Regex.IsMatch(text,$@"\[server\]\s*{group}\s*\r?\n",RegexOptions.IgnoreCase) ||
+            Regex.IsMatch(text,$@"(?m)^\s*\d+\s+`[^`]+`\s+{type}\s+")) return text;
+        string dungeon=text.Contains($"`[{key}]`",StringComparison.OrdinalIgnoreCase) ? "" :
+            $"\n[dungeon]\n`[{key}]` `{name}` {string.Join(" ",maps)}\n[/dungeon]\n";
+        return text.TrimEnd()+dungeon+
+            $"\n[server]\n{group}\n1 `{name}` {type} `[{key}]` 0 0 0 0 0 0 0 0 0 0 0 `{level}`\n[/server]\n";
+    }
+
+    internal static string SelfTest()
+    {
+        var table=new ChannelTable(DefaultScript());
+        (uint Group,int Type)[] raids={(115,45),(114,50),(113,67),(109,76),(113,68),(109,78)};
+        foreach(var (group,type) in raids)
+            if(!table.Endpoints.Any(e=>e.Def.Group==group&&e.Def.Type==type))
+                return $"channel-selftest FAIL missing group={group} type={type}";
+        if(table.Endpoints.Select(e=>e.Port).Distinct().Count()!=table.Endpoints.Count)
+            return "channel-selftest FAIL duplicate endpoint port";
+        if(!table.ScriptText.Contains("`[fiendwar]`")||!table.ScriptText.Contains("`[ozma]`"))
+            return "channel-selftest FAIL script missing raid dungeon";
+        var again=new ChannelTable(table.ScriptText);
+        if(again.Endpoints.Count(e=>e.Def.Type==45)!=1||again.Endpoints.Count(e=>e.Def.Type==76)!=1)
+            return "channel-selftest FAIL raid channel duplicated";
+        return $"channel-selftest PASS endpoints={table.Endpoints.Count} raids=4 squads=2";
+    }
 
     private static string WithSquadChannel(string text,int group,int ordinary,int squad,string name,
         string key,int first,int count)
