@@ -81,6 +81,7 @@ public static class Program
 			case "growth-selftest":
 				Console.WriteLine(AdventureRules.RecommendedSelfTest());
 				Console.WriteLine(GameServer.WisdomClearSelfTest());
+				Console.WriteLine(GameServer.WisdomStoryPassJourneySelfTest());
 				return 0;
 			case "pet-selftest":
 			{

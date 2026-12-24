@@ -85,7 +85,10 @@ public sealed partial class GameServer
             if (s.SpecialRunKind==6) Count(57,96);
             if (s.SpecialRunKind==11 && BlackCrowRun.IsChargedDungeon(s.DungeonId)) Count(57,109);
         }
-        if (s.DungeonId is 100000151 or 100002511 or 100002512) Count(8,95);
+        // chn_battle_pass_misson_8_95: 通关智慧的引导/裂缝注视者/终末的引导。
+        // 智慧的引导剧情版 100000197（任务 12176）与普通版 100000151 同图，
+        // 每日/每周/赛季累计一并认剧情版（2026-12-24 审计漏计）。
+        if (WisdomPassClear(s.DungeonId)) Count(8,95);
         // Type 59 is saved by CommitMiangFinish. C46 can arrive after a
         // GM toggle or weekly rollover and must not create a second credit.
         // neodimensionofcrack.etc [mission info][dungeon type] 列出六个地下城。
@@ -116,5 +119,33 @@ public sealed partial class GameServer
         if (monster.Item4==3) changed|=BattlePassApplyFact(pass,2,1);
         if (changed && SaveBattlePass(s,pass) && s.Phase=="Town")
             await SendBattlePassProjectionAsync(stream,s,pass);
+    }
+
+    internal static bool WisdomPassClear(uint dungeonId) =>
+        dungeonId is 100000151 or 100000197 or 100002511 or 100002512;
+
+    internal static string WisdomStoryPassJourneySelfTest()
+    {
+        // 战令 8_95（每日 13/每周 33/赛季累计 57、58）与土罐流浪之旅
+        // 累计任务 4「通关100级地下城」须认智慧的引导剧情版 100000197，
+        // 普通版三图照旧；风暴航路剧情版 100000196 不混入战令智慧判定。
+        foreach (uint id in new uint[]{100000151,100000197,100002511,100002512})
+        {
+            if (!WisdomPassClear(id))
+                throw new InvalidOperationException("growth-selftest FAIL wisdom-pass " + id);
+            if (!DanjinJourneyTable.AirRoute.Contains(id))
+                throw new InvalidOperationException("growth-selftest FAIL wisdom-journey " + id);
+        }
+        if (WisdomPassClear(100000196) || WisdomPassClear(100000195))
+            throw new InvalidOperationException("growth-selftest FAIL wisdom-pass-story-mix");
+        foreach (int id in new[]{13,33,57,58})
+        {
+            var mission = BattlePassCatalog.MissionById(id);
+            if (mission == null || mission.Type != 8 || mission.Param != 95)
+                throw new InvalidOperationException("growth-selftest FAIL wisdom-pass-mission " + id);
+        }
+        if (DanjinJourneyTable.Tasks[4].Key != "100 lv dungeon clear")
+            throw new InvalidOperationException("growth-selftest FAIL wisdom-journey-task4");
+        return "growth-selftest PASS wisdom-story-pass-journey";
     }
 }
