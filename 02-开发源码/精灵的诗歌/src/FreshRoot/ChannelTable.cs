@@ -94,7 +94,15 @@ public sealed class ChannelTable
 			if (!Regex.IsMatch(text, @"(?m)^\s*252\s+`") && !Regex.IsMatch(text, @"(?m)^\s*\d+\s+`[^`]+`\s+8\s+"))
 				duel.Add("252 `排位决斗场` 8 `[pvp]` 0 0 0 0 0 50 100 0 0 0 0 `Lv.50~100`");
 			if (duel.Count > 0)
-				text = text.TrimEnd() + "\n\n[server]\n1\n" + string.Join("\n", duel) + "\n[/server]\n";
+			{
+				// 必须并入既有 1 组区块：另起一个同组 [server] 1 区块会让客户端
+				// 解析时覆盖原频道，自动连接找不到上次频道而无限重试。
+				var group1 = Regex.Match(text, @"(?is)(\[server\]\s*1\s*\r?\n)(.*?)(\[/server\])");
+				text = group1.Success
+					? text.Insert(group1.Groups[2].Index + group1.Groups[2].Length,
+						string.Join("\n", duel) + "\n")
+					: text.TrimEnd() + "\n\n[server]\n1\n" + string.Join("\n", duel) + "\n[/server]\n";
+			}
 		}
 		ScriptText = BuildScriptText(text);
 		List<ChanDef> list = new List<ChanDef>();
