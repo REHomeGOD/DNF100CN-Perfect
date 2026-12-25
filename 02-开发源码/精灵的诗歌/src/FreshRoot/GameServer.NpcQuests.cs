@@ -4,6 +4,14 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 namespace FreshRoot;
 public sealed partial class GameServer {
+ // 米內特在暗黑城主線中途換位置:任務3268在阿法利亞(41,1)見NPC556,
+ // 3266/3276在暗黑城廣場(42,0)見NPC560,PVF visibility依任務狀態
+ // 隱藏舊錨點顯示新錨點。客戶端引導與顯示若與服務端單一門檻錯位,
+ // 玩家點得到人卻被靜默拒絕,表現為「NPC移到別處無法完成」。兩個
+ // 錨點都是她本人,已接任務在任一處點擊都放行(同3159/3427雙錨點
+ // 先例),劇情順序仍由接取/前置把關。
+ internal static bool MinetteMeetPlace(uint quest,uint town,uint area)=>
+  quest is 3266 or 3268 or 3276 && (town,area) is (41,1) or (42,0);
  // The quest's destination NPC appears in the [NPC] list of this map.
  // Keep the normal town hand-in for a conversation already recorded inside.
  private bool NpcQuestSession(GameSession s,uint quest,bool handIn=false){
@@ -55,9 +63,9 @@ public sealed partial class GameServer {
     if(quest is 3192 or 3217 or 3225 or 3252 or 3279 or 3280)return s.Town==39 && s.Area==1;
     if(quest is 3194 or 3196 or 3207 or 3208 or 3216 or 3680)return s.Town==40 && s.Area is 1 or 4 or 6;
     if(quest is 3226 or 3234 or 3235 or 3251 or 3254)return s.Town==41 && s.Area==0;
-    if(quest is 3227 or 3231 or 3250 or 3268)return s.Town==41 && s.Area==1;
+    if(quest is 3227 or 3231 or 3250)return s.Town==41 && s.Area==1;
+    if(quest is 3266 or 3268 or 3276)return MinetteMeetPlace(quest,s.Town,s.Area);
     if(quest is 3609 or 3610 or 3255 or 3267 or 3277)return s.Town==42 && s.Area==2;
-    if(quest is 3266 or 3276)return s.Town==42 && s.Area==0;
     if(quest is 3269 or 3345)return s.Town==40 && s.Area is 1 or 3;
     if(quest is 3282 or 3290 or 3613 or 3614 or 3294 or 3298 or 3324 or 3328)return s.Town==43 && s.Area==0;
     if(quest==3331)return s.Town==40 && s.Area is 1 or 6;
@@ -161,8 +169,11 @@ public sealed partial class GameServer {
   };
  }
  private async Task HandleQuestNpcAsync(Stream stream,GameSession s,ushort quest,byte[] body){
+  await TopUpStoryTokensAsync(stream,s);
   var row=NpcQuestSession(s,quest)&&WorldTreeStory.CanSpeak(s,quest)&&body[^1]==0&&(quest!=6229||IsOculusChannel(s)&&s.Town==81&&s.Area==3)?_store.MeetQuestNpc(s.Selected,quest):null;
   if(row==null){await SendAsync(stream,s,1,33,Packets.Fail(7),"npc-quest33-rejected");
+   if(quest is 3266 or 3268 or 3276 && CurrentPlayer(s))
+    await ActivityFeedbackAsync(stream,s,"米內特 · 她在阿法利亞或暗黑城廣場,到她身邊再點一次任務即可完成。");
    if(Sanctuary.Quest(quest)&&Sanctuary.Closed(Activities)&&CurrentPlayer(s))
     await ActivityFeedbackAsync(stream,s,Sanctuary.ClosedNotice);return;}
   ApplyTicketRow(s,row);var ack=new List<byte>{1};Wire.PutU16(ack,quest);Wire.PutU32(ack,NpcQuests.Remaining(row,quest));

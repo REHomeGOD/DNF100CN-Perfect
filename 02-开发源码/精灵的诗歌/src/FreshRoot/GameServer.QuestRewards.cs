@@ -54,6 +54,10 @@ public sealed partial class GameServer
             await ActivityFeedbackAsync(stream,s,"请确认已接任务，回到赫顿玛尔广场大司祭旁交付。");
             return;
         }
+        // 已卡住的劇情代幣任務(如3473毀滅紀碎片)交付前先補齊應得
+        // 數量,補完同一次點擊即可交付,不必先回城重登。
+        await TopUpStoryTokensAsync(stream,s);
+        before = s.Selected;
         var result = _store.FinishQuestWithCapacity(before, id, choice, handIn:true, out int missing);
         if (result == null)
         {

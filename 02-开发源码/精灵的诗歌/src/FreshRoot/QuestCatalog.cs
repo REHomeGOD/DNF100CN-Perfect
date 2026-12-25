@@ -459,7 +459,48 @@ public static partial class QuestCatalog
                         (uint)hunt17004.Targets[i].Dungeon,difficulty,
                         (uint)hunt17004.Targets[i].Monster,1,true))
                     throw new InvalidOperationException("quest-selftest FAIL sanctuary-hunt-targets");
-        return "quest-selftest PASS accepted-projection event/sanctuary/ineligible/bitmap siroco-dup-ack-only sanctuary-bhan-inn sanctuary-handin-town hunt-remaining-packed sanctuary-hunt-targets sanctuary-closed bitmap-successor";
+        // 疑惑之村任務3352電梯房76384:布景哥布林423不阻塞清房,
+        // 獨眼巨人424/56716(Lv49,special1/index0,team100)為唯一敵人,
+        // 其死亡清房後送N254停穩電梯(普通入口16408同款)。StartMap
+        // 每隻22byte,表頭18byte+count1byte。
+        var lift = Packets.StartMap(76384, 1);
+        ushort LiftActor(int i) => BitConverter.ToUInt16(lift, 19 + i * 22 + 6);
+        uint LiftCode(int i) => BitConverter.ToUInt32(lift, 19 + i * 22 + 8);
+        if (lift[18] != 2 || LiftActor(0) != 423 || LiftCode(0) != 1 || lift[19 + 21] != 1
+            || LiftActor(1) != 424 || LiftCode(1) != 56716 || lift[19 + 22 + 12] != 49
+            || lift[19 + 22 + 15] != 1 || lift[19 + 22 + 16] != 0
+            || BitConverter.ToUInt32(lift, 19 + 22 + 17) != 100 || lift[19 + 22 + 21] != 0
+            || Packets.RoomMonsterCount(76384) != 1
+            || Packets.ClearedEnemyCount(76384, new HashSet<uint>{424}) != 1
+            || Packets.ClearedEnemyCount(76384, new HashSet<uint>{423}) != 0
+            || !Packets.IsExtendedFriend(76384, 423) || Packets.IsExtendedFriend(76384, 424)
+            || Packets.NativeMonsterTeam(76384, 424) != 100)
+            throw new InvalidOperationException("quest-selftest FAIL village-elevator-76384");
+        // 米內特雙錨點:3266/3268/3276在阿法利亞(41,1)與暗黑城廣場
+        // (42,0)任一處會面都放行,其他地點與其他任務不放行。
+        if (!GameServer.MinetteMeetPlace(3268, 41, 1) || !GameServer.MinetteMeetPlace(3268, 42, 0)
+            || !GameServer.MinetteMeetPlace(3276, 42, 0) || !GameServer.MinetteMeetPlace(3276, 41, 1)
+            || !GameServer.MinetteMeetPlace(3266, 41, 1) || !GameServer.MinetteMeetPlace(3266, 42, 0)
+            || GameServer.MinetteMeetPlace(3268, 42, 2) || GameServer.MinetteMeetPlace(3268, 40, 1)
+            || GameServer.MinetteMeetPlace(3250, 42, 0))
+            throw new InvalidOperationException("quest-selftest FAIL minette-dual-anchor");
+        // 毀滅紀碎片補齊:3473需10164800x3,前置應得5。持有0補3、
+        // 持有2補1、持有5不補、前置未完成不補、3473已完成不補;
+        // 後段3509需10,應得10持有8補2。
+        CharRow FragRow(string active, string done, long held) => new CharRow(1,"selftest",0,"quest-selftest",100,0,
+            "{\"accepted_quests\":["+active+"],\"completed_quests\":["+done+"]"
+            +(held>0 ? ",\"inventory\":[[177,10164800,"+held+"]]" : "")+"}");
+        long FragGrant(CharRow r) => LevelStory.TopUpGrants(r)
+            .Where(g => g.Item == 10164800).Sum(g => g.Count);
+        if (FragGrant(FragRow("3458,3473","3449,3456,3460,3472",0)) != 3
+            || FragGrant(FragRow("3458,3473","3449,3456,3460,3472",2)) != 1
+            || FragGrant(FragRow("3458,3473","3449,3456,3460,3472",5)) != 0
+            || FragGrant(FragRow("3473","",0)) != 0
+            || FragGrant(FragRow("","3449,3456,3460,3472,3473",0)) != 0
+            || FragGrant(FragRow("3509","3449,3456,3460,3472,3473,3476,3483",8)) != 2
+            || FragGrant(FragRow("3509","3449,3456,3460,3472,3473,3476,3483",10)) != 0)
+            throw new InvalidOperationException("quest-selftest FAIL fragment-topup");
+        return "quest-selftest PASS accepted-projection event/sanctuary/ineligible/bitmap siroco-dup-ack-only sanctuary-bhan-inn sanctuary-handin-town hunt-remaining-packed sanctuary-hunt-targets sanctuary-closed bitmap-successor village-elevator-76384 minette-dual-anchor fragment-topup";
     }
     // The existing solo campaign boost belongs to a completed episode.
     // Only a direct successor in a satisfied route can set the level floor.

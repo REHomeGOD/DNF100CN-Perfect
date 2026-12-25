@@ -848,6 +848,7 @@ public sealed partial class GameServer
             await SendDuelQuestProjectionAsync(stream, s, "duel-post-ready");
             return;
         }
+        await TopUpStoryTokensAsync(stream,s);
         await SendQuestSnapshotAsync(stream, s, s.Selected, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected),
             "entry-post-ready-active561", "entry-post-ready-completed342");
         var available = QuestCatalog.Available(s.Selected, Activities);
@@ -3820,6 +3821,7 @@ public sealed partial class GameServer
 			}
             if (priorChalice!=null)
                 await SendQuestInventoryChangesAsync(stream,s,priorChalice,s.Selected);
+            await TopUpStoryTokensAsync(stream,s);
             if (noti is 20737 or 20738 && !alreadyAccepted31)
                 await ExplainWeddingAsync(stream,s,noti);
 			if (noti==17004 && CurrentPlayer(s))
@@ -5463,13 +5465,18 @@ public sealed partial class GameServer
 					break;
 				}
 			}
-			// DIAG fix-elevator53: Cyclops (actor 402) in dungeon 53 start room 16408
-			// is the elevator FinalActor. On its death, send noti 254 [0,1]
-			// (ELEVATOR_CLEAR_TIME_CHECK) so the room clears and op45 MOVE_MAP works.
-			if (s.DungeonId == 53 && s.MapId == 16408 && sid == 402)
+			// DIAG fix-elevator53: Cyclops is the elevator FinalActor in
+			// dungeon 53, both the ordinary start room 16408 (actor 402)
+			// and quest 3352's elevator room 76384 (actor 424, the only
+			// blocking enemy there). On its death, send noti 254 [0,1]
+			// (ELEVATOR_CLEAR_TIME_CHECK) so the elevator settles, the
+			// exit opens and op45 MOVE_MAP works. Duplicate death reports
+			// are rejected above, so this fires once per run.
+			if (s.DungeonId == 53 && ((s.MapId == 16408 && sid == 402)
+				|| (s.MapId == 76384 && sid == 424)))
 			{
 				await SendAsync(stream, s, 0, 254, new byte[2] { 0, 1 }, "elevator-clear254");
-				_log.Write($"DIAG fix-elevator53 id={s.Selected?.Id} cyclops-dead actor=402 noti254");
+				_log.Write($"DIAG fix-elevator53 id={s.Selected?.Id} cyclops-dead map={s.MapId} actor={sid} noti254");
 			}
             // 仅当前战斗中通过本房间首次死亡校验的敌人参与，不含场景退场、宝箱和被动物件。
             bool modEnemy=!sceneRemoval && !s.SettlementStarted && !s.SettlementPublished &&

@@ -38,10 +38,70 @@ internal static partial class LevelStory
             result.Add((CharStore.AirshipItem,1));
         return result;
     }
+
+    // 已接劇情代幣任務的補齊量:代幣只由前置任務獎勵發放、無怪物
+    // 掉落來源(3473毀滅紀碎片10164800需3,來源3449/3456/3460/3472
+    // 共5)。前置被GM一鍵完成、跳過或碎片遺失時持有量不足便永久
+    // 卡關。依已完成任務的淨應得(Transfers正負合計)補到本步需求,
+    // 上限=應得-持有,不超發;任務完成後不再補,後續步驟(3509需10)
+    // 各自再依當時應得補差額。正常持有足夠時回空清單。
+    internal static List<(long Item, long Count)> TopUpGrants(CharRow row)
+    {
+        var grants = new Dictionary<long,long>();
+        if (row == null) return new();
+        var done = CharStore.GetCompletedQuests(row).ToHashSet();
+        foreach (uint quest in CharStore.GetAcceptedQuests(row))
+        {
+            if (done.Contains(quest)) continue;
+            int[] req = NpcQuests.Handles(quest) ? NpcQuests.Items(quest)
+                : QuestCollectionDrops.Get(quest)?.Requirements;
+            if (req == null) continue;
+            for (int i = 0; i + 1 < req.Length; i += 2)
+            {
+                long item = req[i], need = req[i+1];
+                if (!Transfers.Any(t => t.Item == item)) continue;
+                long earned = Transfers.Where(t => t.Item == item && done.Contains(t.Quest))
+                    .Sum(t => (long)t.Amount);
+                long held = QuestCollectionDrops.Held(row, item);
+                long grant = Math.Min(need - held, earned - held);
+                if (grant > 0)
+                    grants[item] = Math.Max(grants.GetValueOrDefault(item), grant);
+            }
+        }
+        return grants.Select(g => (g.Key, g.Value)).ToList();
+    }
+}
+
+public sealed partial class CharStore
+{
+    // 補齊已接劇情代幣任務應得未得的代幣。無欠額回原row;背包放不下
+    // 或落盤失敗也回原row,下次進城/接取/交付時再試,不擋主流程。
+    public CharRow TopUpStoryTokens(CharRow row)
+    {
+        if (row == null) return row;
+        var grants = LevelStory.TopUpGrants(row);
+        if (grants.Count == 0) return row;
+        string state = row.StateJson;
+        if (!AddQuestItems(row, GetInventory(row), grants, ref state)) return row;
+        return CommitCharacterState(row, state) ?? row;
+    }
 }
 
 public sealed partial class GameServer
 {
+    // 進城/接取/會面/交付前補齊劇情代幣(見LevelStory.TopUpGrants),
+    // 讓已卡住的角色不用GM介入即可繼續;有補發才下發背包變化。
+    private async Task TopUpStoryTokensAsync(Stream stream, GameSession s)
+    {
+        if (s.Selected == null || !CurrentPlayer(s)) return;
+        var before = s.Selected;
+        var row = _store.TopUpStoryTokens(before);
+        if (row == null || ReferenceEquals(row, before) || row.StateJson == before.StateJson) return;
+        ApplyTicketRow(s, row);
+        await SendQuestInventoryChangesAsync(stream, s, before, row);
+        _log.Write($"DIAG story-token-topup id={row.Id} active=[{string.Join(",", s.AcceptedQuests)}]");
+    }
+
     // Retry one already-earned child when the player revisits its parent.
     // Do not synthesize conversations, quest materials, cinematics or kills.
     private async Task<bool> ResumeStoryEventAsync(Stream stream,GameSession s,uint parent,bool refresh=true)

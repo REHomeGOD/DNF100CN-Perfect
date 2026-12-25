@@ -138,6 +138,17 @@ public sealed partial class CharStore
         }
         if(plan.Ids.Length==0)throw new InvalidDataException("当前没有可标记的任务。");
         root=LevelQuestState(row,plan.Ids);
+        // GM一鍵完成只標記不發獎勵,但劇情代幣(毀滅紀碎片等)是後續
+        // 步驟的交付材料且無掉落來源;與過去任務跳過同一套CarryForward
+        // 補發仍欠的代幣,否則接3473時碎片不足永久卡關。
+        var carryDone=GetCompletedQuests(row with{StateJson=root.ToJsonString()}).ToHashSet();
+        var carry=LevelStory.CarryForward(row,carryDone,plan.Ids.ToHashSet());
+        if(carry.Count>0)
+        {
+            string carryState=root.ToJsonString();
+            if(AddQuestItems(row,GetInventory(row),carry,ref carryState))
+                root=JsonNode.Parse(carryState)!.AsObject();
+        }
         root["gm_level_receipt"]=token;
         return SaveGm(original,root,$"已完成 {plan.Ids.Length} 项适用任务，未发放奖励。");
     }
