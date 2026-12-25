@@ -445,7 +445,7 @@ public sealed partial class GameServer
                 // 95JP MembersAsync installs ranking + N70 before the
                 // member rows, for the same sidebar-cache reason.
                 await GuildShowAsync(stream,s,list);
-                await Send(Packets.GuildMembers(list,ChannelOf,op is 140 or 141));
+                await Send(Packets.GuildMembers(list,ChannelOf,op is 140 or 141,ChannelGroupId(s).Group));
                 return true;
             }
             case 1447:case 1448:
@@ -462,7 +462,7 @@ public sealed partial class GameServer
                 return true;
             }
             case 1294:
-                await Send(Packets.GuildHongbaoEmpty());return true;
+                await Send(Packets.GuildHongbaoEmpty(_store.GuildFor(row,now)?.Members.Length??0));return true;
             case 736:
                 await Send(new byte[]{1,0});return true;
             case 1446:

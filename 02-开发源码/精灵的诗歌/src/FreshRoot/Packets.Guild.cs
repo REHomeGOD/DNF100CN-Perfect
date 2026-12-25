@@ -139,9 +139,11 @@ public static partial class Packets
             BitConverter.GetBytes(rank).CopyTo(body,at);
         w.Write(body);
     });
-    // ACK1294 guild hongbao list, empty: 15 bytes.
-    internal static byte[] GuildHongbaoEmpty()=>GuildPayload(w=>{
-        w.Write((byte)1);w.Write((ushort)5);w.Write(0);w.Write(0);w.Write(0);
+    // ACK1294 guild hongbao list, empty: 15 bytes (dof100service
+    // db26f2a8: U16 member count, issued/taken totals, row count).
+    internal static byte[] GuildHongbaoEmpty(int members)=>GuildPayload(w=>{
+        w.Write((byte)1);w.Write((ushort)Math.Clamp(members,0,ushort.MaxValue));
+        w.Write(0);w.Write(0);w.Write(0);
     });
     internal static byte[] GuildEmptyMembers()=>GuildPayload(w=>{
         w.Write((byte)1);w.Write(0);GuildText(w,"",30);
@@ -149,7 +151,14 @@ public static partial class Packets
     });
     // ACK67/ACK140 member list, 110cn LocalGuildPackets.Members layout:
     // level is the U16 after the memo, grade sits after the channel.
-    internal static byte[] GuildMembers(GuildView v,Func<int,byte> channel,bool all)=>GuildPayload(w=>{
+    // Member row region/key bytes must equal the actor header server
+    // group: the client binds a member row to the scene actor by
+    // region+name, and a mismatch leaves the guild window left panel
+    // on its abcdefghi/000/999 placeholder (dof100service db26f2a8,
+    // client 0x3FC97D0->0x3FAE070 compares actor+0x4EC). Earlier
+    // attempts only changed N70/737/ranking/actor guild projection,
+    // none of which the sidebar construction reads.
+    internal static byte[] GuildMembers(GuildView v,Func<int,byte> channel,bool all,byte group=1)=>GuildPayload(w=>{
         w.Write((byte)1);w.Write(v.Group.Id);
         GuildText(w,v.Group.Name,30);
         w.Write((ushort)v.Members.Length);w.Write((ushort)v.Members.Length);
@@ -158,12 +167,14 @@ public static partial class Packets
             w.Write(r.Id);GuildText(w,r.Name,30);GuildText(w,GuildTrim(person.Memo,20),20);
             w.Write((ushort)Math.Clamp(r.Level,0,65535));
             w.Write((byte)r.Job);w.Write(CharStore.GetGrowType(r));
-            w.Write((byte)1);w.Write((byte)0);w.Write(channel(r.Id));
-            w.Write((byte)1);w.Write((byte)0);
+            byte ch=channel(r.Id);
+            byte listable=ch==255?(byte)1:(byte)0;
+            w.Write(group);w.Write(group);w.Write(ch);
+            w.Write((byte)0);w.Write((byte)0);
             w.Write((byte)(r.Id==v.Group.Leader?1:4));
-            w.Write(Math.Max(0,person.Points));w.Write(r.Id);w.Write((byte)1);
+            w.Write(Math.Max(0,person.Points));w.Write(r.Id);w.Write(listable);
             GuildText(w,"",30);
-            w.Write((byte)1);w.Write((byte)1);w.Write((byte)0);w.Write((byte)0);
+            w.Write(listable);w.Write(group);w.Write((byte)0);w.Write((byte)0);
             w.Write(0);w.Write(0);w.Write(0);w.Write((byte)0);w.Write((byte)0);
         }
         if(all)w.Write(0);

@@ -354,7 +354,12 @@ internal sealed class MainForm : Form
         body.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         using var resp = await local.PostAsync("api/launch", body);
         bool ok = resp.IsSuccessStatusCode && HasOk(await resp.Content.ReadAsStringAsync());
-        if (ok) Status($"已啟動遊戲（{account} → {ip}:{channelPort}）。");
+        if (ok)
+        {
+            Status($"已啟動遊戲（{account} → {ip}:{channelPort}）。");
+            // 輸入法修復插件（客戶端 DnfDebug\DnfIme.dll 存在才載入）。
+            await Task.Run(() => ImePlugin.TryLoad(clientDir, msg => BeginInvoke(() => Status(msg))));
+        }
         else Status($"DnfBridge 拒絕啟動遊戲（HTTP {(int)resp.StatusCode}）。請查看 DnfBridge 旁 Logs\\launcher.log。", true);
     }
 

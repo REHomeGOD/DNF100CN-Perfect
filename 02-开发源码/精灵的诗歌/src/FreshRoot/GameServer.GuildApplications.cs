@@ -159,6 +159,20 @@ public sealed partial class GameServer
             &&BitConverter.ToUInt32(ranking,13)==7
             &&BitConverter.ToUInt32(ranking,21)==7
             &&BitConverter.ToUInt32(ranking,1)==0,"ranking-offsets");
+        // Member row region/key = actor server group (dof100service
+        // db26f2a8): parse one online row and check the binding bytes.
+        var members=Packets.GuildMembers(view,_=>(byte)10,false,group:1);
+        int mAt=1+4; int gn=BitConverter.ToInt32(members,mAt); mAt+=4+gn+2+2;
+        mAt+=4; int nn=BitConverter.ToInt32(members,mAt); mAt+=4+nn;
+        int mn=BitConverter.ToInt32(members,mAt); mAt+=4+mn+2;
+        Check(members[mAt+2]==1&&members[mAt+3]==1&&members[mAt+4]==10
+            &&members[mAt+5]==0&&members[mAt+6]==0,"member-row-region-key");
+        mAt+=2+2+1+2+1+4+4;
+        Check(members[mAt]==0,"member-row-online-listable");
+        int en=BitConverter.ToInt32(members,mAt+1);
+        Check(en==0&&members[mAt+5]==0&&members[mAt+6]==1,"member-row-region");
+        Check(Packets.GuildHongbaoEmpty(7).Length==15
+            &&BitConverter.ToUInt16(Packets.GuildHongbaoEmpty(7),1)==7,"hongbao-count");
         var rolled=GuildCN.Roll(new GuildMember(Points:300,Monthly:500),DateTimeOffset.UtcNow);
         Check(rolled.Total>=500,"total-floor");
         Check(GuildCN.Earn(rolled,50).Total==rolled.Total+50,"total-earn");
