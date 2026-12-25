@@ -26,15 +26,27 @@ public sealed partial class GameServer
             ?value.Name:null;
     }
     private static bool GuildHall(GameSession s)=>s.Phase=="Town"&&s.Town==8&&s.Area==0;
-    // 110cn LocalGuildModule sequence: N70 -> N127[grade] -> N1819 hall.
-    // Without N127 the left panel never refreshes (abcdefghi/000/999
-    // placeholders); without N1819 the hall page stays on Static Text.
+    // Sidebar construction reads only already-installed caches (95JP
+    // GuildPanelHandler: ranking reply is sent before N70 on refresh
+    // and member list, because the ranking callback never rebuilds an
+    // open sidebar). Answering C1498 after the window opened left the
+    // rank/member/birth figures on 999/000/GUILDBIRTH placeholders, so
+    // install ACK1498 first, then N70/N127/N1819. On an explicit panel
+    // refresh (C339) also push the ACK737 detail struct first: it is
+    // the only packet carrying master name + member capacity + rank +
+    // creation time together, matching the placeholder group exactly.
     // Entered also sends N58 first, which builds the joined state.
-    private async Task GuildShowAsync(Stream stream,GameSession s,GuildView view,bool entered=false)
+    private async Task GuildShowAsync(Stream stream,GameSession s,GuildView view,bool entered=false,bool detail=false)
     {
         if(entered&&s.Selected is {} row)
             await SendAsync(stream,s,0,58,Packets.GuildEntered(view.Group,row),"guild-entered58");
-        await SendAsync(stream,s,0,70,Packets.GuildInfo(view),"guild-info70");
+        if(detail)
+            await SendAsync(stream,s,1,737,GuildApplicationPackets.Details(
+                new GuildDirectoryEntry(view.Group,view.Leader,view.Members.Length),
+                _store.GuildRank(view.Group.Id)),"guild-detail737");
+        await SendAsync(stream,s,1,1498,Packets.GuildRanking(_store.GuildRank(view.Group.Id)),"guild-ranking1498");
+        int online=view.Members.Count(m=>GuildPresence(m.Row.Id)!=null);
+        await SendAsync(stream,s,0,70,Packets.GuildInfo(view,online),"guild-info70");
         await SendAsync(stream,s,0,127,new[]{Packets.GuildGrade(view)},"guild-grade127");
         await SendAsync(stream,s,0,1819,Packets.GuildHall(view.Group),"guild-hall1819");
     }
@@ -379,8 +391,9 @@ public sealed partial class GameServer
             case 74:case 339:case 1761:
                 if(_store.GuildFor(row,now) is not {} view)break;
                 if(body.Length!=0&&(body.Length!=4||BitConverter.ToInt32(body)!=view.Group.Id))break;
-                // C339: native100 sends no ACK, only N70/N127/N1819.
-                await GuildShowAsync(stream,s,view);return true;
+                // C339: native100 sends no ACK339; detail/ranking caches
+                // install before N70/N127/N1819 (see GuildShowAsync).
+                await GuildShowAsync(stream,s,view,detail:true);return true;
             case 67:case 139:case 140:case 141:
             {
                 if(body.Length>8)break;
@@ -398,6 +411,9 @@ public sealed partial class GameServer
                     if(id==row.Id)return ChannelGroupId(s).Id;
                     return GuildPresence(id)?.Channel??(byte)255;
                 }
+                // 95JP MembersAsync installs ranking + N70 before the
+                // member rows, for the same sidebar-cache reason.
+                await GuildShowAsync(stream,s,list);
                 await Send(Packets.GuildMembers(list,ChannelOf,op is 140 or 141));
                 return true;
             }

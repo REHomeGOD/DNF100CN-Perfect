@@ -45,18 +45,20 @@ internal static class GuildApplicationPackets
     internal static byte[] SearchReply(int total,byte page,GuildDirectoryEntry[] rows)=>Write(w=>{
         w.Write((byte)1);w.Write((uint)total);w.Write(page);w.Write((byte)rows.Length);
         foreach(var row in rows) {
-            w.Write((uint)row.Group.Id);w.Write(row.Group.JoinMode);w.Write(row.Group.Tags);w.Write((ushort)row.Members);w.Write(0u);
+            var (cls,level)=Packets.GuildReform(row.Group);
+            w.Write((uint)row.Group.Id);w.Write(row.Group.JoinMode);w.Write(row.Group.Tags);w.Write((ushort)row.Members);w.Write(1u);
             Text(w,row.Group.Name,49);Text(w,row.Leader.Name,30);Text(w,row.Group.Introduction);
-            w.Write(0u);w.Write((byte)1);w.Write((byte)1);
+            w.Write(0u);w.Write(cls);w.Write(level);
         }
     });
-    internal static byte[] Details(GuildDirectoryEntry row)=>Write(w=>{
+    internal static byte[] Details(GuildDirectoryEntry row,uint rank=0)=>Write(w=>{
         var guild=row.Group;
+        var (cls,level)=Packets.GuildReform(guild);
         w.Write((byte)1);w.Write((uint)guild.Id);Text(w,guild.Name,49);w.Write((ushort)row.Members);Text(w,row.Leader.Name,30);w.Write(0u);
         var tags=Enumerable.Range(0,7).Where(n=>(guild.Tags&(1u<<n))!=0).Select(n=>(byte)n).ToArray();
         w.Write((byte)tags.Length);w.Write(tags);Text(w,guild.Introduction);
-        w.Write(guild.JoinMode);w.Write(guild.Tags);w.Write(0u);w.Write((uint)guild.Created);
-        w.Write((uint)GuildCN.MemberLimit);w.Write(0u);w.Write((byte)1);w.Write((byte)1);
+        w.Write(guild.JoinMode);w.Write(guild.Tags);w.Write(rank);w.Write((uint)guild.Created);
+        w.Write((uint)GuildCN.MemberLimit);w.Write(0u);w.Write(cls);w.Write(level);
     });
     internal static byte[] Check(GuildDirectoryEntry row)=>Write(w=>{
         w.Write((byte)1);Text(w,row.Group.Name,49);Text(w,row.Leader.Name,30);

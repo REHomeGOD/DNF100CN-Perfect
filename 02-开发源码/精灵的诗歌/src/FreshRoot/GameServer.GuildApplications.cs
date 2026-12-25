@@ -51,7 +51,7 @@ public sealed partial class GameServer
                 await Reply(GuildApplicationPackets.SearchReply(search.Total,filter.Page,search.Rows));return true;
             case 347:case 737:
                 if(!GuildApplicationPackets.Name(body,out var name)||_store.FindGuild(name,now) is not {} directory)break;
-                await Reply(opcode==737?GuildApplicationPackets.Details(directory):GuildApplicationPackets.Check(directory));return true;
+                await Reply(opcode==737?GuildApplicationPackets.Details(directory,_store.GuildRank(directory.Group.Id)):GuildApplicationPackets.Check(directory));return true;
             case 348:
                 if(!GuildApplicationPackets.Application(body,out var guildName,out var message))break;
                 var applied=_store.SubmitGuildApplication(row,guildName,message,ChannelOp1For(sender)[7],now);
@@ -126,12 +126,25 @@ public sealed partial class GameServer
         var view=new GuildView(7,entry.Group,new GuildMember(Guild:3),leader,[(leader,new GuildMember(Guild:3))],0);
         Check(GuildApplicationPackets.Invitation(view,"会长").Length>20,"invitation");
         Check(GuildApplicationPackets.InvitationResult(true,"申请人")[0]==1,"invitation-result");
-        // N70 legacy intro/leader strings must never be empty (left
-        // panel abcdefghi placeholder); ranking rank at body 5/13/21.
-        var info=Packets.GuildInfo(view);
-        var codec=System.Text.Encoding.GetEncoding(54936);
-        Check(info.AsSpan().IndexOf(codec.GetBytes("简介"))>=0,"info-intro");
-        Check(info.AsSpan().IndexOf(codec.GetBytes("会长"))>=0,"info-leader");
+        // N70 legacy slots are master name twice + online U16 (95JP
+        // Information), promotion carries the introduction; ranking
+        // rank at body 5/13/21. Parse field by field.
+        var info=Packets.GuildInfo(view,online:1);
+        int at=0;
+        string Dstr(){int n=BitConverter.ToInt32(info,at);at+=4;
+            string v=System.Text.Encoding.GetEncoding(54936).GetString(info,at,n);at+=n;return v;}
+        Check(Dstr()=="测试公会","info-name");
+        at+=2;Check(BitConverter.ToUInt16(info,at)==1,"info-members");at+=3;
+        Dstr();at+=3+4+4;
+        Check(Dstr()=="会长"&&Dstr()=="会长","info-master-twice");
+        Check(BitConverter.ToUInt16(info,at)==1,"info-online");at+=2;
+        Check(Dstr()=="简介","info-promotion-intro");
+        // ACK737 detail tail: rank/created/capacity + reform class/level.
+        var detail=GuildApplicationPackets.Details(entry,rank:7);
+        Check(BitConverter.ToUInt32(detail,detail.Length-18)==7
+            &&BitConverter.ToUInt32(detail,detail.Length-14)==123
+            &&BitConverter.ToUInt32(detail,detail.Length-10)==(uint)GuildCN.MemberLimit
+            &&detail[^2]==4&&detail[^1]==1,"detail-tail");
         var ranking=Packets.GuildRanking(7);
         Check(ranking.Length==117&&ranking[0]==1
             &&BitConverter.ToUInt32(ranking,5)==7

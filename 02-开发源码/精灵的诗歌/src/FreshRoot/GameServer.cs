@@ -6846,6 +6846,10 @@ public sealed partial class GameServer
 		default:
 			_log.Write(s.DuelPracticeRoom!=0
                 ? $"game unknown opcode={op} from={remote} account={s.Account ?? "-"} duelroom mode={s.DuelRoomMode} diff={s.DuelRoomDifficulty} body={Convert.ToHexString(body)} (no reply)"
+                // C1774 (118B) arrives in the guild-panel open sequence
+                // (339/352/140/1498/1774/1294); log its body to identify it.
+                : op==1774
+                ? $"game unknown opcode={op} from={remote} account={s.Account ?? "-"} body={Convert.ToHexString(body)} (no reply)"
                 : $"game unknown opcode={op} from={remote} account={s.Account ?? "-"} body={body.Length} (no reply)");
 			break;
 		case 38:

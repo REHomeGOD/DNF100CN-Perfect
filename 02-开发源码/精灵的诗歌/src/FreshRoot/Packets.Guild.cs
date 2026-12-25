@@ -48,7 +48,7 @@ public static partial class Packets
     };
     // Reform class is 0-based (Tier 1..5 -> class 0..4), level is the
     // class-local 1..10, matching 110cn LocalGuildModule.Decorate.
-    internal static (byte Class,byte Level) GuildReform(GuildGroup g)
+    internal static (byte Class,byte Level) GuildReform(GuildGroup g) // shared with directory packets
     {
         int tier=Math.Clamp(g.Tier,1,5);
         int level=Math.Clamp(GuildCN.Level(g)-(tier-1)*10,1,10);
@@ -68,7 +68,7 @@ public static partial class Packets
     });
     // N70, 110cn LocalGuildPackets.Info native100 layout. The U32 after
     // tags/recruitment carries the creation time (GUILDBIRTH slot).
-    internal static byte[] GuildInfo(GuildView view)=>GuildPayload(w=>{
+    internal static byte[] GuildInfo(GuildView view,int online=0)=>GuildPayload(w=>{
         var g=view.Group;
         byte grade=GuildGrade(view);
         GuildText(w,g.Name,49);
@@ -77,17 +77,18 @@ public static partial class Packets
         GuildText(w,GuildTrim(g.Notice,255),255);
         var (cls0,level0)=GuildReform(g);
         // 95JP GuildPackets.Information semantics for the legacy slots
-        // 110cn writes empty: level byte, mark, experience, then the
-        // introduction (1023 cap) and leader name (16 cap) strings.
-        // Empty strings leave the client left panel on its abcdefghi
-        // placeholder under the guild name, so never send them empty.
+        // 110cn writes empty: level byte, mark, experience, master name
+        // twice, online count U16, then the promotion/introduction.
+        // Writing the introduction into the first master slot and 0
+        // online left the sidebar on abcdefghi / online-000.
         string intro=g.Introduction.Length!=0?g.Introduction:
             g.Notice.Length!=0?g.Notice:"欢迎加入"+g.Name;
         w.Write(level0);w.Write((byte)0);w.Write((byte)0);
         w.Write(1); // guild mark; the 1.1 save has no mark, 1 is the native default slot value
         w.Write(Math.Max(0,g.Xp)); // legacy experience slot (95JP), not funds
-        GuildText(w,GuildTrim(intro,1023),1023);
-        GuildText(w,GuildTrim(view.Leader.Name,16),16);w.Write((ushort)0);
+        GuildText(w,GuildTrim(view.Leader.Name,1023),1023);
+        GuildText(w,GuildTrim(view.Leader.Name,16),16);
+        w.Write((ushort)Math.Clamp(online,0,ushort.MaxValue));
         GuildText(w,GuildTrim(intro,255),255); // promotion
         string[] names=["","会长","副会长","高级会员","普通会员","新进会员"];
         for(int n=0;n<names.Length;n++)
