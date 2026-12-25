@@ -326,7 +326,7 @@ public sealed partial class CharStore
         var records = GetCraftState(row);
         var eligible = GearAllTargets(row);
         var changed = eligible
-            .Where(x => records.GetValueOrDefault(x.slot)?.Quality != Quality100).ToArray();
+            .Where(x => records.GetValueOrDefault(x.Slot)?.Quality != Quality100).ToArray();
         return (eligible.Length, changed);
     }
 
