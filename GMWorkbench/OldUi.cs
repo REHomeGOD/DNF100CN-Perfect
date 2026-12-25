@@ -78,6 +78,13 @@ th{background:#f8fafc;color:#475569;font-weight:600}
 .toast.ok{background:#15803d}.toast.err{background:#b91c1c}.toast.info{background:#1d4ed8}
 .hint{font-size:12px;color:var(--muted);margin:4px 0 0}
 .notice{background:#fffbeb;border:1px solid #fde68a;color:#92400e;padding:9px 12px;border-radius:8px;font-size:13px}
+.modal-mask{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:60;display:none;align-items:center;justify-content:center}
+.modal-mask.open{display:flex}
+.modal{background:#fff;border-radius:12px;padding:20px;min-width:300px;max-width:92vw;box-shadow:0 18px 50px rgba(15,23,42,.3)}
+.modal h4{margin:0 0 6px;font-size:16px}
+.modal .opts{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.modal .opts button{flex:1;padding:12px 10px;font-size:15px}
+input:disabled,select:disabled{background:#f1f5f9;color:#94a3b8}
 </style>
 </head>
 <body>
@@ -265,11 +272,11 @@ th{background:#f8fafc;color:#475569;font-weight:600}
 
     <section id="pane-gear" class="pane">
       <div class="card">
-        <h3>裝備強化／增幅／鍛造 <button id="btn-gear-load" class="sm pri" type="button">讀取角色裝備</button> <button id="btn-gear-quality-all" class="sm warn" type="button">全部裝備 100% 品級</button></h3>
+        <h3>裝備強化／增幅／鍛造 <span><button id="btn-gear-plus15" class="sm warn" type="button">一鍵 +15</button> <button id="btn-gear-load" class="sm pri" type="button">讀取角色裝備</button> <button id="btn-gear-quality-all" class="sm warn" type="button">全部裝備 100% 品級</button></span></h3>
         <div class="scroll-box">
           <table>
-            <thead><tr><th>欄位</th><th>裝備名稱</th><th>物品 ID</th><th>品級</th><th>強化/增幅</th><th>鍛造</th><th>調整操作</th></tr></thead>
-            <tbody id="gear-tbody"><tr><td colspan="7" class="hint">點擊「讀取角色裝備」載入穿戴與背包可編輯裝備（在線城鎮或離線皆可）；品級「預設」表示未調整。「全部裝備 100% 品級」含鎖定裝備，在線城鎮即時生效。</td></tr></tbody>
+            <thead><tr><th>欄位</th><th>裝備名稱</th><th>物品 ID</th><th>品級</th><th>強化</th><th>增幅屬性</th><th>增幅</th><th>鍛造</th><th>調整操作</th></tr></thead>
+            <tbody id="gear-tbody"><tr><td colspan="9" class="hint">點擊「讀取角色裝備」載入穿戴與背包可編輯裝備（在線城鎮或離線皆可）；強化與增幅互斥，選增幅屬性後填增幅值，選「無（強化）」填強化值；改造裝備不可增幅。「一鍵 +15」與「全部裝備 100% 品級」含鎖定裝備（穿戴+背包），在線城鎮即時生效。</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -330,6 +337,13 @@ th{background:#f8fafc;color:#475569;font-weight:600}
 </div>
 
 <div id="toast" class="toast"></div>
+<div id="gear-modal" class="modal-mask">
+  <div class="modal">
+    <h4 id="gear-modal-title">一鍵 +15</h4>
+    <div id="gear-modal-desc" class="hint"></div>
+    <div id="gear-modal-opts" class="opts"></div>
+  </div>
+</div>
 
 <script>
 const $=id=>document.getElementById(id);
@@ -595,21 +609,37 @@ $('btn-cnt-reset-all').onclick = async () => {
   try{ const cid=needChar(); const r=await gm('gm-count-reset',{characterId:cid}); toast((r.data&&r.data.message)||'全部入場次數已重置'); $('btn-cnt-load').click(); }catch(e){ toast(e.message,'err'); }
 };
 
+const GEAR_ATTRS=['無（強化）','力量','智力','體力','精神'];
 $('btn-gear-load').onclick = async () => {
   try{
     const cid=needChar();
     const r=await gm('gm-gear',{characterId:cid});
     const items=(r.data && r.data.items)||[];
-    $('gear-tbody').innerHTML = items.length ? items.map(g=>'<tr>'+
+    $('gear-tbody').innerHTML = items.length ? items.map(g=>{
+      const attr=(g.attribute>=1&&g.attribute<=4)?g.attribute:0;
+      const noAmp=g.remodel===true||g.canAmplify===false;
+      const maxLv=g.remodel?49:31;
+      const opts=GEAR_ATTRS.map((n,i)=>'<option value="'+i+'"'+(i===attr?' selected':'')+((i>0&&noAmp)?' disabled':'')+'>'+n+'</option>').join('');
+      return '<tr>'+
       '<td>'+esc(g.location||g.slot)+'</td>'+
-      '<td>'+esc(g.name||'（名稱未載入）')+'</td>'+
+      '<td>'+esc(g.name||'（名稱未載入）')+(g.remodel?' <span class="badge">改造</span>':'')+'</td>'+
       '<td><code>'+g.itemId+'</code></td>'+
       '<td>'+(g.qualityPercent==null?'預設':g.qualityPercent+'%')+'</td>'+
-      '<td><input id="glv-'+g.slot+'" type="number" value="'+(g.level||0)+'" min="0" max="31" style="width:70px"></td>'+
+      '<td><input id="glv-'+g.slot+'" type="number" value="'+(attr===0?(g.level||0):0)+'" min="0" max="'+maxLv+'" style="width:70px"'+(attr>0?' disabled':'')+'></td>'+
+      '<td><select id="gattr-'+g.slot+'" onchange="gearAttrChanged('+g.slot+')">'+opts+'</select></td>'+
+      '<td><input id="gamp-'+g.slot+'" type="number" value="'+(attr>0?(g.level||0):0)+'" min="0" max="31" style="width:70px"'+(attr===0?' disabled':'')+'></td>'+
       '<td><input id="gfg-'+g.slot+'" type="number" value="'+(g.forge||0)+'" min="0" max="8" style="width:65px"></td>'+
-      '<td><button class="sm pri" onclick="saveGear('+g.slot+')">套用強化</button></td>'+
-      '</tr>').join('') : '<tr><td colspan="7" class="hint">此角色目前無可編輯裝備</td></tr>';
+      '<td><button class="sm pri" onclick="saveGear('+g.slot+')">套用</button></td>'+
+      '</tr>';
+    }).join('') : '<tr><td colspan="9" class="hint">此角色目前無可編輯裝備</td></tr>';
   }catch(e){ toast(e.message,'err'); }
+};
+// 強化與增幅互斥：切換屬性時把目前等級帶到另一欄，只啟用對應欄位。
+window.gearAttrChanged = slot => {
+  const attr=Number($('gattr-'+slot).value||0);
+  const lv=$('glv-'+slot), amp=$('gamp-'+slot);
+  if(attr>0){ if(!amp.disabled) return; amp.value=lv.value; amp.disabled=false; lv.disabled=true; }
+  else { if(!lv.disabled) return; lv.value=amp.value; lv.disabled=false; amp.disabled=true; }
 };
 $('btn-gear-quality-all').onclick = async () => {
   try{
@@ -623,10 +653,56 @@ $('btn-gear-quality-all').onclick = async () => {
 window.saveGear = async slot => {
   try{
     const cid=needChar();
-    const level=Number($('glv-'+slot).value||0);
+    const attribute=Number($('gattr-'+slot).value||0);
+    const level=Number((attribute>0?$('gamp-'+slot):$('glv-'+slot)).value||0);
     const forge=Number($('gfg-'+slot).value||0);
-    await gm('gm-gear-set',{characterId:cid, slot, mode: level>0?'Upgrade':'None', level, forge, attribute:'None'});
-    toast('裝備強化已更新');
+    const r=await gm('gm-gear-set',{characterId:cid, slot, level, forge, attribute});
+    toast((r.data&&r.data.message)||'裝備已更新');
+  }catch(e){ toast(e.message,'err'); }
+};
+// 一鍵 +15：先彈框選強化/增幅，選增幅再彈框選屬性，確認後套用全部裝備。
+function gearModal(title, desc, options){
+  return new Promise(resolve=>{
+    $('gear-modal-title').textContent=title;
+    $('gear-modal-desc').textContent=desc;
+    const box=$('gear-modal-opts');
+    box.innerHTML='';
+    const done=v=>{ $('gear-modal').classList.remove('open'); resolve(v); };
+    options.forEach(o=>{
+      const b=document.createElement('button');
+      b.type='button'; b.textContent=o.label; if(o.cls) b.className=o.cls;
+      b.onclick=()=>done(o.value);
+      box.appendChild(b);
+    });
+    $('gear-modal').onclick=e=>{ if(e.target.id==='gear-modal') done(null); };
+    $('gear-modal').classList.add('open');
+  });
+}
+$('btn-gear-plus15').onclick = async () => {
+  try{
+    const cid=needChar();
+    const mode=await gearModal('一鍵 +15','將此角色全部裝備（穿戴+背包，含鎖定）套用 +15，請選擇類型。已達 +15 者不降級，不可增幅者跳過。',[
+      {label:'強化 +15',value:'reinforce',cls:'pri'},
+      {label:'增幅 +15',value:'amplify',cls:'warn'},
+      {label:'取消',value:null},
+    ]);
+    if(!mode) return;
+    let attribute=0;
+    if(mode==='amplify'){
+      attribute=await gearModal('選擇增幅屬性','全部裝備將轉為所選異次元屬性增幅 +15（原強化/其他增幅屬性會被取代）。',[
+        {label:'力量',value:1,cls:'pri'},
+        {label:'智力',value:2,cls:'pri'},
+        {label:'體力',value:3,cls:'pri'},
+        {label:'精神',value:4,cls:'pri'},
+        {label:'取消',value:null},
+      ]);
+      if(!attribute) return;
+    }
+    const label=mode==='amplify'?('增幅'+GEAR_ATTRS[attribute]+' +15'):'強化 +15';
+    if(!confirm('確定將全部裝備（穿戴+背包，含鎖定）一鍵設為'+label+'？')) return;
+    const r=await gm('gm-gear-plus15',{characterId:cid, mode, attribute});
+    toast((r.data&&r.data.message)||('一鍵'+label+'完成'));
+    $('btn-gear-load').click();
   }catch(e){ toast(e.message,'err'); }
 };
 

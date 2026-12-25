@@ -286,6 +286,9 @@ public sealed partial class CharStore
                 location=x.slot>=65536?"穿戴 "+(x.slot-65536):"背包 "+x.slot,
                 level=x.state.Upgrade,attribute=x.state.Type,forge=x.state.Forge,
                 quality=x.state.Quality,qualityPercent=QualityPercent(x.state.Quality),
+                remodel=RemodelCN.CanRemodel(x.item),
+                canReinforce=WeaponCraftCN.CanReinforceItem(x.item),
+                canAmplify=WeaponCraftCN.CanAmplifyItem(x.item),
                 token=GearGuard(row,x.slot)}).ToArray();
     }
 
@@ -301,23 +304,119 @@ public sealed partial class CharStore
         _ => null,
     };
 
-    // 全部裝備 100% 品級的目標：穿戴+背包全部可穿戴裝備（含鎖定件，
+    // 全部裝備批次操作的目標：穿戴+背包全部可穿戴裝備（含鎖定件，
     // 鎖定只擋手動操作不擋 GM），租借/成長中/記錄與物品不符者除外。
+    // 100% 品級與一鍵 +15 共用同一範圍。
+    internal static (int Slot, long Item)[] GearAllTargets(CharRow row)
+    {
+        var records = GetCraftState(row);
+        return GetInventory(row).Where(x => x.Count == 1).Select(x => (slot: x.Slot, item: x.ItemId))
+            .Concat(GetEquipment(row).Select(x => (slot: x.EquipSlot + 65536, item: (long)x.ItemId)))
+            .Where(x => EditableGear(x.item) && !PcRoomRental.IsRental(x.item) && !PrivilegeRentals.Contains(x.item))
+            .GroupBy(x => x.slot).Select(g => g.First())
+            .Where(x =>
+            {
+                var state = records.GetValueOrDefault(x.slot);
+                return state == null || (state.Item == x.item && state.GrowthUntil == 0 && state.PrivilegeLease == 0);
+            }).ToArray();
+    }
+
     internal static (int Total, (int Slot, long Item)[] Changed) PlanGearQualityAll(CharRow row)
     {
         var records = GetCraftState(row);
-        var targets = GetInventory(row).Where(x => x.Count == 1).Select(x => (slot: x.Slot, item: x.ItemId))
-            .Concat(GetEquipment(row).Select(x => (slot: x.EquipSlot + 65536, item: (long)x.ItemId)))
-            .Where(x => EditableGear(x.item) && !PcRoomRental.IsRental(x.item) && !PrivilegeRentals.Contains(x.item))
-            .GroupBy(x => x.slot).Select(g => g.First()).ToArray();
-        var eligible = targets.Where(x =>
-        {
-            var state = records.GetValueOrDefault(x.slot);
-            return state == null || (state.Item == x.item && state.GrowthUntil == 0 && state.PrivilegeLease == 0);
-        }).ToArray();
+        var eligible = GearAllTargets(row);
         var changed = eligible
             .Where(x => records.GetValueOrDefault(x.slot)?.Quality != Quality100).ToArray();
         return (eligible.Length, changed);
+    }
+
+    // 一鍵 +15：mode "reinforce" 全部轉強化，mode "amplify" 全部轉
+    // 指定異次元屬性（1力量/2智力/3體力/4精神，與 CraftState.Type 一致；
+    // 強化與增幅互斥，共用 Upgrade 等級）。已是目標類型且 >=+15 者不
+    // 降級（already）；改造裝備不可增幅、EQU 禁止增幅、未淨化異次元
+    // （Type>=128）者跳過（skipped）；強化模式下改造裝備只提升改造
+    // 等級至 15（不降級）。其餘一律設為目標類型 +15（含類型轉換）。
+    internal static (int Total, (int Slot, long Item)[] Changed, int Already, int Skipped)
+        PlanGearPlus15(CharRow row, string mode, int attribute)
+    {
+        var records = GetCraftState(row);
+        var targets = GearAllTargets(row);
+        int targetType = mode == "amplify" ? attribute : 0;
+        var changed = new List<(int Slot, long Item)>();
+        int already = 0, skipped = 0;
+        foreach (var (slot, item) in targets)
+        {
+            var state = records.GetValueOrDefault(slot);
+            int type = state?.Type ?? 0, level = state?.Upgrade ?? 0;
+            if (type >= 128) { skipped++; continue; }
+            if (mode == "amplify" && !WeaponCraftCN.CanAmplifyItem(item)) { skipped++; continue; }
+            if (type == targetType && level >= 15) { already++; continue; }
+            changed.Add((slot, item));
+        }
+        return (targets.Length, changed.ToArray(), already, skipped);
+    }
+
+    internal object GearPlus15(CharRow row, JsonElement args)
+    {
+        string mode = args.TryGetProperty("mode", out var m) && m.ValueKind == JsonValueKind.String
+            ? m.GetString() ?? "" : "";
+        int attribute = args.TryGetProperty("attribute", out var a) && a.TryGetInt32(out int av) ? av : 0;
+        if (mode is not ("reinforce" or "amplify") || mode == "amplify" && attribute is < 1 or > 4)
+            throw new InvalidDataException("一鍵 +15 模式或增幅屬性無效，請刷新後重選。");
+        var (total, changed, already, skipped) = PlanGearPlus15(row, mode, attribute);
+        if (total == 0) throw new InvalidDataException("此角色目前無可調整的裝備。");
+        string label = mode == "amplify"
+            ? "增幅" + new[] { "", "力量", "智力", "體力", "精神" }[attribute] + " +15"
+            : "強化 +15";
+        if (changed.Length == 0)
+            return new { message = $"全部裝備已是{label}或不可調整（共 {total} 件，已達 {already} 件，跳過 {skipped} 件），無需調整。",
+                total, changed = 0, already, skipped };
+        var root = JsonNode.Parse(row.StateJson)!.AsObject();
+        var records = (root["equipment_craft"] ??= new JsonObject()).AsObject();
+        int targetType = mode == "amplify" ? attribute : 0;
+        foreach (var (slot, item) in changed)
+        {
+            string key = slot.ToString();
+            if (records[key] is JsonObject record)
+            {
+                bool sameType = record["Type"] is JsonValue tv
+                    && tv.TryGetValue<int>(out int cur) && cur == targetType;
+                if (!sameType) record["Value"] = 0;
+                record["Type"] = targetType;
+                record["Upgrade"] = 15;
+            }
+            else if (records.ContainsKey(key))
+                throw new InvalidDataException("裝備記錄格式異常，請刷新後重試。");
+            else records[key] = JsonSerializer.SerializeToNode(
+                new CraftState(item, Type: targetType, Upgrade: 15));
+        }
+        return SaveGm(row, root,
+            $"一鍵{label}完成（共 {total} 件，調整 {changed.Length} 件" +
+            (already > 0 ? $"，已達 +15 不降級 {already} 件" : "") +
+            (skipped > 0 ? $"，不可增幅跳過 {skipped} 件" : "") + "）。");
+    }
+
+    internal static string GearPlus15SelfTest()
+    {
+        // 穿戴增幅智力+10、背包強化+20、背包無記錄各一；另加未淨化
+        // 異次元（Type=129）一件，兩種模式都必須跳過。
+        var row = new CharRow(1, "selftest", 0, "selftest", 100, 0,
+            "{\"equipment\":[[11,101011020]],\"inventory\":[[9,100060745,1],[10,100160672,1],[12,100060745,1]]," +
+            "\"equipment_craft\":{\"65547\":{\"Item\":101011020,\"Type\":2,\"Upgrade\":10}," +
+            "\"9\":{\"Item\":100060745,\"Type\":0,\"Upgrade\":20}," +
+            "\"12\":{\"Item\":100060745,\"Type\":129,\"Upgrade\":3}}}");
+        var re = PlanGearPlus15(row, "reinforce", 0);
+        bool reinforce = re.Total == 4 && re.Already == 1 && re.Skipped == 1 &&
+            re.Changed.Length == 2 && re.Changed.Any(x => x.Slot == 65547) &&
+            re.Changed.Any(x => x.Slot == 10);
+        var amp = PlanGearPlus15(row, "amplify", 1);
+        bool amplify = amp.Total == 4 && amp.Skipped >= 1 &&
+            amp.Changed.Length + amp.Already + amp.Skipped == amp.Total &&
+            !amp.Changed.Any(x => x.Slot == 12) &&
+            (amp.Changed.Any(x => x.Slot == 65547) || amp.Skipped > 1);
+        return $"gear-plus15-selftest {(reinforce && amplify ? "PASS" : "FAIL")} " +
+            $"reinforce total={re.Total} changed={re.Changed.Length} already={re.Already} skipped={re.Skipped} " +
+            $"amplify changed={amp.Changed.Length} already={amp.Already} skipped={amp.Skipped}";
     }
 
     internal object GearQualityAll(CharRow row)
@@ -366,8 +465,17 @@ public sealed partial class CharStore
         bool staleToken=args.TryGetProperty("token",out var tokenEl)&&target.ValueKind==JsonValueKind.Object
             &&target.GetProperty("token").GetString()!=tokenEl.GetString();
         if(target.ValueKind!=JsonValueKind.Object||staleToken||
-            level is <0 or >31||type is <-1 or >4||forge is <-1 or >8)throw new InvalidDataException("装备已变化或属性无效，请刷新后重选。");
+            level is <0 or >49||type is <-1 or >4||forge is <-1 or >8)throw new InvalidDataException("装备已变化或属性无效，请刷新后重选。");
         var item=target.GetProperty("item").GetInt64();
+        // 強化/增幅互斥共用 Upgrade：type 0=強化，1力量/2智力/3體力/
+        // 4精神=增幅。改造裝備只有改造等級（上限49）不可增幅；EQU
+        // 禁止增幅的裝備直接拒絕並說明，不靜默寫入無效屬性。
+        bool remodel=RemodelCN.CanRemodel(item);
+        if(level>(remodel?RemodelCN.Limit:31))
+            throw new InvalidDataException(remodel?"改造等級上限為 49。":"強化/增幅等級上限為 31。");
+        if(type>0&&remodel)throw new InvalidDataException("改造裝備不可增幅，只能調整改造等級。");
+        if(type>0&&!WeaponCraftCN.CanAmplifyItem(item))
+            throw new InvalidDataException("此裝備不可增幅（遊戲規則禁止），未做修改。");
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
         var records=(root["equipment_craft"]??=new JsonObject()).AsObject();
         var gear=(records[slot.ToString()]??=JsonSerializer.SerializeToNode(new CraftState(item))!).AsObject();
@@ -375,6 +483,9 @@ public sealed partial class CharStore
         if(type>=0){gear["Type"]=type;
             if(target.GetProperty("attribute").GetInt32()!=type)gear["Value"]=0;}
         if(forge>=0)gear["Forge"]=forge;
-        return SaveGm(row,root,$"装备 #{item} 已调整为 +{level}。");
+        int shownType=type>=0?type:target.GetProperty("attribute").GetInt32();
+        string label=remodel?$"改造 {level} 階":shownType==0?$"強化 +{level}"
+            :$"增幅{new[]{"","力量","智力","體力","精神"}[shownType]} +{level}";
+        return SaveGm(row,root,$"裝備 #{item} 已調整為{label}。");
     }
 }

@@ -120,9 +120,11 @@ public static class Program
 			{
 				string repairTest = GameServer.TownRepairSelfTest();
 				string qualityTest = CharStore.GearQualitySelfTest();
+				string plus15Test = CharStore.GearPlus15SelfTest();
 				Console.WriteLine(repairTest);
 				Console.WriteLine(qualityTest);
-				return repairTest.Contains(" PASS ") && qualityTest.Contains(" PASS ") ? 0 : 1;
+				Console.WriteLine(plus15Test);
+				return repairTest.Contains(" PASS ") && qualityTest.Contains(" PASS ") && plus15Test.Contains(" PASS ") ? 0 : 1;
 			}
 			case "run":
 				return await RunAsync(root, appConfig, fileLog);

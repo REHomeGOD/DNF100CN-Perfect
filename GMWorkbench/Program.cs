@@ -629,6 +629,7 @@ namespace GMWorkbench
                 case "gm-gear": return _store.GearData(payload);
                 case "gm-gear-set": return _store.GearSetOp(payload, actor);
                 case "gm-gear-quality-all": return _store.GearQualityAllOp(payload, actor);
+                case "gm-gear-plus15": return _store.GearPlus15Op(payload, actor);
                 case "gm-history": return _store.HistoryData(payload);
                 case "gm-undo": return _store.UndoOp(payload, actor);
                 default:

@@ -31,15 +31,26 @@ internal static class WeaponCraftCN
         return JsonSerializer.Deserialize<Dictionary<long,int[]>>(gzip)!;
     });
 
-    private static bool Allowed(CharRow row,long item,int rule)
+    // Item-intrinsic prohibition only (no character-level gate), for the
+    // GM gear tools: remodel gear and items whose EQU script forbids the
+    // action can never be reinforced/amplified, whatever the character.
+    internal static bool ItemAllows(long item,int rule)
     {
         if (RemodelCN.Group(item)!=0) return false;
         if (EquipmentMetadata.WornSlot(item)!=11)
             return !Armor.Value.TryGetValue(item,out var other) || (other[1]&(1<<(rule-2)))==0;
-        return !Data.Value.TryGetValue(item,out var meta) || (meta[rule]>=0 && row.Level>=meta[rule]);
+        return !Data.Value.TryGetValue(item,out var meta) || meta[rule]>=0;
+    }
+    private static bool Allowed(CharRow row,long item,int rule)
+    {
+        if (!ItemAllows(item,rule)) return false;
+        if (EquipmentMetadata.WornSlot(item)!=11) return true;
+        return !Data.Value.TryGetValue(item,out var meta) || row.Level>=meta[rule];
     }
     internal static bool AllowUpgrade(CharRow row,long item) => Allowed(row,item,2);
     internal static bool AllowAmp(CharRow row,long item) => Allowed(row,item,3);
+    internal static bool CanReinforceItem(long item) => ItemAllows(item,2);
+    internal static bool CanAmplifyItem(long item) => ItemAllows(item,3);
     internal static bool AllowEnchant(long item) =>
         (!Data.Value.TryGetValue(item,out var meta) || meta[4]==0) &&
         (!Armor.Value.TryGetValue(item,out var other) || (other[1]&4)==0);

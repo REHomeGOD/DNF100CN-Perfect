@@ -905,6 +905,94 @@ namespace GMWorkbench
             });
         }
 
+        // 離線回退的一鍵 +15：範圍同 GearQualityAllOp；熱通道可用時走
+        // 服務端（含無記錄背包裝備與不可增幅判定）。離線無 PVF 規則，
+        // 只跳過未淨化異次元（Type>=128）；已是目標類型且 >=+15 不降級。
+        public object GearPlus15Op(JsonElement p, string actor)
+        {
+            int charId = RequireCharId(p);
+            string mode = PStr(p, "mode") ?? "";
+            int attribute = PInt(p, "attribute", 0);
+            if ((mode != "reinforce" && mode != "amplify")
+                || (mode == "amplify" && (attribute < 1 || attribute > 4)))
+                throw new InvalidDataException("一鍵 +15 模式或增幅屬性無效，請刷新後重選。");
+            int targetType = mode == "amplify" ? attribute : 0;
+            string label = mode == "amplify"
+                ? "增幅" + new[] { "", "力量", "智力", "體力", "精神" }[attribute] + " +15"
+                : "強化 +15";
+            return EditChar(charId, "一鍵+15", actor, (root, c, state) =>
+            {
+                JsonObject craft = state["equipment_craft"] as JsonObject;
+                if (craft == null)
+                {
+                    craft = new JsonObject();
+                    state["equipment_craft"] = craft;
+                }
+                int total = 0, changed = 0, already = 0, skipped = 0;
+                void Apply(long slot, long item)
+                {
+                    string key = slot.ToString(CultureInfo.InvariantCulture);
+                    JsonObject rec = craft[key] as JsonObject;
+                    if (rec != null && GetLong(rec, "Item", 0) != item) return;
+                    total++;
+                    long type = rec == null ? 0 : GetLong(rec, "Type", 0);
+                    long level = rec == null ? 0 : GetLong(rec, "Upgrade", 0);
+                    if (type >= 128) { skipped++; return; }
+                    if (type == targetType && level >= 15) { already++; return; }
+                    if (rec == null)
+                    {
+                        rec = new JsonObject
+                        {
+                            ["Item"] = item, ["Type"] = 0, ["Value"] = 0, ["Upgrade"] = 0,
+                            ["Quality"] = 0, ["Myth"] = "", ["Gems"] = "", ["Emblems"] = null,
+                            ["EnchantCard"] = 0, ["EnchantStage"] = 0, ["Forge"] = 0,
+                            ["NoDisassembly"] = false, ["NoEpicExchange"] = false,
+                            ["GrowthUntil"] = 0, ["PurifiedSoul"] = false,
+                        };
+                        craft[key] = rec;
+                    }
+                    if (type != targetType) rec["Value"] = 0;
+                    rec["Type"] = targetType;
+                    rec["Upgrade"] = 15;
+                    changed++;
+                }
+                JsonArray worn = state["equipment"] as JsonArray;
+                if (worn != null)
+                    foreach (JsonArray row in worn.OfType<JsonArray>())
+                    {
+                        if (row.Count < 2) continue;
+                        long slot = NodeLong(row[0]), item = NodeLong(row[1]);
+                        if (item > 0) Apply(slot + 65536, item);
+                    }
+                JsonArray bag = state["inventory"] as JsonArray;
+                if (bag != null)
+                    foreach (JsonArray row in bag.OfType<JsonArray>())
+                    {
+                        if (row.Count < 3) continue;
+                        long slot = NodeLong(row[0]), item = NodeLong(row[1]), count = NodeLong(row[2]);
+                        if (item <= 0 || count != 1) continue;
+                        JsonObject rec = craft[slot.ToString(CultureInfo.InvariantCulture)] as JsonObject;
+                        if (rec == null || GetLong(rec, "Item", 0) != item) continue;
+                        Apply(slot, item);
+                    }
+                if (total == 0)
+                    throw new InvalidDataException("此角色目前無可調整的裝備。");
+                return new
+                {
+                    message = changed == 0
+                        ? "全部裝備已是" + label + "或不可調整（共 " + total + " 件，已達 "
+                            + already + " 件，跳過 " + skipped + " 件），無需調整。"
+                        : "一鍵" + label + "完成（共 " + total + " 件，調整 " + changed + " 件"
+                            + (already > 0 ? "，已達 +15 不降級 " + already + " 件" : "")
+                            + (skipped > 0 ? "，跳過 " + skipped + " 件" : "") + "）。",
+                    total,
+                    changed,
+                    already,
+                    skipped,
+                };
+            });
+        }
+
         private static long NodeLong(JsonNode n)
         {
             if (n == null) return 0;
@@ -926,7 +1014,12 @@ namespace GMWorkbench
             int slot = PInt(p, "slot", -1);
             int level = PInt(p, "level", -1);
             int forge = PInt(p, "forge", 0);
-            if (slot < 0 || level < 0 || level > 31 || forge < 0 || forge > 8)
+            // attribute：0=強化，1力量/2智力/3體力/4精神=增幅（與
+            // CraftState.Type 一致）；未送或送字串視為不改類型。
+            // 離線無 PVF 規則表，改造/不可增幅的拒絕只在熱通道做。
+            int attribute = PInt(p, "attribute", -1);
+            if (slot < 0 || level < 0 || level > 49 || forge < 0 || forge > 8
+                || attribute < -1 || attribute > 4)
                 throw new InvalidDataException("裝備已變化或屬性無效，請刷新後重選。");
             return EditChar(charId, "單件裝備", actor, (root, c, state) =>
             {
@@ -959,7 +1052,15 @@ namespace GMWorkbench
                     throw new InvalidDataException("裝備已變化或屬性無效，請刷新後重選。");
                 rec["Upgrade"] = level;
                 rec["Forge"] = forge;
-                return new { message = "裝備 #" + item + " 已調整為 +" + level + "。" };
+                if (attribute >= 0)
+                {
+                    if (GetLong(rec, "Type", 0) != attribute) rec["Value"] = 0;
+                    rec["Type"] = attribute;
+                }
+                int shown = attribute >= 0 ? attribute : (int)GetLong(rec, "Type", 0);
+                string label = shown == 0 ? "強化 +" + level
+                    : "增幅" + new[] { "", "力量", "智力", "體力", "精神" }[shown] + " +" + level;
+                return new { message = "裝備 #" + item + " 已調整為" + label + "。" };
             });
         }
 
