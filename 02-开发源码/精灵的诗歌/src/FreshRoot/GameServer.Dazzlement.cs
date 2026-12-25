@@ -102,9 +102,15 @@ public sealed partial class GameServer
         async Task Echo38() => await SendAsync(stream,s,0,38,
             Packets.GroundDeath((ushort)actor,0,[]),"dazzlement-death-replay38");
         if(actor>ushort.MaxValue) return;
-        if(body.Length<38 || body[37] is not (0 or 1) || !run.Active(s) ||
-            QuestObjects.IsObjectReport(body) ||
-            !Packets.BaseRoomMonsters(s.MapId).Any(x=>x.Item1==actor)) { await Echo38(); return; }
+        // actor 在房間怪表即認死亡：原 [37]/物件報告守衛會誤殺部分
+        // 怪的死亡報告（實測 7 隻只認 4 隻，清房判定永遠不滿，
+        // C45 過不了下一張）。物件報告的 actor 是物件代碼，不在表內。
+        if(!run.Active(s) ||
+            !Packets.BaseRoomMonsters(s.MapId).Any(x=>x.Item1==actor))
+        {
+            _log.Write($"DIAG dazzle-death-reject map={s.MapId} actor={actor} active={run.Active(s)} b37={(body.Length>37?body[37]:-1)}");
+            await Echo38(); return;
+        }
         if(!s.KilledByMap.TryGetValue(s.MapId,out var killed)) s.KilledByMap[s.MapId]=killed=new();
         bool fresh=killed.Add(actor);
         bool won=run.Won(s);

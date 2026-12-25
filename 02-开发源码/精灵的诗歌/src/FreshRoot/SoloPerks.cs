@@ -109,6 +109,18 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond)
                 "harlem-day-reset");
             Check(CharStore.AssaultDungeons.Length==7 && CharStore.IsAssault(7327) &&
                 !CharStore.IsAssault(7322) && !CharStore.IsAssault(530),"harlem-assault-set");
+            // 強襲專用包投影：任務圖6張、隱藏輪換週日7326/週五7325、
+            // 計數投影含隱藏已用（N1524/N1533/C1539 數據源）。
+            Check(CharStore.AssaultMissions.Length==6 &&
+                CharStore.AssaultHiddenByDay.Length==7 &&
+                CharStore.AssaultHiddenByDay[0]==7326 &&
+                CharStore.AssaultHiddenByDay[5]==7325,"assault-missions-hidden-rotation");
+            var fri=new DateTimeOffset(2026,12,25,12,0,0,TimeSpan.FromHours(8));
+            Check(CharStore.AssaultDayIndex(fri)==5,"assault-day-index-friday");
+            Check(CharStore.HarlemUsageAll(HarlemRow(
+                $"{{\"assault_day\":\"{day}\",\"assault_spent\":3,\"assault_hidden_spent\":1," +
+                $"\"daybreak_day\":\"{day}\",\"daybreak_spent\":1,\"daybreak_extra\":1}}"),now)
+                ==(3,0,1,1,1),"harlem-usage-all");
         }
         finally { Directory.Delete(root,true); }
         return "perks-selftest PASS black-diamond-always-on missing/file-off/broken paid-card-cost-0 linked-flip-same-index/no-duplicate";

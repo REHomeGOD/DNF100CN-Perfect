@@ -267,7 +267,7 @@ public sealed partial class CharStore
     // Entry requirements and the accepted quests share one saved character
     // update. A failed check or a changed character therefore costs nothing.
     internal CharRow PrepareQuestDungeon(CharRow row, uint dungeon, int difficulty, EpicQuests.Entry rule,
-        ActivityControl activities, bool privilege=false, bool ringStone=false)
+        ActivityControl activities, bool privilege=false, bool ringStone=false, bool hiddenAssault=false)
     {
         if (row == null) return null;
         var now = DateTimeOffset.UtcNow;
@@ -307,7 +307,7 @@ public sealed partial class CharStore
             }
             if (IsAssault(dungeon))
             {
-                var next = SpendAssaultEntry(state,now);
+                var next = SpendAssaultEntry(state,now,hiddenAssault);
                 if (next == null) return null;
                 state = next;
             }

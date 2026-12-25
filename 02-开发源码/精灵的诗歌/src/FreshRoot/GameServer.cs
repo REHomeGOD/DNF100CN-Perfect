@@ -2631,6 +2631,7 @@ public sealed partial class GameServer
         case 907: case 908: await HandleEquipmentEmblemAsync(stream,s,op,body);break;
         case 1788: await HandleBrightEmblemAsync(stream,s,body);break;
         case 81: case 1538: case 1733: case 1826: await HandleAdjustmentAsync(stream,s,op,body);break;
+        case 1539: await SelectAssaultAsync(stream,s,body);break;
         case 1632: await ReceivePrivilegeAsync(stream,s,body); break;
         case 1633: await TravelPrivilegeAsync(stream,s,body); break;
         case 1769: await RentPrivilegeAsync(stream,s,body); break;
@@ -4849,7 +4850,8 @@ public sealed partial class GameServer
                 : acceleration != null ? _store.EnterLevelAcceleration(entryBefore, acceleration)
                 : destiny!=null || growth != null || forest != null ? entryBefore : entryBefore!=null && s.Account==entryBefore.AccountId
                 ? _store.PrepareQuestDungeon(entryBefore,s.DungeonId,
-                    entryRule is { Difficulty: >=0 } ? entryRule.Difficulty : s.DungeonDifficulty, entryRule, Activities, FestivalDiscount(s),ringStone) : null;
+                    entryRule is { Difficulty: >=0 } ? entryRule.Difficulty : s.DungeonDifficulty, entryRule, Activities, FestivalDiscount(s),ringStone,
+                    hiddenAssault:s.AssaultPick is {Hidden:true} pick && pick.Mission==s.DungeonId) : null;
             if(entryAfter==null){
                 if(expeditionEntry!=null)
                 {

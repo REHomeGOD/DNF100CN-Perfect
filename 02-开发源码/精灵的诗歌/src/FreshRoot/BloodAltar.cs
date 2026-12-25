@@ -35,6 +35,8 @@ internal sealed partial class BloodAltar
     internal bool NeedChoice => Ultimate && Round is >=1 and <=5;
     internal byte Choice;
     internal bool Prepared;
+    internal bool Spawned;
+    internal int WaveGen;
 
     internal BloodAltar(int character,uint dungeon)
     {
@@ -135,6 +137,8 @@ internal sealed partial class BloodAltar
     {
         if (Active.Count!=0 || Won || RoomDone || !Prepared) return;
         Prepared=false;
+        Spawned=false;
+        WaveGen++;
         Choice=0;
         Round++;
         RoomDone=Won || !Ultimate && Round%5==0;
@@ -146,6 +150,8 @@ internal sealed partial class BloodAltar
         Room++;
         rows=Table(Map);
         Loaded=RoomDone=false;
+        Spawned=false;
+        WaveGen++;
         return true;
     }
 }
@@ -160,7 +166,11 @@ public sealed partial class GameServer
         run.Loaded=true;
         s.Phase="Dungeon";
         await SendFinishLoadingAsync(stream,s,"altar");
-        if (first) await SendAsync(stream,s,0,215,run.Interval(),"altar-interval215");
+        if (first)
+        {
+            await SendAsync(stream,s,0,215,run.Interval(),"altar-interval215");
+            ScheduleAltarWave(stream,s,run);
+        }
     }
 
     // 死亡確認 N38 必送（無掉落也送）：不送客戶端不移除屍體（白影）
@@ -197,7 +207,43 @@ public sealed partial class GameServer
         else if (run.RoomDone)
             await ActivityFeedbackAsync(stream,s,"本房间五轮试炼已完成，请从右侧进入下一个房间。");
         else
+        {
             await SendAsync(stream,s,0,215,run.Interval(),"altar-next215");
+            ScheduleAltarWave(stream,s,run);
+        }
+    }
+
+    // 客戶端 C258 只在首波發（實測 Round2 起不再發），後續波次靠
+    // 伺服器計時刷（95JP 同模型）：215 間隔到期直接 214+210，
+    // C258/C317 提前觸發與計時共用 Spawned 守衛不重刷。
+    private void ScheduleAltarWave(Stream stream,GameSession s,BloodAltar run)
+    {
+        int gen=run.WaveGen, round=run.Round;
+        int delay=run.NeedChoice ? 5000 : 3000;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delay);
+                if (s.Altar!=run || run.WaveGen!=gen || run.Round!=round) return;
+                await SpawnAltarWaveAsync(stream,s,run);
+            }
+            catch (Exception ex) { _log.Write($"DIAG altar-wave-timer failed: {ex.Message}"); }
+        });
+    }
+
+    private async Task SpawnAltarWaveAsync(Stream stream,GameSession s,BloodAltar run)
+    {
+        if (!run.Current(s) || run.Won || run.RoomDone || run.Spawned || run.Active.Count!=0) return;
+        if (run.NeedChoice && run.Choice==0) run.Choice=1;
+        run.Prepared=true;
+        if (run.StartRound() is not {} spawn) return;
+        run.Spawned=true;
+        var time=new List<byte>{1,(byte)(run.Round+1)};
+        Wire.PutU32(time,0);
+        Wire.PutU32(time,0);
+        await SendAsync(stream,s,0,214,time.ToArray(),"altar-round214");
+        await SendAsync(stream,s,0,210,spawn,"altar-enemies210");
     }
 
     private async Task HandleAltarAsync(Stream stream,GameSession s,ushort op,byte[] body)
@@ -241,16 +287,14 @@ public sealed partial class GameServer
             run.Choice=body[0];
             await SendAsync(stream,s,1,317,new byte[]{1,run.Choice},"altar-choice317");
         }
-        else if (op==258 && run.Waiting && body.Length==0 && !run.Prepared)
-            run.Prepared=true;
+        else if (op==258 && run.Waiting && body.Length==0 && !run.Spawned)
+        {
+            await SpawnAltarWaveAsync(stream,s,run);
+            return;
+        }
         else return;
 
-        if (run.StartRound() is not {} spawn) return;
-        var time=new List<byte>{1,(byte)(run.Round+1)};
-        Wire.PutU32(time,0);
-        Wire.PutU32(time,0);
-        await SendAsync(stream,s,0,214,time.ToArray(),"altar-round214");
-        await SendAsync(stream,s,0,210,spawn,"altar-enemies210");
+        await SpawnAltarWaveAsync(stream,s,run);
     }
 
     private async Task<bool> CreditAltarEnemyAsync(Stream stream,GameSession s,uint code)

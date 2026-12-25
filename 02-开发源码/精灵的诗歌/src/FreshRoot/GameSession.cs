@@ -25,6 +25,7 @@ public sealed class GameSession
     internal GriefTowerCN.Run Grief;
     internal SoulRushCN.Run SoulRush;
     internal BloodAltar Altar;
+    internal (uint Mission,bool Hidden)? AssaultPick;
     internal DazzlementCN.Run Dazzle;
     internal DazzlementCN.Page? DazzlePage;
     internal LostLandCN.Run Land;
