@@ -13,4 +13,5 @@
     <RestoreConfigFile>$(MSBuildProjectDirectory)/nuget.config</RestoreConfigFile>
     <RestorePackagesPath>$(MSBuildProjectDirectory)/.nuget/packages</RestorePackagesPath>
   </PropertyGroup>
+  <ItemGroup><EmbeddedResource Include="quest-names.json" /></ItemGroup>
 </Project>

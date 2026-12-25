@@ -603,15 +603,41 @@ public sealed class GmApplication
 		List<uint> list = (from q in CharStore.GetCompletedQuests(charRow)
 			orderby q
 			select q).ToList();
+		JsonElement state = default;
+		try { state = JsonDocument.Parse(charRow.StateJson).RootElement.Clone(); } catch { }
+		string Progress(uint q)
+		{
+			if (state.ValueKind != JsonValueKind.Object) return "";
+			string key = q.ToString();
+			if (state.TryGetProperty("npc_quest_ready", out var ready)
+				&& ready.ValueKind == JsonValueKind.Object
+				&& ready.TryGetProperty(key, out var rv) && rv.ValueKind == JsonValueKind.True)
+				return "可交付";
+			foreach (string field in new[] { "epic_hunt_counts", "quest_clear_counts" })
+				if (state.TryGetProperty(field, out var map)
+					&& map.ValueKind == JsonValueKind.Object
+					&& map.TryGetProperty(key, out var v))
+					return "進度 " + v.GetRawText();
+			return "";
+		}
 		return new
 		{
 			characterId = charRow.Id,
 			online = _game.IsOnline(charRow.Id),
-			active = acceptedQuests.Select((uint q, int i) => new
+			active = acceptedQuests.Select((uint q, int i) =>
 			{
-				slot = i,
-				questId = (int)q,
-				triggerValue = 0
+				var info = QuestCatalog.GmInfo(q);
+				return new
+				{
+					slot = i,
+					questId = (int)q,
+					name = info.Name,
+					grade = info.Grade,
+					minLevel = info.Min,
+					maxLevel = info.Max,
+					progress = Progress(q),
+					triggerValue = 0
+				};
 			}).ToArray(),
 			dungeons = QuestCatalog.PreviewDungeons(charRow),
 			completedCount = list.Count,

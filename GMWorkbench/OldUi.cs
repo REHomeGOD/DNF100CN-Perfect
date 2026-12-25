@@ -244,6 +244,7 @@ th{background:#f8fafc;color:#475569;font-weight:600}
         <div class="card">
           <h3>任務管理 <button id="btn-q-load" class="sm" type="button">讀取任務狀態</button></h3>
           <div id="q-summary" class="hint" style="margin-bottom:10px">點擊「讀取任務狀態」檢視進行中與已完成任務。</div>
+          <div id="q-list" class="scroll-box" style="max-height:420px;padding:8px;margin-bottom:10px">尚未讀取已接任務。</div>
           <div class="row">
             <button id="btn-q-level" class="pri" type="button">一鍵完成當前等級範圍主線任務</button>
           </div>
@@ -535,14 +536,25 @@ $('btn-tut-all').onclick = async () => {
   try{ const r=await api('/api/tutorial/finish',{characterId:0}); toast('已檢查 '+r.data.checkedCount+' 名角色，補標記 '+r.data.updatedCount+' 名'); refreshAll(); }catch(e){ toast(e.message,'err'); }
 };
 
-$('btn-q-load').onclick = async () => {
-  try{
-    const cid=needChar();
-    const r=await gm('quests',{characterId:cid});
-    const d=r.data||{};
-    $('q-summary').innerHTML = '進行中任務：<b>'+(d.active||[]).length+'</b> 個 · 已完成任務：<b>'+(d.completedCount||0)+'</b> 個';
-  }catch(e){ toast(e.message,'err'); }
+async function loadQuests(){
+  const cid=needChar();
+  const r=await gm('quests',{characterId:cid});
+  const d=r.data||{};
+  const list=d.active||[];
+  $('q-summary').innerHTML = '進行中任務：<b>'+list.length+'</b> 個 · 已完成任務：<b>'+(d.completedCount||0)+'</b> 個';
+  $('q-list').innerHTML = list.length ? list.map(q=>{
+    const meta=[q.grade, q.minLevel?('Lv.'+q.minLevel+(q.maxLevel&&q.maxLevel<10000?('-'+q.maxLevel):'+')):'', q.progress].filter(Boolean).join(' · ');
+    return '<div class="row" style="justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--line)">'+
+      '<span>'+esc(q.name||'(無名稱)')+' <code>ID '+q.questId+'</code>'+(meta?'<br><span class="hint">'+esc(meta)+'</span>':'')+'</span>'+
+      '<span><button class="sm pri" onclick="completeQuest('+q.questId+')">完成</button> '+
+      '<button class="sm" onclick="fillQuest('+q.questId+')">填入ID</button></span></div>';
+  }).join('') : '<div class="hint">目前沒有已接任務</div>';
+}
+window.fillQuest = id => { $('q-id').value=id; };
+window.completeQuest = async id => {
+  try{ const cid=needChar(); await gm('quest-complete',{characterId:cid, questId:id}); toast('任務 '+id+' 已標記完成'); loadQuests(); }catch(e){ toast(e.message,'err'); }
 };
+$('btn-q-load').onclick = async () => { try{ await loadQuests(); }catch(e){ toast(e.message,'err'); } };
 $('btn-q-level').onclick = async () => {
   try{
     const cid=needChar();
@@ -550,14 +562,14 @@ $('btn-q-level').onclick = async () => {
     const token = prev.data && prev.data.token;
     if(!token) throw new Error('目前沒有可批次完成的等級範圍任務');
     await gm('quest-level',{characterId:cid, token, awaken:false, faction:0});
-    toast('已完成等級範圍內主線任務，任務欄即時刷新');
+    toast('已完成等級範圍內主線任務，任務欄即時刷新'); loadQuests();
   }catch(e){ toast(e.message,'err'); }
 };
 $('btn-q-comp').onclick = async () => {
-  try{ const cid=needChar(); const qid=Number($('q-id').value); await gm('quest-complete',{characterId:cid, questId:qid}); toast('任務 '+qid+' 已標記完成'); }catch(e){ toast(e.message,'err'); }
+  try{ const cid=needChar(); const qid=Number($('q-id').value); await gm('quest-complete',{characterId:cid, questId:qid}); toast('任務 '+qid+' 已標記完成'); loadQuests(); }catch(e){ toast(e.message,'err'); }
 };
 $('btn-q-uncomp').onclick = async () => {
-  try{ const cid=needChar(); const qid=Number($('q-id').value); await gm('quest-uncomplete',{characterId:cid, questId:qid}); toast('任務 '+qid+' 已取消完成'); }catch(e){ toast(e.message,'err'); }
+  try{ const cid=needChar(); const qid=Number($('q-id').value); await gm('quest-uncomplete',{characterId:cid, questId:qid}); toast('任務 '+qid+' 已取消完成'); loadQuests(); }catch(e){ toast(e.message,'err'); }
 };
 $('btn-cnt-load').onclick = async () => {
   try{

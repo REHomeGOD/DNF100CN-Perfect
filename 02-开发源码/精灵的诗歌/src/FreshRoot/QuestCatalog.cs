@@ -352,6 +352,10 @@ public static partial class QuestCatalog
         var row = new CharRow(1,"selftest",0,"quest-selftest",100,0,
             "{\"grow_type\":49,\"accepted_quests\":[8886,17004,12450,8665],"
             +"\"completed_quests\":[8884,8885,17000]}");
+        // GM 已接清單名稱/類型:8886 須有名稱,目錄任務名稱全覆蓋。
+        if (QuestName(8886).Length == 0 || GmInfo(8886).Grade.Length == 0
+            || Quests.Value.Any(q => QuestName(q.Id).Length == 0))
+            throw new InvalidOperationException("quest-selftest FAIL gm-name");
         var active = EffectiveAccepted(row, CharStore.GetAcceptedQuests(row));
         foreach (uint id in new uint[]{8886,17004,12450,8665})
             if (!active.Contains(id))

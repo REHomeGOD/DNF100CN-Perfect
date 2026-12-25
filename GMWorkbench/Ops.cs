@@ -425,6 +425,37 @@ namespace GMWorkbench
 
         // ---- quests -----------------------------------------------------------
 
+        // 任務名稱表(啟動器任務名稱.js 2941 筆)內嵌,離線讀取也顯示名字;
+        // 在線熱通道由遊戲服回傳名稱/類型/等級,兩邊欄位一致。
+        private static readonly Lazy<Dictionary<string, string>> QuestNames =
+            new Lazy<Dictionary<string, string>>(() =>
+            {
+                try
+                {
+                    var asm = typeof(GameStore).Assembly;
+                    using (Stream input = asm.GetManifestResourceStream(
+                        asm.GetManifestResourceNames().Single(n => n.EndsWith("quest-names.json"))))
+                        return JsonSerializer.Deserialize<Dictionary<string, string>>(input)
+                            ?? new Dictionary<string, string>();
+                }
+                catch { return new Dictionary<string, string>(); }
+            });
+
+        internal static string QuestName(long id) =>
+            QuestNames.Value.TryGetValue(id.ToString(), out string n) ? n : "";
+
+        private static string QuestProgress(JsonObject state, long id)
+        {
+            string key = id.ToString();
+            if (state["npc_quest_ready"] is JsonObject ready
+                && ready[key] is JsonValue rv && rv.TryGetValue<bool>(out bool b) && b)
+                return "可交付";
+            foreach (string field in new[] { "epic_hunt_counts", "quest_clear_counts" })
+                if (state[field] is JsonObject map && map[key] != null)
+                    return "進度 " + map[key].ToJsonString();
+            return "";
+        }
+
         public object QuestsData(JsonElement p)
         {
             int charId = RequireCharId(p);
@@ -438,7 +469,12 @@ namespace GMWorkbench
             {
                 characterId = charId,
                 online = false,
-                active = active.Select((q, i) => new { slot = i, questId = q, triggerValue = 0 }).ToArray(),
+                active = active.Select((q, i) => new
+                {
+                    slot = i, questId = q, name = QuestName(q), grade = "",
+                    minLevel = 0, maxLevel = 0, progress = QuestProgress(state, q),
+                    triggerValue = 0
+                }).ToArray(),
                 completedCount = done.Count,
                 completed = done.ToArray(),
             };
