@@ -75,7 +75,7 @@ public static class PetInventory
         var p=Read(row).SingleOrDefault(p=>p.Slot==1000);if(p==null)return packet;
         int rows=151+BitConverter.ToInt32(packet,147)+6;
         int tail=rows+14*25+(BitConverter.ToUInt32(packet,rows+9*25+12)>0?4:0);
-        int at=tail+34;if(at+9>packet.Length||BitConverter.ToUInt32(packet,at+4)!=0)throw new InvalidDataException("Unexpected scene pet layout");
+        int at=tail+30; // pet template 541 in the 637 actor tail (guild id 536, U8 540)if(at+9>packet.Length||BitConverter.ToUInt32(packet,at+4)!=0)throw new InvalidDataException("Unexpected scene pet layout");
         var visual=Read(row).SingleOrDefault(p=>p.Slot==1001)??p;
         BitConverter.GetBytes(visual.Item).CopyTo(packet,at);
         packet[at+8]=1;

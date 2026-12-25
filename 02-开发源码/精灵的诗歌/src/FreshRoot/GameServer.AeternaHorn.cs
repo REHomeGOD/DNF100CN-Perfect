@@ -48,7 +48,7 @@ public sealed partial class GameServer
     private void WriteSpeechStanding(byte[] template,GameSession s)
     {
         if(template.Length==637 && s.Selected is {} row)
-            BitConverter.GetBytes(_store.SpeechStanding(row)).CopyTo(template,556);
+            BitConverter.GetBytes(_store.SpeechStanding(row)).CopyTo(template,552);
     }
 
     private byte[]? HornSpeech(GameSession s,CharRow speaker,string text,byte kind)

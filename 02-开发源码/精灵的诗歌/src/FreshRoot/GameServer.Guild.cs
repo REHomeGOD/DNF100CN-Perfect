@@ -58,19 +58,21 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,70,Packets.GuildInfo(view,online),"guild-info70");
         await SendAsync(stream,s,0,1819,Packets.GuildHall(view.Group),"guild-hall1819");
     }
-    // 110cn LocalEntryPackets.Mode0 / 95JP TownPackets.Actor guild
-    // projection, mapped onto the 637 template anchors (pet template
-    // 545, guild name length 560, mark 564, U32(1) 570, expert 577;
-    // overhead guild name verified in game 2026-12-24): appearance
-    // rows end 511, clone/reserved 511-522, name tag 523-530, two
-    // reserved U32(-1) at 531/535, U8 539, guild id 540-543, U8 544,
-    // pet template 545, pet name length 549, enabled/premium/black
-    // 553-555, blacklist count 556-559, guild name DSTR at 560, mark
-    // after the name. Writing the id also at 536 (the earlier
-    // double-write) corrupted the second -1 slot into id<<8; write
-    // only 540 and restore the native -1 slots. Written at the
-    // fixed-layout stage; later aura, pet-name and actor-name
-    // insertions shift the tail together.
+    // 95JP TownPackets.Actor guild projection on the 637 template.
+    // The template's native tail values pin this chain exactly:
+    // U8(1) at 570 (after mark/U16/U32), visibility 4 at 605,
+    // stamina 100 at 610, tree FF at 619. Appearance rows end 511,
+    // reserved 511-518, clone title 519-522, zero 523-526, name tag
+    // 527-534, U8 535, guild id 536-539, U8 540, pet template
+    // 541-544, pet name length 545, enabled/premium/black 549-551,
+    // blacklist count 552-555, guild name DSTR at 556, mark 560
+    // (after the inserted name). The cb02935 chain (+4: id only at
+    // 540, -1 slots at 531/535, name at 560) left the actor guild
+    // id reading 0x00FFFFFF, so the client discarded the member
+    // list, directory and ranking for a mismatched guild and the
+    // sidebar stayed on placeholders. Written at the fixed-layout
+    // stage; later aura, pet-name and actor-name insertions shift
+    // the tail together.
     private byte[] WriteSceneGuild(byte[] template,GameSession s)
     {
         if(template.Length!=637||template[160]!=14||s.Selected is not {} row)return template;
@@ -80,17 +82,15 @@ public sealed partial class GameServer
             .GetBytes(view.Group.Name);}
         catch(EncoderFallbackException){return template;}
         if(name.Length==0||name.Length>14)return template;
-        BitConverter.GetBytes(uint.MaxValue).CopyTo(template,531);
-        BitConverter.GetBytes(uint.MaxValue).CopyTo(template,535);
-        template[539]=0;
-        BitConverter.GetBytes((uint)view.Group.Id).CopyTo(template,540);
-        template[544]=0;
-        BitConverter.GetBytes(1u).CopyTo(template,564); // mark; no mark in the 1.1 save
+        template[535]=0;
+        BitConverter.GetBytes((uint)view.Group.Id).CopyTo(template,536);
+        template[540]=0;
+        BitConverter.GetBytes(1u).CopyTo(template,560); // mark; no mark in the 1.1 save
         byte[] result=new byte[template.Length+name.Length];
-        template.AsSpan(0,560).CopyTo(result);
-        BitConverter.GetBytes(name.Length).CopyTo(result,560);
-        name.CopyTo(result,564);
-        template.AsSpan(564).CopyTo(result.AsSpan(564+name.Length));
+        template.AsSpan(0,556).CopyTo(result);
+        BitConverter.GetBytes(name.Length).CopyTo(result,556);
+        name.CopyTo(result,560);
+        template.AsSpan(560).CopyTo(result.AsSpan(560+name.Length));
         return result;
     }
     private async Task GuildInventoryAsync(Stream stream,GameSession s,CharRow before,GuildReply result)

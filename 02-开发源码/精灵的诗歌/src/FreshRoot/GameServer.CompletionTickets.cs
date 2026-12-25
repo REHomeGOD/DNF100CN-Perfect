@@ -58,5 +58,11 @@ public sealed partial class GameServer {
   if((CharStore.GetGrowType(before)>>4)==0&&events.Length==0){s.TicketProjectionCharacter=before.Id;return;}
   var updated=_store.ReconcileCompletionTickets(before);if(updated==null)return;
   ApplyTicketRow(s,updated);await ProjectCompletionTicketsAsync(stream,s,events);
+  // This ticket actor rebuild (C31, right after channel-ready) is the
+  // last actor refresh of town entry and clears the guild sidebar
+  // construction cache installed by GuildLoginAsync, freezing the
+  // abcdefghi/000/999/GUILDBIRTH placeholders. Reinstall it after.
+  if(_store.GuildFor(s.Selected,DateTimeOffset.UtcNow) is {} guildView)
+   await GuildShowAsync(stream,s,guildView,entered:true);
  }
 }

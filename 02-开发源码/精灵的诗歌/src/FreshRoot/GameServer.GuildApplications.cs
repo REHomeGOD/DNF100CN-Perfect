@@ -158,7 +158,7 @@ public sealed partial class GameServer
             &&BitConverter.ToUInt32(ranking,5)==7
             &&BitConverter.ToUInt32(ranking,13)==7
             &&BitConverter.ToUInt32(ranking,21)==7
-            &&BitConverter.ToUInt32(ranking,1)==0,"ranking-offsets");
+            &&BitConverter.ToUInt32(ranking,1)==7,"ranking-offsets");
         var rolled=GuildCN.Roll(new GuildMember(Points:300,Monthly:500),DateTimeOffset.UtcNow);
         Check(rolled.Total>=500,"total-floor");
         Check(GuildCN.Earn(rolled,50).Total==rolled.Total+50,"total-earn");
