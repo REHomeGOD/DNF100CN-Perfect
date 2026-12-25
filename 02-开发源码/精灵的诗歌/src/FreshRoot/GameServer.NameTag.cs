@@ -23,7 +23,7 @@ public sealed partial class GameServer
     {
         const int tail=151+4+6+14*25;
         if (template.Length==637 && template[160]==14)
-            WriteNameTag(template,tail+16,row); // reserved/clone/zero 511-526, tag 527-534 (guild tail chain)
+            WriteNameTag(template,tail+12,row); // clone/reserved 511-522, tag 523-530 (guild tail chain)
     }
 
     // Mode1Dynamic always ends in a 26-byte equipment suffix followed by
