@@ -2349,7 +2349,6 @@ public sealed partial class GameServer
         await PublishAuctionServicesAsync(stream,s);
 		s.Phase = "Town";
         s.TownAvatarRefreshPending = false;
-        await GuildLoginAsync(stream,s);
         await SyncFestivalRaidReceiptsAsync(s);
         await SaveRecommendedClear03Async(s,booked:true,entering:true);
         await RefreshForestSpiceAsync(stream,s,FestivalDay(DateTimeOffset.UtcNow));
@@ -2373,6 +2372,11 @@ public sealed partial class GameServer
         // 客戶端建城鎮場景時重建鍵位/選項表，會清掉選角階段下發的設置；
         // 進城下發尾部重發已保存的快捷鍵與選項，否則快捷鍵無法記憶。
         await RestoreNativeOptionsAsync(stream,s,"town-restore");
+        // Guild cache last: the privilege/ticket actor refreshes above
+        // rebuild the actor and clear the guild detail cache the
+        // sidebar construction reads (name/members/rank/birth froze
+        // on placeholders when guild login ran before them).
+        await GuildLoginAsync(stream,s);
 	}
 
     private bool CanRetryWisdom(GameSession s) => s.Selected != null && s.Account == s.Selected.AccountId &&
@@ -2426,6 +2430,11 @@ public sealed partial class GameServer
         // 地下城回城同樣重建場景，重發已保存快捷鍵/選項（登入進城由 TownBurst 尾部處理）。
         if (s.Phase=="Town" && phaseBefore=="Dungeon")
             await RestoreNativeOptionsAsync(stream,s,"return-restore");
+        // Dungeon return rebuilds the actor too; reinstall the guild
+        // sidebar cache after it (see GuildShowAsync).
+        if (s.Phase=="Town" && phaseBefore=="Dungeon" && CurrentPlayer(s) &&
+            _store.GuildFor(s.Selected,DateTimeOffset.UtcNow) is {} guildReturn)
+            await GuildShowAsync(stream,s,guildReturn);
         // Track actual fatigue spent on this entry even when there is no pet.
         if(op is 16 or 45 or 1858 && before!=null && s.Selected?.Id==before.Id &&
            s.Phase is "DungeonSelect" or "Dungeon" && (GmPanelRates.FreeFatigue || CharStore.GetFatigue(before)>CharStore.GetFatigue(s.Selected)))

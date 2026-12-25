@@ -19,17 +19,6 @@ public static partial class Packets
     // carried the character id, grade rows started at the leader, the
     // reform block carried crystals/tier/coins), so the client left the
     // guild window on its abcdefghi/000/999/2999 placeholders.
-    // TEMPORARY sentinel build (2026-12-25): left panel still on
-    // abcdefghi/000/999/GUILDBIRTH after 9f16bbc although login+open
-    // logs prove ACK737/ACK1498/N127/N70/N1819 all sent in order and
-    // every layout matches 95JP/110cn native100. Each candidate
-    // source now carries a distinct recognizable wire-only value
-    // (save untouched) so one screenshot identifies which packet the
-    // sidebar actually reads: N70 S70NAME/711/712, ACK737
-    // S737NAME/737/732, ACK1498 ranks 741/742/743, N58 S58NAME,
-    // ACK140 S140NAME, actor SACTOR, directory S1446NAME/746.
-    // Remove by flipping this flag once identified.
-    internal static readonly bool GuildSentinel=true;
     private static byte[] GuildPayload(Action<BinaryWriter> write)
     {
         using var ms=new MemoryStream();
@@ -70,7 +59,7 @@ public static partial class Packets
         GuildText(w,name,30);GuildText(w,GuildTrim(memo,20),20);});
     internal static byte[] GuildCreated(GuildGroup g)=>GuildPayload(w=>{w.Write(g.Id);GuildText(w,g.Name,49);});
     internal static byte[] GuildEntered(GuildGroup g,CharRow row)=>GuildPayload(w=>{
-        w.Write(g.Id);w.Write(row.Id);GuildText(w,GuildSentinel?"S58NAME":g.Name,30);GuildText(w,row.Name,30);
+        w.Write(g.Id);w.Write(row.Id);GuildText(w,g.Name,30);GuildText(w,row.Name,30);
     });
     // ACK153 seceded: U8(1), kind (1 leave / 2 expel), guild, U8(1), target.
     internal static byte[] GuildExit(string guild,string target,bool removed)=>GuildPayload(w=>{
@@ -82,10 +71,10 @@ public static partial class Packets
     internal static byte[] GuildInfo(GuildView view,int online=0)=>GuildPayload(w=>{
         var g=view.Group;
         byte grade=GuildGrade(view);
-        GuildText(w,GuildSentinel?"S70NAME":g.Name,49);
+        GuildText(w,g.Name,49);
         w.Write((byte)(grade==1?1:0));w.Write((byte)0);
-        w.Write((ushort)(GuildSentinel?711:view.Members.Length));w.Write((byte)0);
-        GuildText(w,GuildSentinel?"S70NOTICE":GuildTrim(g.Notice,255),255);
+        w.Write((ushort)view.Members.Length);w.Write((byte)0);
+        GuildText(w,GuildTrim(g.Notice,255),255);
         var (cls0,level0)=GuildReform(g);
         // 95JP GuildPackets.Information semantics for the legacy slots
         // 110cn writes empty: level byte, mark, experience, master name
@@ -94,13 +83,13 @@ public static partial class Packets
         // online left the sidebar on abcdefghi / online-000.
         string intro=g.Introduction.Length!=0?g.Introduction:
             g.Notice.Length!=0?g.Notice:"欢迎加入"+g.Name;
-        w.Write(GuildSentinel?(byte)7:level0);w.Write((byte)0);w.Write((byte)0);
-        w.Write(GuildSentinel?13:1); // guild mark; the 1.1 save has no mark, 1 is the native default slot value
-        w.Write(GuildSentinel?710001:Math.Max(0,g.Xp)); // legacy experience slot (95JP), not funds
-        GuildText(w,GuildSentinel?"S70M1":GuildTrim(view.Leader.Name,1023),1023);
-        GuildText(w,GuildSentinel?"S70M2":GuildTrim(view.Leader.Name,16),16);
-        w.Write((ushort)(GuildSentinel?712:Math.Clamp(online,0,ushort.MaxValue)));
-        GuildText(w,GuildSentinel?"S70INTRO":GuildTrim(intro,255),255); // promotion
+        w.Write(level0);w.Write((byte)0);w.Write((byte)0);
+        w.Write(1); // guild mark; the 1.1 save has no mark, 1 is the native default slot value
+        w.Write(Math.Max(0,g.Xp)); // legacy experience slot (95JP), not funds
+        GuildText(w,GuildTrim(view.Leader.Name,1023),1023);
+        GuildText(w,GuildTrim(view.Leader.Name,16),16);
+        w.Write((ushort)Math.Clamp(online,0,ushort.MaxValue));
+        GuildText(w,GuildTrim(intro,255),255); // promotion
         string[] names=["","会长","副会长","高级会员","普通会员","新进会员"];
         for(int n=0;n<names.Length;n++)
         {
@@ -108,18 +97,22 @@ public static partial class Packets
             var label=new byte[24];Encoding.GetEncoding(54936).GetBytes(names[n]).CopyTo(label,0);
             w.Write(label);
         }
-        w.Write((byte)0); // purchased contents; none in the 1.1 save
+        // Purchased contents: 95JP Benefits always ends with the
+        // type-6 row carrying the member limit in its last U32;
+        // writing an empty block left the sidebar capacity on the
+        // 999 placeholder. Row: type U8, state U32, flag U8, value U32.
+        w.Write((byte)1);w.Write((byte)6);w.Write(0);w.Write((byte)0);w.Write(GuildCN.MemberLimit);
         // Native100 fixed 28-byte block.
         w.Write(0);w.Write((byte)0);w.Write(0);w.Write((byte)0);
         w.Write(0);w.Write(0);w.Write(0);w.Write(0);w.Write((ushort)0);
         w.Write((byte)0);w.Write((byte)0);
         w.Write(g.Tags); // recruitment tags
         w.Write(g.JoinMode); // recruitment mode
-        w.Write(GuildSentinel?2000000000:g.Created);
-        var (cls,level)=GuildSentinel?((byte)3,(byte)7):(cls0,level0);
-        w.Write((uint)cls);w.Write((uint)level);w.Write(GuildSentinel?710004000L:(long)Math.Max(0,g.Xp));
-        w.Write(GuildSentinel?710005:0); // today's guild experience
-        w.Write(GuildSentinel?710002:Math.Max(0,g.Funds));w.Write(GuildSentinel?710003:Math.Max(0,g.Crystals));w.Write((byte)0);
+        w.Write(g.Created);
+        var (cls,level)=(cls0,level0);
+        w.Write((uint)cls);w.Write((uint)level);w.Write((long)Math.Max(0,g.Xp));
+        w.Write(0); // today's guild experience
+        w.Write(Math.Max(0,g.Funds));w.Write(Math.Max(0,g.Crystals));w.Write((byte)0);
     });
     // N1819 guild hall snapshot: fixed 128 bytes, eight NPC rows
     // (id/level/upgrade-ends/contract-ends). Only the guardian stone
@@ -141,15 +134,7 @@ public static partial class Packets
     // panel ranking figures on the 000/999 placeholders.
     internal static byte[] GuildRanking(uint rank)=>GuildPayload(w=>{
         var body=new byte[117];body[0]=1;
-        if(GuildSentinel)
-        {
-            foreach(var (at,value) in new[]{(5,741u),(13,742u),(21,743u)})
-            {
-                BitConverter.GetBytes(value).CopyTo(body,at);
-                BitConverter.GetBytes((float)value).CopyTo(body,at+4);
-            }
-        }
-        else foreach(int at in new[]{5,13,21})
+        foreach(int at in new[]{5,13,21})
             BitConverter.GetBytes(rank).CopyTo(body,at);
         w.Write(body);
     });
@@ -165,7 +150,7 @@ public static partial class Packets
     // level is the U16 after the memo, grade sits after the channel.
     internal static byte[] GuildMembers(GuildView v,Func<int,byte> channel,bool all)=>GuildPayload(w=>{
         w.Write((byte)1);w.Write(v.Group.Id);
-        GuildText(w,GuildSentinel?"S140NAME":v.Group.Name,30);
+        GuildText(w,v.Group.Name,30);
         w.Write((ushort)v.Members.Length);w.Write((ushort)v.Members.Length);
         foreach(var (r,person) in v.Members)
         {
@@ -221,9 +206,9 @@ public static partial class Packets
         {
             var g=row.Group;
             w.Write(g.Id);w.Write((byte)0);w.Write(0);
-            w.Write((ushort)(GuildSentinel?746:Math.Min(ushort.MaxValue,row.Members)));w.Write(1); // mark
-            GuildText(w,GuildSentinel?"S1446NAME":g.Name,255);GuildText(w,GuildSentinel?"S1446LEAD":row.Leader,255);
-            GuildText(w,GuildSentinel?"S1446INTRO":GuildTrim(g.Notice,255),255);
+            w.Write((ushort)Math.Min(ushort.MaxValue,row.Members));w.Write(1); // mark
+            GuildText(w,g.Name,255);GuildText(w,row.Leader,255);
+            GuildText(w,GuildTrim(g.Notice,255),255);
             w.Write(0);
             var (cls,level)=GuildReform(g);
             w.Write(cls);w.Write(level);

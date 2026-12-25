@@ -29,23 +29,26 @@ public sealed partial class GameServer
     // Sidebar construction reads only already-installed caches (95JP
     // GuildPanelHandler: ranking reply is sent before N70 on refresh
     // and member list, because the ranking callback never rebuilds an
-    // open sidebar). The placeholder group (abcdefghi name, 000/000,
-    // online 000, 999/999, GUILDBIRTH) survived installing ACK1498 +
-    // N70 at login and ACK737 only on C339: the master name then
-    // live-updated from the detail struct, but name/counts/birth are
-    // construction-only, and at first window open the ACK737 detail
-    // cache (the only struct carrying name + members + capacity +
-    // rank + creation time together) had never been installed, since
-    // login never sent it and the client never asks C737 on open
-    // (open sequence is C339/C352/C140/C1498/C1774/C1294). Install
-    // the detail struct on every show, login included, before the
-    // ranking; grade N127 goes before N70 as in 95JP JoinedAsync
-    // (N58, actor, N127, N70). Entered also sends N58 first, which
-    // builds the joined state.
+    // open sidebar). Sentinel build 2026-12-25 proved N70 is consumed
+    // live (notice/master/funds/class-level updated on open) while
+    // name/members/rank/birth stayed on the abcdefghi/000/999/
+    // GUILDBIRTH placeholders: those four are construction-only, and
+    // the cache installed at login was cleared again by the actor
+    // refreshes (privilege/ticket Mode0+Mode1) that town init sent
+    // after GuildLoginAsync, so the first window construction froze
+    // the placeholders for the session. GuildLoginAsync therefore
+    // runs at the very end of town init, and entered shows follow
+    // 95JP JoinedAsync order (N58, actor, N127, N70) with the
+    // ACK737 detail + ACK1498 ranking caches installed between the
+    // actor and N70, so every construction field is cached before
+    // the first open and nothing rebuilds the actor after it.
     private async Task GuildShowAsync(Stream stream,GameSession s,GuildView view,bool entered=false)
     {
         if(entered&&s.Selected is {} row)
+        {
             await SendAsync(stream,s,0,58,Packets.GuildEntered(view.Group,row),"guild-entered58");
+            await SendAsync(stream,s,0,2,UserInfo637For(s,2),"guild-entered-actor2");
+        }
         await SendAsync(stream,s,1,737,GuildApplicationPackets.Details(
             new GuildDirectoryEntry(view.Group,view.Leader,view.Members.Length),
             _store.GuildRank(view.Group.Id)),"guild-detail737");
@@ -55,38 +58,34 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,70,Packets.GuildInfo(view,online),"guild-info70");
         await SendAsync(stream,s,0,1819,Packets.GuildHall(view.Group),"guild-hall1819");
     }
-    // 110cn LocalEntryPackets.Mode0 actor guild projection: guild id
-    // after the name-tag/reserved slots and before the pet section,
-    // guild name DSTR + mark after the pet section and before the
-    // U32(1)/expert-job tail. Anchors in the 637 template: name tag
-    // 519, pet 545, U32(1) 570, expert 577, giving name length 560,
-    // mark 564 (verified in game 2026-12-24; the earlier 562/566
-    // shifted the left panel) and the overhead guild name renders.
-    // The guild id slot is not pinned by those anchors: counting
-    // back from the pet template at 545 (pet section is empirically
-    // correct, do not move it) through U8 + guildId gives 540,
-    // while counting forward from the name tag at 519 through
-    // expiry + two reserved U32 + U8 gives 536, with four unaccounted
-    // bytes either before the id or between its flag byte and the
-    // pet. Writing only 536 left the sidebar name/counts/birth on
-    // placeholders while the overhead name showed, consistent with
-    // the actor guild cache keyed by an id slot that stayed 0.
-    // Write the id at both candidate slots (536 and 540); neither
-    // touches the pet section at 545. Written at the fixed-layout
-    // stage; later aura, pet-name and actor-name insertions shift
-    // the tail together.
+    // 110cn LocalEntryPackets.Mode0 / 95JP TownPackets.Actor guild
+    // projection, mapped onto the 637 template anchors (pet template
+    // 545, guild name length 560, mark 564, U32(1) 570, expert 577;
+    // overhead guild name verified in game 2026-12-24): appearance
+    // rows end 511, clone/reserved 511-522, name tag 523-530, two
+    // reserved U32(-1) at 531/535, U8 539, guild id 540-543, U8 544,
+    // pet template 545, pet name length 549, enabled/premium/black
+    // 553-555, blacklist count 556-559, guild name DSTR at 560, mark
+    // after the name. Writing the id also at 536 (the earlier
+    // double-write) corrupted the second -1 slot into id<<8; write
+    // only 540 and restore the native -1 slots. Written at the
+    // fixed-layout stage; later aura, pet-name and actor-name
+    // insertions shift the tail together.
     private byte[] WriteSceneGuild(byte[] template,GameSession s)
     {
         if(template.Length!=637||template[160]!=14||s.Selected is not {} row)return template;
         if(_store.GuildFor(row,DateTimeOffset.UtcNow) is not {} view||view.Group.Id<=0)return template;
         byte[] name;
         try{name=Encoding.GetEncoding(54936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback)
-            .GetBytes(Packets.GuildSentinel?"SACTOR":view.Group.Name);}
+            .GetBytes(view.Group.Name);}
         catch(EncoderFallbackException){return template;}
         if(name.Length==0||name.Length>14)return template;
-        BitConverter.GetBytes((uint)view.Group.Id).CopyTo(template,536);
+        BitConverter.GetBytes(uint.MaxValue).CopyTo(template,531);
+        BitConverter.GetBytes(uint.MaxValue).CopyTo(template,535);
+        template[539]=0;
         BitConverter.GetBytes((uint)view.Group.Id).CopyTo(template,540);
-        BitConverter.GetBytes(Packets.GuildSentinel?13u:1u).CopyTo(template,564); // mark; no mark in the 1.1 save
+        template[544]=0;
+        BitConverter.GetBytes(1u).CopyTo(template,564); // mark; no mark in the 1.1 save
         byte[] result=new byte[template.Length+name.Length];
         template.AsSpan(0,560).CopyTo(result);
         BitConverter.GetBytes(name.Length).CopyTo(result,560);
