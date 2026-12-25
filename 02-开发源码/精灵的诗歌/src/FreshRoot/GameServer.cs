@@ -388,6 +388,7 @@ public sealed partial class GameServer
 			if (list.Count > 0)
 			{
 				_log.Write($"DIAG party-endpoint-map toChar={target.Selected?.Id} toPeer={target.Peer} party={target.PartyId} port={target.GamePort} peers=[{string.Join(",",list.Select(p=>$"char={p.Item1}:field={p.Item3}"))}]");
+				NoteRelayWindow(target);
                 await SendToSessionAsync(target, 0, 11, PartyUdp.BuildPeers11(list), "udp-peers-11");
 			}
 			if (includeHosts) await SendPartyHostAsync(target, members);

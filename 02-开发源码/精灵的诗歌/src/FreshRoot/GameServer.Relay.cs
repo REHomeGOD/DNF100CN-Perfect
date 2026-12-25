@@ -19,6 +19,11 @@ public sealed partial class GameServer
     // to 4341D30, which checks destination@8 before consuming the peer payload.
     private sealed record RelayConnection(GameSession Owner, TcpClient Client, SemaphoreSlim WriteGate);
     private readonly ConcurrentDictionary<uint, RelayConnection> _relayClients = new();
+    // Short window after an endpoint-map (N11) refresh during which a relay
+    // registration from a different egress IP is accepted (see FindRelayOwner).
+    private readonly ConcurrentDictionary<uint, DateTime> _relayWindow = new();
+    internal void NoteRelayWindow(GameSession s)
+    { if (s.Peer != 0) _relayWindow[(uint)s.Peer] = DateTime.UtcNow.AddSeconds(60); }
     private readonly SemaphoreSlim _relayCapacity = new(64, 64);
     private int _relayRejectedHeaders;
 
@@ -48,13 +53,35 @@ public sealed partial class GameServer
         return frame;
     }
 
-    private GameSession? FindRelayOwner(uint peer, string address) => _online.Values.FirstOrDefault(s =>
-        (uint)s.Peer == peer && s.RemoteAddress == address && CurrentPlayer(s));
+    private GameSession? FindRelayOwner(uint peer, string address, out bool ipMismatch)
+    {
+        ipMismatch = false;
+        var exact = _online.Values.FirstOrDefault(s =>
+            (uint)s.Peer == peer && s.RemoteAddress == address && CurrentPlayer(s));
+        if (exact != null) return exact;
+        // Accelerators/VPNs can egress the game TCP and the relay TCP from
+        // different public IPs (2026-12-25: game 180.x, relay 118.x, ~50
+        // rejected retries, party never connected). The native registration
+        // frame carries no credential, so only accept a mismatched IP inside
+        // the 60s window after that peer's endpoint map was (re)sent, while
+        // it is in a multi-member party and no relay slot is taken yet.
+        var candidate = _online.Values.FirstOrDefault(s =>
+            (uint)s.Peer == peer && CurrentPlayer(s) && s.PartyId != 0 &&
+            _parties.Members(s.PartyId).Count >= 2);
+        if (candidate == null || _relayClients.ContainsKey(peer) ||
+            !_relayWindow.TryGetValue(peer, out var until) || until <= DateTime.UtcNow)
+            return null;
+        ipMismatch = true;
+        return candidate;
+    }
 
     private bool RelayMembers(GameSession from, GameSession to)
     {
         if (!CurrentPlayer(from) || !CurrentPlayer(to) || from == to || from.PartyId == 0 ||
-            from.PartyId != to.PartyId || from.GamePort != to.GamePort || from.DungeonId != to.DungeonId) return false;
+            from.PartyId != to.PartyId || from.GamePort != to.GamePort || !SameUdpContext(from, to)) return false;
+        // SameUdpContext only compares DungeonId when both are in a dungeon.
+        // In town DungeonId is a stale leftover (2026-12-25 log: 11 vs 7125)
+        // and comparing it dropped every town bootstrap frame (78/78).
         var members = _parties.Members(from.PartyId);
         return members.Any(m => m.Item1 == from.Account && m.Item2 == (uint)from.Selected!.Id) &&
                members.Any(m => m.Item1 == to.Account && m.Item2 == (uint)to.Selected!.Id);
@@ -74,13 +101,13 @@ public sealed partial class GameServer
                 var stream = client.GetStream();
                 byte[] first = await ReadRelayFrameAsync(stream, ct);
                 identity = BinaryPrimitives.ReadUInt32LittleEndian(first.AsSpan(4));
-                var owner = FindRelayOwner(identity, ((IPEndPoint)client.Client.RemoteEndPoint!).Address.ToString());
+                var owner = FindRelayOwner(identity, ((IPEndPoint)client.Client.RemoteEndPoint!).Address.ToString(), out bool ipMismatch);
                 if (first.Length != 13 || BinaryPrimitives.ReadUInt16LittleEndian(first) != 0 || first[12] != 0 ||
                     identity == 0 || BinaryPrimitives.ReadUInt32LittleEndian(first.AsSpan(8)) != identity || owner == null)
                     throw new InvalidDataException("relay registration rejected");
                 connection = new RelayConnection(owner, client, new SemaphoreSlim(1, 1));
                 if (!_relayClients.TryAdd(identity, connection)) throw new InvalidDataException("relay identity already connected");
-                _log.Write($"DIAG relay-registered peer={identity} char={owner.Selected!.Id} remote={remote}");
+                _log.Write($"DIAG relay-registered peer={identity} char={owner.Selected!.Id} remote={remote} ipMismatch={ipMismatch} gameRemote={owner.RemoteAddress}");
                 uint auditedMap=0;int auditCount=0;
                 while (!ct.IsCancellationRequested && CurrentPlayer(owner))
                 {
