@@ -2596,6 +2596,7 @@ public sealed partial class GameServer
         await MaybeAutomaticCardAsync(stream,s,DateTimeOffset.UtcNow);
         if(await HandleOculusMovieAsync(stream,s,remote,op,body))return;
         if(await RouteSpecialPartyAsync(stream,s,remote,op,body))return;
+        if(await RouteOrdinaryPartyAsync(stream,s,remote,op,body))return;
         if (await TryGuildAsync(stream,s,op,body)) return;
         if (op is 4 or 36 or 37) _terraniumWindows.Remove(s);
         if (op is 21 or 707 or 885 && await TryTerraniumAsync(stream,s,op,body)) return;
@@ -5113,7 +5114,7 @@ public sealed partial class GameServer
             if(s.SpecialRunKind==11) await PublishCrowRescuesAsync(stream,s);
             if(s.DungeonId==100000151u)await SendAsync(stream,s,0,1774,new byte[]{s.WisdomRewardPlan!.NativeType,s.WisdomRewardPlan.PillarType},"wisdom-pillar-prepared1774");
 			if(s.SpecialRunKind==6)await SendSpecialRunningAsync(stream,s);
-            if(SpecialDungeons.Find(s.DungeonId)!=null&&!s.SpecialPeerActorsInitialized)await SendPreMap29PeersAsync(s);
+            if((SpecialDungeons.Find(s.DungeonId)!=null||s.PartyId!=0&&_parties.Members(s.PartyId).Count>1)&&!s.SpecialPeerActorsInitialized)await SendPreMap29PeersAsync(s);
             if (altarEntry!=null)
             {
                 await SendAsync(stream,s,0,29,altarEntry.StartMap(),"altar-start29");
@@ -5877,7 +5878,7 @@ public sealed partial class GameServer
                 crowRoom.EntryDungeon is BlackCrowRun.Weekly or BlackCrowRun.Solo &&
                 (BlackCrowRun.IsApcRescueMap(s.MapId) || BlackCrowRun.IsInvasionCandidateMap(s.MapId)))
                 await SendAsync(stream,s,0,2003,crowRoom.IntrusionFlags(),"blackcrow-room-invasions2003");
-            if(SpecialDungeons.Find(s.DungeonId)!=null&&!s.SpecialPeerActorsInitialized)await SendPreMap29PeersAsync(s);
+            if((SpecialDungeons.Find(s.DungeonId)!=null||s.PartyId!=0&&_parties.Members(s.PartyId).Count>1)&&!s.SpecialPeerActorsInitialized)await SendPreMap29PeersAsync(s);
             await SendAsync(stream, s, 0, 29, RoomVisitPacket(s, room29), $"start-map29-room{s.Room}");
             if (s.IsLoopback) s.RoomLoad = new RoomLoadTiming(s);
 			await SendAsync(stream, s, 0, 36, FatiguePacketFor(s), "next-room-fatigue36");

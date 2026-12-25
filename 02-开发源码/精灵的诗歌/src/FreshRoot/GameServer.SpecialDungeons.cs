@@ -269,12 +269,15 @@ public sealed partial class GameServer {
   }finally{_partyGate.Release();}
  }
  private async Task SendSpecialDungeonPeersAsync(GameSession s){
-  if(s.SpecialRunPartyId!=s.PartyId||s.PartyId==0)return;
+  // Ordinary parties (no special run) publish dungeon peers the same way;
+  // their expected size is the live roster instead of SpecialRunMembers.
+  if(s.PartyId==0||s.SpecialRunPartyId!=0&&s.SpecialRunPartyId!=s.PartyId)return;
   if(s.SpecialRunKind==5)await SendSpecialRunningAsync(s.Stream,s);
   await _partyGate.WaitAsync();try{
   s.SpecialPeerReadyMap=s.MapId;
   var party=SpecialMembers(s);
-  if(party.Length<2||party.Length!=s.SpecialRunMembers){_log.Write($"DIAG special-peer-skip party={s.PartyId} map={s.MapId} members={party.Length}/{s.SpecialRunMembers}");return;}
+  int expected=s.SpecialRunPartyId==s.PartyId?s.SpecialRunMembers:_parties.Members(s.PartyId).Count;
+  if(party.Length<2||party.Length!=expected){_log.Write($"DIAG special-peer-skip party={s.PartyId} map={s.MapId} members={party.Length}/{expected}");return;}
   if(IsIndependentThrone(s)){await SendThroneRoomPeersAsync(s,party);return;}
   // DIAG fix-evildom-room-sync: the old gate also required every member's
   // SpecialPeerReadyMap==MapId, which is only set when that member's own op37
@@ -394,7 +397,7 @@ public sealed partial class GameServer {
  private async Task PublishPlayerLifeAsync(GameSession s){
   var peers=s.MiangRun!=null && s.PartyId!=0
     ? SpecialMembers(s).Where(p=>MiangRunState.SameCell(s,p)).Append(s).Distinct().ToArray()
-    : s.SpecialRunPartyId!=0&&s.SpecialRunPartyId==s.PartyId?SpecialMembers(s):new[]{s};
+    : s.PartyId!=0&&(s.SpecialRunPartyId==0||s.SpecialRunPartyId==s.PartyId)?SpecialMembers(s):new[]{s};
   foreach(var viewer in peers.Where(p=>p==s||p.DungeonId==s.DungeonId&&p.MapId==s.MapId))await SendToSessionAsync(viewer,0,32,PlayerLife32(s),"party-player-life32");
  }
  private async Task MarkEvildomClearAsync(GameSession s){
