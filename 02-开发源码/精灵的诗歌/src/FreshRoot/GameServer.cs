@@ -964,6 +964,7 @@ public sealed partial class GameServer
         if (await joust507) return;
         if (await HandleGrowthItemActionAsync(stream,s,body)) return;
         if(await HandleBattlePassContractAsync(stream,s,body))return;
+        if (await HandleStoryBookActionAsync(stream,s,body)) return;
 		int off = 0;
 		ushort slot = Wire.ReadU16(body, ref off);
 		byte zero0 = body[off++];

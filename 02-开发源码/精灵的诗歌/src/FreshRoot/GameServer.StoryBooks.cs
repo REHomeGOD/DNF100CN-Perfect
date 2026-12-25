@@ -35,7 +35,22 @@ public sealed partial class CharStore
         return root.ToJsonString();
     }
 
-    // One [story book] item unlocks just the quest named by its action.
+    // 故事簿任務為帳號共用：任一角色已完成/已接取/已解鎖都算已處理，
+    // 提示後不消耗。回傳 null 表示可使用。
+    internal string StoryBookBlockReason(CharRow expected, uint quest)
+    {
+        lock (_gate)
+        {
+            var roster = ListCharacters(expected.AccountId);
+            if (roster.Any(c => GetCompletedQuests(c).Contains(quest))) return "completed";
+            if (roster.Any(c => GetAcceptedQuests(c).Contains(quest)
+                || UnlockedStoryBooks(c).Contains(quest))) return "accepted";
+            return null;
+        }
+    }
+
+    // One [story book] item unlocks and accepts just the quest named by
+    // its action, consuming one copy in the same commit.
     // Its [sequence] describes the book display, not a grant of every part.
     internal CharRow UnlockStoryBook(CharRow expected, ushort slot, long item)
     {
@@ -68,24 +83,121 @@ public sealed partial class CharStore
                 remaining.Length != 1 || remaining[0].ItemId != item || remaining[0].Count != left) return null;
             var books = UnlockedStoryBooks(expected);
             books.Add(id);
-            return CommitCharacterState(expected, WithStoryBooks(state, books));
+            var accepted = GetAcceptedQuests(expected);
+            if (!accepted.Contains(id)) accepted.Add(id);
+            return CommitCharacterState(expected,
+                WithAcceptedQuests(WithStoryBooks(state, books), accepted));
         }
     }
 }
 
 public sealed partial class GameServer
 {
+    // 故事簿右鍵走 C507 USE_STACKABLE_ACTION action=139，body 19B：
+    // [U16 slot][U8 0][U32 0][U32 139][U32 quest][U32 0]（2026-12-25
+    // 實測 slot=65 quest=2905）。此前 507 只認完成券/成長券 action，
+    // 139 落入 badbody 無回覆，53 本故事簿全部無法使用；C44 入口保留。
+    internal static bool TryParseStoryBookAction(byte[] body, out ushort slot, out uint quest)
+    {
+        slot = 0; quest = 0;
+        if (body == null || body.Length != 19 || body[2] != 0
+            || BitConverter.ToUInt32(body, 3) != 0
+            || BitConverter.ToUInt32(body, 7) != 139
+            || BitConverter.ToUInt32(body, 15) != 0) return false;
+        slot = BitConverter.ToUInt16(body, 0);
+        quest = BitConverter.ToUInt32(body, 11);
+        return true;
+    }
+
+    private async Task<bool> HandleStoryBookActionAsync(Stream stream, GameSession s, byte[] body)
+    {
+        if (!TryParseStoryBookAction(body, out ushort slot, out uint questField)) return false;
+        var item = CurrentPlayer(s)
+            ? CharStore.GetInventory(s.Selected).FirstOrDefault(i => i.Slot == slot)
+            : default;
+        var (quest, minLevel) = QuestCatalog.StoryBookQuest(item.ItemId);
+        string reason = null;
+        CharRow row = null;
+        if (item.ItemId == 0 || quest == 0)
+            reason = "not-story-book";
+        else if (questField != 0 && questField != quest)
+            reason = "quest-mismatch";
+        else if (s.Phase != "Town")
+            reason = "not-town";
+        else if (s.Selected.Level < minLevel)
+            reason = "level";
+        else if (_store.StoryBookBlockReason(s.Selected, quest) is { } blocked)
+            reason = blocked;
+        else
+            row = _store.UnlockStoryBook(s.Selected, slot, item.ItemId);
+        if (row == null)
+        {
+            reason ??= "rejected";
+            _log.Write($"DIAG story-book507-rejected char={s.Selected?.Id} slot={slot} item={item.ItemId} quest={quest} field={questField} reason={reason}");
+            await SendTicket507FailAsync(stream, s, slot, 139);
+            await ActivityFeedbackAsync(stream, s, reason switch
+            {
+                "completed" => "故事簿 · 该任务已完成，故事簿已保留。",
+                "accepted" => "故事簿 · 该任务已接取，故事簿已保留。",
+                "level" => $"故事簿 · 需要 {minLevel} 级才能接取该任务，故事簿已保留。",
+                "not-town" => "故事簿 · 请回到城镇后使用，故事簿已保留。",
+                _ => "故事簿 · 暂时无法使用，故事簿已保留。"
+            });
+            return true;
+        }
+        ApplyTicketRow(s, row);
+        s.AcceptedQuests = CharStore.GetAcceptedQuests(row);
+        _log.Write($"DIAG story-book507-ok char={row.Id} slot={slot} item={item.ItemId} quest={quest}");
+        var ack = new byte[8];
+        ack[0] = 1;
+        BitConverter.GetBytes(slot).CopyTo(ack, 1);
+        BitConverter.GetBytes(139u).CopyTo(ack, 4);
+        await SendAsync(stream, s, 1, 507, ack, "story-book507");
+        long left = CharStore.GetInventory(row).FirstOrDefault(i => i.Slot == slot && i.ItemId == item.ItemId).Count;
+        await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(slot, left > 0 ? item.ItemId : uint.MaxValue, left), "story-book507-item14");
+        await SendAsync(stream, s, 0, 345, new byte[20], "story-book507-zero345");
+        await SendQuestSnapshotAsync(stream, s, row,
+            Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row, s.AcceptedQuests), row),
+            "story-book507-active561", "story-book507-snapshot342");
+        await SendAsync(stream, s, 0, 21, Packets.QuestList(row.Level, QuestCatalog.Available(row, Activities)), "story-book507-list21");
+        await ActivityFeedbackAsync(stream, s, "故事簿 · 已接取对应任务，可在任务手册查看。");
+        return true;
+    }
+
     private async Task UseStoryBookAsync(Stream stream, GameSession s, ushort slot,
         uint instance, uint code, long item)
     {
-        var row = CurrentPlayer(s) && s.Phase == "Town" && (code == 0 || code == item)
-            ? _store.UnlockStoryBook(s.Selected, slot, item) : null;
+        var (quest, minLevel) = QuestCatalog.StoryBookQuest(item);
+        string reason = null;
+        CharRow row = null;
+        if (!CurrentPlayer(s) || code != 0 && code != item)
+            reason = "rejected";
+        else if (s.Phase != "Town")
+            reason = "not-town";
+        else if (quest != 0 && s.Selected.Level < minLevel)
+            reason = "level";
+        else if (quest != 0 && _store.StoryBookBlockReason(s.Selected, quest) is { } blocked)
+            reason = blocked;
+        else
+            row = _store.UnlockStoryBook(s.Selected, slot, item);
         if (row == null)
         {
+            reason ??= "rejected";
+            _log.Write($"DIAG story-book44-rejected char={s.Selected?.Id} slot={slot} item={item} quest={quest} reason={reason}");
             await SendAsync(stream, s, 1, 44, Packets.Fail(20), "story-book-rejected44");
+            await ActivityFeedbackAsync(stream, s, reason switch
+            {
+                "completed" => "故事簿 · 该任务已完成，故事簿已保留。",
+                "accepted" => "故事簿 · 该任务已接取，故事簿已保留。",
+                "level" => $"故事簿 · 需要 {minLevel} 级才能接取该任务，故事簿已保留。",
+                "not-town" => "故事簿 · 请回到城镇后使用，故事簿已保留。",
+                _ => "故事簿 · 暂时无法使用，故事簿已保留。"
+            });
             return;
         }
         ApplyTicketRow(s, row);
+        s.AcceptedQuests = CharStore.GetAcceptedQuests(row);
+        _log.Write($"DIAG story-book44-ok char={row.Id} slot={slot} item={item} quest={quest}");
         var ack = new List<byte> { 1 };
         Wire.PutU16(ack, slot);
         ack.Add(0);
@@ -94,6 +206,11 @@ public sealed partial class GameServer
         await SendAsync(stream, s, 1, 44, ack.ToArray(), "story-book44");
         long left = CharStore.GetInventory(row).FirstOrDefault(i=>i.Slot==slot && i.ItemId==item).Count;
         await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(slot, left>0 ? item : uint.MaxValue, left), "story-book14");
+        await SendAsync(stream, s, 0, 345, new byte[20], "story-book-zero345");
+        await SendQuestSnapshotAsync(stream, s, row,
+            Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row, s.AcceptedQuests), row),
+            "story-book-active561", "story-book-snapshot342");
         await SendAsync(stream, s, 0, 21, Packets.QuestList(row.Level, QuestCatalog.Available(row, Activities)), "story-book21");
+        await ActivityFeedbackAsync(stream, s, "故事簿 · 已接取对应任务，可在任务手册查看。");
     }
 }

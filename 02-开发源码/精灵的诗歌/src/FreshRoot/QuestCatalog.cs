@@ -37,6 +37,9 @@ public static partial class QuestCatalog
     internal static uint StoryQuest(long item, int level) =>
         Books.Value.TryGetValue(item, out var q) && level >= q.Min && level <= q.Max ? q.Id : 0;
     internal static bool IsStoryItem(long item) => Books.Value.ContainsKey(item);
+    // 故事簿物品對應任務與最低等級（不分等級，供拒絕提示用）。
+    internal static (uint Id, int Min) StoryBookQuest(long item) =>
+        Books.Value.TryGetValue(item, out var q) ? (q.Id, q.Min) : (0u, 0);
     internal static bool IsStoryQuest(uint id) => ById.Value.TryGetValue(id, out var q) && q.BookItem != 0;
     // 仅用于活动的单人主线目标。物品故事、普通支线和活动任务都不作为替代图。
     internal static bool ActiveCampaign(CharRow row,IReadOnlyList<uint> accepted,uint id)
@@ -500,7 +503,33 @@ public static partial class QuestCatalog
             || FragGrant(FragRow("3509","3449,3456,3460,3472,3473,3476,3483",8)) != 2
             || FragGrant(FragRow("3509","3449,3456,3460,3472,3473,3476,3483",10)) != 0)
             throw new InvalidOperationException("quest-selftest FAIL fragment-topup");
-        return "quest-selftest PASS accepted-projection event/sanctuary/ineligible/bitmap siroco-dup-ack-only sanctuary-bhan-inn sanctuary-handin-town hunt-remaining-packed sanctuary-hunt-targets sanctuary-closed bitmap-successor village-elevator-76384 minette-dual-anchor fragment-topup";
+        // 故事簿:53 本全有任務映射且不重複,蒼穹上的旋渦(1/3)
+        // 10160467->2905 Lv90;C507 action139 body 解析實測形狀,
+        // action130/非零保留欄不誤認。
+        var bookItems = Enumerable.Range(10149044,45).Select(i=>(long)i)
+            .Concat(new long[]{10160467,10160468,10160469,10162995,10162996,10162997,10162998,10317368})
+            .ToArray();
+        if (bookItems.Length != 53
+            || bookItems.Any(i => !CharStore.StoryVolume(i) || !IsStoryItem(i)
+                || StoryQuest(i,100) == 0 || StoryBookQuest(i).Id != StoryQuest(i,100))
+            || bookItems.Select(i => StoryQuest(i,100)).Distinct().Count() != 53
+            || StoryBookQuest(10160467) != (2905u,90)
+            || StoryQuest(10160467,89) != 0)
+            throw new InvalidOperationException("quest-selftest FAIL story-book-map");
+        var bookBody = new byte[19];
+        BitConverter.GetBytes((ushort)65).CopyTo(bookBody,0);
+        BitConverter.GetBytes(139u).CopyTo(bookBody,7);
+        BitConverter.GetBytes(2905u).CopyTo(bookBody,11);
+        if (!GameServer.TryParseStoryBookAction(bookBody,out ushort bookSlot,out uint bookQuest)
+            || bookSlot != 65 || bookQuest != 2905)
+            throw new InvalidOperationException("quest-selftest FAIL story-book507-parse");
+        BitConverter.GetBytes(130u).CopyTo(bookBody,7);
+        bool badAction = GameServer.TryParseStoryBookAction(bookBody,out _,out _);
+        BitConverter.GetBytes(139u).CopyTo(bookBody,7);
+        bookBody[2] = 1;
+        if (badAction || GameServer.TryParseStoryBookAction(bookBody,out _,out _))
+            throw new InvalidOperationException("quest-selftest FAIL story-book507-reject");
+        return "quest-selftest PASS accepted-projection event/sanctuary/ineligible/bitmap siroco-dup-ack-only sanctuary-bhan-inn sanctuary-handin-town hunt-remaining-packed sanctuary-hunt-targets sanctuary-closed bitmap-successor village-elevator-76384 minette-dual-anchor fragment-topup story-book507";
     }
     // The existing solo campaign boost belongs to a completed episode.
     // Only a direct successor in a satisfied route can set the level floor.
