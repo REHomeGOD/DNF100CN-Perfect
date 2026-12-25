@@ -7,15 +7,18 @@
 遊戲繼承同一權限。
 bin/obj/out 構建產物未入倉庫。
 
-## 啟動方式（直接啟動 DNF.exe，不依賴 DnfBridge）
+## 啟動方式（自動搜尋橋接組件，介面不需選擇）
 
 - 認證流程：先向驗證 Port（固定 5052）註冊／登入，登入時送出本機
   所有網卡 MAC，伺服器以 MAC／IP 對應遊戲回報綁定帳號。
-- 登入成功後直接啟動所選的 DNF.exe（工作目錄為遊戲目錄），啟動票據
-  沿用成品客戶端格式 `99?<伺服器地址>?<頻道Port>?0?<token>?01?1?...`
-  （明文 codec 方案，頻道 Port 固定 7001），並帶配套環境變量；
-  客戶端啟用多開開關（100Plugins\MultiInstance\MultiInstance.ini）
-  時一併帶 DNF_MULTI_CLIENT。
+- 登入成功後自動在遊戲目錄／登入器目錄附近搜尋橋接組件
+  （單机通信\DnfBridge.exe），寫其 Config\launcher.json 頻道地址後
+  由橋接組件啟動遊戲（成品客戶端需要其 TCLS／協議修補；2026-12-26
+  實測直啟 DNF.exe 認證成功但 bootstrap 靜默退出、無窗口）。
+  找不到橋接組件才直啟 DNF.exe 作後備（票據格式
+  `99?<伺服器地址>?<頻道Port>?0?<token>?01?1?...`＋配套環境變量），
+  並監控 bootstrap 退出碼明確報錯；多開開關
+  （100Plugins\MultiInstance\MultiInstance.ini）啟用時帶 DNF_MULTI_CLIENT。
 - DNF.exe 位置自動偵測：登入器同目錄、鄰近的「客户端」／DNF100 目錄、
   各磁碟根目錄 DNF100\DNF.exe；找不到時按「瀏覽…」手動選。
   舊版設定的 DnfBridge 路徑會用來推導 DNF.exe 位置。

@@ -43,7 +43,8 @@ internal static class ImePlugin
         // 取最新啟動、且映像路徑與所選 DNF.exe 一致的 DNF 進程。
         Process? game = null;
         var clock = Stopwatch.StartNew();
-        while (clock.Elapsed < TimeSpan.FromSeconds(60) && game == null)
+        int lastReport = -1;
+        while (clock.Elapsed < TimeSpan.FromSeconds(45) && game == null)
         {
             foreach (var p in Process.GetProcessesByName("DNF"))
             {
@@ -65,9 +66,18 @@ internal static class ImePlugin
                 }
                 catch { }
             }
-            if (game == null) Thread.Sleep(300);
+            if (game == null)
+            {
+                int sec = (int)clock.Elapsed.TotalSeconds;
+                if (sec >= 5 && sec / 5 != lastReport)
+                {
+                    lastReport = sec / 5;
+                    log($"等待遊戲窗口載入輸入法插件…（{sec} 秒）");
+                }
+                Thread.Sleep(300);
+            }
         }
-        if (game == null) { log("輸入法插件：未找到遊戲主窗口，跳過載入。"); return; }
+        if (game == null) { log("輸入法插件：45 秒內未找到遊戲主窗口，跳過載入（遊戲若已起來可重開登入器再試）。"); return; }
         int pid = game.Id;
         IntPtr window = game.MainWindowHandle;
         uint thread = GetWindowThreadProcessId(window, out uint owner);
