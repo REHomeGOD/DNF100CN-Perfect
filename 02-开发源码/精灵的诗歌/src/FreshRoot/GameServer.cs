@@ -980,6 +980,7 @@ public sealed partial class GameServer
         if (await HandleGrowthItemActionAsync(stream,s,body)) return;
         if(await HandleBattlePassContractAsync(stream,s,body))return;
         if (await HandleStoryBookActionAsync(stream,s,body)) return;
+        if (await HandleCapsuleAction193Async(stream,s,body)) return;
         if (await HandleWatcherBoxActionAsync(stream,s,body)) return;
 		int off = 0;
 		ushort slot = Wire.ReadU16(body, ref off);
@@ -1008,7 +1009,7 @@ public sealed partial class GameServer
         }
 		if (zero0 != 0 || zero1 != 0 || zero2 != 0 || zero3 != 0 || (action != 130 && action != 119 && action != 122))
 		{
-			_log.Write($"DIAG ticket507-badbody slot={slot} action={action} zeros={zero0}/{zero1}/{zero2}/{zero3}");
+			_log.Write($"DIAG ticket507-badbody slot={slot} action={action} item={CharStore.GetInventory(s.Selected).FirstOrDefault(i=>i.Slot==slot).ItemId} zeros={zero0}/{zero1}/{zero2}/{zero3}");
 			return;
 		}
 		int charId = s.Selected!.Id;
@@ -2847,6 +2848,8 @@ public sealed partial class GameServer
             await HandleUseStackableAsync(stream,s,body);break;
         case 422:
             await HandleExpansion422Async(stream,s,body);break;
+        case 1122:
+            await HandleDanjinRandomBox1122Async(stream,s,body);break;
         case 211:
             await SelectExpeditionDisguiseAsync(stream,s,body);break;
         case 212:

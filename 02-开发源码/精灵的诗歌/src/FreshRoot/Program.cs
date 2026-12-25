@@ -81,6 +81,12 @@ public static class Program
 			case "announcement-selftest":
 				Console.WriteLine(GameServer.AnnouncementSelfTest());
 				return 0;
+			case "consumable-selftest":
+			{
+				string consumableTest = GameServer.ConsumableSelfTest();
+				Console.WriteLine(consumableTest);
+				return consumableTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "quest-selftest":
 				Console.WriteLine(QuestCatalog.SelfTest());
 				return 0;

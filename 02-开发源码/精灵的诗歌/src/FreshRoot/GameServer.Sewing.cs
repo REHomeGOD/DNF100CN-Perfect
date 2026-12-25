@@ -34,6 +34,12 @@ public sealed partial class GameServer {
    await SendAsync(stream,s,1,208,Packets.Fail(20),tag);
    if(CurrentPlayer(s))await ActivityFeedbackAsync(stream,s,$"缝纫未扣材料。{reason}");
   }
+  // C208 亦是 [randombox] 單開：源格是土罐的笔记本時走土罐合成，
+  // 不受縫紉機活動 427 開關影響。
+  if(body.Length==5&&body[0]==0&&CurrentPlayer(s)&&s.Selected!=null&&
+     CharStore.GetInventory(s.Selected).Any(i=>i.Slot==BitConverter.ToUInt16(body,1)&&i.ItemId==490711013)){
+   await OpenDanjinRandomBoxAsync(stream,s,208,BitConverter.ToUInt16(body,1),BitConverter.ToUInt16(body,3),1);return;
+  }
   if(!CanUseSewing(s)||body.Length!=5||body[0] is not (0 or 4)){
    await Reject(SewingUnavailable(s),"sewing-use-denied208");return;
   }

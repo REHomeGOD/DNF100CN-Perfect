@@ -33,11 +33,12 @@ public sealed partial class CharStore
         return next==null ? null : new(next,gains[0].Slot,box,gains[0].Count);
     }
 
-    internal NpcBuyResult? UnpackDanjin(CharRow row,ushort slot,long source)
+    internal NpcBuyResult? UnpackDanjin(CharRow row,ushort slot,long source,int count=1)
     {
         var (item,quantity)=DanjinContents(source);
-        if(quantity<=0 || row.Level<1) return null;
-        var edit=FestivalExchange(row,[(source,1,slot),(490711014,1,null)],item,quantity);
+        if(quantity<=0 || row.Level<1 || count is <1 or >100) return null;
+        quantity*=count;
+        var edit=FestivalExchange(row,[(source,count,slot),(490711014,count,null)],item,quantity);
         if(edit==null || edit.FestivalCost!=null) return null;
         var bag=GetInventory(row);
         var gains=GetInventory(edit.After).Where(i=>i.ItemId==item && !bag.Contains(i)).ToArray();
@@ -83,6 +84,144 @@ public sealed partial class GameServer
         else await SendGrowthUseAckAsync(stream,s,slot,source,use);
         await SendQuestInventoryChangesAsync(stream,s,row,result.Row);
         await PublishBagReceiptAsync(stream,s,"土罐合成 · 笔记本和钥匙各用1份",row,result.Row,DanjinRewardName);
+    }
+
+    // 土罐的笔记本是 [randombox]：右键走 C1122 批量开盒（15B：
+    // [U8 mode0][U16 sourceSlot][U32 sourceId][U16 keySlot][U32 keyId]
+    // [U16 count]，2026-12-25 實測 unknown opcode 無回覆），單開亦可走
+    // C208（[U8 mode0][U16 sourceSlot][U16 keySlot]，與縫紉機共用）。
+    // 此前只有 C27/C44 入口，右鍵永遠無反應。ACK1122：
+    // [1][0][0][U16 opened][U16 source][U16 key][U16 rewardCount]
+    // [153B row][U16 0][U16 0]；ACK208 同縫紉機：
+    // [1][0][0][U16 source][U16 key][U16 1][153B row]。
+    internal static bool TryParseDanjinRandomBox1122(byte[] body,out ushort sourceSlot,
+        out uint sourceId,out ushort keySlot,out uint keyId,out ushort count)
+    {
+        sourceSlot=0;sourceId=0;keySlot=0;keyId=0;count=0;
+        if(body==null || body.Length!=15 || body[0]!=0) return false;
+        sourceSlot=BitConverter.ToUInt16(body,1);
+        sourceId=BitConverter.ToUInt32(body,3);
+        keySlot=BitConverter.ToUInt16(body,7);
+        keyId=BitConverter.ToUInt32(body,9);
+        count=BitConverter.ToUInt16(body,13);
+        return sourceSlot is not (0 or ushort.MaxValue) && keySlot is not (0 or ushort.MaxValue)
+            && sourceSlot!=keySlot && sourceId==490711013 && keyId==490711014
+            && count is >=1 and <=100;
+    }
+
+    internal static byte[] DanjinRandomBoxAck1122(ushort sourceSlot,ushort keySlot,ushort opened,
+        int rewardSlot,long rewardItem,long rewardCount)
+    {
+        var ack=new List<byte>{1,0,0};
+        Wire.PutU16(ack,opened);
+        Wire.PutU16(ack,sourceSlot);
+        Wire.PutU16(ack,keySlot);
+        Wire.PutU16(ack,1);
+        ack.AddRange(Packets.UpdateItem14(rewardSlot,rewardItem,rewardCount).AsSpan(3).ToArray());
+        Wire.PutU16(ack,0);
+        Wire.PutU16(ack,0);
+        return ack.ToArray();
+    }
+
+    private async Task OpenDanjinRandomBoxAsync(Stream stream,GameSession s,ushort op,
+        ushort sourceSlot,ushort keySlot,int count)
+    {
+        var row=s.Selected;
+        var inv=row!=null && CurrentPlayer(s) ? CharStore.GetInventory(row) : null;
+        bool slotsOk=inv!=null
+            && inv.Count(i=>i.Slot==sourceSlot && i.ItemId==490711013 && i.Count>=count)==1
+            && inv.Any(i=>i.Slot==keySlot && i.ItemId==490711014 && i.Count>0);
+        var result=slotsOk && CanUseDanjin(s) && SupplyAvailable(s,490711013)
+            ? _store.UnpackDanjin(row!,sourceSlot,490711013,count) : null;
+        if(row==null || result==null)
+        {
+            await SendAsync(stream,s,1,op,Packets.Fail(20),"danjin-randombox-rejected"+op);
+            if(row!=null && CurrentPlayer(s))
+                await ActivityFeedbackAsync(stream,s,!Activities.Enabled(DanjinClassic.Event)
+                    ? "土罐活动当前未开启，材料已保留。"
+                    : IsAnyRaidChannel(s) ? "土罐合成 · 请回到普通城镇再使用，笔记本和钥匙已保留。"
+                    : $"土罐合成未成功。请在城镇准备未锁定的笔记本和钥匙各{count}份，给消耗品栏留出位置。");
+            _log.Write($"DIAG danjin-randombox-rejected op={op} char={row?.Id} source={sourceSlot} key={keySlot} count={count} slotsOk={slotsOk}");
+            return;
+        }
+        ApplyTicketRow(s,result.Row);
+        if(op==1122)
+            await SendAsync(stream,s,1,1122,
+                DanjinRandomBoxAck1122(sourceSlot,keySlot,(ushort)count,result.Slot,result.Item,result.Count),
+                "danjin-randombox1122");
+        else
+        {
+            var ack=new List<byte>{1,0,0};
+            Wire.PutU16(ack,sourceSlot);
+            Wire.PutU16(ack,keySlot);
+            Wire.PutU16(ack,1);
+            ack.AddRange(Packets.UpdateItem14(result.Slot,result.Item,result.Count).AsSpan(3).ToArray());
+            await SendAsync(stream,s,1,208,ack.ToArray(),"danjin-randombox208");
+        }
+        // ACK 已扣材料；再下發絕對數量行校正源/鑰匙/獎勵格（同格時獎勵最後）。
+        foreach(int slot in new[]{sourceSlot,keySlot,result.Slot}.Distinct()
+            .OrderBy(slot=>slot==result.Slot ? 1 : 0))
+        {
+            var cell=CharStore.GetInventory(result.Row).FirstOrDefault(i=>i.Slot==slot);
+            await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,
+                cell.ItemId>0?cell.ItemId:uint.MaxValue,cell.Count,
+                CharStore.GetUnsealed(result.Row),CharStore.GetDurability(result.Row)),
+                "danjin-randombox-item14");
+        }
+        await SendQuestInventoryChangesAsync(stream,s,row,result.Row);
+        await PublishBagReceiptAsync(stream,s,$"土罐合成 · 笔记本和钥匙各用{count}份",row,result.Row,DanjinRewardName);
+        _log.Write($"DIAG danjin-randombox-ok op={op} char={row.Id} source={sourceSlot} key={keySlot} count={count} reward={result.Slot}:{result.Item}x{result.Count}");
+    }
+
+    private async Task HandleDanjinRandomBox1122Async(Stream stream,GameSession s,byte[] body)
+    {
+        if(!TryParseDanjinRandomBox1122(body,out ushort sourceSlot,out _,out ushort keySlot,out _,out ushort count))
+        {
+            await SendAsync(stream,s,1,1122,Packets.Fail(20),"danjin-randombox-invalid1122");
+            if(CurrentPlayer(s))
+                await ActivityFeedbackAsync(stream,s,"土罐合成 · 请重新选择土罐的笔记本和钥匙，材料已保留。");
+            _log.Write($"DIAG danjin-randombox-invalid1122 char={s.Selected?.Id} body={body.Length}");
+            return;
+        }
+        await OpenDanjinRandomBoxAsync(stream,s,1122,sourceSlot,keySlot,count);
+    }
+
+    internal static string ConsumableSelfTest()
+    {
+        var body=new byte[15];
+        BitConverter.GetBytes((ushort)71).CopyTo(body,1);
+        BitConverter.GetBytes(490711013u).CopyTo(body,3);
+        BitConverter.GetBytes((ushort)130).CopyTo(body,7);
+        BitConverter.GetBytes(490711014u).CopyTo(body,9);
+        BitConverter.GetBytes((ushort)10).CopyTo(body,13);
+        bool parse=TryParseDanjinRandomBox1122(body,out ushort src,out uint srcId,
+            out ushort key,out uint keyId,out ushort count)
+            && src==71 && srcId==490711013 && key==130 && keyId==490711014 && count==10;
+        var forged=(byte[])body.Clone();
+        BitConverter.GetBytes(490711015u).CopyTo(forged,3);
+        bool forgeRejected=!TryParseDanjinRandomBox1122(forged,out _,out _,out _,out _,out _);
+        var ack=DanjinRandomBoxAck1122(71,130,10,72,490711015,10);
+        bool ackOk=ack.Length==15+153 && ack[0]==1
+            && BitConverter.ToUInt16(ack,3)==10 && BitConverter.ToUInt16(ack,5)==71
+            && BitConverter.ToUInt16(ack,7)==130 && BitConverter.ToUInt16(ack,9)==1
+            && BitConverter.ToUInt16(ack,11)==72 && BitConverter.ToUInt32(ack,13)==490711015
+            && BitConverter.ToUInt32(ack,17)==10;
+        bool capsule=TryParseCapsuleAction193(
+            CapsuleActionBody(65),out ushort capSlot) && capSlot==65;
+        bool capsuleForge=!TryParseCapsuleAction193(
+            CapsuleActionBody(65,action:139),out _);
+        bool exp=CharStore.TotalExpForLevel(95)>CharStore.TotalExpForLevel(85)
+            && CharStore.TotalExpForLevel(95)<CharStore.TotalExpForLevel(100);
+        bool ok=parse && forgeRejected && ackOk && capsule && capsuleForge && exp;
+        return $"consumable-selftest {(ok?"PASS":"FAIL")} notebook1122-parse={parse} forge-rejected={forgeRejected} ack1122={ackOk} capsule193-parse={capsule} capsule-forge-rejected={capsuleForge} capsule-exp95={exp}";
+    }
+
+    internal static byte[] CapsuleActionBody(ushort slot,uint action=193)
+    {
+        var body=new byte[19];
+        BitConverter.GetBytes(slot).CopyTo(body,0);
+        BitConverter.GetBytes(action).CopyTo(body,7);
+        return body;
     }
 
     // 只在原生单开或十连得到确认后调用。跳过动画和重发结果均只读 LastClassic。
