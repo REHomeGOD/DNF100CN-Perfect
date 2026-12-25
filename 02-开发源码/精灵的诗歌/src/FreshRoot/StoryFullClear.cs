@@ -35,7 +35,10 @@ internal static class StoryFullClear
     {
         if (!Paths.TryGetValue(s.SirocoChainQuest,out var path)) return true;
         int from = Array.IndexOf(path,s.MapId), next = Array.IndexOf(path,to);
+        // Party fan-out: the leader's own move already proved the room
+        // cleared; a member whose kill record missed an actor must still
+        // follow instead of desyncing the party into a black screen.
         return !s.SettlementStarted && from >= 0 && next >= 0 && Math.Abs(next-from) == 1 &&
-            GameServer.StoryRoomCleared(s,s.MapId);
+            (s.PartyMoveFanout || GameServer.StoryRoomCleared(s,s.MapId));
     }
 }

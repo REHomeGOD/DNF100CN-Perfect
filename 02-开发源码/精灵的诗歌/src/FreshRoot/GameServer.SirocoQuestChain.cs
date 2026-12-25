@@ -228,6 +228,7 @@ public sealed partial class GameServer {
    await SendAsync(stream,s,1,45,Packets.Fail(20),"ruby-room-denied45");return true;
   }
   if(!StoryRouteDoors.CanMove(s,layout,target)){
+    _log.Write($"DIAG story-door-denied45 char={s.Selected?.Id} dungeon={s.DungeonId} map={s.MapId} target={target.Id} chainQuest={s.SirocoChainQuest} routeQuest={layout.Quest} party={s.PartyId} fanout={s.PartyMoveFanout}");
     await SendAsync(stream,s,1,45,Packets.Fail(20),"story-room-door-denied45");return true;
   }
   // 76131 is an empty scene room. 13099 is a must-be-destroyed object.

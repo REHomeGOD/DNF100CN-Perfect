@@ -12,6 +12,10 @@ public sealed class GameSession
     internal uint PcRoomBuff;
 	public uint SirocoChainQuest;
 	public SirocoQuestChain.Layout ActiveDungeonRoute;
+	// True only while the server fans a leader-validated C45 out to this
+	// member (or a member follows the leader); per-member room gates that
+	// the leader already satisfied must not strand this member behind.
+	internal bool PartyMoveFanout;
     internal SoulTournament SoulTournament;
     internal int AishaHintCharacter;
     internal uint LessonMeetHintQuest;

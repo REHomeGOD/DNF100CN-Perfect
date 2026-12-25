@@ -48,8 +48,23 @@ public sealed partial class GameServer
             && OrdinaryPartyMoveDecision(true, false, false) == 0
             && OrdinaryPartyMoveDecision(false, true, true) == 2
             && OrdinaryPartyMoveDecision(false, true, false) == 0;
-        bool pass = ok && nonLeader && offline && notTown && notHere && tired && freeOk && move;
-        return $"party-dungeon-selftest {(pass ? "PASS" : "FAIL")} ok={ok} nonLeader={nonLeader} offline={offline} notTown={notTown} notHere={notHere} tired={tired} freeOk={freeOk} move={move}";
+        // Borrowed leader route (dungeon 3, quest 3145, 76121 -> 76122):
+        // borrower SirocoChainQuest=0 must still pass the door gate in a
+        // party, must not pass solo, and a non-door jump stays denied.
+        var route = new SirocoQuestChain.Layout(3145, 3, 76121, 76122, 0,
+            new[] { new SirocoQuestChain.Room(76121, 2, 0, false),
+                    new SirocoQuestChain.Room(76122, 3, 0, false),
+                    new SirocoQuestChain.Room(76123, 4, 0, false) });
+        var borrower = new GameSession { PartyId = 1, DungeonId = 3, MapId = 76121,
+            SirocoChainQuest = 0, ActiveDungeonRoute = route };
+        bool borrowedDoor = StoryRouteDoors.CanMove(borrower, route, route.Rooms[1]);
+        borrower.PartyId = 0;
+        bool soloBorrowedDenied = !StoryRouteDoors.CanMove(borrower, route, route.Rooms[1]);
+        borrower.PartyId = 1;
+        bool jumpDenied = !StoryRouteDoors.CanMove(borrower, route, route.Rooms[2]);
+        bool pass = ok && nonLeader && offline && notTown && notHere && tired && freeOk && move
+            && borrowedDoor && soloBorrowedDenied && jumpDenied;
+        return $"party-dungeon-selftest {(pass ? "PASS" : "FAIL")} ok={ok} nonLeader={nonLeader} offline={offline} notTown={notTown} notHere={notHere} tired={tired} freeOk={freeOk} move={move} borrowedDoor={borrowedDoor} soloBorrowedDenied={soloBorrowedDenied} jumpDenied={jumpDenied}";
     }
 
     private async Task<bool> RouteOrdinaryPartyAsync(Stream stream, GameSession s, string remote, ushort op, byte[] body)
@@ -186,13 +201,34 @@ public sealed partial class GameServer
         int decision = OrdinaryPartyMoveDecision(leader, allSameRoom, leaderAtTarget);
         if (decision == 1)
         {
-            foreach (var p in party) await SpecialDispatchAsync(p, remote, 45, body);
+            // Leader first under their own gates (quest/cleared). Fanning out
+            // unconditionally let a denied leader stay while members moved,
+            // or a moved leader strand denied members: either way the party
+            // desynced and peer publication black-screened the mover.
+            var before = (s.MapId, s.Room, s.Phase);
+            await SpecialDispatchAsync(s, remote, 45, body);
+            if ((s.MapId, s.Room, s.Phase) == before)
+            {
+                _log.Write($"DIAG party-move-leader-denied char={s.Selected?.Id} map={s.MapId} target={target.MapId} members=[{string.Join(",", party.Select(p => $"{p.Selected?.Id}:{p.Phase}/{p.DungeonId}/{p.MapId}"))}]");
+                return true;
+            }
+            foreach (var p in party.Where(p => p != s))
+            {
+                p.PartyMoveFanout = true;
+                try { await SpecialDispatchAsync(p, remote, 45, body); }
+                finally { p.PartyMoveFanout = false; }
+            }
+            var stranded = party.Where(p => p.MapId != s.MapId).Select(p => p.Selected?.Id).ToArray();
+            if (stranded.Length > 0)
+                _log.Write($"DIAG party-move-partial leader={s.Selected?.Id} map={s.MapId} stranded=[{string.Join(",", stranded)}] members=[{string.Join(",", party.Select(p => $"{p.Selected?.Id}:{p.Phase}/{p.DungeonId}/{p.MapId}"))}]");
             return true;
         }
         if (decision == 2)
         {
             _log.Write($"DIAG party-follow45 char={s.Selected?.Id} from={s.MapId} target={target.MapId} leader={party[0].Selected?.Id}");
-            await SpecialDispatchAsync(s, remote, 45, body);
+            s.PartyMoveFanout = true;
+            try { await SpecialDispatchAsync(s, remote, 45, body); }
+            finally { s.PartyMoveFanout = false; }
             return true;
         }
         // Desynced party (member left/loading/other room): keep solo handling

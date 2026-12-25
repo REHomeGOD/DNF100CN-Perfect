@@ -729,11 +729,20 @@ internal static class StoryRouteDoors
         if (northmyre) grid = NorthmyreGrid;
         else if (layered) grid = LayeredDoors[key];
         else if (!Doors.TryGetValue(key, out grid)) return true;
-        if (route.Quest == 0 && (s.SettlementStarted || !GameServer.StoryRoomCleared(s,s.MapId)))
+        // Ordinary party, borrowed leader route: entry zeroes the borrower's
+        // SirocoChainQuest so the story quest is not credited, but the route
+        // itself is server-assigned and shared. Requiring quest equality here
+        // denied every borrowed member's C45 (2026-12-25 dungeon 3 quest
+        // 3145: leader 76121->76122, member stranded in 76121, peer publish
+        // desynced, black screen). Door adjacency below still applies.
+        bool borrowed = s.PartyId != 0 && s.SirocoChainQuest == 0 && route.Quest > 0 &&
+            ReferenceEquals(s.ActiveDungeonRoute, route);
+        if (route.Quest == 0 && (s.SettlementStarted ||
+            !s.PartyMoveFanout && !GameServer.StoryRoomCleared(s,s.MapId)))
             return false;
         var here = CurrentRoom(route,s);
-        if (s.SirocoChainQuest != route.Quest || s.DungeonId != route.Dungeon ||
-            here == null) return false;
+        if ((!borrowed && s.SirocoChainQuest != route.Quest) ||
+            s.DungeonId != route.Dungeon || here == null) return false;
         if (layered && here.X == next.X && here.Y == next.Y)
         {
             // Retain an explicit return to the base room (e.g. 12139,
