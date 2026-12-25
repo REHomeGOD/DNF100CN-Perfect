@@ -6544,6 +6544,14 @@ public sealed partial class GameServer
 			s.TownAvatarRefreshPending = true;
 			_log.Write($"DIAG fix-exit-avatar3 id={s.Selected?.Id} TownAvatarRefreshPending set on exit-dungeon");
 			await SendAsync(stream, s, 1, 42, new byte[1] { 1 }, "ack-exit42");
+            // 成長加速面板只認 noti1589+2085 快照，開面板不發 cmd681 查詢。
+            // 普通地下城結算有計數落盤（2026-12-25 16:15/16:16 通關智慧的
+            // 引導 100000151 兩次，每日任務 2 與累計任務存檔均 +2），但回城
+            // 原本只有成長/加速副本重發快照，面板停在進城時的每日 0/5、
+            // 累計舊值，看起來像每日不計、第三頁有計。回城一律同步面板
+            // （同頁每日 1/2/3、週常 4/5 與各累計頁共用同一快照）；
+            // RefreshGrowthWindowAsync 只同步面板，不補登錄、不發禮盒。
+            await RefreshGrowthWindowAsync(stream,s);
             if (leftDazzle) await PublishDazzlementAsync(stream,s);
             if (leavingDestiny)
             {

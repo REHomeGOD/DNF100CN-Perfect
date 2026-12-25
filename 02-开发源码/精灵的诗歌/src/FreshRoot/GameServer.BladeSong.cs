@@ -490,7 +490,25 @@ public sealed partial class GameServer
             WisdomStoryRetroFloor("20261224", false) != 0 ||
             WisdomStoryRetroFloor("20261225", true) != 0)
             throw new InvalidOperationException("growth-selftest FAIL wisdom-retro-floor");
-        return "growth-selftest PASS wisdom-story-clear missions/retro-floor";
+        // 模擬結算計數：智慧四圖（普通/劇情/裂縫/終末）各通關一次，
+        // 每日任務 2、週常 4/5、累計 21 須同步 +4，每日任務 3 不計；
+        // 成長資源圖只計每日任務 3 與其累計 26，不串智慧每日。
+        // （面板顯示靠回城 RefreshGrowthWindowAsync 重發 2085，見 op42。）
+        var now = DateTimeOffset.UtcNow;
+        var state = new CharStore.BladeSongState { AccountId = "selftest", CharId = 1,
+            MissionDay = CharStore.DungeonCountsDay(now), MissionWeek = CharStore.DungeonCountsWeek(now) };
+        var row = new CharRow(1, "selftest", 0, "selftest", 100, 0, "{}");
+        foreach (uint dungeon in new uint[]{100000151,100000197,100002511,100002512})
+            RefreshBladeSongProgress(state, row, dungeon: dungeon);
+        if (state.Mission(2).Progress != 4 || state.Mission(21).Progress != 4 ||
+            state.Mission(4).Progress != 4 || state.Mission(5).Progress != 4 ||
+            state.Mission(3).Progress != 0)
+            throw new InvalidOperationException("growth-selftest FAIL wisdom-daily-weekly-count");
+        RefreshBladeSongProgress(state, row, dungeon: 400002101);
+        if (state.Mission(3).Progress != 1 || state.Mission(26).Progress != 1 ||
+            state.Mission(2).Progress != 4)
+            throw new InvalidOperationException("growth-selftest FAIL growth-resource-daily-count");
+        return "growth-selftest PASS wisdom-story-clear missions/retro-floor daily-weekly-resource-count";
     }
 
     private static bool GrowthPrerequisiteMet(CharStore.BladeSongState state, BladeSongCatalog.Mission mission)
