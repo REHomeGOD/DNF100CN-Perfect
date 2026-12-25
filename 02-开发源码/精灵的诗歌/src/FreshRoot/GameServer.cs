@@ -6677,8 +6677,7 @@ public sealed partial class GameServer
             break;
 		case 166:
 		{
-			var members = _parties.Members(s.PartyId).Select(m => m.Item2).ToList();
-			await SendAsync(stream, s, 0, 153, Packets.PartyRealtime(members), "party-realtime153");
+			await SendAsync(stream, s, 0, 153, PartyRealtimePacket(s.PartyId), "party-realtime153");
 			break;
 		}
 		case 1430:

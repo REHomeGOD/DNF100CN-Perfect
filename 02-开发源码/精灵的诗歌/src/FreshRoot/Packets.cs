@@ -12895,14 +12895,19 @@ private static readonly Dictionary<uint, int> DungeonBasisLevel = new Dictionary
 	}
 
 	// 110cn N153 Realtime: count U8, then 6B/row (uid U16 + 4 raw bytes).
-	public static byte[] PartyRealtime(IReadOnlyList<uint> members)
+	public static byte[] PartyRealtime(IReadOnlyList<(uint Id, byte Stamina, byte Slot)> members)
 	{
+		// 95JP PartyPackets.Realtime row: uid U16 + stamina U8 + 0 + slot U8,
+		// plus this client's sixth raw byte (110cn N153 consumes 6B/row).
 		List<byte> list = new List<byte>();
 		list.Add((byte)Math.Min(members.Count, 4));
-		foreach (uint id in members.Take(4))
+		foreach (var m in members.Take(4))
 		{
-			Wire.PutU16(list, (ushort)id);
-			list.AddRange(new byte[4]);
+			Wire.PutU16(list, (ushort)m.Id);
+			list.Add(m.Stamina);
+			list.Add(0);
+			list.Add(m.Slot);
+			list.Add(0);
 		}
 		return list.ToArray();
 	}

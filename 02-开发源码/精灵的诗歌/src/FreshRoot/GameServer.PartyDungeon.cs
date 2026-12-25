@@ -334,6 +334,9 @@ public sealed partial class GameServer
             _log.Write($"DIAG party-enter-partial party={s.PartyId} dungeon={dungeon} failed=[{string.Join(",", failed)}] entered=[{string.Join(",", party.Where(p => p.Phase == "DungeonSelect").Select(p => p.Selected.Id))}]");
             await ActivityFeedbackAsync(stream, s,
                 $"组队副本 · 队员 {string.Join(",", failed)} 入场校验未通过（次数/材料），留在城镇；其余队员已进入。");
+            foreach (var p in party.Where(p => p.Phase != "DungeonSelect" && p != s))
+                await ActivityFeedbackAsync(p.Stream, p,
+                    "组队副本 · 你的入场校验未通过（次数/材料），留在城镇；其余队员已进入。");
         }
         return true;
     }

@@ -8,7 +8,11 @@ namespace FreshRoot;
 public sealed partial class GameServer
 {
     private sealed record Invitation(GameSession From,GameSession To,DateTime Expires,bool Application,uint PartyId);
-    private readonly Dictionary<int,Invitation> _invitations=new();
+    private readonly Dictionary<(int,int),Invitation> _invitations=new();
+    private byte[] PartyRealtimePacket(uint partyId){var members=_parties.Members(partyId);var rows=new List<(uint,byte,byte)>();for(int i=0;i<members.Count;i++){byte stamina=100;if(_online.TryGetValue((int)members[i].Item2,out var ms)&&ms.Selected!=null)stamina=TownStamina(RestLeft(ms));rows.Add((members[i].Item2,stamina,(byte)i));}return Packets.PartyRealtime(rows);}
+    // 95JP PartyProjection: every membership change refreshes 153 realtime -> 11 endpoints -> 9 roster -> 26 host.
+    // We previously sent only N9 on kick/transfer/leave/disconnect, leaving the UDP host binding on the old leader.
+    private async Task RefreshPartyRosterAsync(List<(string,uint)> members,string what){var sessions=members.Select(m=>_online.TryGetValue((int)m.Item2,out var s)&&s.PartyId!=0?s:null).Where(s=>s!=null).Cast<GameSession>().ToList();if(sessions.Count==0)return;bool inDungeon=sessions.Any(s=>s.Phase=="Dungeon");if(!inDungeon){var packet=PartyRealtimePacket(sessions[0].PartyId);foreach(var s in sessions)await SendToSessionAsync(s,0,153,packet,what+"-realtime153");await RefreshPartyEndpointsAsync(sessions[0],includeHosts:false);}foreach(var s in sessions)await SendToSessionAsync(s,0,9,NativePartyInfo(s),what+"9");foreach(var s in sessions){s.LastUdpHostSlot=byte.MaxValue;await SendPartyHostAsync(s,members);}}
     private readonly SemaphoreSlim _partyGate=new(1,1);
     private bool CurrentPlayer(GameSession s)=>s.Authed&&s.Selected!=null&&s.Account==s.Selected.AccountId&&_online.TryGetValue(s.Selected.Id,out var live)&&live==s;
     // 110cn party eligibility: same channel + both town-ready. Same town/area
@@ -26,6 +30,8 @@ public sealed partial class GameServer
         await _partyGate.WaitAsync();try{
         if(!IsPartyInvitePayload(body)||!CurrentPlayer(from)||!_online.TryGetValue(BitConverter.ToUInt16(body,0),out var to)||
             !CurrentPlayer(to)||from==to||from.Account==to.Account||!PartyEligible(from,to)){await Deny();return;}
+        if(from.PartyId!=0&&from.PartyId==to.PartyId){await SendAsync(from.Stream,from,1,10,Packets.Ack(),"party-invite-same-party10");return;}
+        if(_store.BlocksSpeaker(from.Selected,to.Selected)||_store.BlocksSpeaker(to.Selected,from.Selected)){await Deny();return;}
         bool application=from.PartyId==0&&to.PartyId!=0;
         if(application)
         {
@@ -46,8 +52,11 @@ public sealed partial class GameServer
             _parties.Members(owner.PartyId).FirstOrDefault().Item2!=(uint)owner.Selected.Id||
             _parties.Members(owner.PartyId).Count>=_parties.Capacity(owner.PartyId))){await Deny();return;}
         foreach(var id in _invitations.Where(x=>x.Value.Expires<=DateTime.UtcNow).Select(x=>x.Key).ToArray())_invitations.Remove(id);
-        if(_invitations.TryGetValue(to.Selected.Id,out var old)&&old.From!=from){await Deny();return;}
-        _invitations[to.Selected.Id]=new(from,to,DateTime.UtcNow.AddSeconds(60),application,owner.PartyId);
+        // 95JP keys invitations by (inviter,invitee): several inviters may pend on one target,
+        // and re-inviting the same peer is idempotent instead of re-sending N7.
+        if(_invitations.TryGetValue((from.Selected.Id,to.Selected.Id),out var old)&&old.Expires>DateTime.UtcNow)
+        {await SendAsync(from.Stream,from,1,10,Packets.Ack(),"party-invite-duplicate10");return;}
+        _invitations[(from.Selected.Id,to.Selected.Id)]=new(from,to,DateTime.UtcNow.AddSeconds(60),application,owner.PartyId);
         if(!to.KnownTownActors.ContainsKey(from.Selected.Id))await SendTownPeerInfoAsync(to,from);
         // 110cn N7 Invite (17B): inviter U16/kind0/peer U32/U16(0)/condition U16/U16(0)/partyId U32.
         var packet=new List<byte>();Wire.PutU16(packet,(ushort)from.Selected.Id);packet.Add(0);Wire.PutU32(packet,BitConverter.ToUInt32(body,3));Wire.PutU16(packet,0);Wire.PutU16(packet,0);Wire.PutU16(packet,0);Wire.PutU32(packet,owner.PartyId);
@@ -63,9 +72,8 @@ public sealed partial class GameServer
         Task Deny()=>SendAsync(stream,to,1,11,[..Packets.Fail(21),kind],"party-expired11");
         await _partyGate.WaitAsync();try{
         if(body.Length is not (7 or 9)||kind!=0||!IsPartyAnswerPayload(body)||
-            !CurrentPlayer(to)||!_invitations.TryGetValue(to.Selected.Id,out var invite)||invite.To!=to||
-            invite.From.Selected?.Id!=BitConverter.ToUInt16(body,0)){await Deny();return;}
-        _invitations.Remove(to.Selected.Id);
+            !CurrentPlayer(to)||!_invitations.TryGetValue((BitConverter.ToUInt16(body,0),to.Selected.Id),out var invite)||invite.To!=to){await Deny();return;}
+        _invitations.Remove((BitConverter.ToUInt16(body,0),to.Selected.Id));
         var from=invite.From;
         if(invite.Expires<=DateTime.UtcNow||!CurrentPlayer(from)||!PartyEligible(from,to)){await Deny();return;}
         // 110cn ReadAnswer: 7B value0/1 = accept (1 is auto-accept);
@@ -79,6 +87,7 @@ public sealed partial class GameServer
             await SendToSessionAsync(from,0,8,response.ToArray(),"party-declined8");
             return;
         }
+        if(_store.BlocksSpeaker(from.Selected,to.Selected)||_store.BlocksSpeaker(to.Selected,from.Selected)){await Deny();return;}
         if(BladeSongRestricted(from)||BladeSongRestricted(to))
         {
             await Deny();
@@ -100,9 +109,8 @@ public sealed partial class GameServer
         // N11 installs actor+44. Native43432FC copies that value into the
         // connection at N9 initialization; a later N11 cannot repair its cached
         // zero destination. Prime endpoints before membership starts networking.
-        await RefreshPartyEndpointsAsync(to, includeHosts:false);
-        foreach(var member in joined.Members)if(_online.TryGetValue((int)member.Item2,out var s))await SendToSessionAsync(s,0,9,NativePartyInfo(s),"party-members9");
-        foreach(var member in joined.Members)if(_online.TryGetValue((int)member.Item2,out var s))await SendPartyHostAsync(s,joined.Members);
+        foreach(var key in _invitations.Where(x=>x.Value.From==applicant||x.Value.To==applicant).Select(x=>x.Key).ToArray())_invitations.Remove(key);
+        await RefreshPartyRosterAsync(joined.Members,"party-members");
         await SyncRecruitingRaidPartyAsync(leader);
         }finally{_partyGate.Release();}
     }
@@ -131,8 +139,7 @@ public sealed partial class GameServer
             uint old=target.PartyId;target.PartyId=0;
             await SendToSessionAsync(target,0,9,NativePartyRemoval(target,old),"party-kicked9");
         }
-        foreach(var m in remaining)if(_online.TryGetValue((int)m.Item2,out var member))
-            await SendToSessionAsync(member,0,9,NativePartyInfo(member),"party-after-kick9");
+        await RefreshPartyRosterAsync(remaining,"party-after-kick");
         _log.Write($"DIAG party-kick leader={s.Selected.Id} kicked={kicked.Item2} party={s.PartyId}");
         }finally{_partyGate.Release();}
     }
@@ -145,8 +152,7 @@ public sealed partial class GameServer
             s.SpecialRunPartyId!=s.PartyId;
         if(!valid)return; // 110cn: transfer has no ACK body
         var reordered=_parties.MakeLeader(s.PartyId,body[0]);
-        foreach(var m in reordered)if(_online.TryGetValue((int)m.Item2,out var member))
-            await SendToSessionAsync(member,0,9,NativePartyInfo(member),"party-leader9");
+        await RefreshPartyRosterAsync(reordered,"party-leader");
         _log.Write($"DIAG party-transfer-leader from={s.Selected.Id} slot={body[0]} party={s.PartyId}");
         }finally{_partyGate.Release();}
     }
@@ -163,8 +169,8 @@ public sealed partial class GameServer
         bool leader=reordered.Count==3&&reordered[0].Item2==33;
         var remaining=hub.Leave(a.PartyId,"b");
         bool kick=remaining.Count==2&&remaining.All(m=>m.Item2!=22);
-        var realtime=Packets.PartyRealtime(new[]{11u,33u});
-        bool rt=realtime.Length==13&&realtime[0]==2&&BitConverter.ToUInt16(realtime,1)==11&&BitConverter.ToUInt16(realtime,7)==33;
+        var realtime=Packets.PartyRealtime(new[]{(11u,(byte)80,(byte)0),(33u,(byte)55,(byte)1)});
+        bool rt=realtime.Length==13&&realtime[0]==2&&BitConverter.ToUInt16(realtime,1)==11&&realtime[3]==80&&realtime[5]==0&&BitConverter.ToUInt16(realtime,7)==33&&realtime[9]==55&&realtime[11]==1;
         bool ok=invite&&accept0&&accept1&&decline&&badDecline&&leader&&kick&&rt;
         return $"party-selftest {(ok?"PASS":"FAIL")} invite={invite} accept0={accept0} accept1={accept1} decline={decline} leader={leader} kick={kick} realtime={rt}";
     }
@@ -185,6 +191,11 @@ public sealed partial class GameServer
         if(!valid||capacity is <1 or >4||body[capOffset+12]>7){await SendAsync(stream,s,1,12,Packets.Fail(20),"party-create-rejected");return;}
         if(s.PartyId!=0&&_parties.Members(s.PartyId).FirstOrDefault().Item2!=(uint)s.Selected.Id)
         {await SendAsync(stream,s,1,12,Packets.Fail(20),"party-create-rejected");return;}
+        // 95JP SetInformation guards: capacity never below the live roster, and
+        // settings do not change while a member is out of town.
+        if(s.PartyId!=0){var roster=_parties.Members(s.PartyId);
+            if(capacity<roster.Count||roster.Any(m=>_online.TryGetValue((int)m.Item2,out var ms)&&ms.Phase!="Town"))
+            {await SendAsync(stream,s,1,12,Packets.Fail(20),"party-settings-rejected");return;}}
         if(s.PartyId==0)s.PartyId=_parties.Join(0,s.Account,(uint)s.Selected.Id).PartyId;
         _parties.SetCapacity(s.PartyId,capacity);_log.Write($"DIAG party-capacity char={s.Selected?.Id} party={s.PartyId} capacity={capacity}");
         await SendAsync(stream,s,1,12,new byte[]{1},"party-created12");await SendAsync(stream,s,0,9,NativePartyInfo(s),"party-created9");
@@ -220,9 +231,7 @@ public sealed partial class GameServer
             s.PartyId=0;
             await SendAsync(stream,s,1,13,Packets.Ack(),"party-leave13");
             await SendAsync(stream,s,0,9,NativePartyRemoval(s,oldParty),"party-removed9");
-            foreach(var m in remaining)
-                if(_online.TryGetValue((int)m.Item2,out var member))
-                    await SendToSessionAsync(member,0,9,NativePartyInfo(member),"party-remaining9");
+            await RefreshPartyRosterAsync(remaining,"party-remaining");
             var anchor=remaining.Select(m=>_online.TryGetValue((int)m.Item2,out var a)?a:null).FirstOrDefault(a=>a!=null);
             await PartyDoorMemberGoneLockedAsync(s,anchor);
         }
@@ -230,7 +239,11 @@ public sealed partial class GameServer
     }
     private async Task ClearPartyOnDisconnectAsync(GameSession s)
     {
-        await _partyGate.WaitAsync();try{SaveWeeklyRetry(s);foreach(var key in _invitations.Where(x=>x.Value.From==s||x.Value.To==s).Select(x=>x.Key).ToArray())_invitations.Remove(key);var left=_parties.Leave(s.PartyId,s.Account??"");s.PartyId=0;foreach(var m in left)if(_online.TryGetValue((int)m.Item2,out var member))await SendToSessionAsync(member,0,9,NativePartyInfo(member),"party-disconnect9");var anchor=left.Select(m=>_online.TryGetValue((int)m.Item2,out var a)?a:null).FirstOrDefault(a=>a!=null);await PartyDoorMemberGoneLockedAsync(s,anchor);}finally{_partyGate.Release();}
+        await _partyGate.WaitAsync();try{SaveWeeklyRetry(s);foreach(var key in _invitations.Where(x=>x.Value.From==s||x.Value.To==s).Select(x=>x.Key).ToArray())_invitations.Remove(key);
+        // 95JP Detach compares session identity: if this account already relogged and
+        // rejoined, the roster entry is the new session's, not this dead one's.
+        if(s.Selected!=null&&_online.TryGetValue(s.Selected.Id,out var live)&&live!=s&&live.PartyId!=0){s.PartyId=0;return;}
+        var left=_parties.Leave(s.PartyId,s.Account??"");s.PartyId=0;await RefreshPartyRosterAsync(left,"party-disconnect");var anchor=left.Select(m=>_online.TryGetValue((int)m.Item2,out var a)?a:null).FirstOrDefault(a=>a!=null);await PartyDoorMemberGoneLockedAsync(s,anchor);}finally{_partyGate.Release();}
     }
     private byte[] NativePartyRemoval(GameSession s,uint partyId)
     {var channel=ChannelGroupId(s);var b=new List<byte>();Wire.PutU16(b,1);Wire.PutU16(b,9999);Wire.PutU16(b,(ushort)partyId);b.Add(channel.Group);b.Add(channel.Id);b.Add(0);b.Add(3);Wire.PutU16(b,0);return b.ToArray();}

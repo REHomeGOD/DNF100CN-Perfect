@@ -106,7 +106,21 @@ public sealed partial class GameServer
                     identity == 0 || BinaryPrimitives.ReadUInt32LittleEndian(first.AsSpan(8)) != identity || owner == null)
                     throw new InvalidDataException("relay registration rejected");
                 connection = new RelayConnection(owner, client, new SemaphoreSlim(1, 1));
-                if (!_relayClients.TryAdd(identity, connection)) throw new InvalidDataException("relay identity already connected");
+                if (!_relayClients.TryAdd(identity, connection))
+                {
+                    // 95JP relay rebinds a reconnecting source; a dead connection
+                    // otherwise holds the identity for the 30s read timeout and
+                    // party P2P stalls after a NAT flap. Replace only when the
+                    // old slot is the same session or no longer a live player;
+                    // the old finally removes by (identity,connection) pair, so
+                    // it cannot evict this new connection.
+                    if (!_relayClients.TryGetValue(identity, out var stale) ||
+                        (stale.Owner != owner && CurrentPlayer(stale.Owner)) ||
+                        !_relayClients.TryUpdate(identity, connection, stale))
+                        throw new InvalidDataException("relay identity already connected");
+                    stale.Client.Dispose();
+                    _log.Write($"DIAG relay-reregistered peer={identity} char={owner.Selected!.Id}");
+                }
                 _log.Write($"DIAG relay-registered peer={identity} char={owner.Selected!.Id} remote={remote} ipMismatch={ipMismatch} gameRemote={owner.RemoteAddress}");
                 uint auditedMap=0;int auditCount=0;
                 while (!ct.IsCancellationRequested && CurrentPlayer(owner))
