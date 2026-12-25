@@ -118,7 +118,12 @@ public static partial class Packets
         // The client initializes the twenty display positions to 0..19.
         // Keep these identities even when no member is pinned to a position.
         for (byte i = 0; i < 20; i++) data[0x1cc0 + i * 3] = i;
+        // Capsule charge U64 at 7424, claimable EXP preview U32 at 7432.
+        // Omitting the preview left the bar at 0% with a grey claim button
+        // even at a full charge (110cn LocalAdventurePackets.Profile).
         BinaryPrimitives.WriteUInt64LittleEndian(data[0x1d00..], account.Progress.Capsule);
+        BinaryPrimitives.WriteUInt32LittleEndian(data[0x1d08..],
+            AdventureRules.CapsulePreview(account.Progress.Capsule));
         PutAdventureBlock(output, block);
         WriteTeamString(output, account.Name);
         Wire.PutU16(output, 0);
@@ -137,6 +142,8 @@ public static partial class Packets
         BinaryPrimitives.WriteUInt64LittleEndian(data.AsSpan(8), p.Experience);
         BinaryPrimitives.WriteUInt64LittleEndian(data.AsSpan(16), p.Next);
         BinaryPrimitives.WriteUInt64LittleEndian(data.AsSpan(24), p.Capsule);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(32),
+            AdventureRules.CapsulePreview(p.Capsule));
         PutAdventureBlock(packet, data);
         Wire.PutU32(packet, 0);
         return packet.ToArray();

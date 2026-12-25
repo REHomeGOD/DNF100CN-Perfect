@@ -119,6 +119,7 @@ public static class Program
 				return 0;
 			case "growth-selftest":
 				Console.WriteLine(AdventureRules.RecommendedSelfTest());
+				Console.WriteLine(AdventureRules.CapsuleSelfTest());
 				Console.WriteLine(GameServer.WisdomClearSelfTest());
 				Console.WriteLine(GameServer.WisdomStoryPassJourneySelfTest());
 				return 0;

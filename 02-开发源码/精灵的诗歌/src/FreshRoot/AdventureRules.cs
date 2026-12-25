@@ -30,6 +30,31 @@ internal static partial class AdventureRules
             points, Math.Max(settled, units));
     }
 
+    // Claimable EXP preview the client renders as the capsule bar/button
+    // state (100CN profile +7432, progress +32). Charge alone shows 0%.
+    internal static uint CapsulePreview(ulong capsule) =>
+        (uint)(Math.Min((ulong)CapsuleMaxCount, capsule / CapsuleUnit) * CapsuleReward);
+
+    internal static string CapsuleSelfTest()
+    {
+        var progress = new AdventureProgress(1, 0, 1, CapsuleCapacity, 0, 0);
+        var profile = new AdventureProfile("", 20260101, progress, [], [], 1, 0, 0,
+            new Dictionary<int,int>(), default, new Dictionary<int,uint>());
+        byte[] info = Packets.AdventureInfo(1, profile, reply: false);
+        byte[] update = Packets.AdventureUpdate(1, progress);
+        // Block starts after actor/date/flags + length (18) resp. actor +
+        // length (6); charge U64 then preview U32 follow the 110cn layout.
+        bool infoOk = BitConverter.ToUInt64(info, 18 + 7424) == CapsuleCapacity &&
+            BitConverter.ToUInt32(info, 18 + 7432) == CapsuleMaxCount * CapsuleReward;
+        bool updateOk = BitConverter.ToUInt64(update, 6 + 24) == CapsuleCapacity &&
+            BitConverter.ToUInt32(update, 6 + 32) == CapsuleMaxCount * CapsuleReward;
+        bool previewOk = CapsulePreview(0) == 0 && CapsulePreview(CapsuleUnit - 1) == 0 &&
+            CapsulePreview(CapsuleUnit) == CapsuleReward &&
+            CapsulePreview(ulong.MaxValue) == CapsuleMaxCount * CapsuleReward;
+        bool ok = infoOk && updateOk && previewOk;
+        return $"adventure-capsule-selftest {(ok ? "PASS" : "FAIL")} info1331={infoOk} update1337={updateOk} preview={previewOk}";
+    }
+
     internal static int StatBonus(int level) => Attribute[Math.Clamp(level, 1, MaximumLevel)];
     internal static uint ClearReward(uint basis, int level) =>
         (uint)Math.Min(uint.MaxValue, (ulong)basis * (uint)(100 + ClearPercent[Math.Clamp(level, 1, MaximumLevel)]) / 100);
