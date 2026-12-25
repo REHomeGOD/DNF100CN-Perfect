@@ -87,6 +87,12 @@ public static class Program
 				Console.WriteLine(pickupTest);
 				return pickupTest.Contains(" PASS ") ? 0 : 1;
 			}
+			case "account-cargo-selftest":
+			{
+				string cargoTest = AccountCargoPolicy.SelfTest();
+				Console.WriteLine(cargoTest);
+				return cargoTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "save-selftest":
 				Console.WriteLine(CharStore.SaveSelfTest());
 				return 0;

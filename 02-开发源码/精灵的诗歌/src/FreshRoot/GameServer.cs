@@ -2912,6 +2912,10 @@ public sealed partial class GameServer
             await CreateAccountCargoAsync(stream,s,body);break;
         case 306:
             await UpgradeAccountCargoAsync(stream,s,body);break;
+        case 307:
+            await HandleAccountCargoGoldAsync(stream,s,true,body);break;
+        case 308:
+            await HandleAccountCargoGoldAsync(stream,s,false,body);break;
         case 549:
             await UseAttendanceStoneAsync(stream,s,body);break;
         case 462:
