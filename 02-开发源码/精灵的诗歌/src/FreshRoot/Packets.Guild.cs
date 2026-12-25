@@ -127,15 +127,15 @@ public static partial class Packets
         }
     });
     // ACK1498 joined-guild ranking: U8(1) + 116-byte struct. 95JP
-    // GuildRankingPackets.Summary puts current/official/previous
-    // rank at body 5/13/21, but the sentinel build (741/742/743 at
-    // those offsets) still showed rank 000, and 110cn's Client110
-    // JoinedGuildRankingAck writes guildRank at body 1 and
-    // previousRank at body 5. Write the rank at 1/5/13/21 so both
-    // layouts read it; struct offset 0 is unused in the 95JP model.
+    // GuildRankingPackets.Summary: dispatcher eats the success byte,
+    // then current/official/previous rank sit at struct offsets
+    // 4/12/20 (body 5/13/21), each followed by its total factor
+    // float. 86968ce also wrote rank at body 1 (110cn Client110
+    // layout) in the same batch that crashed town entry; rolled
+    // back to the cb02935-proven 5/13/21-only form.
     internal static byte[] GuildRanking(uint rank)=>GuildPayload(w=>{
         var body=new byte[117];body[0]=1;
-        foreach(int at in new[]{1,5,13,21})
+        foreach(int at in new[]{5,13,21})
             BitConverter.GetBytes(rank).CopyTo(body,at);
         w.Write(body);
     });

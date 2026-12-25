@@ -58,19 +58,22 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,70,Packets.GuildInfo(view,online),"guild-info70");
         await SendAsync(stream,s,0,1819,Packets.GuildHall(view.Group),"guild-hall1819");
     }
-    // 95JP TownPackets.Actor guild projection on the 637 template.
-    // The template's native tail values pin this chain exactly:
-    // U8(1) at 570 (after mark/U16/U32), visibility 4 at 605,
-    // stamina 100 at 610, tree FF at 619. Appearance rows end 511,
-    // reserved 511-518, clone title 519-522, zero 523-526, name tag
-    // 527-534, U8 535, guild id 536-539, U8 540, pet template
-    // 541-544, pet name length 545, enabled/premium/black 549-551,
-    // blacklist count 552-555, guild name DSTR at 556, mark 560
-    // (after the inserted name). The cb02935 chain (+4: id only at
-    // 540, -1 slots at 531/535, name at 560) left the actor guild
-    // id reading 0x00FFFFFF, so the client discarded the member
-    // list, directory and ranking for a mismatched guild and the
-    // sidebar stayed on placeholders. Written at the fixed-layout
+    // Actor guild projection, 9f16bbc-proven form. CRASH ROLLBACK
+    // 2026-12-25: 86968ce moved this chain -4 (guildId only 536,
+    // name DSTR 556, mark 560, pet 541, nameTag 527, speech 552),
+    // wrote ACK1498 rank also at body 1, and reinstalled GuildShow
+    // (entered) after the C31 ticket projection; the client then
+    // crashed on town entry (13:07 log: survived first GuildShow,
+    // sent C31, ticket projection seq199-209, reset on the next
+    // write = reinstalled N58; cb02935 same sequence was fine and
+    // exited normally). All three 86968ce changes are rolled back.
+    // cb02935 (id only at 540) did not crash but the client read
+    // guildId 0x00FFFFFF and discarded member list/directory/
+    // ranking as a foreign guild. 9f16bbc wrote the id at BOTH 536
+    // and 540 with name DSTR at 560 / mark 564: directory members
+    // displayed and no crash, only the sidebar placeholders
+    // remained. Restore exactly that until the crashing field is
+    // isolated one variable at a time. Written at the fixed-layout
     // stage; later aura, pet-name and actor-name insertions shift
     // the tail together.
     private byte[] WriteSceneGuild(byte[] template,GameSession s)
@@ -82,15 +85,14 @@ public sealed partial class GameServer
             .GetBytes(view.Group.Name);}
         catch(EncoderFallbackException){return template;}
         if(name.Length==0||name.Length>14)return template;
-        template[535]=0;
         BitConverter.GetBytes((uint)view.Group.Id).CopyTo(template,536);
-        template[540]=0;
-        BitConverter.GetBytes(1u).CopyTo(template,560); // mark; no mark in the 1.1 save
+        BitConverter.GetBytes((uint)view.Group.Id).CopyTo(template,540);
+        BitConverter.GetBytes(1u).CopyTo(template,564); // mark; no mark in the 1.1 save
         byte[] result=new byte[template.Length+name.Length];
-        template.AsSpan(0,556).CopyTo(result);
-        BitConverter.GetBytes(name.Length).CopyTo(result,556);
-        name.CopyTo(result,560);
-        template.AsSpan(560).CopyTo(result.AsSpan(560+name.Length));
+        template.AsSpan(0,560).CopyTo(result);
+        BitConverter.GetBytes(name.Length).CopyTo(result,560);
+        name.CopyTo(result,564);
+        template.AsSpan(564).CopyTo(result.AsSpan(564+name.Length));
         return result;
     }
     private async Task GuildInventoryAsync(Stream stream,GameSession s,CharRow before,GuildReply result)
