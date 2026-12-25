@@ -500,10 +500,14 @@ namespace GMWorkbench
             // 熱更新優先：業務錯誤由 GmChannel 直接拋出（不回退停服）。
             if (GmChannel.TryCall(op, payload, out JsonElement hotData,
                                   out string hotError))
-                return MarkHot(hotData);
+                return op == "gm-gear" ? EnrichGearNames(MarkHot(hotData)) : MarkHot(hotData);
             Console.WriteLine("[gm-hot] channel unavailable for " + op
                 + ": " + hotError + " (falling back)");
-            if (ReadOnlyOps.Contains(op)) return DispatchGmOp(op, payload, actor);
+            if (ReadOnlyOps.Contains(op))
+            {
+                object read = DispatchGmOp(op, payload, actor);
+                return op == "gm-gear" ? EnrichGearNames(read) : read;
+            }
             return WrapFallback(
                 RunWrite(() => DispatchGmOp(op, payload, actor)), hotError);
         }
@@ -531,6 +535,38 @@ namespace GMWorkbench
             return GmChannel.Enabled
                 ? "GM 熱更新通道不可用，遊戲服可能未啟動或仍是舊版"
                 : "GM 熱更新通道已停用";
+        }
+
+        // 裝備名稱只在工作台的 PVF 物品目錄裡（服務端無名稱表）：
+        // gm-gear 結果逐件補 name，目錄未載入完時留空，UI 顯示 ID。
+        private static CatalogEntry[] _nameCatalog;
+        private static Dictionary<int, string> _nameById;
+
+        private static object EnrichGearNames(object data)
+        {
+            JsonNode node = data as JsonNode
+                ?? JsonSerializer.SerializeToNode(data, JsonOpts);
+            if (!(node is JsonObject obj) || !(obj["items"] is JsonArray items))
+                return data;
+            CatalogEntry[] catalog = _catalog;
+            if (!ReferenceEquals(catalog, _nameCatalog))
+            {
+                var map = new Dictionary<int, string>();
+                foreach (CatalogEntry e in catalog)
+                    if (!map.ContainsKey(e.Id)) map[e.Id] = e.Name;
+                _nameById = map;
+                _nameCatalog = catalog;
+            }
+            foreach (JsonNode entry in items)
+            {
+                if (!(entry is JsonObject gear)) continue;
+                long id = 0;
+                try { id = gear["itemId"]?.GetValue<long>() ?? 0; } catch { }
+                string name;
+                gear["name"] = id > 0 && id <= int.MaxValue
+                    && _nameById.TryGetValue((int)id, out name) ? name : "";
+            }
+            return obj;
         }
 
         private static object MarkHot(JsonElement data)
@@ -592,6 +628,7 @@ namespace GMWorkbench
                 case "gm-count-reset": return _store.CountResetOp(payload, actor);
                 case "gm-gear": return _store.GearData(payload);
                 case "gm-gear-set": return _store.GearSetOp(payload, actor);
+                case "gm-gear-quality-all": return _store.GearQualityAllOp(payload, actor);
                 case "gm-history": return _store.HistoryData(payload);
                 case "gm-undo": return _store.UndoOp(payload, actor);
                 default:

@@ -98,7 +98,7 @@ public sealed partial class GameServer
         if (s.Selected is not { } row) return;
         bool undo = op == "gm-undo";
         bool quests = undo || op.StartsWith("quest-",StringComparison.Ordinal) || op == "level" || panel is "role" or "jobs";
-        bool gear = undo || op == "gm-gear-set" || panel is "bag" or "affix" or "cargo" or "guild";
+        bool gear = undo || op == "gm-gear-set" || op == "gm-gear-quality-all" || panel is "bag" or "affix" or "cargo" or "guild";
         if (undo || op == "gold" || CharStore.GetGold(row)!=CharStore.GetGold(before))
             await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)Math.Max(0,CharStore.GetGold(row))),"gm-gold14");
         if (undo || op == "cera" || CharStore.GetCera(row)!=CharStore.GetCera(before))

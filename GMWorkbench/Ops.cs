@@ -801,6 +801,8 @@ namespace GMWorkbench
                         level = rec == null ? 0 : (int)GetLong(rec, "Upgrade", 0),
                         attribute = rec == null ? 0 : (int)GetLong(rec, "Type", 0),
                         forge = rec == null ? 0 : (int)GetLong(rec, "Forge", 0),
+                        quality = rec == null ? 0 : GetLong(rec, "Quality", 0),
+                        qualityPercent = QualityPercent(rec == null ? 0 : GetLong(rec, "Quality", 0)),
                     });
                 }
             JsonArray bag = state["inventory"] as JsonArray;
@@ -818,9 +820,89 @@ namespace GMWorkbench
                         level = (int)GetLong(rec, "Upgrade", 0),
                         attribute = (int)GetLong(rec, "Type", 0),
                         forge = (int)GetLong(rec, "Forge", 0),
+                        quality = GetLong(rec, "Quality", 0),
+                        qualityPercent = QualityPercent(GetLong(rec, "Quality", 0)),
                     });
                 }
             return new { items = items.ToArray() };
+        }
+
+        // 品級編碼與服務端一致：100% = 999999998，p<100% = 999999893+p；
+        // 0 = 未調整（預設），回 null 讓 UI 顯示「預設」。
+        internal static int? QualityPercent(long quality)
+        {
+            if (quality == 999999998L) return 100;
+            if (quality >= 999999893L && quality <= 999999992L)
+                return (int)(quality - 999999893L);
+            return null;
+        }
+
+        // 離線回退的全部 100% 品級：範圍同 GearData（穿戴全部 + 背包已有
+        // 打造記錄的單件裝備）；熱通道可用時走服務端，含無記錄背包裝備。
+        public object GearQualityAllOp(JsonElement p, string actor)
+        {
+            int charId = RequireCharId(p);
+            return EditChar(charId, "全部裝備品級100%", actor, (root, c, state) =>
+            {
+                JsonObject craft = state["equipment_craft"] as JsonObject;
+                if (craft == null)
+                {
+                    craft = new JsonObject();
+                    state["equipment_craft"] = craft;
+                }
+                int total = 0, changed = 0;
+                void Apply(long slot, long item)
+                {
+                    string key = slot.ToString(CultureInfo.InvariantCulture);
+                    JsonObject rec = craft[key] as JsonObject;
+                    if (rec != null && GetLong(rec, "Item", 0) != item) return;
+                    total++;
+                    if (rec != null && GetLong(rec, "Quality", 0) == 999999998L) return;
+                    if (rec == null)
+                    {
+                        rec = new JsonObject
+                        {
+                            ["Item"] = item, ["Type"] = 0, ["Value"] = 0, ["Upgrade"] = 0,
+                            ["Quality"] = 0, ["Myth"] = "", ["Gems"] = "", ["Emblems"] = null,
+                            ["EnchantCard"] = 0, ["EnchantStage"] = 0, ["Forge"] = 0,
+                            ["NoDisassembly"] = false, ["NoEpicExchange"] = false,
+                            ["GrowthUntil"] = 0, ["PurifiedSoul"] = false,
+                        };
+                        craft[key] = rec;
+                    }
+                    rec["Quality"] = 999999998L;
+                    changed++;
+                }
+                JsonArray worn = state["equipment"] as JsonArray;
+                if (worn != null)
+                    foreach (JsonArray row in worn.OfType<JsonArray>())
+                    {
+                        if (row.Count < 2) continue;
+                        long slot = NodeLong(row[0]), item = NodeLong(row[1]);
+                        if (item > 0) Apply(slot + 65536, item);
+                    }
+                JsonArray bag = state["inventory"] as JsonArray;
+                if (bag != null)
+                    foreach (JsonArray row in bag.OfType<JsonArray>())
+                    {
+                        if (row.Count < 3) continue;
+                        long slot = NodeLong(row[0]), item = NodeLong(row[1]), count = NodeLong(row[2]);
+                        if (item <= 0 || count != 1) continue;
+                        JsonObject rec = craft[slot.ToString(CultureInfo.InvariantCulture)] as JsonObject;
+                        if (rec == null || GetLong(rec, "Item", 0) != item) continue;
+                        Apply(slot, item);
+                    }
+                if (total == 0)
+                    throw new InvalidDataException("此角色目前無可調整品級的裝備。");
+                return new
+                {
+                    message = changed == 0
+                        ? "全部 " + total + " 件裝備品級已是 100%，無需調整。"
+                        : "全部裝備品級已設為 100%（共 " + total + " 件，本次調整 " + changed + " 件）。",
+                    total,
+                    changed,
+                };
+            });
         }
 
         private static long NodeLong(JsonNode n)

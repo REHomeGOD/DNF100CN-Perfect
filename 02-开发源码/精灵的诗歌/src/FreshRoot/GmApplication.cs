@@ -29,7 +29,7 @@ public sealed class GmApplication
 	{
         if (operation is "fatigue" or "gold" or "cera" or "level" or "duel" or "quest-dungeons" or
             "quest-complete" or "quest-uncomplete" or "quest-level" or "gm-undo" or
-            "gm-count-set" or "gm-count-reset" or "gm-gear-set" or "gm-panel-edit")
+            "gm-count-set" or "gm-count-reset" or "gm-gear-set" or "gm-gear-quality-all" or "gm-panel-edit")
             return _game.EditGmCharacterAsync(RequireCharacterId(payload),operation,payload,
                 () => DispatchCore(operation,payload));
         return DispatchCore(operation,payload);
@@ -213,6 +213,7 @@ public sealed class GmApplication
         case "gm-count-set":
         case "gm-count-reset":
         case "gm-gear-set":
+        case "gm-gear-quality-all":
         case "quest-level":
         {
             var row=RequireCharacter(RequireCharacterId(payload));RequireEditable(row.Id);
@@ -223,6 +224,7 @@ public sealed class GmApplication
             if(operation=="gm-count-set")return _store.GmWrite(row.Id,"副本次数",()=>_store.ChangeCount(row,payload));
             if(operation=="gm-count-reset")return _store.GmWrite(row.Id,"副本次数",()=>_store.ResetCounts(row,payload));
             if(operation=="gm-gear-set")return _store.GmWrite(row.Id,"单件装备",()=>_store.ChangeGear(row,payload),payload.GetProperty("slot").GetInt32());
+            if(operation=="gm-gear-quality-all")return _store.GmWrite(row.Id,"全部装备品级100%",()=>_store.GearQualityAll(row));
             return _store.GmWrite(row.Id,"等级范围任务",()=>_store.GmCompleteLevel(row,payload.GetProperty("token").GetString()??"",payload.TryGetProperty("awaken",out var aa)&&aa.GetBoolean(),payload.TryGetProperty("faction",out var ff)?ff.GetUInt32():0));
         }
 		default:

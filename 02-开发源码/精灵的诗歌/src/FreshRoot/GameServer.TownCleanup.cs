@@ -66,9 +66,22 @@ public sealed partial class GameServer
         row = _store.FindCharacter(s.Selected.Id) ?? s.Selected;
         ApplyTicketRow(s, row);
         var disjoint = AutoDisassembleBlueGear(s);
-        if (sold <= 0 && disjoint.Count <= 0) return;
+        row = _store.FindCharacter(s.Selected.Id) ?? s.Selected;
+        ApplyTicketRow(s, row);
+        // 賣/分解之後再修：留下的穿戴+背包全部裝備免費修滿耐久。
+        var repaired = AutoRepairAllGear(s);
+        if (sold <= 0 && disjoint.Count <= 0 && repaired.Count <= 0) return;
 
         await SendItemMain13Async(stream, s);
+        if (repaired.Worn.Length > 0)
+        {
+            var seals = CharStore.GetUnsealed(s.Selected);
+            var durability = CharStore.GetDurability(s.Selected);
+            foreach (var worn in repaired.Worn)
+                await SendAsync(stream, s, 0, 14,
+                    Packets.WornUpdate14(CharStore.ActorSlotForEquipSlot(worn.EquipSlot),
+                        worn.EquipSlot, worn.Item, seals, durability), "town-repair-worn14");
+        }
         long goldGain = Math.Max(0L, (long)CharStore.GetGold(s.Selected) - goldBefore);
         if (sold > 0)
             await SendAsync(stream, s, 0, 14, Packets.GoldWallet14((uint)Math.Max(0, CharStore.GetGold(s.Selected))),
@@ -87,8 +100,63 @@ public sealed partial class GameServer
             parts.Add($"藍裝分解 {disjoint.Count} 件" +
                 (disjoint.OwnMachine && disjoint.SystemMachine ? "（副職業分解機優先，餘用系統分解機）"
                  : disjoint.OwnMachine ? "（副職業分解機）" : "（系統分解機）"));
+        if (repaired.Count > 0)
+            parts.Add($"裝備免費修滿 {repaired.Count} 件（穿戴 {repaired.Worn.Length}、背包 {repaired.Count - repaired.Worn.Length}）");
         await ActivityFeedbackAsync(stream, s, "回城自動處理 · " + string.Join("；", parts));
-        _log.Write($"DIAG town-cleanup source={source} char={s.Selected.Id} sold={sold} gold+{goldGain} disjoint={disjoint.Count} own={disjoint.OwnMachine} system={disjoint.SystemMachine}");
+        _log.Write($"DIAG town-cleanup source={source} char={s.Selected.Id} sold={sold} gold+{goldGain} disjoint={disjoint.Count} own={disjoint.OwnMachine} system={disjoint.SystemMachine} repaired={repaired.Count}");
+    }
+
+    // 回城自動修裝備：穿戴與背包（快捷欄+裝備欄等全部格位）中所有可修理、
+    // 耐久未滿的單件裝備一次免費修滿，不扣金幣、不耗修理券、不計戰令修理
+    // 次數。走手動修理同一 CommitRepair 原子提交（cost=0）；無耐久記錄
+    // 視作滿耐久不動，不可修理（稱號/首飾等無修理表）自動跳過。
+    private (int Count, (int EquipSlot, long Item)[] Worn) AutoRepairAllGear(GameSession s)
+    {
+        var row = s.Selected;
+        if (row == null) return (0, []);
+        var plan = PlanTownRepair(row);
+        if (plan.Length == 0) return (0, []);
+        var after = _store.CommitRepair(row, plan.Select(p => (p.Key, p.Max)), cost: 0, countPass: false);
+        if (after == null) return (0, []);
+        ApplyTicketRow(s, after);
+        return (plan.Length,
+            plan.Where(p => p.EquipSlot >= 0).Select(p => (p.EquipSlot, p.Item)).ToArray());
+    }
+
+    internal static (int Key, int Max, int EquipSlot, long Item)[] PlanTownRepair(CharRow row)
+    {
+        var plan = new List<(int Key, int Max, int EquipSlot, long Item)>();
+        var seen = new HashSet<int>();
+        foreach (var worn in CharStore.GetEquipment(row))
+        {
+            int max = RepairCatalog.MaxDurability((int)worn.ItemId);
+            int key = 65536 + worn.EquipSlot;
+            if (max <= 0 || !seen.Add(key) ||
+                CharStore.GetDurabilityFor(row, (int)worn.ItemId, key) >= max) continue;
+            plan.Add((key, max, worn.EquipSlot, worn.ItemId));
+        }
+        foreach (var bag in CharStore.GetInventory(row))
+        {
+            if (bag.Slot < 3 || bag.Count != 1 || bag.ItemId <= 0 || bag.ItemId > int.MaxValue) continue;
+            int max = RepairCatalog.MaxDurability((int)bag.ItemId);
+            if (max <= 0 || !seen.Add(bag.Slot) ||
+                CharStore.GetDurabilityFor(row, (int)bag.ItemId, bag.Slot) >= max) continue;
+            plan.Add((bag.Slot, max, -1, bag.ItemId));
+        }
+        return plan.ToArray();
+    }
+
+    internal static string TownRepairSelfTest()
+    {
+        var row = new CharRow(1, "selftest", 0, "selftest", 100, 0,
+            "{\"equipment\":[[11,101011020],[12,100160672]]," +
+            "\"inventory\":[[9,100060745,1],[10,101011020,1],[65,3033,10]]," +
+            "\"durability\":{\"65547\":10,\"9\":0,\"10\":45}}");
+        var plan = PlanTownRepair(row);
+        bool ok = plan.Length == 2 &&
+            plan.Any(p => p.Key == 65547 && p.EquipSlot == 11 && p.Max == 45) &&
+            plan.Any(p => p.Key == 9 && p.EquipSlot == -1 && p.Max == 33);
+        return $"town-repair-selftest {(ok ? "PASS" : "FAIL")} worn+bag={plan.Length} full-and-unrecorded-skipped";
     }
 
     private int AutoSellWhiteGear(Stream stream, GameSession s)

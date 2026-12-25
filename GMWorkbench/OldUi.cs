@@ -265,11 +265,11 @@ th{background:#f8fafc;color:#475569;font-weight:600}
 
     <section id="pane-gear" class="pane">
       <div class="card">
-        <h3>裝備強化／增幅／鍛造 <button id="btn-gear-load" class="sm pri" type="button">讀取角色裝備</button></h3>
+        <h3>裝備強化／增幅／鍛造 <button id="btn-gear-load" class="sm pri" type="button">讀取角色裝備</button> <button id="btn-gear-quality-all" class="sm warn" type="button">全部裝備 100% 品級</button></h3>
         <div class="scroll-box">
           <table>
-            <thead><tr><th>欄位</th><th>物品 ID</th><th>強化/增幅</th><th>鍛造</th><th>調整操作</th></tr></thead>
-            <tbody id="gear-tbody"><tr><td colspan="5" class="hint">點擊「讀取角色裝備」載入穿戴與背包可編輯裝備（在線城鎮或離線皆可）。</td></tr></tbody>
+            <thead><tr><th>欄位</th><th>裝備名稱</th><th>物品 ID</th><th>品級</th><th>強化/增幅</th><th>鍛造</th><th>調整操作</th></tr></thead>
+            <tbody id="gear-tbody"><tr><td colspan="7" class="hint">點擊「讀取角色裝備」載入穿戴與背包可編輯裝備（在線城鎮或離線皆可）；品級「預設」表示未調整。「全部裝備 100% 品級」含鎖定裝備，在線城鎮即時生效。</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -602,11 +602,22 @@ $('btn-gear-load').onclick = async () => {
     const items=(r.data && r.data.items)||[];
     $('gear-tbody').innerHTML = items.length ? items.map(g=>'<tr>'+
       '<td>'+esc(g.location||g.slot)+'</td>'+
+      '<td>'+esc(g.name||'（名稱未載入）')+'</td>'+
       '<td><code>'+g.itemId+'</code></td>'+
+      '<td>'+(g.qualityPercent==null?'預設':g.qualityPercent+'%')+'</td>'+
       '<td><input id="glv-'+g.slot+'" type="number" value="'+(g.level||0)+'" min="0" max="31" style="width:70px"></td>'+
       '<td><input id="gfg-'+g.slot+'" type="number" value="'+(g.forge||0)+'" min="0" max="8" style="width:65px"></td>'+
       '<td><button class="sm pri" onclick="saveGear('+g.slot+')">套用強化</button></td>'+
-      '</tr>').join('') : '<tr><td colspan="5" class="hint">此角色目前無可編輯裝備</td></tr>';
+      '</tr>').join('') : '<tr><td colspan="7" class="hint">此角色目前無可編輯裝備</td></tr>';
+  }catch(e){ toast(e.message,'err'); }
+};
+$('btn-gear-quality-all').onclick = async () => {
+  try{
+    const cid=needChar();
+    if(!confirm('將此角色全部裝備（穿戴+背包，含鎖定）品級設為 100%？')) return;
+    const r=await gm('gm-gear-quality-all',{characterId:cid});
+    toast((r.data&&r.data.message)||'全部裝備品級已設為 100%');
+    $('btn-gear-load').click();
   }catch(e){ toast(e.message,'err'); }
 };
 window.saveGear = async slot => {

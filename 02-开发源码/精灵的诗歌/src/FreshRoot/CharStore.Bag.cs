@@ -38,7 +38,7 @@ public sealed partial class CharStore
     internal static bool LockedInBag(CharRow row, int slot)
         => LockedForCraft(JsonNode.Parse(row.StateJson)!.AsObject(),slot);
 
-    internal CharRow? CommitRepair(CharRow row, IEnumerable<(int Key,int Max)> targets, long cost)
+    internal CharRow? CommitRepair(CharRow row, IEnumerable<(int Key,int Max)> targets, long cost, bool countPass = true)
     {
         if (cost < 0 || cost > GetGold(row)) return null;
         var root = JsonNode.Parse(row.StateJson)!.AsObject();
@@ -53,7 +53,11 @@ public sealed partial class CharStore
         if (seen.Count==0)return null;
         if (cost > 0) root["gold"] = GetGold(row) - (int)cost;
         // A real repair can change durability even when its price is zero.
-        return CommitWithPassFact(row,18,1,()=>CommitCharacterState(row,root.ToJsonString()));
+        // 回城自動免費修理不計戰令修理次數（countPass=false）。
+        string state = root.ToJsonString();
+        return countPass
+            ? CommitWithPassFact(row,18,1,()=>CommitCharacterState(row,state))
+            : CommitCharacterState(row,state);
     }
 
     internal CharRow? UseBagConsumable(CharRow row, ushort slot, long item, Dictionary<int,long> timers)

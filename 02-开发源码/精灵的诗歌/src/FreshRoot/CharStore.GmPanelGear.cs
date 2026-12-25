@@ -30,7 +30,7 @@ public sealed partial class CharStore
             var rule=PurgatoryOptions.Find(id);
             int link=AmalgamationCN.Group(gear.Fusion?.Item??0);
             bool ozma=EpicChoiceCN.OzmaOption(OzmaChange.Basic((uint)id),true)!=null;
-            return new{slot,item=id,level=gear.Upgrade,attribute=gear.Type,gear.Forge,weapon=WornSlotForEquipment(id)==11,
+            return new{slot,item=id,level=gear.Upgrade,attribute=gear.Type,gear.Forge,quality=gear.Quality,qualityPercent=QualityPercent(gear.Quality),weapon=WornSlotForEquipment(id)==11,
                 remodel=RemodelCN.CanRemodel(id),myth=gear.Fusion==null&&!ozma?PanelRolls(id):[],values=PanelBytes(gear.Myth),
                 ability=marks.GetValueOrDefault(slot)?.Packed??0,family=rule?.Type.ToString(),
                 choices=rule==null?[]:Enumerable.Range(1,255).Where(n=>rule.Valid((uint)n)).Select(n=>new{id=n,best=(int)rule.Master((uint)n)}).ToArray(),

@@ -104,6 +104,14 @@ public static class Program
 				Console.WriteLine(petTest);
 				return petTest.Contains(" PASS ") ? 0 : 1;
 			}
+						case "convenience-selftest":
+			{
+				string repairTest = GameServer.TownRepairSelfTest();
+				string qualityTest = CharStore.GearQualitySelfTest();
+				Console.WriteLine(repairTest);
+				Console.WriteLine(qualityTest);
+				return repairTest.Contains(" PASS ") && qualityTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "run":
 				return await RunAsync(root, appConfig, fileLog);
 			case "start":

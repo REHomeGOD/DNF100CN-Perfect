@@ -285,7 +285,74 @@ public sealed partial class CharStore
             .Select(x=>(object)new{slot=x.slot,item=x.item,itemId=x.item,
                 location=x.slot>=65536?"穿戴 "+(x.slot-65536):"背包 "+x.slot,
                 level=x.state.Upgrade,attribute=x.state.Type,forge=x.state.Forge,
+                quality=x.state.Quality,qualityPercent=QualityPercent(x.state.Quality),
                 token=GearGuard(row,x.slot)}).ToArray();
+    }
+
+    // 裝備品級編碼與品級調整箱一致（CharStore.Adjustments）：100% =
+    // 999999998，p<100% = 999999893+p；0 = 未調整（客戶端預設），顯示為 null。
+    internal const uint Quality100 = 999999998u;
+    internal static uint EncodeQuality(int percent) =>
+        percent >= 100 ? Quality100 : 999999893u + (uint)Math.Max(0, percent);
+    internal static int? QualityPercent(uint quality) => quality switch
+    {
+        Quality100 => 100,
+        >= 999999893u and <= 999999992u => (int)(quality - 999999893u),
+        _ => null,
+    };
+
+    // 全部裝備 100% 品級的目標：穿戴+背包全部可穿戴裝備（含鎖定件，
+    // 鎖定只擋手動操作不擋 GM），租借/成長中/記錄與物品不符者除外。
+    internal static (int Total, (int Slot, long Item)[] Changed) PlanGearQualityAll(CharRow row)
+    {
+        var records = GetCraftState(row);
+        var targets = GetInventory(row).Where(x => x.Count == 1).Select(x => (slot: x.Slot, item: x.ItemId))
+            .Concat(GetEquipment(row).Select(x => (slot: x.EquipSlot + 65536, item: (long)x.ItemId)))
+            .Where(x => EditableGear(x.item) && !PcRoomRental.IsRental(x.item) && !PrivilegeRentals.Contains(x.item))
+            .GroupBy(x => x.slot).Select(g => g.First()).ToArray();
+        var eligible = targets.Where(x =>
+        {
+            var state = records.GetValueOrDefault(x.slot);
+            return state == null || (state.Item == x.item && state.GrowthUntil == 0 && state.PrivilegeLease == 0);
+        }).ToArray();
+        var changed = eligible
+            .Where(x => records.GetValueOrDefault(x.slot)?.Quality != Quality100).ToArray();
+        return (eligible.Length, changed);
+    }
+
+    internal object GearQualityAll(CharRow row)
+    {
+        var (total, changed) = PlanGearQualityAll(row);
+        if (total == 0) throw new InvalidDataException("此角色目前無可調整品級的裝備。");
+        if (changed.Length == 0)
+            return new { message = $"全部 {total} 件裝備品級已是 100%，無需調整。", total, changed = 0 };
+        var root = JsonNode.Parse(row.StateJson)!.AsObject();
+        var records = (root["equipment_craft"] ??= new JsonObject()).AsObject();
+        foreach (var (slot, item) in changed)
+        {
+            string key = slot.ToString();
+            if (records[key] is JsonObject record) record[nameof(CraftState.Quality)] = Quality100;
+            else if (records.ContainsKey(key))
+                throw new InvalidDataException("裝備記錄格式異常，請刷新後重試。");
+            else records[key] = JsonSerializer.SerializeToNode(new CraftState(item, Quality: Quality100));
+        }
+        return SaveGm(row, root,
+            $"全部裝備品級已設為 100%（共 {total} 件，本次調整 {changed.Length} 件）。");
+    }
+
+    internal static string GearQualitySelfTest()
+    {
+        bool codec = QualityPercent(0) == null && QualityPercent(EncodeQuality(0)) == 0 &&
+            QualityPercent(EncodeQuality(86)) == 86 && QualityPercent(EncodeQuality(99)) == 99 &&
+            QualityPercent(EncodeQuality(100)) == 100 && EncodeQuality(100) == Quality100;
+        var row = new CharRow(1, "selftest", 0, "selftest", 100, 0,
+            "{\"equipment\":[[11,101011020]],\"inventory\":[[9,100060745,1],[10,100160672,1]]," +
+            "\"equipment_craft\":{\"65547\":{\"Item\":101011020,\"Upgrade\":5,\"Quality\":999999979}," +
+            "\"9\":{\"Item\":100060745,\"Quality\":999999998}}}");
+        var (total, changed) = PlanGearQualityAll(row);
+        bool plan = total == 3 && changed.Length == 2 &&
+            changed.Any(x => x.Slot == 65547) && changed.Any(x => x.Slot == 10);
+        return $"gear-quality-selftest {(codec && plan ? "PASS" : "FAIL")} codec-0/86/99/100 total={total} changed={changed.Length}";
     }
     internal object ChangeGear(CharRow row,JsonElement args)
     {
