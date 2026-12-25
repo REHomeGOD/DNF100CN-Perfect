@@ -93,6 +93,18 @@ public static class Program
 			case "quest-perf":
 				Console.WriteLine(QuestCatalog.PerfSelfTest());
 				return 0;
+			case "power-object-selftest":
+			{
+				string powerTest = GameServer.PowerObjectSelfTest();
+				Console.WriteLine(powerTest);
+				return powerTest.Contains(" PASS ") ? 0 : 1;
+			}
+			case "classic-hell-selftest":
+			{
+				string hellTest = GameServer.ClassicHellSelfTest();
+				Console.WriteLine(hellTest);
+				return hellTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "auto-pickup-selftest":
 			{
 				string pickupTest = GameServer.AutoPickupSelfTest();

@@ -271,6 +271,12 @@ public sealed class GameSession
 
     // A quest object uses its PVF code. Several copies can share one map.
     internal readonly Dictionary<(uint Map, uint Code), int> DestroyedQuestObjects = new();
+    // Native special-passive-object material reports already consumed in
+    // this run, keyed by the client report stamp (C39 +39). A replayed
+    // report must not consume another placement or roll again.
+    internal readonly HashSet<(uint Map, uint Code, ushort Stamp)> PowerObjectStamps = new();
+    // C16 classic-hell option (Field7=1) on the current entry request.
+    internal bool ClassicHellRequested;
     internal QuestObjects.EarlyReport PendingStoryObject;
     internal uint StoryCinematicQuest;
 

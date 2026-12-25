@@ -11920,7 +11920,7 @@ public static partial class Packets
 		return false;
 	}
 
-	public static byte[] DungeonInfo(uint dungeonId, byte difficulty = 0)
+	public static byte[] DungeonInfo(uint dungeonId, byte difficulty = 0, byte hellX = byte.MaxValue, byte hellY = byte.MaxValue, byte hellType = 0)
 	{
 		List<byte> list = new List<byte>();
 		Wire.PutU32(list, dungeonId);
@@ -11944,9 +11944,11 @@ public static partial class Packets
 			PutU8(list, (byte)((dungeonId == 7115 || dungeonId == 3) ? 3 : 0));
 			PutU8(list, 0);
 		}
-		PutU8(list, byte.MaxValue);
-		PutU8(list, byte.MaxValue);
-		PutU8(list, 0);
+		// [10]=hell room X [11]=hell room Y [12]=hell type (255,255,0 =
+		// no hell room; classic hell type 2). Drives the minimap marker.
+		PutU8(list, hellX);
+		PutU8(list, hellY);
+		PutU8(list, hellType);
 		PutU8(list, 0);
 		Wire.PutU16(list, 0);
 		Wire.PutU16(list, 12);
@@ -11964,7 +11966,8 @@ public static partial class Packets
 	// DIAG fix-cleared-room: exclude actors already killed in this run so a
 	// cleared room stays empty when the player walks back into it.
 	public static byte[] StartMap(uint mapId, uint seed, HashSet<uint>? excludeActors, byte wisdomType = 0, (ushort,uint,byte,byte,byte,byte)[]? placements=null,
-        (ushort Actor,uint Code,byte Level,ushort Anchor)? visitor=null,uint? watcherPlacement=null,uint? raidBossPlacement=null)
+        (ushort Actor,uint Code,byte Level,ushort Anchor)? visitor=null,uint? watcherPlacement=null,uint? raidBossPlacement=null,
+        bool hellFlag=false,(byte ObjectIndex,uint ObjectKey,uint ItemId,uint StackCount)[]? extraItems=null)
 	{
 		List<byte> list = new List<byte>();
 		(byte, byte, (ushort, uint, byte, byte, byte, byte)[]) tuple = ((byte, byte, (ushort, uint, byte, byte, byte, byte)[]))(StartMapRooms.TryGetValue(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) value) ? (((int, int, (ushort, uint, byte, byte, byte, byte)[]))value) : (0, 0, Array.Empty<(ushort, uint, byte, byte, byte, byte)>()));
@@ -12027,7 +12030,22 @@ public static partial class Packets
 			Wire.PutU32(list, NativeMonsterTeam(mapId,triggerActor));
 			PutU8(list, phase==0&&IsExtendedFriend(mapId,monsters[i].Item1)?(byte)1:(byte)0);
 		}
-		PutZ(list, 3);
+		// Tail: extra item count + 21B rows binding ground items to a
+		// special passive object ordinal, then specialFlag (1 = hell
+		// run), groupCount, recipientSlot (255 = solo).
+		var extras = extraItems ?? Array.Empty<(byte,uint,uint,uint)>();
+		PutU8(list, (byte)extras.Length);
+		foreach (var extra in extras)
+		{
+			PutU8(list, extra.Item1);
+			Wire.PutU32(list, extra.Item2);
+			Wire.PutU32(list, extra.Item3);
+			Wire.PutU32(list, extra.Item4);
+			Wire.PutU16(list, 0); PutU8(list, 0);
+			Wire.PutU16(list, 0); Wire.PutU16(list, 0); PutU8(list, 0);
+		}
+		PutU8(list, hellFlag ? (byte)1 : (byte)0);
+		PutU8(list, 0);
 		PutU8(list, byte.MaxValue);
 		return list.ToArray();
 	}

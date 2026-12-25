@@ -3448,7 +3448,7 @@ public sealed partial class GameServer
                 s.SiroccoRewards=s.OzmaRewards=s.PreyRewards=s.CosmoFiendRewards=Array.Empty<(uint,uint)>();
             }
             s.SoulTournament=null;
-            s.DestroyedQuestObjects.Clear();
+            s.DestroyedQuestObjects.Clear(); s.PowerObjectStamps.Clear(); s.ClassicHellRequested=false;
             s.PendingStoryObject = null;
             s.StoryCinematicQuest = 0;
             if(s.SpecialRunKind==6&&s.Oculus!=null)foreach(var group in s.Oculus.Killed.GroupBy(k=>k.Map))s.KilledByMap[group.Key]=group.Select(k=>k.Actor).ToHashSet();s.SettlementStarted=false;
@@ -4363,6 +4363,11 @@ public sealed partial class GameServer
 				await SendAsync(stream, s, 1, 16, new byte[] { 0, 0, 0 }, "reject-dungeon-difficulty16");
 				break;
 			}
+            // Classic hell option (C16 Field7=1): freeze the request on
+            // the session; entry notice after N28 explains the fallback
+            // until a resource-backed seal-room plan exists (batch 2).
+            s.ClassicHellRequested = op == 16 &&
+                ClassicHellMarker(BitConverter.ToUInt32(body, 0), body);
 			            if(body.Length>=5 && s.Selected!=null && (s.Phase=="Selected"||s.Phase=="TutorialPreview") && !CharStore.IsTutorialFinished(s.Selected)){
                 uint reqTutDungeon=BitConverter.ToUInt32(body,0);
                 bool validTutRoute=TutorialCatalog.Routes.Any(x=>x.Job==s.Selected.Job&&x.Dungeon==reqTutDungeon);
@@ -5086,7 +5091,7 @@ public sealed partial class GameServer
 			s.PickedDrops.Clear();
 			s.RoomKills.Clear();
 			s.KilledByMap.Clear(); s.LoadedRooms.Clear(); s.PendingRoom = null;
-            s.DestroyedQuestObjects.Clear();
+            s.DestroyedQuestObjects.Clear(); s.PowerObjectStamps.Clear(); s.ClassicHellRequested=false;
             s.PendingStoryObject = null;
             s.StoryCinematicQuest = 0;
             if (s.SpecialRunKind==6 && s.Oculus is {} resumedEye)
@@ -5182,6 +5187,7 @@ public sealed partial class GameServer
             if(EnlightenmentScene.IsCurrent(s))dungeonInfo28[7]=1; // PVF maze1, not the old initial cinematic.
 			_log.Write($"DIAG fix-minimap-boss28 dungeon={s.DungeonId} bossX={dungeonInfo28[8]} bossY={dungeonInfo28[9]}");
 			await SendAsync(stream, s, 0, 28, dungeonInfo28, "dungeon-info28");
+            await ClassicHellEntryNoticeAsync(stream, s);
             if(s.SpecialRunKind==11) await PublishCrowRescuesAsync(stream,s);
             if(s.DungeonId==100000151u)await SendAsync(stream,s,0,1774,new byte[]{s.WisdomRewardPlan!.NativeType,s.WisdomRewardPlan.PillarType},"wisdom-pillar-prepared1774");
 			if(s.SpecialRunKind==6)await SendSpecialRunningAsync(stream,s);

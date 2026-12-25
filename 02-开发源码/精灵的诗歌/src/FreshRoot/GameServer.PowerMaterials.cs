@@ -7,7 +7,14 @@ namespace FreshRoot;
 
 public sealed partial class GameServer
 {
-    // CN100 默认迷宫 [special passive object] 的 [item] 0。只看该房间实际放置的物件。
+    // CN100 原生 [special passive object item] 材料表（對照 110cn PR117 邏輯移植）：
+    // DGN 表 index0 綁定地圖 [special passive object] 的無條件 [item] 宣告。
+    // 下表為 1.1 已按 100 PVF 實際放置整理的 (副本,地圖,物件碼)->數量；
+    // 只看該房間實際放置的物件。70/311 等其餘原生表副本因放置序號/數量
+    // 需 PVF 萃取（伺服器 PVF 封裝金鑰與 110cn 附帶不匹配）尚未納入。
+    // 發放沿用 100 版既有直接入包+收據核銷（非 PR117 的 N29 extra 地面掉落，
+    // 因 extra item 需物件在地圖中的序號，無 PVF 數據不可猜）；組隊時 C39
+    // 已由 RouteOrdinaryPartyAsync 扇出到每位隊員，各自計數/抽取/收據。
     private static int PowerObjectCount(uint dungeon, uint map, uint code) => (dungeon, map, code) switch
     {
         (101, 42106, 11230) => 4,
@@ -46,36 +53,80 @@ public sealed partial class GameServer
         _ => 0
     };
 
+    // [special passive object item] 0 -1 1，原版每萬份權重。未命中也消耗物件。
+    internal static (int Item, int Weight) PowerObjectReward(uint dungeon) =>
+        dungeon <= 104 ? (3341, 1500) : (10099829, 2600);
+
+    // Consume one placement for a report. Returns the 1-based ordinal of
+    // the consumed placement, or 0 when the report is a replay (same
+    // stamp) or every placement in the room is already consumed.
+    internal static int ConsumePowerObject(
+        Dictionary<(uint Map, uint Code), int> used,
+        HashSet<(uint Map, uint Code, ushort Stamp)> stamps,
+        uint map, uint code, ushort stamp, int total)
+    {
+        if (total <= 0 || !stamps.Add((map, code, stamp))) return 0;
+        var key = (map, code);
+        int count = used.GetValueOrDefault(key);
+        if (count >= total) return 0;
+        used[key] = count + 1;
+        return count + 1;
+    }
+
     private async Task<bool> HandlePowerObjectAsync(Stream stream, GameSession s, uint code, byte[] body)
     {
         int total = PowerObjectCount(s.DungeonId, s.MapId, code);
         if (total == 0 || !QuestObjects.IsObjectReport(body)) return false;
         if (s.Phase != "Dungeon" || s.DungeonEnteredAt == default || s.PlayerDead ||
-            s.PartyId != 0 || s.SpecialRunKind != 0 || s.SirocoChainQuest != 0 ||
+            s.SpecialRunKind != 0 || s.SirocoChainQuest != 0 ||
             s.SettlementStarted || s.SettlementPublished || !CurrentPlayer(s) ||
             s.Selected is not {} before) return true;
 
-        // 同类物件共用报告编号。沿用剧情物件的本次入场计数，回房不还次数。
-        var key = (s.MapId, code);
-        int used = s.DestroyedQuestObjects.GetValueOrDefault(key);
-        if (used >= total) return true;
-        s.DestroyedQuestObjects[key] = ++used;
+        // 同類物件共用報告編號。沿用本次入場計數，回房不還次數；
+        // 同一報告 stamp 重放不重複消耗/抽取（重連/重送防重複）。
+        ushort stamp = body.Length >= 41 ? BitConverter.ToUInt16(body, 39) : (ushort)0;
+        int used = ConsumePowerObject(s.DestroyedQuestObjects, s.PowerObjectStamps,
+            s.MapId, code, stamp, total);
+        if (used == 0) return true;
 
-        // [special passive object item] 0 -1 1，原版每万份权重。未命中也消耗物件。
-        var (item, weight) = s.DungeonId <= 104 ? (3341, 1500) : (10099829, 2600);
+        var (item, weight) = PowerObjectReward(s.DungeonId);
         if (Random.Shared.Next(10000) >= weight) return true;
 
-        // 物件编号可超过 16 位，不能冒充怪物发 N38。按现有场景物件方式入包并通知。
+        // 物件編號可超過 16 位，不能冒充怪物發 N38。按現有場景物件方式入包並通知。
+        // 收據綁入場時間+地圖+物件+序號，C43/重連重送都不能重複領取。
         string receipt = $"power:{s.DungeonEnteredAt.UtcTicks}:{s.MapId}:{code}:{used}";
         var saved = _store.GrantDungeonLoot(before, receipt, [(item, 1)]);
         if (saved == null)
         {
-            await ActivityFeedbackAsync(stream, s, "材料未能放入，请检查材料栏剩余空间。");
+            await ActivityFeedbackAsync(stream, s, "材料未能放入，請檢查材料欄剩餘空間。");
             return true;
         }
         ApplyTicketRow(s, saved);
         await SendQuestInventoryChangesAsync(stream, s, before, saved);
-        _log.Write($"DIAG power-object dungeon={s.DungeonId} map={s.MapId} code={code} used={used}/{total} item={item}");
+        _log.Write($"DIAG power-object dungeon={s.DungeonId} map={s.MapId} code={code} used={used}/{total} item={item} party={s.PartyId}");
         return true;
+    }
+
+    internal static string PowerObjectSelfTest()
+    {
+        int failed = 0;
+        void Check(string name, bool ok) { if (!ok) failed++; }
+        // 已整理放置表：發電站/格藍迪 101-104、190-195 有表，其餘無表不發。
+        Check("grandine", PowerObjectCount(104, 42006, 10673) == 6);
+        Check("power101", PowerObjectCount(101, 42106, 11230) == 4);
+        Check("harlem190", PowerObjectCount(190, 58490, 68001) == 3);
+        Check("unknown-dungeon", PowerObjectCount(70, 42106, 11230) == 0);
+        Check("unknown-map", PowerObjectCount(104, 99999, 10673) == 0);
+        Check("reward-104", PowerObjectReward(104) == (3341, 1500));
+        Check("reward-190", PowerObjectReward(190) == (10099829, 2600));
+        // 消耗/防重：同 stamp 重放不消耗，超量不消耗，不同 stamp 依序消耗。
+        var used = new Dictionary<(uint, uint), int>();
+        var stamps = new HashSet<(uint, uint, ushort)>();
+        Check("consume1", ConsumePowerObject(used, stamps, 42006, 10673, 7, 2) == 1);
+        Check("replay", ConsumePowerObject(used, stamps, 42006, 10673, 7, 2) == 0);
+        Check("consume2", ConsumePowerObject(used, stamps, 42006, 10673, 8, 2) == 2);
+        Check("exhausted", ConsumePowerObject(used, stamps, 42006, 10673, 9, 2) == 0);
+        Check("other-map", ConsumePowerObject(used, stamps, 42007, 10673, 7, 2) == 1);
+        return $"power-object-selftest {(failed == 0 ? "PASS" : "FAIL")} failed={failed}";
     }
 }
