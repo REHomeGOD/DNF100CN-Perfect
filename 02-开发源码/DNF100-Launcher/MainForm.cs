@@ -1,11 +1,8 @@
 using System.Diagnostics;
-using System.Net;
-using System.Net.Http.Headers;
 using System.Net.NetworkInformation;
-using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 
 namespace Dnf100Launcher;
 
@@ -25,6 +22,8 @@ internal sealed class Settings
     public string ChannelPort { get; set; } = "7001";
     public string AuthPort { get; set; } = "5052";
     public string Account { get; set; } = "";
+    public string GamePath { get; set; } = "";
+    // 舊版設定（DnfBridge 路徑），僅用於推導 DNF.exe 位置，不再使用橋接器。
     public string BridgePath { get; set; } = "";
 }
 
@@ -35,7 +34,7 @@ internal sealed class MainForm : Form
     private readonly TextBox txtAuth = new() { Text = "5052" };
     private readonly TextBox txtAccount = new();
     private readonly TextBox txtPassword = new() { UseSystemPasswordChar = true };
-    private readonly TextBox txtBridge = new();
+    private readonly TextBox txtGame = new();
     private readonly Button btnBrowse = new() { Text = "瀏覽…" };
     private readonly Button btnRegister = new() { Text = "註冊帳號" };
     private readonly Button btnLogin = new() { Text = "登入並啟動遊戲" };
@@ -76,11 +75,11 @@ internal sealed class MainForm : Form
         AddRow("帳號", txtAccount, y, 300); y += 38;
         AddRow("密碼", txtPassword, y, 300); y += 38;
 
-        var lb = MakeLabel("DnfBridge", 22, y + 4);
-        txtBridge.SetBounds(110, y, 270, 26);
+        var lb = MakeLabel("DNF.exe", 22, y + 4);
+        txtGame.SetBounds(110, y, 270, 26);
         btnBrowse.SetBounds(388, y - 1, 90, 28);
         btnBrowse.Click += (_, _) => Browse();
-        Controls.AddRange(new Control[] { lb, txtBridge, btnBrowse });
+        Controls.AddRange(new Control[] { lb, txtGame, btnBrowse });
         y += 46;
 
         btnRegister.SetBounds(110, y, 130, 38);
@@ -132,16 +131,22 @@ internal sealed class MainForm : Form
                     if (!string.IsNullOrWhiteSpace(s.ChannelPort)) txtChannel.Text = s.ChannelPort;
                     if (!string.IsNullOrWhiteSpace(s.AuthPort)) txtAuth.Text = s.AuthPort;
                     txtAccount.Text = s.Account ?? "";
-                    if (!string.IsNullOrWhiteSpace(s.BridgePath) && File.Exists(s.BridgePath)) txtBridge.Text = s.BridgePath;
+                    if (!string.IsNullOrWhiteSpace(s.GamePath) && File.Exists(s.GamePath)) txtGame.Text = s.GamePath;
+                    else if (!string.IsNullOrWhiteSpace(s.BridgePath))
+                    {
+                        // 舊設定只有 DnfBridge 路徑時，在其附近找 DNF.exe。
+                        var derived = FindGameNear(Path.GetDirectoryName(s.BridgePath));
+                        if (derived != null) txtGame.Text = derived;
+                    }
                 }
             }
         }
         catch { }
-        if (txtBridge.Text.Length == 0)
+        if (txtGame.Text.Length == 0)
         {
-            var found = AutoDetectBridge();
-            if (found != null) { txtBridge.Text = found; Status("已自動找到 DnfBridge.exe"); }
-            else Status("就緒（找不到 DnfBridge.exe，請按「瀏覽…」選擇）");
+            var found = AutoDetectGame();
+            if (found != null) { txtGame.Text = found; Status("已自動找到 DNF.exe：" + found); }
+            else Status("就緒（找不到 DNF.exe，請按「瀏覽…」選擇遊戲目錄的 DNF.exe）");
         }
         (txtAccount.Text.Length == 0 ? txtAccount : txtPassword).Focus();
     }
@@ -153,38 +158,63 @@ internal sealed class MainForm : Form
             var s = new Settings
             {
                 Ip = txtIp.Text.Trim(), ChannelPort = txtChannel.Text.Trim(), AuthPort = txtAuth.Text.Trim(),
-                Account = txtAccount.Text.Trim(), BridgePath = txtBridge.Text.Trim()
+                Account = txtAccount.Text.Trim(), GamePath = txtGame.Text.Trim()
             };
             File.WriteAllText(settingsPath, JsonSerializer.Serialize(s, new JsonSerializerOptions { WriteIndented = true }));
         }
         catch { }
     }
 
-    private static string? AutoDetectBridge()
+    private static string? AutoDetectGame()
     {
         string b = AppContext.BaseDirectory;
         string[] rel =
         {
-            "DnfBridge.exe", @"单机通信\DnfBridge.exe", @"程序\单机通信\DnfBridge.exe",
-            @"..\单机通信\DnfBridge.exe", @"..\程序\单机通信\DnfBridge.exe",
-            @"单机版本\单机通信\DnfBridge.exe", @"..\单机版本\单机通信\DnfBridge.exe",
-            @"06-版本成品\单机版本\单机通信\DnfBridge.exe", @"服务端\单机通信\DnfBridge.exe",
-            @"..\服务端\单机通信\DnfBridge.exe",
+            "DNF.exe", @"客户端\DNF.exe", @"..\DNF.exe", @"..\客户端\DNF.exe",
+            @"DNF100\DNF.exe", @"..\DNF100\DNF.exe",
         };
         foreach (var r in rel)
         {
             try { var p = Path.GetFullPath(Path.Combine(b, r)); if (File.Exists(p)) return p; } catch { }
         }
-        // 最後在登入器所在資料夾往下找兩層
+        // 常見安裝位置：各磁碟根目錄下的 DNF100\DNF.exe（如 F:\\DNF100\\DNF.exe）。
         try
         {
-            foreach (var d in Directory.EnumerateDirectories(b))
+            foreach (var d in DriveInfo.GetDrives())
             {
-                var p = Path.Combine(d, "DnfBridge.exe");
+                if (d.DriveType != DriveType.Fixed || !d.IsReady) continue;
+                var p = Path.Combine(d.RootDirectory.FullName, "DNF100", "DNF.exe");
+                if (File.Exists(p)) return p;
+            }
+        }
+        catch { }
+        return FindGameNear(b);
+    }
+
+    // 在指定資料夾往下找兩層 DNF.exe（舊 DnfBridge 設定推導用）。
+    private static string? FindGameNear(string? dir)
+    {
+        if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return null;
+        try
+        {
+            var direct = Path.Combine(dir, "DNF.exe");
+            if (File.Exists(direct)) return direct;
+            foreach (var d in Directory.EnumerateDirectories(dir))
+            {
+                var p = Path.Combine(d, "DNF.exe");
                 if (File.Exists(p)) return p;
                 foreach (var d2 in Directory.EnumerateDirectories(d))
                 {
-                    p = Path.Combine(d2, "DnfBridge.exe");
+                    p = Path.Combine(d2, "DNF.exe");
+                    if (File.Exists(p)) return p;
+                }
+            }
+            var parent = Directory.GetParent(dir)?.FullName;
+            if (parent != null)
+            {
+                foreach (var rel in new[] { "DNF.exe", @"客户端\DNF.exe", @"DNF100\DNF.exe" })
+                {
+                    var p = Path.Combine(parent, rel);
                     if (File.Exists(p)) return p;
                 }
             }
@@ -195,9 +225,9 @@ internal sealed class MainForm : Form
 
     private void Browse()
     {
-        using var dlg = new OpenFileDialog { Title = "選擇 DnfBridge.exe", Filter = "DnfBridge.exe|DnfBridge.exe|執行檔 (*.exe)|*.exe" };
-        if (File.Exists(txtBridge.Text)) dlg.InitialDirectory = Path.GetDirectoryName(txtBridge.Text);
-        if (dlg.ShowDialog(this) == DialogResult.OK) txtBridge.Text = dlg.FileName;
+        using var dlg = new OpenFileDialog { Title = "選擇遊戲 DNF.exe", Filter = "DNF.exe|DNF.exe|執行檔 (*.exe)|*.exe" };
+        if (File.Exists(txtGame.Text)) dlg.InitialDirectory = Path.GetDirectoryName(txtGame.Text);
+        if (dlg.ShowDialog(this) == DialogResult.OK) txtGame.Text = dlg.FileName;
     }
 
     private async Task RunAsync(Func<Task> action)
@@ -210,7 +240,7 @@ internal sealed class MainForm : Form
         finally { btnRegister.Enabled = btnLogin.Enabled = true; }
     }
 
-    private bool ValidateCommon(bool needBridge, out string ip, out int channelPort, out int authPort, out string account, out string password)
+    private bool ValidateCommon(bool needGame, out string ip, out int channelPort, out int authPort, out string account, out string password)
     {
         ip = txtIp.Text.Trim(); channelPort = 0; authPort = 0;
         account = txtAccount.Text.Trim(); password = txtPassword.Text;
@@ -224,11 +254,11 @@ internal sealed class MainForm : Form
         { Status("帳號需為 1～30 個英數字或符號（不可有空白或中文）。", true); return false; }
         if (password.Length < 1 || password.Length > 64)
         { Status("請輸入密碼（最多 64 字元）。", true); return false; }
-        if (needBridge)
+        if (needGame)
         {
-            var p = txtBridge.Text.Trim();
+            var p = txtGame.Text.Trim();
             if (p.Length == 0 || !File.Exists(p))
-            { Status("找不到 DnfBridge.exe，請按「瀏覽…」選擇遊戲的 DnfBridge.exe。", true); return false; }
+            { Status("找不到 DNF.exe，請按「瀏覽…」選擇遊戲目錄的 DNF.exe。", true); return false; }
         }
         return true;
     }
@@ -294,8 +324,8 @@ internal sealed class MainForm : Form
     private async Task LoginAndLaunchAsync()
     {
         if (!ValidateCommon(true, out var ip, out var channelPort, out var authPort, out var account, out var password)) return;
-        string bridge = Path.GetFullPath(txtBridge.Text.Trim());
-        string bridgeDir = Path.GetDirectoryName(bridge)!;
+        string gameExe = Path.GetFullPath(txtGame.Text.Trim());
+        string clientDir = Path.GetDirectoryName(gameExe)!;
 
         var macs = LocalMacs();
         if (macs.Count == 0) { Status("無法取得本機網卡 MAC，無法登入。", true); return; }
@@ -312,116 +342,31 @@ internal sealed class MainForm : Form
         if (!loggedIn) { Status("登入失敗" + lastErr, true); return; }
         SaveSettings();
 
-        Status("登入成功，正在設定並啟動遊戲…");
-        string config = Path.Combine(bridgeDir, "Config", "launcher.json");
-        string? clientDir = UpdateLauncherConfig(config, bridgeDir, ip, channelPort);
-
-        int localPort = FreePort();
-        var psi = new ProcessStartInfo(bridge)
+        // 直接啟動 DNF.exe，不再經 DnfBridge。啟動票據沿用成品客戶端格式
+        // （明文 codec 方案的 outer token），頻道地址直接指向伺服器；
+        // 帳號綁定仍由伺服器以登入時送出的 MAC／IP 對應遊戲回報完成。
+        Status("登入成功，正在啟動遊戲…");
+        string ticket = $"99?{ip}?{channelPort}?0?de509f65e9ccaae621cb7278fc2b8e6c?01?1?0?0?0?0?1?9n2b1c8r3w7y?0?0?19847";
+        var psi = new ProcessStartInfo(gameExe)
         {
-            UseShellExecute = false, WorkingDirectory = bridgeDir, CreateNoWindow = true,
-            WindowStyle = ProcessWindowStyle.Hidden
+            UseShellExecute = false, WorkingDirectory = clientDir
         };
-        psi.ArgumentList.Add("--port");
-        psi.ArgumentList.Add(localPort.ToString());
-        var comp = Process.Start(psi) ?? throw new IOException("無法啟動 DnfBridge.exe。");
-
-        using var local = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false, UseCookies = false })
-        {
-            BaseAddress = new Uri($"http://127.0.0.1:{localPort}/"), Timeout = TimeSpan.FromSeconds(15)
-        };
-        bool ready = false;
-        var sw = Stopwatch.StartNew();
-        while (sw.Elapsed < TimeSpan.FromSeconds(12) && !comp.HasExited)
-        {
-            try
-            {
-                using var ping = await local.GetAsync("api/ping");
-                if (ping.IsSuccessStatusCode && HasOk(await ping.Content.ReadAsStringAsync())) { ready = true; break; }
-            }
-            catch (HttpRequestException) { }
-            await Task.Delay(150);
-        }
-        if (!ready)
-        {
-            Status(comp.HasExited ? $"DnfBridge 啟動後立即結束（退出碼 {comp.ExitCode}）。" : "DnfBridge 未就緒（等待逾時）。", true);
-            return;
-        }
-
-        clientDir ??= FindClientDir(bridgeDir);
-        var payload = JsonSerializer.Serialize(new { clientDir, account, host = ip, port = channelPort });
-        using var body = new StringContent(payload, Encoding.UTF8);
-        body.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-        using var resp = await local.PostAsync("api/launch", body);
-        bool ok = resp.IsSuccessStatusCode && HasOk(await resp.Content.ReadAsStringAsync());
-        if (ok)
-        {
-            Status($"已啟動遊戲（{account} → {ip}:{channelPort}）。");
-            // 輸入法修復插件（客戶端 DnfDebug\DnfIme.dll 存在才載入）。
-            await Task.Run(() => ImePlugin.TryLoad(clientDir, msg => BeginInvoke(() => Status(msg))));
-        }
-        else Status($"DnfBridge 拒絕啟動遊戲（HTTP {(int)resp.StatusCode}）。請查看 DnfBridge 旁 Logs\\launcher.log。", true);
-    }
-
-    private static bool HasOk(string raw)
-    {
-        try
-        {
-            var r = JsonDocument.Parse(raw).RootElement;
-            return r.ValueKind == JsonValueKind.Object &&
-                   ((r.TryGetProperty("ok", out var ok) || r.TryGetProperty("Ok", out ok)) && ok.ValueKind == JsonValueKind.True);
-        }
-        catch { return false; }
-    }
-
-    private static int FreePort()
-    {
-        var l = new TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        int p = ((IPEndPoint)l.LocalEndpoint).Port;
-        l.Stop();
-        return p;
-    }
-
-    private static string? FindClientDir(string bridgeDir)
-    {
-        foreach (var rel in new[] { @"..\客户端", @"..\..\客户端", @"客户端", @"..\..\..\客户端" })
-        {
-            var p = Path.GetFullPath(Path.Combine(bridgeDir, rel));
-            if (File.Exists(Path.Combine(p, "DNF.exe"))) return p;
-        }
-        return null;
-    }
-
-    // 保留其他欄位，只更新 mode / serverAddress / server.host / server.port。回傳解析出的客戶端目錄。
-    private static string? UpdateLauncherConfig(string config, string bridgeDir, string ip, int channelPort)
-    {
-        JsonObject root;
-        if (File.Exists(config))
-        {
-            root = JsonNode.Parse(File.ReadAllText(config), documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) as JsonObject
-                   ?? new JsonObject();
-        }
+        psi.ArgumentList.Add(ticket);
+        psi.Environment["AMIOKWSDOLN16HCHF9YWS530KM5D78QA"] = "06B07E94";
+        // 配套多開開關：客戶端 100Plugins\MultiInstance\MultiInstance.ini 啟用時帶環境標記。
+        string multi = Path.Combine(clientDir, "100Plugins", "MultiInstance", "MultiInstance.ini");
+        if (File.Exists(multi) &&
+            GetPrivateProfileIntW("MultiInstance", "Enabled", 0, multi) == 1)
+            psi.Environment["DNF_MULTI_CLIENT"] = "1";
         else
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(config)!);
-            root = new JsonObject();
-        }
-        root["mode"] = "online";
-        root["serverAddress"] = $"{ip}:{channelPort}";
-        if (root["server"] is not JsonObject server) { server = new JsonObject(); root["server"] = server; }
-        server["host"] = ip;
-        server["port"] = channelPort;
+            psi.Environment.Remove("DNF_MULTI_CLIENT");
 
-        string text = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
-        string tmp = config + ".tmp";
-        File.WriteAllText(tmp, text, new UTF8Encoding(false));
-        File.Move(tmp, config, true);
-
-        if (root["clientDirectory"] is JsonValue v && v.TryGetValue<string>(out var rel) && !string.IsNullOrWhiteSpace(rel))
-        {
-            try { return Path.GetFullPath(Path.Combine(bridgeDir, rel)); } catch { }
-        }
-        return null;
+        var game = Process.Start(psi) ?? throw new IOException("無法啟動 DNF.exe。");
+        Status($"已啟動遊戲（{account} → {ip}:{channelPort}，PID {game.Id}）。");
+        // 輸入法修復插件：自動加掛（登入器旁或客戶端 DnfDebug\DnfIme.dll）。
+        await Task.Run(() => ImePlugin.TryLoad(clientDir, gameExe, msg => BeginInvoke(() => Status(msg))));
     }
+
+    [DllImport("kernel32.dll", EntryPoint = "GetPrivateProfileIntW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern uint GetPrivateProfileIntW(string section, string key, int fallback, string path);
 }

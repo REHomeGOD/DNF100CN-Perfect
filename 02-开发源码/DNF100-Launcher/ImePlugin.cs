@@ -4,28 +4,41 @@ using System.Runtime.InteropServices;
 namespace Dnf100Launcher;
 
 // 輸入法修復插件載入（移植自 Gitee nnlt/dof100service PR !32 的
-// DebugPlugin，只保留 DnfIme 一項）：客戶端目錄 DnfDebug\DnfIme.dll
-// 存在時，對遊戲主窗口線程掛一次 WH_GETMESSAGE 線程鉤子，由遊戲
-// 自己的消息線程裝入 DLL，隨後立即取消鉤子。不創建遠程線程，
-// 不寫遊戲內存。DLL 不存在或載入失敗不影響遊戲。
+// DebugPlugin，只保留 DnfIme 一項）：對遊戲主窗口線程掛一次
+// WH_GETMESSAGE 線程鉤子，由遊戲自己的消息線程裝入 DLL，隨後立即
+// 取消鉤子。不創建遠程線程，不寫遊戲內存。DLL 優先用客戶端目錄
+// DnfDebug\DnfIme.dll；不存在時用登入器旁 DnfDebug\DnfIme.dll，
+// 並盡量複製一份到客戶端目錄。DLL 不存在或載入失敗不影響遊戲。
 internal static class ImePlugin
 {
     private const string HookExport = "DnfDebugGetMsgHook";
     private const int WhGetMessage = 3;
 
-    internal static void TryLoad(string? clientDir, Action<string> log)
+    internal static void TryLoad(string? clientDir, string? gameExe, Action<string> log)
     {
         if (string.IsNullOrEmpty(clientDir)) return;
         string dll = Path.Combine(clientDir, "DnfDebug", "DnfIme.dll");
-        if (!File.Exists(dll)) return;
-        try { Load(dll, log); }
+        if (!File.Exists(dll))
+        {
+            string bundled = Path.Combine(AppContext.BaseDirectory, "DnfDebug", "DnfIme.dll");
+            if (!File.Exists(bundled))
+                bundled = Path.Combine(AppContext.BaseDirectory, "DnfIme.dll");
+            if (!File.Exists(bundled)) return;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(dll)!);
+                File.Copy(bundled, dll, overwrite: true);
+            }
+            catch { dll = bundled; } // 複製失敗就直接從登入器旁載入。
+        }
+        try { Load(dll, gameExe, log); }
         catch (Exception error) { log("輸入法插件載入失敗（不影響遊戲）：" + error.Message); }
     }
 
-    private static void Load(string dll, Action<string> log)
+    private static void Load(string dll, string? gameExe, Action<string> log)
     {
-        // 遊戲由 DnfBridge 拉起，登入器不知道 PID；等主窗口出現後
-        // 取最新啟動的 DNF 進程。
+        // 遊戲由登入器直接啟動，但可能再拉起子進程；等主窗口出現後
+        // 取最新啟動、且映像路徑與所選 DNF.exe 一致的 DNF 進程。
         Process? game = null;
         var clock = Stopwatch.StartNew();
         while (clock.Elapsed < TimeSpan.FromSeconds(30) && game == null)
@@ -35,8 +48,17 @@ internal static class ImePlugin
                 try
                 {
                     p.Refresh();
-                    if (p.MainWindowHandle != IntPtr.Zero &&
-                        (game == null || p.StartTime > game.StartTime))
+                    if (p.MainWindowHandle == IntPtr.Zero) continue;
+                    if (!string.IsNullOrEmpty(gameExe))
+                    {
+                        string? image = null;
+                        try { image = p.MainModule?.FileName; } catch { }
+                        if (image != null &&
+                            !string.Equals(Path.GetFullPath(image), Path.GetFullPath(gameExe),
+                                           StringComparison.OrdinalIgnoreCase))
+                            continue;
+                    }
+                    if (game == null || p.StartTime > game.StartTime)
                         game = p;
                 }
                 catch { }
