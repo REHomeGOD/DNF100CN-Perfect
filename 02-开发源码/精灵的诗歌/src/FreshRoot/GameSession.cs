@@ -240,7 +240,7 @@ public sealed class GameSession
 	public DateTimeOffset OculusGridReplayDue; public uint OculusGridReplayMap;
 	public bool SpecialPeerActorsInitialized;
     public HashSet<int> ThroneVisibleActors = new();
-	public uint SpecialPeerReadyMap, SpecialPeerPublishedMap; public bool PlayerDead; public Dictionary<uint,DungeonGroundDrop> GroundDrops=new(); public uint CardEquipment; public bool WisdomLootGranted; public DungeonRewards.WisdomPlan? WisdomRewardPlan; public bool WisdomPillarInitialized; public List<(long Item,long Count)>? WisdomLootPlan; public uint WisdomBossMap; public uint MapId;
+	public uint SpecialPeerReadyMap, SpecialPeerPublishedMap; public bool PlayerDead; public Dictionary<uint,DungeonGroundDrop> GroundDrops=new(); public bool AutoPickupBusy; public HashSet<string> AutoPickupPrompted=new(); public uint CardEquipment; public bool WisdomLootGranted; public DungeonRewards.WisdomPlan? WisdomRewardPlan; public bool WisdomPillarInitialized; public List<(long Item,long Count)>? WisdomLootPlan; public uint WisdomBossMap; public uint MapId;
 
 	public int Kills;
 

@@ -127,6 +127,16 @@ public static partial class GiftCatalog
         SealCatalog.AutoOpen(id) && Definitions.Value.TryGetValue(id,out var text) &&
         Section(text,"random option unseal")=="1";
     public static bool Contains(long id)=>Definitions.Value.ContainsKey(id);
+    // 禮盒/stackable 定義的 [rarity]，供自動拾取判材料品級；無定義回 -1。
+    private static readonly Lazy<Dictionary<long,int>> DefinitionRarities=new(() =>
+    {
+        var result=new Dictionary<long,int>();
+        foreach(var (id,text) in Definitions.Value)
+            if(int.TryParse(Section(text,"rarity"),out int rarity))result[id]=rarity;
+        return result;
+    });
+    internal static int StackableRarity(long id)=>
+        DefinitionRarities.Value.TryGetValue(id,out int rarity)?rarity:-1;
     // The Lv105 weapons inside the two sanctuary nested boxes are absent
     // from the equipment index, so classify them from the boxes' own
     // pools: they belong in the equipment tab and carry the boxes'

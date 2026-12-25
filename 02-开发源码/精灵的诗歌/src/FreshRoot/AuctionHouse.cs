@@ -6936,6 +6936,11 @@ public sealed partial class GameServer
 
     // 子类查表（由池子生成）：物品 ID → 子类键；子类 → 该子类池子；子类 → 该子类目标挂单数（能到 400 的取 400，不足 400 的取池子数、挂满为止）。
     private static readonly Dictionary<long, string> AuctionPoolSubCat = AuctionBotPool.ToDictionary(p => p.ItemId, p => p.SubCat);
+    // 池子品級（PVF 提取）供自動拾取判材料品級；同 id 多行取最高。
+    private static readonly Dictionary<long, int> AuctionPoolRarity = AuctionBotPool
+        .GroupBy(p => p.ItemId).ToDictionary(g => g.Key, g => g.Max(p => p.Rarity));
+    internal static int PoolRarity(long itemId) =>
+        AuctionPoolRarity.TryGetValue(itemId, out int rarity) ? rarity : -1;
     private static readonly Dictionary<string, (long ItemId, int Level, int Rarity, string SubCat)[]> AuctionSubCatPool =
         AuctionBotPool.GroupBy(p => p.SubCat).ToDictionary(g => g.Key, g => g.ToArray());
     // 池子总数：41687 条（同上；旧 62108 是占位符清理前的数，已作废）。

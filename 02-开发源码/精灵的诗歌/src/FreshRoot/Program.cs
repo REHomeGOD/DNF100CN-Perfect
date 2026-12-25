@@ -81,6 +81,12 @@ public static class Program
 			case "quest-perf":
 				Console.WriteLine(QuestCatalog.PerfSelfTest());
 				return 0;
+			case "auto-pickup-selftest":
+			{
+				string pickupTest = GameServer.AutoPickupSelfTest();
+				Console.WriteLine(pickupTest);
+				return pickupTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "save-selftest":
 				Console.WriteLine(CharStore.SaveSelfTest());
 				return 0;

@@ -271,7 +271,7 @@ public sealed partial class GameServer
         SendPacketsAsync(stream, s, 0, 561, active, activeTag, false,
             QuestCatalog.Completed(row, AccelerationAreaUnlocks(s, row)), completedTag);
 
-    private Task SendAsync(Stream stream, GameSession s, byte cls, ushort op, byte[] body, string what, bool compressed = false)
+    private async Task SendAsync(Stream stream, GameSession s, byte cls, ushort op, byte[] body, string what, bool compressed = false)
     {
         // N2 mode1 重建本角色會清掉客戶端 Buff 強化登記（技能選擇保留、部位丟失）；
         // 標記後在本次請求尾部完整恢復，覆蓋進城後 ticket-state 等二次重建。
@@ -280,8 +280,14 @@ public sealed partial class GameServer
             s.SwitchRestorePending = true;
         // Progress-only updates can also drop the last active quest.
         if (cls == 0 && op == 561 && !compressed && body is [0, 0, 0, 0] && s.Selected is { } row)
-            return SendQuestSnapshotAsync(stream, s, row, body, what, "empty-active-completed342");
-        return SendPacketsAsync(stream, s, cls, op, body, what, compressed);
+        {
+            await SendQuestSnapshotAsync(stream, s, row, body, what, "empty-active-completed342");
+            return;
+        }
+        await SendPacketsAsync(stream, s, cls, op, body, what, compressed);
+        // 掉落自動入包：N38 地面掉落發出後代拾合格物品（見 AutoPickup）。
+        if (cls == 0 && op == 38 && !compressed)
+            await AutoPickupGroundAsync(stream, s, body);
     }
 
     private async Task SendPacketsAsync(Stream stream, GameSession s, byte cls, ushort op, byte[] body,
