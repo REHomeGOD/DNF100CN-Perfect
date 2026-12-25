@@ -5777,6 +5777,7 @@ public sealed partial class GameServer
                         await DispatchCoreAsync(stream,s,remote,46,Array.Empty<byte>());
 				}
 			}
+			await BossClearAddsAsync(stream,s,sid);
 			break;
 		}
 		case 45:

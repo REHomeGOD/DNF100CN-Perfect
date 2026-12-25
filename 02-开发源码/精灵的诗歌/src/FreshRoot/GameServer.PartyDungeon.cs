@@ -134,10 +134,22 @@ public sealed partial class GameServer
             && !PartyReturnFollower(true, true, false, false)
             && !PartyReturnFollower(true, false, true, false)
             && !PartyReturnFollower(true, true, true, true);
+        // Boss-room adds (dungeon 1000 boss map 58596: boss 453 + 13
+        // adds): last boss death clears every remaining add; an add
+        // death, a living boss, or an already-cleared room clears none.
+        var bossRoom = Packets.BaseRoomMonsters(58596);
+        bool bossAdds = BossClearAddTargets(58596, bossRoom,
+                new HashSet<uint> { 453 }, 453).Length == 13
+            && BossClearAddTargets(58596, bossRoom,
+                new HashSet<uint> { 451 }, 451).Length == 0
+            && BossClearAddTargets(58596, bossRoom,
+                new HashSet<uint> { 453, 451, 452 }, 453).Length == 11
+            && BossClearAddTargets(58596, bossRoom,
+                new HashSet<uint>(bossRoom.Select(m => (uint)m.Item1)), 453).Length == 0;
         bool pass = ok && nonLeader && offline && notTown && notHere && tired && freeOk && carrier && move
             && borrowedDoor && soloBorrowedDenied && jumpDenied
-            && leaderReturn && memberReturnSolo && previewRetrySolo && followerGate;
-        return $"party-dungeon-selftest {(pass ? "PASS" : "FAIL")} ok={ok} nonLeader={nonLeader} offline={offline} notTown={notTown} notHere={notHere} tired={tired} freeOk={freeOk} carrier={carrier} move={move} borrowedDoor={borrowedDoor} soloBorrowedDenied={soloBorrowedDenied} jumpDenied={jumpDenied} leaderReturn={leaderReturn} memberReturnSolo={memberReturnSolo} previewRetrySolo={previewRetrySolo} followerGate={followerGate}";
+            && leaderReturn && memberReturnSolo && previewRetrySolo && followerGate && bossAdds;
+        return $"party-dungeon-selftest {(pass ? "PASS" : "FAIL")} ok={ok} nonLeader={nonLeader} offline={offline} notTown={notTown} notHere={notHere} tired={tired} freeOk={freeOk} carrier={carrier} move={move} borrowedDoor={borrowedDoor} soloBorrowedDenied={soloBorrowedDenied} jumpDenied={jumpDenied} leaderReturn={leaderReturn} memberReturnSolo={memberReturnSolo} previewRetrySolo={previewRetrySolo} followerGate={followerGate} bossAdds={bossAdds}";
     }
 
     private async Task<bool> RouteOrdinaryPartyAsync(Stream stream, GameSession s, string remote, ushort op, byte[] body)
