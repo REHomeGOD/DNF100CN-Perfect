@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -83,6 +84,16 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond)
             var visible=ActivityControl.VisibleEventIds(new ActivityControl.Snapshot(0,false,[]));
             Check(Array.IndexOf(visible,(ushort)2514)>=0,"tina-2514-always-on");
             Check(Array.IndexOf(visible,(ushort)2637)<0,"closed-activity-hidden");
+            // 緹娜點了沒選單：C707 通用 NPC 限購查詢必須有 ACK707 四組回覆。
+            var empty707=GameServer.NpcShopCounts707([]);
+            Check(empty707.Length==17 && empty707[0]==1 &&
+                empty707.Skip(1).All(x=>x==0),"npc-shop707-empty");
+            var rows707=GameServer.NpcShopCounts707([(490026240u,1),(490026233u,2),(0u,5),(123u,0)]);
+            Check(rows707.Length==17+16 && BitConverter.ToUInt32(rows707,1)==0 &&
+                BitConverter.ToUInt32(rows707,5)==0 && BitConverter.ToUInt32(rows707,9)==2 &&
+                BitConverter.ToUInt32(rows707,13)==490026233u && BitConverter.ToUInt32(rows707,17)==2 &&
+                BitConverter.ToUInt32(rows707,21)==490026240u && BitConverter.ToUInt32(rows707,25)==1 &&
+                BitConverter.ToUInt32(rows707,29)==0,"npc-shop707-account-group");
         }
         finally { Directory.Delete(root,true); }
         return "perks-selftest PASS black-diamond-always-on missing/file-off/broken paid-card-cost-0 linked-flip-same-index/no-duplicate";
