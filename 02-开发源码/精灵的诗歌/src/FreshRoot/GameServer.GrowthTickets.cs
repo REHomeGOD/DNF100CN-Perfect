@@ -43,6 +43,17 @@ public sealed partial class GameServer
         }
         if (command == 507) await SendTicket507FailAsync(stream, s, slot, 130);
         else await SendAsync(stream, s, 1, 44, Packets.Fail(20), "growth-ticket-rejected44");
+        // Lv50/60/65/75/90 券是覺醒/裝備欄完成券、Lv100 券需滿級；
+        // 已完成或等級不足時明說原因，不扣券，避免玩家以為物品壞了。
+        if (CurrentPlayer(s) && s.Selected?.Id == row.Id)
+            await ActivityFeedbackAsync(stream,s,row.Level < minLevel
+                ? $"Lv{minLevel}券 · 需要 {minLevel} 级，当前 {row.Level} 级，券已保留。"
+                : (bit != 0 && (CharStore.GetEquipSlotStat(row) & bit) != 0) ||
+                  (quests.Length > 0 && CharStore.GetCompletedQuests(row).Contains(quests[^1]))
+                ? $"Lv{minLevel}券 · 对应觉醒/装备栏已开启，无需重复使用，券已保留。"
+                : s.Phase != "Town"
+                ? $"Lv{minLevel}券 · 请回到城镇使用，券已保留。"
+                : $"Lv{minLevel}券 · 暂时无法使用，请检查道具锁，券已保留。");
         return true;
     }
 }

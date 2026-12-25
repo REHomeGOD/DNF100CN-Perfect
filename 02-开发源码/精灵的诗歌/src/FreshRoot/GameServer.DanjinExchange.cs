@@ -212,8 +212,33 @@ public sealed partial class GameServer
             CapsuleActionBody(65,action:139),out _);
         bool exp=CharStore.TotalExpForLevel(95)>CharStore.TotalExpForLevel(85)
             && CharStore.TotalExpForLevel(95)<CharStore.TotalExpForLevel(100);
-        bool ok=parse && forgeRejected && ackOk && capsule && capsuleForge && exp;
-        return $"consumable-selftest {(ok?"PASS":"FAIL")} notebook1122-parse={parse} forge-rejected={forgeRejected} ack1122={ackOk} capsule193-parse={capsule} capsule-forge-rejected={capsuleForge} capsule-exp95={exp}";
+        // 租賃裝備 Lv97 主套給 Lv95 穿（網吧 408000084、優享主套件），
+        // 非租賃 Lv97 無契約仍拒、有 type22 契約放行，增益套 Lv95 放行。
+        long privilegeMain=PrivilegeRentals.Find(0,0,false)![0].Item;
+        long privilegeBuff=PrivilegeRentals.Find(0,0,true)![0].Item;
+        bool rentalWear=CharStore.LevelAllowsWear(408000084,95,97,false)
+            && CharStore.LevelAllowsWear(privilegeMain,95,97,false)
+            && CharStore.LevelAllowsWear(privilegeBuff,95,95,false)
+            && !CharStore.LevelAllowsWear(100180699,95,97,false)
+            && CharStore.LevelAllowsWear(100180699,95,97,true)
+            && !CharStore.LevelAllowsWear(100180699,80,97,true);
+        // 背包契約物品使用：霸王 30 延長 type22 一天、成長 43 延長 type27。
+        var extended=PremiumContracts.Extend(
+            new Dictionary<byte,long>{{22,1000}},
+            [new GiftCatalog.Reward(30,1,"premium"),new GiftCatalog.Reward(43,1,"premium")],2000);
+        bool contractUse=extended[22]==2000+86400 && extended[27]==2000+86400
+            && PremiumContracts.Extend(new Dictionary<byte,long>{{22,100000}},
+                [new GiftCatalog.Reward(30,1,"premium")],2000)[22]==100000+86400
+            && PremiumContracts.Rules.ContainsKey(44)
+            && PremiumContracts.Rules.ContainsKey(2660703);
+        // Lv券等級正確：Lv100 券需滿級，覺醒/槽位券等級不變。
+        bool ticketLevels=CompletionTickets.Active[490025838].Level==100
+            && CompletionTickets.Active[490025821].Level==50
+            && CompletionTickets.Active[490025826].Level==75
+            && CompletionTickets.Active[490025829].Level==90;
+        bool ok=parse && forgeRejected && ackOk && capsule && capsuleForge && exp
+            && rentalWear && contractUse && ticketLevels;
+        return $"consumable-selftest {(ok?"PASS":"FAIL")} notebook1122-parse={parse} forge-rejected={forgeRejected} ack1122={ackOk} capsule193-parse={capsule} capsule-forge-rejected={capsuleForge} capsule-exp95={exp} rental-wear={rentalWear} contract-use={contractUse} ticket-levels={ticketLevels}";
     }
 
     internal static byte[] CapsuleActionBody(ushort slot,uint action=193)

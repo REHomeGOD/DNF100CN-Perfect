@@ -39,13 +39,23 @@ internal static partial class WeaponRules
 
 public sealed partial class CharStore
 {
+    // 網吧/優享租賃裝備是 Lv97 主套、Lv95 增益套，發給 Lv95 角色穿的；
+    // 2026-12-25 20:22 實證 Lv95 奶神整套 op19 被等級門檻拒（帳號無
+    // type22 契約）。租賃件免等級門檻，職業/技能/槽位門檻照舊；
+    // Buff 換裝登記走同一個 CanPutOn，一併放行。
+    internal static bool RentalLevelExempt(long item) =>
+        PcRoomRental.IsRental(item) || PrivilegeRentals.Contains(item);
+    internal static bool LevelAllowsWear(long item,int level,int minimum,bool contractActive) =>
+        RentalLevelExempt(item) || minimum <= level ||
+        minimum <= level + 10 && contractActive;
+
     internal bool CanPutOn(CharRow row, long item, int slot)
     {
         if (!WeaponRules.CanWear(row, item, slot, out int minimum)) return false;
         // CN100 stackable 30 / premium type 22 extends the minimum by ten levels.
-        if (minimum > row.Level && (minimum > row.Level + 10 ||
-            !PremiumExpirations(row.AccountId).TryGetValue(22, out long until) ||
-            until <= DateTimeOffset.UtcNow.ToUnixTimeSeconds())) return false;
+        bool contract=PremiumExpirations(row.AccountId).TryGetValue(22, out long until) &&
+            until > DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        if (!LevelAllowsWear(item,row.Level,minimum,contract)) return false;
         return slot != OffHandSlot || FitsOffHand(row, item);
     }
 }

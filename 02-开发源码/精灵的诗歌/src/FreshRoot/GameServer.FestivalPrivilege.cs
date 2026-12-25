@@ -213,7 +213,7 @@ public sealed partial class GameServer
             {
                 string Level(bool buff) => PrivilegeRentals.Find(row.Job,0,buff) is {} set
                     ? $"{set.Max(x=>EquipmentMetadata.Level(x.Item))} 级" : "请查看职业选项";
-                await ActivityTextAsync(stream,s,$"优享礼遇 · 本角色已生效，个人传送冷却 5 秒。租装每天限一个角色，主套 {Level(false)}，增益套 {Level(true)}。等级不足不占名额。");
+                await ActivityTextAsync(stream,s,$"优享礼遇 · 本角色已生效，个人传送冷却 5 秒。租装每天限一个角色，主套 {Level(false)}，增益套 {Level(true)}，租赁装备不限等级穿戴。");
             }
         }
         await RefreshPrivilegeBuffAsync(stream,s);

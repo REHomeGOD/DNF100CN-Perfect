@@ -10,6 +10,19 @@ public sealed partial class CharStore {
   if(!PostgresUp){lock(_gate)return new(_file.PremiumExpirations.GetValueOrDefault(account)??new());}
   using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var q=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10003",c);q.Parameters.AddWithValue("a",account);return q.ExecuteScalar() is byte[] bytes?JsonSerializer.Deserialize<Dictionary<byte,long>>(bytes):new();
  }
+ // 背包裡的契約物品（霸王/達人/成長等）右鍵使用：扣 1 件並延長
+ // 對應契約到期時間。此前 C44 通用路徑把契約物品列為保護、無專用
+ // 入口，禮盒/郵件發到背包的契約全都不能用。
+ internal (CharRow Row,long Remaining) UsePremiumContract(CharRow row,ushort slot,long item){
+  if(row==null || !PremiumContracts.Rules.ContainsKey(item) ||
+     !AllowedBagPosition(row,item,slot)) return (null,0);
+  var root=PrepareBagRemoval(row,[(0u,slot,item,1L)],out var inv);
+  if(root==null) return (null,0);
+  long remaining=inv.FirstOrDefault(i=>i.Slot==slot && i.ItemId==item).Count;
+  string state=WithInventory(root.ToJsonString(),inv);
+  var saved=CommitPremiumGift(row,state,[new GiftCatalog.Reward(item,1,"premium")]);
+  return (saved,remaining);
+ }
  private CharRow CommitPremiumGift(CharRow expected,string state,IEnumerable<GiftCatalog.Reward> rewards){
   if (!PostgresUp)
   {
@@ -133,5 +146,32 @@ public sealed partial class GameServer {
      await SendAsync(stream,s,0,14,Packets.UpdateItem14(grant.Slot,grant.Item,grant.Count,
          CharStore.GetUnsealed(grant.Row),CharStore.GetDurability(grant.Row)),"pcroom-reward-item14");
      await SendPcClaimStateAsync(stream,s,grant.Receipt);
+ }
+ private async Task UsePremiumContractAsync(Stream stream,GameSession s,ushort slot,uint instance,long item)
+ {
+     var before=s.Selected;
+     var (saved,remaining)=before!=null && CurrentPlayer(s) && s.Phase is "Town" or "Dungeon"
+         ? _store.UsePremiumContract(before,slot,item) : (null,0L);
+     if (saved==null)
+     {
+         await SendAsync(stream,s,1,44,Packets.Fail(20),"premium-contract-rejected44");
+         if (CurrentPlayer(s))
+             await ActivityFeedbackAsync(stream,s,"契约 · 暂时无法使用，请检查道具锁和所在栏位，契约已保留。");
+         return;
+     }
+     ApplyTicketRow(s,saved);
+     var ack=new List<byte>{1};
+     Wire.PutU16(ack,slot);
+     ack.Add(0);
+     Wire.PutU32(ack,instance);
+     Wire.PutU32(ack,(uint)item);
+     await SendAsync(stream,s,1,44,ack.ToArray(),"premium-contract44");
+     await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,
+         remaining>0?item:uint.MaxValue,remaining,
+         CharStore.GetUnsealed(saved),CharStore.GetDurability(saved)),"premium-contract14");
+     await SendPremiumContractsAsync(stream,s);
+     long seconds=PremiumContracts.Rules[item].Seconds;
+     string span=seconds>=86400 ? $"{seconds/86400} 天" : $"{seconds/3600} 小时";
+     await ActivityFeedbackAsync(stream,s,$"契约 · 已生效，持续时间延长 {span}。");
  }
 }

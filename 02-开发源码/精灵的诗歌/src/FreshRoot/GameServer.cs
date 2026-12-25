@@ -1058,7 +1058,16 @@ public sealed partial class GameServer
            row.Level<rule.Level || CharStore.LockedInBag(row,slot) ||
            profile==null || profile.Quests.Length==0 || (oldGrow>>4)!=stage-1 || row.Level<profile.MinLevel ||
            (DateTimeOffset.UtcNow-s.LastTicketUse).TotalMilliseconds<1000)
-        {await SendTicket507FailAsync(stream,s,slot,action);return;}
+        {
+            await SendTicket507FailAsync(stream,s,slot,action);
+            if (CurrentPlayer(s) && CompletionTickets.Active.TryGetValue(ticketItemId,out var known) && known.Stage==stage)
+                await ActivityFeedbackAsync(stream,s,(oldGrow>>4)>=stage
+                    ? $"Lv{known.Level}券 · 已完成{(stage==1?"一":"二")}次觉醒，无需重复使用，券已保留。"
+                    : row.Level<known.Level
+                    ? $"Lv{known.Level}券 · 需要 {known.Level} 级，当前 {row.Level} 级，券已保留。"
+                    : $"Lv{known.Level}券 · 暂时无法使用，请检查道具锁，券已保留。");
+            return;
+        }
         byte newGrow=(byte)((oldGrow&15)|(stage<<4));
         var route=AwakeningProfiles.TicketRoute(row,profile);
         if(route.Length==0){await SendTicket507FailAsync(stream,s,slot,action);return;}
@@ -1932,6 +1941,11 @@ public sealed partial class GameServer
         if (LegacyJars.Handles(item.ItemId))
         {
             await OpenLegacyJarAsync(stream,s,slot,item.ItemId,body);
+            return;
+        }
+        if (PremiumContracts.Rules.ContainsKey(item.ItemId))
+        {
+            await UsePremiumContractAsync(stream,s,slot,instance,item.ItemId);
             return;
         }
         if (await UseGrowthTicketAsync(stream, s, s.Selected, slot, item.ItemId, 44, instance)) return;
