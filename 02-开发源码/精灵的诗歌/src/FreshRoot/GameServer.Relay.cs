@@ -66,8 +66,9 @@ public sealed partial class GameServer
         // the 60s window after that peer's endpoint map was (re)sent, while
         // it is in a multi-member party and no relay slot is taken yet.
         var candidate = _online.Values.FirstOrDefault(s =>
-            (uint)s.Peer == peer && CurrentPlayer(s) && s.PartyId != 0 &&
-            _parties.Members(s.PartyId).Count >= 2);
+            (uint)s.Peer == peer && CurrentPlayer(s) &&
+            (s.PartyId != 0 && _parties.Members(s.PartyId).Count >= 2
+             || FreeDuelMembersOf(s).Length >= 2));
         if (candidate == null || _relayClients.ContainsKey(peer) ||
             !_relayWindow.TryGetValue(peer, out var until) || until <= DateTime.UtcNow)
             return null;
@@ -77,8 +78,11 @@ public sealed partial class GameServer
 
     private bool RelayMembers(GameSession from, GameSession to)
     {
-        if (!CurrentPlayer(from) || !CurrentPlayer(to) || from == to || from.PartyId == 0 ||
-            from.PartyId != to.PartyId || from.GamePort != to.GamePort || !SameUdpContext(from, to)) return false;
+        if (!CurrentPlayer(from) || !CurrentPlayer(to) || from == to
+            || from.GamePort != to.GamePort || !SameUdpContext(from, to)) return false;
+        // 自由決鬥房成員同房即放行(無普通隊伍PartyId)。
+        if (SameFreeDuelRoom(from, to)) return true;
+        if (from.PartyId == 0 || from.PartyId != to.PartyId) return false;
         // SameUdpContext only compares DungeonId when both are in a dungeon.
         // In town DungeonId is a stale leftover (2026-12-25 log: 11 vs 7125)
         // and comparing it dropped every town bootstrap frame (78/78).
@@ -142,12 +146,17 @@ public sealed partial class GameServer
                     bool discovery = target == 0;
                     if (discovery)
                     {
-                        var members = _parties.Members(owner.PartyId);
-                        int sourceSlot = members.FindIndex(m => m.Item1 == owner.Account && m.Item2 == (uint)owner.Selected!.Id);
+                        var duelMembers = FreeDuelMembersOf(owner);
+                        var members = duelMembers.Length >= 2
+                            ? duelMembers.Select(m => (m.Account, (uint)m.Selected!.Id)).ToList()
+                            : _parties.Members(owner.PartyId);
+                        int sourceSlot = duelMembers.Length >= 2
+                            ? FreeDuelSeatOf(owner)
+                            : members.FindIndex(m => m.Item1 == owner.Account && m.Item2 == (uint)owner.Selected!.Id);
                         // Captured 34-byte bootstrap: native type2, payload size12,
                         // source slot@20 (4B88E65), stream slot0@21. This is the
                         // bounded initial discovery control, not arbitrary data.
-                        if (members.Count < 2 || members.Count > 4 || frame.Length != 34 || frame[12] != 0 ||
+                        if (members.Count < 2 || members.Count > 8 || frame.Length != 34 || frame[12] != 0 ||
                             frame[13] != 2 || BinaryPrimitives.ReadUInt16LittleEndian(frame.AsSpan(18)) != 12 ||
                             sourceSlot < 0 || frame[20] != sourceSlot || frame[21] != 0)
                         {

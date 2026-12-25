@@ -2931,6 +2931,9 @@ public sealed partial class GameServer
 					s.UdpEndpoint = udpEndpoint;
 					_log.Write($"DIAG udp-report account={s.Account} char={s.Selected?.Id} net={udpEndpoint.NetworkType} addr0={udpEndpoint.Address0} addr1={udpEndpoint.Address1} port={udpEndpoint.PortWord} mtu={udpEndpoint.NativeSize}");
 					await RefreshPartyEndpointsAsync(s);
+                    if (InFreeDuelRoom(s)
+                        && _freeDuelRooms.TryGetValue(s.DuelPracticeRoom, out var duelRoom))
+                        await SendFreeDuelRoutesAsync(duelRoom);
 				}
 				else
 				{
@@ -3806,6 +3809,7 @@ public sealed partial class GameServer
             await HandleDuelFreeJoinAsync(stream,s,body);
             break;
         case 52:
+            if (InFreeDuelRoom(s)) { await HandleDuelFreeRoomOpAsync(stream,s,52,body); break; }
             await HandleDuelPracticeLeaveAsync(stream,s,body);
             break;
         case 54: case 55: case 56: case 57: case 58: case 59:
@@ -3819,7 +3823,8 @@ public sealed partial class GameServer
             // 決鬥房建房後客戶端報告(1字節), 無ACK消費者, 吞掉不回。
             break;
         case 53:
-            // 退出決鬥房後客戶端刷新房間列表: 大廳無房時回空列表N41。
+            // 自由房內C53是準備/開始; 大廳C53刷新房間列表回N41。
+            if (InFreeDuelRoom(s)) { await HandleDuelFreeRoomOpAsync(stream,s,53,body); break; }
             if (DuelChannel(s) && s.DuelPracticeRoom==0)
                 await SendAsync(stream,s,0,41,DuelRoomListPacketFor(s),"duel-rooms53-41");
             break;
@@ -6783,6 +6788,7 @@ public sealed partial class GameServer
 			await HandleFeaturedChallengeAsync(stream, s, body);
 			break;
 		case 1715:
+            if (InFreeDuelRoom(s)) await FreeDuelHeartbeatAsync(s);
             if(s.Phase=="Town"&&IsOculusChannel(s))await SendDungeonCountsAsync(stream,s,false);
 			if (body.Length >= 16)
 			{
