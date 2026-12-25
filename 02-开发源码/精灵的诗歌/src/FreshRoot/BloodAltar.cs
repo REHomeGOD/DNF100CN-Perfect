@@ -37,6 +37,8 @@ internal sealed partial class BloodAltar
     internal bool Prepared;
     internal bool Spawned;
     internal int WaveGen;
+    // 結算階段：0=已送208排名等209，1=209獎勵已送。C72回城可提前推進。
+    internal int ResultStage;
 
     internal BloodAltar(int character,uint dungeon)
     {
@@ -154,6 +156,21 @@ internal sealed partial class BloodAltar
         WaveGen++;
         return true;
     }
+
+    // 祭壇原生結算不是普通翻牌（34/35 客戶端不開）：208 排名六個 u32
+    // [本次耗時,完成回合,最佳耗時,最佳回合,最大回合,經驗]，209 獎勵
+    // [完成回合,最大回合] 後固定四個隊員槽（count u8 + 物品/數量 u32 對）。
+    // 本服祭壇通關不另發結算物品（波次掉落已入帳），209 四槽皆空如實顯示。
+    internal static byte[] Ranking208(uint elapsedMs,int rounds,int maxRounds)
+    {
+        var packet=new List<byte>();
+        foreach (uint field in new[]{elapsedMs,(uint)rounds,elapsedMs,(uint)rounds,(uint)maxRounds,0u})
+            Wire.PutU32(packet,field);
+        return packet.ToArray();
+    }
+
+    internal static byte[] Reward209(int rounds,int maxRounds) =>
+        [(byte)rounds,(byte)maxRounds,0,0,0,0];
 }
 
 public sealed partial class GameServer
@@ -200,9 +217,11 @@ public sealed partial class GameServer
         run.Advance();
         if (run.Won)
         {
+            // 只開結算許可等客戶端 C46：此前立刻 Finish+261，C46 到時
+            // 已 Published 被擋，208/209 從未送出，刷完不進結算畫面。
+            s.SettlementStarted=true;
             s.Op31Sent=true;
             await SendAsync(stream,s,0,31,new byte[1],"altar-boss31");
-            await FinishAltarAsync(stream,s,[]);
         }
         else if (run.RoomDone)
             await ActivityFeedbackAsync(stream,s,"本房间五轮试炼已完成，请从右侧进入下一个房间。");
@@ -340,15 +359,38 @@ public sealed partial class GameServer
     private async Task FinishAltarAsync(Stream stream,GameSession s,byte[] body)
     {
         if (!CurrentPlayer(s) || s.Altar is not { Won:true } run ||
-            !run.Current(s) || s.SettlementPublished) return;
+            !run.InRoom(s) || s.SettlementPublished) return;
         var saved=_store.RecordSettlementProgress(s);
         if (saved==null) return;
         ApplyTicketRow(s,saved);
         s.SettlementStarted=s.SettlementPublished=s.FreeCardClaimed=true;
+        s.CardRound=null;
+        s.AutoCardDue=default;
         _store.RecordAdventureDungeon(s);
         await RecordEventClearAsync(stream,s,body);
+        uint elapsed=s.DungeonEnteredAt==default ? 0u :
+            (uint)Math.Clamp((DateTimeOffset.UtcNow-s.DungeonEnteredAt).TotalMilliseconds,0,uint.MaxValue);
+        await SendAsync(stream,s,0,208,BloodAltar.Ranking208(elapsed,run.Round,run.MaxRounds),"altar-ranking208");
         await SendAsync(stream,s,0,561,Packets.ActiveQuestList(
             QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"altar-clear561");
+        // 209 獎勵頁在排名頁後約 8 秒（原生節奏）；C72 回城可提前推進。
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(8000);
+                if (s.Altar!=run || s.Phase!="Dungeon") return;
+                await PublishAltarRewardAsync(stream,s,run);
+            }
+            catch (Exception ex) { _log.Write($"DIAG altar-result-timer failed: {ex.Message}"); }
+        });
+    }
+
+    internal async Task PublishAltarRewardAsync(Stream stream,GameSession s,BloodAltar run)
+    {
+        if (s.Altar!=run || !run.Won || run.ResultStage!=0 || !s.SettlementPublished) return;
+        run.ResultStage=1;
+        await SendAsync(stream,s,0,209,BloodAltar.Reward209(run.Round,run.MaxRounds),"altar-reward209");
         await SendAsync(stream,s,0,261,new byte[]{1},"altar-exit261");
     }
 }

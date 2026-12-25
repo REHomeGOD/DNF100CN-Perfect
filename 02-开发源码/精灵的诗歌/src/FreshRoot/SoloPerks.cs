@@ -146,6 +146,23 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond)
                 CharStore.WriteGmCount(gmRoot,ve,0,now);
                 Check(CharStore.ReadGmCount(gmRoot,ve,now)==0,"gm-counts-virtual0-"+vk);
             }
+            // 祭壇/悲嘆原生結算包：208排名六u32、209四槽、1267耗時/層/獎勵。
+            var rank208=BloodAltar.Ranking208(12345,15,15);
+            Check(rank208.Length==24 && BitConverter.ToUInt32(rank208,0)==12345 &&
+                BitConverter.ToUInt32(rank208,4)==15 && BitConverter.ToUInt32(rank208,8)==12345 &&
+                BitConverter.ToUInt32(rank208,12)==15 && BitConverter.ToUInt32(rank208,16)==15 &&
+                BitConverter.ToUInt32(rank208,20)==0,"altar-ranking208");
+            Check(BloodAltar.Reward209(15,15).SequenceEqual(new byte[]{15,15,0,0,0,0}) &&
+                BloodAltar.Reward209(7,7).SequenceEqual(new byte[]{7,7,0,0,0,0}),"altar-reward209");
+            var grief1267=GriefTowerCN.ClearReward1267(15120,1,[(10160931u,3u),(10303266u,1u)]);
+            Check(grief1267.Length==23 && BitConverter.ToUInt32(grief1267,0)==15120 &&
+                BitConverter.ToUInt16(grief1267,4)==1 && grief1267[6]==2 &&
+                BitConverter.ToUInt32(grief1267,7)==10160931 && BitConverter.ToUInt32(grief1267,11)==3 &&
+                BitConverter.ToUInt32(grief1267,15)==10303266 && BitConverter.ToUInt32(grief1267,19)==1,
+                "grief-clear1267");
+            var griefEmpty=GriefTowerCN.ClearReward1267(1000,50,[]);
+            Check(griefEmpty.Length==7 && griefEmpty[6]==0 &&
+                BitConverter.ToUInt16(griefEmpty,4)==50,"grief-clear1267-empty");
         }
         finally { Directory.Delete(root,true); }
         return "perks-selftest PASS black-diamond-always-on missing/file-off/broken paid-card-cost-0 linked-flip-same-index/no-duplicate";

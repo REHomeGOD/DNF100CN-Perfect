@@ -65,6 +65,22 @@ internal static class GriefTowerCN
             new Dictionary<int,(uint Item,uint Count)[]>{[0]=Prizes};
     }
 
+    // 悲嘆原生結算不是普通翻牌（34/35 客戶端不開、不回 C69/C70）：
+    // 1267 TOG_CLEAR_REWARD = [耗時 u32][通關層 u16][條數 u8][物品/數量 u32 對]。
+    internal static byte[] ClearReward1267(uint elapsedMs,int floor,(uint Item,uint Count)[] prizes)
+    {
+        var body=new byte[7+prizes.Length*8];
+        BitConverter.GetBytes(elapsedMs).CopyTo(body,0);
+        BitConverter.GetBytes((ushort)floor).CopyTo(body,4);
+        body[6]=(byte)prizes.Length;
+        for (int i=0;i<prizes.Length;i++)
+        {
+            BitConverter.GetBytes(prizes[i].Item).CopyTo(body,7+i*8);
+            BitConverter.GetBytes(prizes[i].Count).CopyTo(body,11+i*8);
+        }
+        return body;
+    }
+
     internal static (uint Item,uint Count)[] Draw(int floor)
     {
         bool special=floor is 50 or 100;

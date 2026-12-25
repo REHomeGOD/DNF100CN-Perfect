@@ -6157,10 +6157,19 @@ public sealed partial class GameServer
             if (counted!=null) await GuildClearAsync(stream,s,oldLevel46,clearExp);
 			_log.Write($"DIAG op46-settle id={s.Selected.Id} dungeon={s.DungeonId} clearExp={clearExp} totalExp={newTotalExp} rank={rankPoint} elapsedMs={elapsedMs}");
 			// Native result state must be installed before experience/reward projection.
+            // 悲嘆之塔原生結算是1267專用獎勵頁，普通34/35客戶端不開（不回C69/C70）。
+            if (s.Grief==null)
 			await SendAsync(stream, s, 0, 34, Packets.PlayResult((ushort)s.Selected.Id, (uint)elapsedMs, rankPoint,CardMembers(s).Select(p=>(ushort)p.Selected.Id).ToArray()), "settle-play34");
 			await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)newLevel, newTotalExp, (ushort)AvailableSp(s, newLevel), DuelWinPointGain(s,s.Selected)), "settle-exp37");
-			var clearMaterials = s.Grief!=null ? s.Grief.Display
-                : s.CardRound is { HopeCounts.Count:>0 } hopeRound
+            if (s.Grief!=null)
+            {
+                await SendAsync(stream,s,0,1267,GriefTowerCN.ClearReward1267(
+                    (uint)elapsedMs,s.Grief.Start.Floor,s.Grief.Prizes),"grief-clear1267");
+                await SendAsync(stream,s,0,261,new byte[]{1},"grief-exit261");
+            }
+            else
+            {
+			var clearMaterials = s.CardRound is { HopeCounts.Count:>0 } hopeRound
                 ? OperationHope.FragmentDisplay(hopeRound)
                 : s.CardRound is { DaybreakCounts.Count:>0 } daybreakRound
                 ? DaybreakCard.Display(daybreakRound)
@@ -6186,6 +6195,7 @@ public sealed partial class GameServer
 				: null;
             uint paidCost = NoPaidCard(s) ? 0u : SettlementCardRound.PaidCost;
 			await SendAsync(stream, s, 0, 35, Packets.ClearReward(clearExp,s.CardEquipment,CardMemberSlot(s),s.CardRound!.Rewards,clearMaterials,s.CardRound.Gold,s.CardRound.PaidRewards,paidCost,clearGroup5), "settle-clear35");
+            }
 			await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected), "settle-quest561");
             if (s.JoannPotionClears < joannBefore) await JoannReceiptAsync(stream,s);
 			if (newLevel > oldLevel46)
@@ -6202,7 +6212,7 @@ public sealed partial class GameServer
             await HandleTournamentCardAsync(stream,s,op,body);
             break;
 		case 69:
-            if (s.Altar!=null || s.ForestRun != null || RubyFloor03.Managed(s.DungeonId)) break;
+            if (s.Altar!=null || s.Grief!=null || s.ForestRun != null || RubyFloor03.Managed(s.DungeonId)) break;
             if (s.SoulTournament != null) break;
 			if (!s.SettlementPublished || s.Phase != "Dungeon" || body.Length != 0)
             {
@@ -6214,7 +6224,7 @@ public sealed partial class GameServer
 			break;
 		case 70:
             if (s.SoulRush!=null) break;
-            if (s.Altar!=null || s.ForestRun != null || RubyFloor03.Managed(s.DungeonId)) break;
+            if (s.Altar!=null || s.Grief!=null || s.ForestRun != null || RubyFloor03.Managed(s.DungeonId)) break;
             if (s.SoulTournament != null) break;
 			if (!s.CardScrollReady || !s.SettlementPublished || s.Phase != "Dungeon" || body.Length != 0)
             {
@@ -6257,6 +6267,10 @@ public sealed partial class GameServer
                 if (body[0] == 2) break;
                 goto case 42;
             }
+            // 祭壇排名頁(208)期間選回城：先補送209獎勵頁再走通用退出。
+            if (s.Altar is { Won:true, ResultStage:0 } altarResult && s.SettlementPublished &&
+                body.Length is 2 or 3 && body[0]==1)
+                await PublishAltarRewardAsync(stream,s,altarResult);
             // [result board] 0 客户端可以直接选择回城；只给已杀领主的场次补结算。
             if ((PendingClearOnExit(s) || ConquestExit(s)))
             {
