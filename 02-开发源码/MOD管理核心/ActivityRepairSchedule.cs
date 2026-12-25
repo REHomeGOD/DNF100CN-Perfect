@@ -147,7 +147,9 @@ internal sealed partial class ModManager
         const string tail="\t300\t0\t500000172";
         string pre="100001455"+separator+(original.Contains("\r\n",StringComparison.Ordinal)?"\r\n":"\n");
         string joined=pre+"620"+tail, separated=pre+"500"+tail;
-        if (!original.Contains(joined,StringComparison.Ordinal) ||
+        // 模板已預設分開（美罐 500、世界樹 620），舊模板的 620 重疊位仍在此糾正。
+        if ((!original.Contains(joined,StringComparison.Ordinal) &&
+             !original.Contains(separated,StringComparison.Ordinal)) ||
             !alternate.Replace("\r\n","\n").Contains(separated.Replace("\r\n","\n"),StringComparison.Ordinal))
             throw new InvalidDataException("旅馆入口位置已变更，请重新核对美罐与精灵村的位置。");
         files[map]=ScriptUtf803.GetBytes(original.Replace(joined,separated,StringComparison.Ordinal));
