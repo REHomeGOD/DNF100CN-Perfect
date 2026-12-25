@@ -146,6 +146,34 @@ public sealed partial class GameServer
         return true;
     }
 
+    // The leader enters first and resolves the instance layout from their
+    // own quest state (story maze vs normal rooms, random maze picks).
+    // Every later member must reuse that exact layout: resolving per member
+    // put the leader in the story first room and a progressed member in the
+    // normal first room (2026-12-25 dungeon 3: 76121 vs 58548), so peer
+    // publication desynced, N2/N3/N9 never went out and both clients sat on
+    // a black screen. Returns false when no party member is inside yet.
+    private bool SharedPartyLayout(GameSession s, out SirocoQuestChain.Layout layout, out uint wisdomBossMap)
+    {
+        layout = null; wisdomBossMap = 0;
+        if (s.PartyId == 0 || s.SpecialRunKind != 0) return false;
+        foreach (var (account, id) in _parties.Members(s.PartyId))
+        {
+            if (s.Selected?.Id == id || !_online.TryGetValue((int)id, out var other) ||
+                !CurrentPlayer(other) || other.Account != account || other.Selected?.Id != id ||
+                other.PartyId != s.PartyId || other.GamePort != s.GamePort ||
+                other.SpecialRunKind != 0 || other.SettlementStarted ||
+                other.Phase is not ("DungeonSelect" or "Dungeon") ||
+                other.DungeonId != s.DungeonId || other.DungeonDifficulty != s.DungeonDifficulty) continue;
+            if (other.ActiveDungeonRoute != null && other.ActiveDungeonRoute.Dungeon != s.DungeonId) continue;
+            layout = other.ActiveDungeonRoute;
+            wisdomBossMap = other.WisdomBossMap;
+            _log.Write($"DIAG party-shared-layout char={s.Selected?.Id} from={other.Selected.Id} dungeon={s.DungeonId} quest={layout?.Quest ?? 0} first={layout?.First ?? Packets.DungeonFirstRoom(s.DungeonId)}");
+            return true;
+        }
+        return false;
+    }
+
     private async Task<bool> OrdinaryPartyMoveAsync(Stream stream, GameSession s, string remote,
         byte[] body, int roster, GameSession[] party, bool leader)
     {

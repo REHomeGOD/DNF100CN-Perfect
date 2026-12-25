@@ -406,8 +406,11 @@ public sealed partial class GameServer
 
 	private static bool SameUdpContext(GameSession a, GameSession b)
 	{
-		bool flag = a.Phase == "Dungeon";
-		bool flag2 = b.Phase == "Dungeon";
+		// DungeonSelect already carries the target DungeonId; treating it as
+		// town dropped every relay frame while one member was still loading
+		// (2026-12-25 party entry: 8 frames dropped Dungeon/DungeonSelect).
+		bool flag = a.Phase is "Dungeon" or "DungeonSelect";
+		bool flag2 = b.Phase is "Dungeon" or "DungeonSelect";
 		if (flag != flag2)
 		{
 			return false;
@@ -4996,6 +4999,18 @@ public sealed partial class GameServer
             s.SanctuaryRun = sanctuary;
             s.Gathering=gatheringEntry;
             s.DarkRun=darkEntry?.Run;
+            // Ordinary party: reuse the layout of the member already inside
+            // (the leader) instead of resolving story/random mazes per member.
+            if (hope==null && watcher==null && sanctuary==null && gatheringEntry==null &&
+                darkEntry==null && growth==null && acceleration==null && forest==null &&
+                destiny==null && tournament==null && ruby03==null && expeditionEntry==null &&
+                landEntry==null && graveEntry==null && dazzleEntry==null && rushEntry==null &&
+                altarEntry==null && !revelation && s.Neo==null && s.Abaddon==null && s.Grief==null &&
+                SharedPartyLayout(s, out var sharedLayout, out var sharedWisdomBoss))
+            {
+                sirocoLayout = sharedLayout;
+                s.WisdomBossMap = sharedWisdomBoss;
+            }
             s.ActiveDungeonRoute=sirocoLayout;
             if (watcher!=null) PrepareWatcherGuest(s,watcher);
             s.GrowthRun=growth;
@@ -5003,6 +5018,10 @@ public sealed partial class GameServer
             s.AccelerationRun=acceleration == null ? null : new LevelAcceleration.Run(entryAfter.Id, acceleration);
             s.SoulTournament=tournament;
             s.SirocoChainQuest=sirocoLayout?.Quest??0;
+            if (s.SirocoChainQuest!=0 && s.PartyId!=0 && _parties.Members(s.PartyId).Count>1 &&
+                !s.AcceptedQuests.Contains(s.SirocoChainQuest) &&
+                !(EpicQuests.ParentOf(s.SirocoChainQuest) is >0 and var storyParent && s.AcceptedQuests.Contains(storyParent)))
+                s.SirocoChainQuest=0; // borrowed leader route: rooms shared, quest credit is not
             s.MapId = destiny!=null ? DestinyBoard.StartMap : forest?.Stage.Start ?? acceleration?.Start ?? growth?.Path.Start.Map ?? tournament?.Rules.Map ?? (s.SpecialRunKind==6&&s.Oculus!=null?s.Oculus.EntryMap:s.SpecialRunKind==11&&s.BlackCrow!=null?(s.BlackCrow.LastMapId!=0?s.BlackCrow.LastMapId:s.BlackCrow.FirstMap):s.SpecialRunKind==12&&s.CosmoFiend!=null?s.CosmoFiend.Layout(s.DungeonId).First:sirocoLayout?.First??Packets.DungeonFirstRoom(s.DungeonId));
             var randomSirocco=s.SpecialRunKind==10 ? s.Sirocco?.PrepareRandom(s.DungeonId) : null;
             if (randomSirocco!=null) s.MapId=randomSirocco.Start.Id;
@@ -5061,7 +5080,8 @@ public sealed partial class GameServer
                 await SendAsync(stream,s,0,27,new byte[47],"ruby-next-selector27");
             }
 			await SendAsync(stream, s, 0, 9, s.PartyId == 0 || destiny != null || forest != null ||
-                acceleration != null || growth != null || SpecialDungeons.Find(s.DungeonId) != null
+                acceleration != null || growth != null || SpecialDungeons.Find(s.DungeonId) != null ||
+                _parties.Members(s.PartyId).Count > 1
                 ? NativePartyInfo(s, refresh: s.PartyId != 0) : S100LogBytes.DungeonOp9.ToArray(), "dungeon-op9");
 			List<byte> list5 = new List<byte> { 1, 3 };
 			Wire.PutU16(list5, (ushort)(s.Selected?.Id ?? 0));
