@@ -1,8 +1,12 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Dnf100Launcher;
 
@@ -342,29 +346,142 @@ internal sealed class MainForm : Form
         if (!loggedIn) { Status("登入失敗" + lastErr, true); return; }
         SaveSettings();
 
-        // 直接啟動 DNF.exe，不再經 DnfBridge。啟動票據沿用成品客戶端格式
-        // （明文 codec 方案的 outer token），頻道地址直接指向伺服器；
-        // 帳號綁定仍由伺服器以登入時送出的 MAC／IP 對應遊戲回報完成。
-        Status("登入成功，正在啟動遊戲…");
-        string ticket = $"99?{ip}?{channelPort}?0?de509f65e9ccaae621cb7278fc2b8e6c?01?1?0?0?0?0?1?9n2b1c8r3w7y?0?0?19847";
-        var psi = new ProcessStartInfo(gameExe)
+        // 遊戲必須由客戶端自帶的 DnfBridge 啟動（正確票據/環境由它生成）；
+        // 直接啟動 DNF.exe 會因票據格式不符靜默退出、無窗口。
+        // 介面仍選 DNF.exe，Bridge 在遊戲目錄附近自動尋找。
+        string? bridge = FindBridge(clientDir);
+        if (bridge == null)
         {
-            UseShellExecute = false, WorkingDirectory = clientDir
-        };
-        psi.ArgumentList.Add(ticket);
-        psi.Environment["AMIOKWSDOLN16HCHF9YWS530KM5D78QA"] = "06B07E94";
-        // 配套多開開關：客戶端 100Plugins\MultiInstance\MultiInstance.ini 啟用時帶環境標記。
-        string multi = Path.Combine(clientDir, "100Plugins", "MultiInstance", "MultiInstance.ini");
-        if (File.Exists(multi) &&
-            GetPrivateProfileIntW("MultiInstance", "Enabled", 0, multi) == 1)
-            psi.Environment["DNF_MULTI_CLIENT"] = "1";
-        else
-            psi.Environment.Remove("DNF_MULTI_CLIENT");
+            Status("找不到 DnfBridge.exe（遊戲目錄附近），無法啟動遊戲。請確認客戶端完整。", true);
+            return;
+        }
+        string bridgeDir = Path.GetDirectoryName(bridge)!;
+        Status("登入成功，正在設定並啟動遊戲…");
+        string config = Path.Combine(bridgeDir, "Config", "launcher.json");
+        UpdateLauncherConfig(config, bridgeDir, ip, channelPort, clientDir);
 
-        var game = Process.Start(psi) ?? throw new IOException("無法啟動 DNF.exe。");
-        Status($"已啟動遊戲（{account} → {ip}:{channelPort}，PID {game.Id}）。");
-        // 輸入法修復插件：自動加掛（登入器旁或客戶端 DnfDebug\DnfIme.dll）。
+        int localPort = FreePort();
+        var psi = new ProcessStartInfo(bridge)
+        {
+            UseShellExecute = false, WorkingDirectory = bridgeDir, CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden
+        };
+        psi.ArgumentList.Add("--port");
+        psi.ArgumentList.Add(localPort.ToString());
+        var comp = Process.Start(psi) ?? throw new IOException("無法啟動 DnfBridge.exe。");
+
+        using var local = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false, UseCookies = false })
+        {
+            BaseAddress = new Uri($"http://127.0.0.1:{localPort}/"), Timeout = TimeSpan.FromSeconds(15)
+        };
+        bool ready = false;
+        var sw = Stopwatch.StartNew();
+        while (sw.Elapsed < TimeSpan.FromSeconds(12) && !comp.HasExited)
+        {
+            try
+            {
+                using var ping = await local.GetAsync("api/ping");
+                if (ping.IsSuccessStatusCode && HasOk(await ping.Content.ReadAsStringAsync())) { ready = true; break; }
+            }
+            catch (HttpRequestException) { }
+            await Task.Delay(150);
+        }
+        if (!ready)
+        {
+            Status(comp.HasExited ? $"DnfBridge 啟動後立即結束（退出碼 {comp.ExitCode}）。" : "DnfBridge 未就緒（等待逾時）。", true);
+            return;
+        }
+        var payload = JsonSerializer.Serialize(new { clientDir, account, host = ip, port = channelPort });
+        using var body = new StringContent(payload, Encoding.UTF8);
+        body.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        using var resp = await local.PostAsync("api/launch", body);
+        bool ok = resp.IsSuccessStatusCode && HasOk(await resp.Content.ReadAsStringAsync());
+        if (!ok)
+        {
+            Status($"DnfBridge 拒絕啟動遊戲（HTTP {(int)resp.StatusCode}）。請查看 DnfBridge 旁 Logs\\launcher.log。", true);
+            return;
+        }
+        Status($"已啟動遊戲（{account} → {ip}:{channelPort}），等待遊戲窗口…");
         await Task.Run(() => ImePlugin.TryLoad(clientDir, gameExe, msg => BeginInvoke(() => Status(msg))));
+    }
+
+    private static bool HasOk(string raw)
+    {
+        try
+        {
+            var r = JsonDocument.Parse(raw).RootElement;
+            return r.ValueKind == JsonValueKind.Object &&
+                   ((r.TryGetProperty("ok", out var ok) || r.TryGetProperty("Ok", out ok)) && ok.ValueKind == JsonValueKind.True);
+        }
+        catch { return false; }
+    }
+
+    private static int FreePort()
+    {
+        var l = new TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        int p = ((IPEndPoint)l.LocalEndpoint).Port;
+        l.Stop();
+        return p;
+    }
+
+    // 在遊戲目錄、登入器目錄及其附近兩層找 DnfBridge.exe。
+    private static string? FindBridge(string clientDir)
+    {
+        var roots = new List<string> { clientDir, AppContext.BaseDirectory };
+        var parent = Directory.GetParent(clientDir)?.FullName;
+        if (parent != null) roots.Add(parent);
+        foreach (var root in roots)
+        {
+            foreach (var rel in new[] { "DnfBridge.exe", @"单机通信\DnfBridge.exe", @"程序\单机通信\DnfBridge.exe", @"服务端\单机通信\DnfBridge.exe" })
+            {
+                try { var p = Path.GetFullPath(Path.Combine(root, rel)); if (File.Exists(p)) return p; } catch { }
+            }
+        }
+        foreach (var root in roots)
+        {
+            try
+            {
+                if (!Directory.Exists(root)) continue;
+                foreach (var d in Directory.EnumerateDirectories(root))
+                {
+                    var p = Path.Combine(d, "DnfBridge.exe");
+                    if (File.Exists(p)) return p;
+                    foreach (var d2 in Directory.EnumerateDirectories(d))
+                    {
+                        p = Path.Combine(d2, "DnfBridge.exe");
+                        if (File.Exists(p)) return p;
+                    }
+                }
+            }
+            catch { }
+        }
+        return null;
+    }
+
+    private static void UpdateLauncherConfig(string config, string bridgeDir, string ip, int channelPort, string clientDir)
+    {
+        JsonObject root;
+        if (File.Exists(config))
+        {
+            root = JsonNode.Parse(File.ReadAllText(config), documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) as JsonObject
+                   ?? new JsonObject();
+        }
+        else
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(config)!);
+            root = new JsonObject();
+        }
+        root["mode"] = "online";
+        root["serverAddress"] = $"{ip}:{channelPort}";
+        root["clientDirectory"] = clientDir;
+        if (root["server"] is not JsonObject server) { server = new JsonObject(); root["server"] = server; }
+        server["host"] = ip;
+        server["port"] = channelPort;
+        string text = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        string tmp = config + ".tmp";
+        File.WriteAllText(tmp, text, new UTF8Encoding(false));
+        File.Move(tmp, config, true);
     }
 
     [DllImport("kernel32.dll", EntryPoint = "GetPrivateProfileIntW", CharSet = CharSet.Unicode, ExactSpelling = true)]
