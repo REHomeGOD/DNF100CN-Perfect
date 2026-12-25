@@ -81,12 +81,12 @@ public sealed partial class GameServer
         if(_store.GuildFor(row,DateTimeOffset.UtcNow) is not {} view||view.Group.Id<=0)return template;
         byte[] name;
         try{name=Encoding.GetEncoding(54936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback)
-            .GetBytes(view.Group.Name);}
+            .GetBytes(Packets.GuildSentinel?"SACTOR":view.Group.Name);}
         catch(EncoderFallbackException){return template;}
         if(name.Length==0||name.Length>14)return template;
         BitConverter.GetBytes((uint)view.Group.Id).CopyTo(template,536);
         BitConverter.GetBytes((uint)view.Group.Id).CopyTo(template,540);
-        BitConverter.GetBytes(1u).CopyTo(template,564); // mark; no mark in the 1.1 save
+        BitConverter.GetBytes(Packets.GuildSentinel?13u:1u).CopyTo(template,564); // mark; no mark in the 1.1 save
         byte[] result=new byte[template.Length+name.Length];
         template.AsSpan(0,560).CopyTo(result);
         BitConverter.GetBytes(name.Length).CopyTo(result,560);

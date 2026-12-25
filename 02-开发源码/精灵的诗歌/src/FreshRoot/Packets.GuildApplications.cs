@@ -46,19 +46,20 @@ internal static class GuildApplicationPackets
         w.Write((byte)1);w.Write((uint)total);w.Write(page);w.Write((byte)rows.Length);
         foreach(var row in rows) {
             var (cls,level)=Packets.GuildReform(row.Group);
-            w.Write((uint)row.Group.Id);w.Write(row.Group.JoinMode);w.Write(row.Group.Tags);w.Write((ushort)row.Members);w.Write(1u);
-            Text(w,row.Group.Name,49);Text(w,row.Leader.Name,30);Text(w,row.Group.Introduction);
+            w.Write((uint)row.Group.Id);w.Write(row.Group.JoinMode);w.Write(row.Group.Tags);w.Write((ushort)(Packets.GuildSentinel?745:row.Members));w.Write(1u);
+            Text(w,Packets.GuildSentinel?"S1445NAME":row.Group.Name,49);Text(w,Packets.GuildSentinel?"S1445LEAD":row.Leader.Name,30);Text(w,Packets.GuildSentinel?"S1445INTRO":row.Group.Introduction);
             w.Write(0u);w.Write(cls);w.Write(level);
         }
     });
     internal static byte[] Details(GuildDirectoryEntry row,uint rank=0)=>Write(w=>{
         var guild=row.Group;
         var (cls,level)=Packets.GuildReform(guild);
-        w.Write((byte)1);w.Write((uint)guild.Id);Text(w,guild.Name,49);w.Write((ushort)row.Members);Text(w,row.Leader.Name,30);w.Write(0u);
+        bool sen=Packets.GuildSentinel;
+        w.Write((byte)1);w.Write((uint)guild.Id);Text(w,sen?"S737NAME":guild.Name,49);w.Write((ushort)(sen?737:row.Members));Text(w,sen?"S737LEAD":row.Leader.Name,30);w.Write(0u);
         var tags=Enumerable.Range(0,7).Where(n=>(guild.Tags&(1u<<n))!=0).Select(n=>(byte)n).ToArray();
-        w.Write((byte)tags.Length);w.Write(tags);Text(w,guild.Introduction);
-        w.Write(guild.JoinMode);w.Write(guild.Tags);w.Write(rank);w.Write((uint)guild.Created);
-        w.Write((uint)GuildCN.MemberLimit);w.Write(0u);w.Write(cls);w.Write(level);
+        w.Write((byte)tags.Length);w.Write(tags);Text(w,sen?"S737INTRO":guild.Introduction);
+        w.Write(guild.JoinMode);w.Write(guild.Tags);w.Write(sen?731u:rank);w.Write(sen?2100000000u:(uint)guild.Created);
+        w.Write(sen?732u:(uint)GuildCN.MemberLimit);w.Write(0u);w.Write(sen?(byte)2:cls);w.Write(sen?(byte)6:level);
     });
     internal static byte[] Check(GuildDirectoryEntry row)=>Write(w=>{
         w.Write((byte)1);Text(w,row.Group.Name,49);Text(w,row.Leader.Name,30);

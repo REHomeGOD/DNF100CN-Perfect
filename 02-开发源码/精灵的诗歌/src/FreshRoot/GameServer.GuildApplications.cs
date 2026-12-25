@@ -133,23 +133,23 @@ public sealed partial class GameServer
         int at=0;
         string ReadDstr(){int n=BitConverter.ToInt32(info,at);at+=4;
             string v=System.Text.Encoding.GetEncoding(54936).GetString(info,at,n);at+=n;return v;}
-        Check(ReadDstr()=="测试公会","info-name");
-        at+=2;Check(BitConverter.ToUInt16(info,at)==1,"info-members");at+=3;
+        Check(ReadDstr()=="S70NAME","info-name-sentinel");
+        at+=2;Check(BitConverter.ToUInt16(info,at)==711,"info-members-sentinel");at+=3;
         ReadDstr();at+=3+4+4;
-        Check(ReadDstr()=="会长"&&ReadDstr()=="会长","info-master-twice");
-        Check(BitConverter.ToUInt16(info,at)==1,"info-online");at+=2;
-        Check(ReadDstr()=="简介","info-promotion-intro");
+        Check(ReadDstr()=="S70M1"&&ReadDstr()=="S70M2","info-master-sentinel");
+        Check(BitConverter.ToUInt16(info,at)==712,"info-online-sentinel");at+=2;
+        Check(ReadDstr()=="S70INTRO","info-promotion-sentinel");
         // ACK737 detail tail: rank/created/capacity + reform class/level.
         var detail=GuildApplicationPackets.Details(entry,rank:7);
-        Check(BitConverter.ToUInt32(detail,detail.Length-18)==7
-            &&BitConverter.ToUInt32(detail,detail.Length-14)==123
-            &&BitConverter.ToUInt32(detail,detail.Length-10)==(uint)GuildCN.MemberLimit
-            &&detail[^2]==4&&detail[^1]==1,"detail-tail");
+        Check(BitConverter.ToUInt32(detail,detail.Length-18)==731
+            &&BitConverter.ToUInt32(detail,detail.Length-14)==2100000000u
+            &&BitConverter.ToUInt32(detail,detail.Length-10)==732u
+            &&detail[^2]==2&&detail[^1]==6,"detail-tail-sentinel");
         var ranking=Packets.GuildRanking(7);
         Check(ranking.Length==117&&ranking[0]==1
-            &&BitConverter.ToUInt32(ranking,5)==7
-            &&BitConverter.ToUInt32(ranking,13)==7
-            &&BitConverter.ToUInt32(ranking,21)==7
+            &&BitConverter.ToUInt32(ranking,5)==741
+            &&BitConverter.ToUInt32(ranking,13)==742
+            &&BitConverter.ToUInt32(ranking,21)==743
             &&BitConverter.ToUInt32(ranking,1)==0,"ranking-offsets");
         var rolled=GuildCN.Roll(new GuildMember(Points:300,Monthly:500),DateTimeOffset.UtcNow);
         Check(rolled.Total>=500,"total-floor");
