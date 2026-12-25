@@ -121,6 +121,31 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond)
                 $"{{\"assault_day\":\"{day}\",\"assault_spent\":3,\"assault_hidden_spent\":1," +
                 $"\"daybreak_day\":\"{day}\",\"daybreak_spent\":1,\"daybreak_extra\":1}}"),now)
                 ==(3,0,1,1,1),"harlem-usage-all");
+            // GM 入場次數統整：42 項含亡者峽谷/哈林/攻堅，鍵不重複；
+            // 自帶日期戳過期讀 0，虛擬鍵（悲嘆/遺忘/啟示）寫讀往返。
+            Check(CharStore.CountsGm.Length==42 &&
+                CharStore.CountsGm.Select(x=>x.Key).Distinct().Count()==42 &&
+                CharStore.CountsGm.Any(x=>x.Group=="亡者峽谷") &&
+                CharStore.CountsGm.Any(x=>x.Group=="哈林") &&
+                CharStore.CountsGm.Any(x=>x.Key=="ozma_weekly") &&
+                CharStore.CountsGm.Any(x=>x.Key=="hope_weekly"),"gm-counts-list42");
+            var gmRoot=System.Text.Json.Nodes.JsonNode.Parse(
+                "{\"altar_entry_day\":\"20000101\",\"infinite_altar_entries\":3," +
+                "\"assault_day\":\""+day+"\",\"assault_spent\":3}")!.AsObject();
+            var altar=CharStore.CountsGm.Single(x=>x.Key=="infinite_altar_entries");
+            var assault=CharStore.CountsGm.Single(x=>x.Key=="assault_spent");
+            Check(CharStore.ReadGmCount(gmRoot,altar,now)==0 &&
+                CharStore.ReadGmCount(gmRoot,assault,now)==3,"gm-counts-stamp");
+            CharStore.WriteGmCount(gmRoot,assault,0,now);
+            Check(CharStore.ReadGmCount(gmRoot,assault,now)==0,"gm-counts-reset-one");
+            foreach(string vk in new[]{"grief_tower_tries","lost_land_used","revelation_daily"})
+            {
+                var ve=CharStore.CountsGm.Single(x=>x.Key==vk);
+                CharStore.WriteGmCount(gmRoot,ve,ve.Limit,now);
+                Check(CharStore.ReadGmCount(gmRoot,ve,now)==ve.Limit,"gm-counts-virtual-"+vk);
+                CharStore.WriteGmCount(gmRoot,ve,0,now);
+                Check(CharStore.ReadGmCount(gmRoot,ve,now)==0,"gm-counts-virtual0-"+vk);
+            }
         }
         finally { Directory.Delete(root,true); }
         return "perks-selftest PASS black-diamond-always-on missing/file-off/broken paid-card-cost-0 linked-flip-same-index/no-duplicate";

@@ -254,8 +254,10 @@ th{background:#f8fafc;color:#475569;font-weight:600}
           </div>
         </div>
         <div class="card">
-          <h3>副本次數檢視與重置 <button id="btn-cnt-load" class="sm" type="button">讀取副本次數</button></h3>
-          <div id="cnt-box" class="scroll-box" style="max-height:260px;padding:8px">選擇角色後點擊「讀取副本次數」。</div>
+          <h3>副本次數檢視與重置 <button id="btn-cnt-load" class="sm" type="button">讀取副本次數</button>
+          <button id="btn-cnt-reset-all" class="sm warn" type="button">全部重置</button></h3>
+          <div class="hint" style="margin-bottom:6px">統整亡者峽谷、哈林、洞察/魔界/流放者/黑鴉、攻堅戰、希望等入場次數；在線城鎮角色即時生效不踢人。帳號共享次數（啟示之夜每週、聖域、成長副本）不在此列。</div>
+          <div id="cnt-box" class="scroll-box" style="max-height:420px;padding:8px">選擇角色後點擊「讀取副本次數」。</div>
         </div>
       </div>
     </section>
@@ -562,11 +564,23 @@ $('btn-cnt-load').onclick = async () => {
     const cid=needChar();
     const r=await gm('gm-counts',{characterId:cid});
     const list = (r.data && (r.data.items || r.data.counts)) || [];
-    $('cnt-box').innerHTML = list.length ? list.map(x=>'<div class="row" style="justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--line)"><span>'+esc(x.label||x.key)+' ('+(x.used??x.value??0)+'/'+(x.limit??'-')+')</span><button class="sm" onclick="resetCnt(\''+esc(x.key)+'\')">歸零</button></div>').join('') : '<div class="hint">目前無副本次數紀錄</div>';
+    if(!list.length){ $('cnt-box').innerHTML='<div class="hint">目前無副本次數紀錄</div>'; return; }
+    const groups=[...new Set(list.map(x=>x.group||'其他'))];
+    $('cnt-box').innerHTML = groups.map(g=>
+      '<div class="row" style="justify-content:space-between;padding:6px 0 2px"><b>'+esc(g)+'</b>'+
+      '<button class="sm" onclick="resetCntGroup(\''+esc(g)+'\')">重置本組</button></div>'+
+      list.filter(x=>(x.group||'其他')===g).map(x=>'<div class="row" style="justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--line)"><span>'+esc(x.label||x.key)+' ('+(x.used??x.value??0)+'/'+(x.limit??'-')+')</span><button class="sm" onclick="resetCnt(\''+esc(x.key)+'\')">歸零</button></div>').join('')
+    ).join('');
   }catch(e){ toast(e.message,'err'); }
 };
 window.resetCnt = async key => {
   try{ const cid=needChar(); await gm('gm-count-set',{characterId:cid, key, value:0}); toast('副本次數已重置'); $('btn-cnt-load').click(); }catch(e){ toast(e.message,'err'); }
+};
+window.resetCntGroup = async group => {
+  try{ const cid=needChar(); const r=await gm('gm-count-reset',{characterId:cid, group}); toast((r.data&&r.data.message)||'本組次數已重置'); $('btn-cnt-load').click(); }catch(e){ toast(e.message,'err'); }
+};
+$('btn-cnt-reset-all').onclick = async () => {
+  try{ const cid=needChar(); const r=await gm('gm-count-reset',{characterId:cid}); toast((r.data&&r.data.message)||'全部入場次數已重置'); $('btn-cnt-load').click(); }catch(e){ toast(e.message,'err'); }
 };
 
 $('btn-gear-load').onclick = async () => {

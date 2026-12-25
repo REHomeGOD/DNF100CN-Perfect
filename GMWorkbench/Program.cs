@@ -589,6 +589,7 @@ namespace GMWorkbench
                     return _store.InboxClearOp(GameStore.RequireCharId(payload), actor);
                 case "gm-counts": return _store.CountsData(payload);
                 case "gm-count-set": return _store.CountSetOp(payload, actor);
+                case "gm-count-reset": return _store.CountResetOp(payload, actor);
                 case "gm-gear": return _store.GearData(payload);
                 case "gm-gear-set": return _store.GearSetOp(payload, actor);
                 case "gm-history": return _store.HistoryData(payload);

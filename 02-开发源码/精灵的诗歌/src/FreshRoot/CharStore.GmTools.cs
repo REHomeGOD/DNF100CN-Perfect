@@ -111,22 +111,135 @@ public sealed partial class CharStore
             return new {message};
         }
     }
-    // 直接复用入场结算使用的日期和字段。次数均为已用次数。
-    private static readonly (string Title,string Key,int Limit)[] CountsGm=[
-        ("洞察之眼 · 每日入场","oculus_daily",1),("洞察之眼 · 每周入场","oculus_weekly",3),
-        ("洞察之眼 · 每周翻牌","oculus_reward_weekly",2),("洞察之眼 · 深渊每日奖励","oculus_abyss_reward_daily",1),
-        ("魔界大战 · 每日入场","fiend_daily",1),("魔界大战 · 每周入场","fiend_weekly",1),
-        ("流放者山脉 · 每日入场","exile_daily",1),("流放者山脉 · 每周入场","exile_weekly",2),
-        ("流放者山脉 · 首领奖励","exile_boss_reward_weekly",1),("流放者山脉 · 翻牌奖励","exile_card_weekly",1),
-        ("黑鸦之境 · 每日入场","blackcrow_daily",1),("黑鸦之境 · 每周入场","blackcrow_weekly",2),
-        ("黑鸦之境 · 每周翻牌","blackcrow_reward_weekly",1),("黑鸦之境 · 每日最终奖励","blackcrow_final_daily",1),
-        ("黑鸦之境 · 每日 522","blackcrow_daily_522",1),("黑鸦之境 · 每日 523","blackcrow_daily_523",1),
-        ("黑鸦之境 · 每日 524","blackcrow_daily_524",1),("黑鸦之境 · 每日 525","blackcrow_daily_525",1)];
+    // 入場次數統整清單（與 GMWorkbench/Ops.cs CountsGm 同步，改一處必改另一處）。
+    // 次數均為已用次數，上限取自各副本入場結算的 cap。Stamp 非空時該計數
+    // 自帶日期戳（"day:<鍵>"=每日06:00、"week:<鍵>"=週四06:00），戳不符
+    // 視為 0、寫入時補當前戳；Stamp 空的走 NormalizeDungeonCountsState。
+    // 虛擬鍵（grief_tower_tries/lost_land_used/revelation_daily）不是
+    // StateJson 頂層整數，由 Read/WriteGmCount 映射到各自的狀態物件。
+    // 帳號共享次數（啟示之夜每週、聖域、成長副本、悲嘆之塔帳號名額）
+    // 不在此列，避免工作台離線版與熱通道語意不一致。
+    internal static readonly (string Group,string Title,string Key,int Limit,string Stamp)[] CountsGm=[
+        ("亡者峽谷","無盡的祭壇 · 每日入場","infinite_altar_entries",3,"day:altar_entry_day"),
+        ("亡者峽谷","極限的祭壇 · 每日入場","ultimate_altar_entries",3,"day:altar_entry_day"),
+        ("亡者峽谷","悲嘆之塔 · 每日挑戰","grief_tower_tries",2,""),
+        ("亡者峽谷","艾肯神殿 · 每日入場","ekern_entries",3,"day:ekern_day"),
+        ("亡者峽谷","艾肯神殿 · 每日通關","ekern_clears",3,"day:ekern_day"),
+        ("亡者峽谷","艾肯試煉 · 每日入場","ekern_trials",1,"day:ekern_day"),
+        ("哈林","強襲模式 · 每日入場","assault_spent",3,"day:assault_day"),
+        ("哈林","強襲隱藏關 · 每日入場","assault_hidden_spent",1,"day:assault_day"),
+        ("哈林","黎明裂縫 · 每日入場","daybreak_spent",2,"day:daybreak_day"),
+        ("洞察之眼","洞察之眼 · 每日入場","oculus_daily",1,""),
+        ("洞察之眼","洞察之眼 · 每周入場","oculus_weekly",3,""),
+        ("洞察之眼","洞察之眼 · 每周翻牌","oculus_reward_weekly",2,""),
+        ("洞察之眼","洞察之眼 · 深淵每日獎勵","oculus_abyss_reward_daily",1,""),
+        ("魔界大戰","魔界大戰 · 每日入場","fiend_daily",1,""),
+        ("魔界大戰","魔界大戰 · 每周入場","fiend_weekly",1,""),
+        ("流放者山脈","流放者山脈 · 每日入場","exile_daily",1,""),
+        ("流放者山脈","流放者山脈 · 每周入場","exile_weekly",2,""),
+        ("流放者山脈","流放者山脈 · 首領獎勵","exile_boss_reward_weekly",1,""),
+        ("流放者山脈","流放者山脈 · 翻牌獎勵","exile_card_weekly",1,""),
+        ("黑鴉之境","黑鴉之境 · 每日入場","blackcrow_daily",1,""),
+        ("黑鴉之境","黑鴉之境 · 每周入場","blackcrow_weekly",2,""),
+        ("黑鴉之境","黑鴉之境 · 每周翻牌","blackcrow_reward_weekly",1,""),
+        ("黑鴉之境","黑鴉之境 · 每日最終獎勵","blackcrow_final_daily",1,""),
+        ("黑鴉之境","黑鴉之境 · 每日 522","blackcrow_daily_522",1,""),
+        ("黑鴉之境","黑鴉之境 · 每日 523","blackcrow_daily_523",1,""),
+        ("黑鴉之境","黑鴉之境 · 每日 524","blackcrow_daily_524",1,""),
+        ("黑鴉之境","黑鴉之境 · 每日 525","blackcrow_daily_525",1,""),
+        ("攻堅戰","普雷 · 每日入場","prey_daily",1,""),
+        ("攻堅戰","普雷 · 每周入場","prey_weekly",2,""),
+        ("攻堅戰","超時空漩渦 · 每日入場","cosmofiend_daily",1,""),
+        ("攻堅戰","超時空漩渦 · 每周通關","cosmofiend_weekly",2,""),
+        ("攻堅戰","希洛克攻堅 · 每日入場","sirocco_raid_daily",1,""),
+        ("攻堅戰","希洛克攻堅 · 每周通關","sirocco_raid_weekly",2,""),
+        ("攻堅戰","奧茲瑪 · 每日入場","ozma_daily",1,""),
+        ("攻堅戰","奧茲瑪 · 每周通關","ozma_weekly",2,""),
+        ("攻堅戰","安徒恩 · 每周通關","anton_week_clears",2,"week:anton_week"),
+        ("其他有限次","希洛克挑戰 · 每日入場","sirocochallenge_daily",1,"day:sirocochallenge_day"),
+        ("其他有限次","希洛克挑戰 · 每周入場","sirocochallenge_weekly",2,"week:sirocochallenge_week"),
+        ("其他有限次","作戰的希望 · 每日入場","hope_daily",6,"day:hope_day"),
+        ("其他有限次","作戰的希望 · 每周入場","hope_weekly",30,"week:hope_week"),
+        ("其他有限次","遺忘之地 · 每日入場","lost_land_used",1,""),
+        ("其他有限次","啟示之夜 · 每日入場","revelation_daily",2,"")];
+    internal static int ReadGmCount(JsonObject root,(string Group,string Title,string Key,int Limit,string Stamp) e,DateTimeOffset now)
+    {
+        switch(e.Key)
+        {
+            case "grief_tower_tries":
+            {
+                var st=root["grief_tower_cn"] as JsonObject;
+                if(st==null||st["Day"]?.GetValue<string>()!=FatigueDay(now))return 0;
+                return st["Cleared"]?.GetValue<bool>()==true?2:Math.Clamp(ReadCount(st,"Tries"),0,2);
+            }
+            case "lost_land_used":
+            {
+                var st=root["lost_land_day"] as JsonObject;
+                return st!=null&&st["day"]?.GetValue<int>()==AdventureServiceDay()&&st["used"]?.GetValue<bool>()==true?1:0;
+            }
+            case "revelation_daily":
+            {
+                var st=root[WeeklySpecialKey] as JsonObject;
+                if(st==null||st["day"]?.GetValue<int>()!=AdventureServiceDay())return 0;
+                var counts=st["counts"]?.Deserialize<int[]>();
+                return counts is {Length:29}?Math.Clamp(counts[RevelationColumn],0,2):0;
+            }
+        }
+        if(e.Stamp.Length>0)
+        {
+            string want=e.Stamp.StartsWith("week:",StringComparison.Ordinal)?DungeonCountsWeek(now):DungeonCountsDay(now);
+            if(root[e.Stamp[(e.Stamp.IndexOf(':')+1)..]]?.GetValue<string>()!=want)return 0;
+        }
+        return ReadCount(root,e.Key);
+    }
+    internal static void WriteGmCount(JsonObject root,(string Group,string Title,string Key,int Limit,string Stamp) e,int value,DateTimeOffset now)
+    {
+        switch(e.Key)
+        {
+            case "grief_tower_tries":
+            {
+                var st=root["grief_tower_cn"] as JsonObject??new JsonObject();
+                int passed=ReadCount(st,"Passed");
+                bool cleared=st["Day"]?.GetValue<string>()==FatigueDay(now)&&st["Cleared"]?.GetValue<bool>()==true;
+                // 今日已通關後歸零=重打今天那層，Passed 退一層；其餘保留進度。
+                if(cleared&&value<2)passed=Math.Max(0,passed-1);
+                root["grief_tower_cn"]=new JsonObject{["Day"]=FatigueDay(now),["Passed"]=passed,
+                    ["Tries"]=value,["Cleared"]=value>=2&&cleared,["Entry"]="00000000-0000-0000-0000-000000000000"};
+                return;
+            }
+            case "lost_land_used":
+            {
+                var st=root["lost_land_day"] as JsonObject;
+                bool ticket=st!=null&&st["day"]?.GetValue<int>()==AdventureServiceDay()&&st["ticket"]?.GetValue<bool>()==true;
+                root["lost_land_day"]=new JsonObject{["day"]=AdventureServiceDay(),["used"]=value>0,["ticket"]=ticket};
+                return;
+            }
+            case "revelation_daily":
+            {
+                var st=root[WeeklySpecialKey] as JsonObject;
+                var counts=st!=null&&st["day"]?.GetValue<int>()==AdventureServiceDay()
+                    ?st["counts"]?.Deserialize<int[]>()??new int[29]:new int[29];
+                if(counts.Length!=29)counts=new int[29];
+                counts[RevelationColumn]=value;
+                root[WeeklySpecialKey]=new JsonObject{["day"]=AdventureServiceDay(),
+                    ["counts"]=JsonSerializer.SerializeToNode(counts)};
+                return;
+            }
+            case "sirocochallenge_daily" when value==0:
+                // 歸零同時清掉進行中的挑戰進度，否則重進會接舊 cleared 列表。
+                root.Remove("sirocochallenge_cleared");root.Remove("sirocochallenge_open");
+                break;
+        }
+        if(e.Stamp.Length>0)
+            root[e.Stamp[(e.Stamp.IndexOf(':')+1)..]]=
+                e.Stamp.StartsWith("week:",StringComparison.Ordinal)?DungeonCountsWeek(now):DungeonCountsDay(now);
+        root[e.Key]=value;
+    }
     internal static object GmCounts(CharRow row)
     {
         var now=DateTimeOffset.UtcNow;
         var root=JsonNode.Parse(NormalizeDungeonCountsState(row.StateJson,now,out _))!.AsObject();
-        return new {day=FatigueDay(now),counts=CountsGm.Select(x=>new{key=x.Key,label=x.Title,limit=x.Limit,value=ReadCount(root,x.Key)}).ToArray()};
+        return new {day=FatigueDay(now),counts=CountsGm.Select(x=>new{key=x.Key,group=x.Group,label=x.Title,limit=x.Limit,value=ReadGmCount(root,x,now)}).ToArray()};
     }
     internal object ChangeCount(CharRow row,JsonElement args)
     {
@@ -137,11 +250,24 @@ public sealed partial class CharStore
         // day/before 是啟動器面板的防 stale 護欄；工作台不帶時不強制
         // （帶了仍校驗），value 本身仍受上限約束。
         bool staleDay=args.TryGetProperty("day",out var dayEl)&&dayEl.GetString()!=FatigueDay(now);
-        bool staleBefore=args.TryGetProperty("before",out var beforeEl)&&ReadCount(root,entry.Key??"")!=beforeEl.GetInt32();
+        bool staleBefore=args.TryGetProperty("before",out var beforeEl)&&(entry.Key==null||ReadGmCount(root,entry,now)!=beforeEl.GetInt32());
         if(entry.Key==null||value<0||value>entry.Limit||staleDay||staleBefore)
             throw new InvalidDataException("次数无变化、已刷新或超过范围。");
-        root[entry.Key]=value;
+        WriteGmCount(root,entry,value,now);
         return SaveGm(row,root,$"{entry.Title} 已用 {value} 次。");
+    }
+    // 全部重置（group 空）或分組重置：一次寫入歸零所選全部入場次數。
+    internal object ResetCounts(CharRow row,JsonElement args)
+    {
+        var now=DateTimeOffset.UtcNow;
+        string group=args.TryGetProperty("group",out var g)&&g.ValueKind==JsonValueKind.String?g.GetString()??"":"";
+        var targets=CountsGm.Where(x=>group.Length==0||x.Group==group).ToArray();
+        if(targets.Length==0)throw new InvalidDataException("未知次數分組："+group+"。");
+        var root=JsonNode.Parse(NormalizeDungeonCountsState(row.StateJson,now,out _))!.AsObject();
+        foreach(var e in targets)WriteGmCount(root,e,0,now);
+        return SaveGm(row,root,group.Length==0
+            ?$"已重置全部 {targets.Length} 項入場次數。"
+            :$"已重置「{group}」{targets.Length} 項入場次數。");
     }
 
     internal static bool EditableGear(long item)=>WornSlotForEquipment(item) is >=11 and <=23 and not 17;

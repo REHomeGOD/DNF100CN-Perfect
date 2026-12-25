@@ -150,12 +150,28 @@ public sealed partial class GameServer
             if (_store.GuildFor(row,DateTimeOffset.UtcNow) is { } view) await GuildShowAsync(stream,s,view);
             else await SendAsync(stream,s,0,151,Array.Empty<byte>(),"gm-guild-left");
         }
-        if (undo || op == "gm-count-set" || panel == "challenges")
+        if (undo || op == "gm-count-set" || op == "gm-count-reset" || panel == "challenges")
         {
             await SendDungeonCountsAsync(stream,s);
             await SendAsync(stream,s,0,1734,RewardCountsFor(row),"gm-counts1734");
             await SendExileCounts1947Async(stream,s);
             await SendRaidEntranceInfoAsync(stream,s);
+            // 統整清單新增的亡者峽谷/哈林/希望等次數同樣在線重發，不踢人。
+            await PublishAltarEntriesAsync(stream,s);
+            await PublishHarlemEntriesAsync(stream,s);
+            await PublishEkernCountsAsync(stream,s);
+            if (row.Level>=25)
+            {
+                var land=new byte[6];
+                BitConverter.GetBytes(LostLandCN.Dungeon).CopyTo(land,0);
+                land[4]=(byte)CharStore.LandLeft(row,FestivalDay(DateTimeOffset.UtcNow));
+                land[5]=255;
+                await SendAsync(stream,s,0,537,land,"gm-land537");
+            }
+            if (CharStore.HopeUnlocked(row))
+                await SendAsync(stream,s,0,537,CharStore.HopeEntryCounts(row,DateTimeOffset.UtcNow),"gm-hope537");
+            if (CharStore.RevelationUnlocked(row))
+                await SendAsync(stream,s,0,537,_store.RevelationCounts(row),"gm-revelation537");
         }
     }
 }

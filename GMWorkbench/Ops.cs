@@ -513,35 +513,189 @@ namespace GMWorkbench
 
         // ---- dungeon counts -----------------------------------------------------
 
-        // Same list as CharStore.GmTools CountsGm. Values are used counts in
-        // the character state; the server's daily/weekly normalization on
-        // login is not replicated, so a stale day may show yesterday's use
-        // until the character logs in once.
-        private static readonly (string Title, string Key, int Limit)[] CountsGm =
+        // Same list as CharStore.GmTools CountsGm (keep both in sync).
+        // Values are used counts; stamped entries read 0 when their day/week
+        // stamp is stale. Unstamped entries rely on the server's login
+        // normalization, so a stale day may show yesterday's use offline
+        // until the character logs in once. Virtual keys map onto their
+        // state objects in Read/WriteGmCount, mirroring the server.
+        private static readonly (string Group, string Title, string Key, int Limit, string Stamp)[] CountsGm =
         {
-            ("洞察之眼 · 每日入場", "oculus_daily", 1), ("洞察之眼 · 每周入場", "oculus_weekly", 3),
-            ("洞察之眼 · 每周翻牌", "oculus_reward_weekly", 2), ("洞察之眼 · 深淵每日獎勵", "oculus_abyss_reward_daily", 1),
-            ("魔界大戰 · 每日入場", "fiend_daily", 1), ("魔界大戰 · 每周入場", "fiend_weekly", 1),
-            ("流放者山脈 · 每日入場", "exile_daily", 1), ("流放者山脈 · 每周入場", "exile_weekly", 2),
-            ("流放者山脈 · 首領獎勵", "exile_boss_reward_weekly", 1), ("流放者山脈 · 翻牌獎勵", "exile_card_weekly", 1),
-            ("黑鴉之境 · 每日入場", "blackcrow_daily", 1), ("黑鴉之境 · 每周入場", "blackcrow_weekly", 2),
-            ("黑鴉之境 · 每周翻牌", "blackcrow_reward_weekly", 1), ("黑鴉之境 · 每日最終獎勵", "blackcrow_final_daily", 1),
-            ("黑鴉之境 · 每日 522", "blackcrow_daily_522", 1), ("黑鴉之境 · 每日 523", "blackcrow_daily_523", 1),
-            ("黑鴉之境 · 每日 524", "blackcrow_daily_524", 1), ("黑鴉之境 · 每日 525", "blackcrow_daily_525", 1),
+            ("亡者峽谷", "無盡的祭壇 · 每日入場", "infinite_altar_entries", 3, "day:altar_entry_day"),
+            ("亡者峽谷", "極限的祭壇 · 每日入場", "ultimate_altar_entries", 3, "day:altar_entry_day"),
+            ("亡者峽谷", "悲嘆之塔 · 每日挑戰", "grief_tower_tries", 2, ""),
+            ("亡者峽谷", "艾肯神殿 · 每日入場", "ekern_entries", 3, "day:ekern_day"),
+            ("亡者峽谷", "艾肯神殿 · 每日通關", "ekern_clears", 3, "day:ekern_day"),
+            ("亡者峽谷", "艾肯試煉 · 每日入場", "ekern_trials", 1, "day:ekern_day"),
+            ("哈林", "強襲模式 · 每日入場", "assault_spent", 3, "day:assault_day"),
+            ("哈林", "強襲隱藏關 · 每日入場", "assault_hidden_spent", 1, "day:assault_day"),
+            ("哈林", "黎明裂縫 · 每日入場", "daybreak_spent", 2, "day:daybreak_day"),
+            ("洞察之眼", "洞察之眼 · 每日入場", "oculus_daily", 1, ""),
+            ("洞察之眼", "洞察之眼 · 每周入場", "oculus_weekly", 3, ""),
+            ("洞察之眼", "洞察之眼 · 每周翻牌", "oculus_reward_weekly", 2, ""),
+            ("洞察之眼", "洞察之眼 · 深淵每日獎勵", "oculus_abyss_reward_daily", 1, ""),
+            ("魔界大戰", "魔界大戰 · 每日入場", "fiend_daily", 1, ""),
+            ("魔界大戰", "魔界大戰 · 每周入場", "fiend_weekly", 1, ""),
+            ("流放者山脈", "流放者山脈 · 每日入場", "exile_daily", 1, ""),
+            ("流放者山脈", "流放者山脈 · 每周入場", "exile_weekly", 2, ""),
+            ("流放者山脈", "流放者山脈 · 首領獎勵", "exile_boss_reward_weekly", 1, ""),
+            ("流放者山脈", "流放者山脈 · 翻牌獎勵", "exile_card_weekly", 1, ""),
+            ("黑鴉之境", "黑鴉之境 · 每日入場", "blackcrow_daily", 1, ""),
+            ("黑鴉之境", "黑鴉之境 · 每周入場", "blackcrow_weekly", 2, ""),
+            ("黑鴉之境", "黑鴉之境 · 每周翻牌", "blackcrow_reward_weekly", 1, ""),
+            ("黑鴉之境", "黑鴉之境 · 每日最終獎勵", "blackcrow_final_daily", 1, ""),
+            ("黑鴉之境", "黑鴉之境 · 每日 522", "blackcrow_daily_522", 1, ""),
+            ("黑鴉之境", "黑鴉之境 · 每日 523", "blackcrow_daily_523", 1, ""),
+            ("黑鴉之境", "黑鴉之境 · 每日 524", "blackcrow_daily_524", 1, ""),
+            ("黑鴉之境", "黑鴉之境 · 每日 525", "blackcrow_daily_525", 1, ""),
+            ("攻堅戰", "普雷 · 每日入場", "prey_daily", 1, ""),
+            ("攻堅戰", "普雷 · 每周入場", "prey_weekly", 2, ""),
+            ("攻堅戰", "超時空漩渦 · 每日入場", "cosmofiend_daily", 1, ""),
+            ("攻堅戰", "超時空漩渦 · 每周通關", "cosmofiend_weekly", 2, ""),
+            ("攻堅戰", "希洛克攻堅 · 每日入場", "sirocco_raid_daily", 1, ""),
+            ("攻堅戰", "希洛克攻堅 · 每周通關", "sirocco_raid_weekly", 2, ""),
+            ("攻堅戰", "奧茲瑪 · 每日入場", "ozma_daily", 1, ""),
+            ("攻堅戰", "奧茲瑪 · 每周通關", "ozma_weekly", 2, ""),
+            ("攻堅戰", "安徒恩 · 每周通關", "anton_week_clears", 2, "week:anton_week"),
+            ("其他有限次", "希洛克挑戰 · 每日入場", "sirocochallenge_daily", 1, "day:sirocochallenge_day"),
+            ("其他有限次", "希洛克挑戰 · 每周入場", "sirocochallenge_weekly", 2, "week:sirocochallenge_week"),
+            ("其他有限次", "作戰的希望 · 每日入場", "hope_daily", 6, "day:hope_day"),
+            ("其他有限次", "作戰的希望 · 每周入場", "hope_weekly", 30, "week:hope_week"),
+            ("其他有限次", "遺忘之地 · 每日入場", "lost_land_used", 1, ""),
+            ("其他有限次", "啟示之夜 · 每日入場", "revelation_daily", 2, ""),
         };
+
+        private static string CountsWeek(DateTimeOffset now)
+        {
+            var china = now.ToOffset(TimeSpan.FromHours(8)).AddHours(-6);
+            int daysSinceThursday = ((int)china.DayOfWeek - 4 + 7) % 7;
+            return china.Date.AddDays(-daysSinceThursday)
+                .ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+        }
+
+        private static int ServiceDayNumber() =>
+            DateOnly.FromDateTime(DateTimeOffset.UtcNow
+                .ToOffset(TimeSpan.FromHours(8)).AddHours(-6).Date).DayNumber;
+
+        private static int ReadGmCount(JsonObject state,
+            (string Group, string Title, string Key, int Limit, string Stamp) e,
+            DateTimeOffset now)
+        {
+            switch (e.Key)
+            {
+                case "grief_tower_tries":
+                {
+                    JsonObject st = state["grief_tower_cn"] as JsonObject;
+                    if (st == null || (st["Day"] as JsonValue)?.GetValue<string>()
+                        != FatigueDay(now)) return 0;
+                    return (st["Cleared"] as JsonValue)?.GetValue<bool>() == true
+                        ? 2 : Math.Clamp((int)GetLong(st, "Tries", 0), 0, 2);
+                }
+                case "lost_land_used":
+                {
+                    JsonObject st = state["lost_land_day"] as JsonObject;
+                    return st != null && GetLong(st, "day", -1) == ServiceDayNumber()
+                        && (st["used"] as JsonValue)?.GetValue<bool>() == true ? 1 : 0;
+                }
+                case "revelation_daily":
+                {
+                    JsonObject st = state["adventure_special_reward_daily"] as JsonObject;
+                    if (st == null || GetLong(st, "day", -1) != ServiceDayNumber())
+                        return 0;
+                    int[] counts = st["counts"]?.Deserialize<int[]>();
+                    return counts != null && counts.Length == 29
+                        ? Math.Clamp(counts[21], 0, 2) : 0;
+                }
+            }
+            if (e.Stamp.Length > 0)
+            {
+                string want = e.Stamp.StartsWith("week:", StringComparison.Ordinal)
+                    ? CountsWeek(now) : FatigueDay(now);
+                string stampKey = e.Stamp.Substring(e.Stamp.IndexOf(':') + 1);
+                if ((state[stampKey] as JsonValue)?.GetValue<string>() != want)
+                    return 0;
+            }
+            return Math.Max(0, (int)GetLong(state, e.Key, 0));
+        }
+
+        private static void WriteGmCount(JsonObject state,
+            (string Group, string Title, string Key, int Limit, string Stamp) e,
+            int value, DateTimeOffset now)
+        {
+            switch (e.Key)
+            {
+                case "grief_tower_tries":
+                {
+                    JsonObject st = state["grief_tower_cn"] as JsonObject
+                        ?? new JsonObject();
+                    int passed = Math.Max(0, (int)GetLong(st, "Passed", 0));
+                    bool cleared = (st["Day"] as JsonValue)?.GetValue<string>()
+                            == FatigueDay(now)
+                        && (st["Cleared"] as JsonValue)?.GetValue<bool>() == true;
+                    if (cleared && value < 2) passed = Math.Max(0, passed - 1);
+                    state["grief_tower_cn"] = new JsonObject
+                    {
+                        ["Day"] = FatigueDay(now), ["Passed"] = passed,
+                        ["Tries"] = value, ["Cleared"] = value >= 2 && cleared,
+                        ["Entry"] = "00000000-0000-0000-0000-000000000000",
+                    };
+                    return;
+                }
+                case "lost_land_used":
+                {
+                    JsonObject st = state["lost_land_day"] as JsonObject;
+                    bool ticket = st != null
+                        && GetLong(st, "day", -1) == ServiceDayNumber()
+                        && (st["ticket"] as JsonValue)?.GetValue<bool>() == true;
+                    state["lost_land_day"] = new JsonObject
+                    {
+                        ["day"] = ServiceDayNumber(),
+                        ["used"] = value > 0, ["ticket"] = ticket,
+                    };
+                    return;
+                }
+                case "revelation_daily":
+                {
+                    JsonObject st =
+                        state["adventure_special_reward_daily"] as JsonObject;
+                    int[] counts = st != null
+                        && GetLong(st, "day", -1) == ServiceDayNumber()
+                        ? st["counts"]?.Deserialize<int[]>() ?? new int[29]
+                        : new int[29];
+                    if (counts.Length != 29) counts = new int[29];
+                    counts[21] = value;
+                    state["adventure_special_reward_daily"] = new JsonObject
+                    {
+                        ["day"] = ServiceDayNumber(),
+                        ["counts"] = JsonSerializer.SerializeToNode(counts),
+                    };
+                    return;
+                }
+                case "sirocochallenge_daily" when value == 0:
+                    state.Remove("sirocochallenge_cleared");
+                    state.Remove("sirocochallenge_open");
+                    break;
+            }
+            if (e.Stamp.Length > 0)
+                state[e.Stamp.Substring(e.Stamp.IndexOf(':') + 1)] =
+                    e.Stamp.StartsWith("week:", StringComparison.Ordinal)
+                        ? CountsWeek(now) : FatigueDay(now);
+            state[e.Key] = value;
+        }
 
         public object CountsData(JsonElement p)
         {
             int charId = RequireCharId(p);
             JsonObject root = LoadStore();
             JsonObject state = ParseState(RequireCharacter(root, charId));
+            DateTimeOffset now = DateTimeOffset.UtcNow;
             return new
             {
-                day = FatigueDay(DateTimeOffset.UtcNow),
+                day = FatigueDay(now),
                 counts = CountsGm.Select(x => new
                 {
-                    key = x.Key, label = x.Title, limit = x.Limit,
-                    value = (int)GetLong(state, x.Key, 0),
+                    key = x.Key, group = x.Group, label = x.Title,
+                    limit = x.Limit, value = ReadGmCount(state, x, now),
                 }).ToArray(),
             };
         }
@@ -551,14 +705,34 @@ namespace GMWorkbench
             int charId = RequireCharId(p);
             string key = PStr(p, "key") ?? "";
             int value = PInt(p, "value", -1);
-            (string Title, string Key, int Limit) entry =
-                CountsGm.FirstOrDefault(x => x.Key == key);
+            var entry = CountsGm.FirstOrDefault(x => x.Key == key);
             if (entry.Key == null || value < 0 || value > entry.Limit)
                 throw new InvalidDataException("次數無變化、已刷新或超過範圍。");
             return EditChar(charId, "副本次數", actor, (root, c, state) =>
             {
-                state[entry.Key] = value;
+                WriteGmCount(state, entry, value, DateTimeOffset.UtcNow);
                 return new { message = entry.Title + " 已用 " + value + " 次。" };
+            });
+        }
+
+        public object CountResetOp(JsonElement p, string actor)
+        {
+            int charId = RequireCharId(p);
+            string group = PStr(p, "group") ?? "";
+            var targets = CountsGm
+                .Where(x => group.Length == 0 || x.Group == group).ToArray();
+            if (targets.Length == 0)
+                throw new InvalidDataException("未知次數分組：" + group + "。");
+            return EditChar(charId, "副本次數", actor, (root, c, state) =>
+            {
+                DateTimeOffset now = DateTimeOffset.UtcNow;
+                foreach (var e in targets) WriteGmCount(state, e, 0, now);
+                return new
+                {
+                    message = group.Length == 0
+                        ? "已重置全部 " + targets.Length + " 項入場次數。"
+                        : "已重置「" + group + "」" + targets.Length + " 項入場次數。",
+                };
             });
         }
 

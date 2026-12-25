@@ -113,7 +113,7 @@ public sealed partial class CharStore
         var special=WeeklySpecialCounts(row);
         return new{busy,raids=PanelRaid.Select(x=>new{x.Label,daily=ReadCount(root,x.Key+"_daily"),weekly=ReadCount(root,x.Key+"_weekly")}),
             hard=root["sirocco_hard_clear_week"]?.ToString()==PreyWeek(DateTimeOffset.UtcNow),
-            counts=CountsGm.Select(x=>new{label=x.Title,value=ReadCount(root,x.Key),x.Limit}),
+            counts=CountsGm.Select(x=>new{label=x.Title,value=ReadGmCount(root,x,DateTimeOffset.UtcNow),x.Limit}),
             daily=special.Daily,weekly=special.Weekly,run=ReadCount(root,"sirocochallenge_daily"),week=ReadCount(root,"sirocochallenge_weekly")};
     }
     private object PanelChallengeWrite(CharRow row,JsonElement edit)
@@ -135,8 +135,11 @@ public sealed partial class CharStore
         }
         foreach(var c in CountsGm)
         {
-            bool bonus=c.Key=="oculus_abyss_reward_daily"||c.Key.StartsWith("blackcrow_daily_",StringComparison.Ordinal);
-            if(bonus?daily:week)root[c.Key]=0;
+            // 每日項跟 daily/all、每周項跟 week/all；攻堅四組已由 raids 分組處理。
+            if(c.Key.EndsWith("_daily",StringComparison.Ordinal)||c.Key.StartsWith("blackcrow_daily_",StringComparison.Ordinal)
+               ||c.Stamp.StartsWith("day:",StringComparison.Ordinal)||c.Key is "grief_tower_tries" or "lost_land_used" or "revelation_daily")
+            { if(daily)WriteGmCount(root,c,0,DateTimeOffset.UtcNow); }
+            else if(week)WriteGmCount(root,c,0,DateTimeOffset.UtcNow);
         }
         int day=AdventureServiceDay();
         var values=WeeklyDailyCounts(row,day);
