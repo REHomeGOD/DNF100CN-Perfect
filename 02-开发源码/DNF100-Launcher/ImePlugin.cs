@@ -43,7 +43,7 @@ internal static class ImePlugin
         // 取最新啟動、且映像路徑與所選 DNF.exe 一致的 DNF 進程。
         Process? game = null;
         var clock = Stopwatch.StartNew();
-        while (clock.Elapsed < TimeSpan.FromSeconds(30) && game == null)
+        while (clock.Elapsed < TimeSpan.FromSeconds(60) && game == null)
         {
             foreach (var p in Process.GetProcessesByName("DNF"))
             {

@@ -15,5 +15,12 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <DebugType>none</DebugType>
     <SatelliteResourceLanguages>zh-Hant</SatelliteResourceLanguages>
+    <!-- 伺服器地址編譯時注入（編碼值，勿填明文 IP 進倉庫）：
+         dotnet publish ... -p:ServerHostEncoded=<UTF-8 XOR 後 Base64>
+         未注入時登入器用本機佔位地址。 -->
+    <ServerHostEncoded Condition="'$(ServerHostEncoded)'==''"></ServerHostEncoded>
   </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="ServerHostEncoded" Value="$(ServerHostEncoded)" />
+  </ItemGroup>
 </Project>
