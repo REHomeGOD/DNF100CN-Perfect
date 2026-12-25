@@ -16,14 +16,60 @@ namespace FreshRoot;
 // 不搶隊友的；回城自動賣白裝/分解藍裝在進城時處理，與此不衝突。
 public sealed partial class GameServer
 {
+    // 經典材料品級表：不可交易材料不在拍賣池、非禮盒定義、也不在劇情
+    // stack 表，四源全查不到（2026-12-25 實證：3052 赫仑皇帝的印章、
+    // 3332 无尽的永恒紫材料留地面，裝備/金錢正常代拾）。整類補齊
+    // IsDropMaterial（世界/獨立掉落材料）+ 生產材料 + 元素/魔石系，
+    // 白/藍明列 0/1 留地面，紫以上 2+ 代拾，不再靠品級不明猜。
+    internal static int MaterialRarity(long item) => item switch
+    {
+        // 世界/獨立掉落白材料：碎布片/破旧的皮革/生锈的铁片/风化的碎骨/
+        // 最下级硬化剂/最下级砥石。
+        3030 or 3028 or 3027 or 3142 or 3151 or 3156 => 0,
+        // 寶石：紫玛瑙/黑曜石白，血滴石/海蓝宝石藍，金刚石紫。
+        3019 or 3020 => 0,
+        3021 or 3022 => 1,
+        3023 => 2,
+        // 印章系全紫：克尔顿/斯卡迪女王/赫仑皇帝/撒勒/魔法师琳恩/波罗丁。
+        3050 or 3051 or 3052 or 3053 or 3176 or 3186 => 2,
+        // 世界掉落紫材料：灵魂晶石/灾难的征兆/英雄的宿命/无尽的永恒。
+        3187 or 3221 or 3303 or 3332 => 2,
+        // 魔石/碎片/票據：混沌魔石碎片/虚空魔石碎片/强烈的气息/魔刹石/
+        // 混沌魔石/虚空魔石/光辉魔石/光辉魔石碎片/深渊派对邀请函紫，
+        // 深渊派对挑战书粉。
+        3229 or 3300 or 3326 or 3341 or 3228 or 3299 or 3240 or 3241 or 3330 => 2,
+        3331 => 3,
+        3309 or 3324 => 2, // 卡勒特指令书/卡勒特勋章
+        // 元素結晶：下级藍、上级粉；加工石（火焰/冰晶/闪光/暗影/透明）紫。
+        3166 => 1,
+        3167 => 3,
+        3168 or 3169 or 3172 or 3173 or 3174 => 2,
+        3170 => 2, // 无重力碎片
+        3171 => 1, // 炉岩炭
+        // 異次元系：矛盾的结晶体/浓缩的纯洁之骸粉，强烈之痕迹/华丽的曲玉紫，
+        // 普通的曲玉藍。
+        3242 or 3244 => 3,
+        3243 or 3323 => 2,
+        3329 => 1,
+        // 生產材料五階（布片/皮革/碎骨/铁片/硬化剂/砥石）：最高階紫，
+        // 次高藍，其餘白/藍留地面。
+        3137 or 3141 or 3146 or 3150 or 3155 or 3160 => 2,
+        3136 or 3140 or 3145 or 3149 or 3154 or 3159 => 1,
+        3134 or 3135 or 3138 or 3139 or 3143 or 3144 or 3147 or 3148 or
+        3152 or 3153 or 3157 or 3158 => 0,
+        _ => -1
+    };
+
     // 品級來源（服務端無完整 stackable 品級表，逐源合併，取已知最高）：
-    // 裝備表、拍賣池 PVF 品級、禮盒定義 [rarity]、劇情掉落 stack 表。
+    // 裝備表、拍賣池 PVF 品級、禮盒定義 [rarity]、劇情掉落 stack 表、
+    // 經典材料品級表（上）。
     internal static int KnownItemRarity(long item)
     {
         int rarity = EquipmentMetadata.Rarity(item);
         rarity = Math.Max(rarity, PoolRarity(item)); // AuctionHouse.cs 池子品級
         rarity = Math.Max(rarity, GiftCatalog.StackableRarity(item));
         rarity = Math.Max(rarity, DungeonRewards.StackRarity(item));
+        rarity = Math.Max(rarity, MaterialRarity(item));
         return rarity;
     }
 
@@ -42,6 +88,10 @@ public sealed partial class GameServer
             CharStore.IsRune(item) || CharStore.IsTalisman(item) ||
             CharStore.IsPetTabItem(item) ||
             JadeInventory.IsJade(item) || JadeInventory.IsCompass(item))
+            return true;
+        // 怪物卡片（專家欄）全為紫品級以上，同樣不在拍賣池/禮盒定義，
+        // 品級查不到會留地面，整類代拾（含魂卡 3779-3792）。
+        if (EnchantCards.Items.ContainsKey(item) || item is >= 3779 and <= 3792)
             return true;
         // 材料類（材料欄/專家欄）紫品級以上；品級不明或白/藍留地面手動拾。
         int start = CharStore.CategoryRange(item).Start;
@@ -127,6 +177,24 @@ public sealed partial class GameServer
         Check("mythic-gear", AutoPickupEligible(100050897)); // rarity 7
         Check("guidance-stone-material", AutoPickupEligible(10312874)); // 材料欄 品級3
         Check("plain-material-stays", !AutoPickupEligible(3028)); // 白/藍材料留地面
+        // 經典紫材料（2026-12-25 截圖留地面實證 3052/3332，同類整批）：
+        Check("seal-helm", AutoPickupEligible(3052));       // 赫仑皇帝的印章
+        Check("endless-eternity", AutoPickupEligible(3332)); // 无尽的永恒
+        Check("seals-all", new long[] { 3050, 3051, 3053, 3176 }
+            .All(AutoPickupEligible));
+        Check("world-purple-materials", new long[] { 3187, 3221, 3303, 3023 }
+            .All(AutoPickupEligible)); // 灵魂晶石/灾难的征兆/英雄的宿命/金刚石
+        Check("world-white-materials-stay", new long[]
+            { 3030, 3027, 3142, 3151, 3156, 3019, 3020, 3021, 3022 }
+            .All(i => !AutoPickupEligible(i)));
+        // IsDropMaterial 整類品級都有表，不再有查不到留地面的紫材料。
+        Check("drop-materials-all-graded", new long[]
+            { 3028, 3142, 3151, 3156, 3019, 3020, 3021, 3022, 3027, 3030,
+              3176, 3051, 3052, 3053, 3187, 3221, 3303, 3332,
+              3309, 3324, 3326, 3229, 3300, 3330, 3331, 3341, 10159142 }
+            .All(i => KnownItemRarity(i) >= 0));
+        Check("monster-card", AutoPickupEligible(3600)); // 光之城主赛格哈特卡片
+        Check("soul-card", AutoPickupEligible(3779));    // 魂卡
         Check("ruby-stone-stays", !AutoPickupEligible(RubyFloor03.NormalStone));
         Check("knight-fragment-stays", !AutoPickupEligible(KnightFragment03));
         Check("negative", !AutoPickupEligible(-1));
