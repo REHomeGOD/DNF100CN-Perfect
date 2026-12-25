@@ -170,6 +170,10 @@ public sealed class GameSession
 	public DateTimeOffset LastAirshipUse;
 	public int AirshipUser;
 	public DateTimeOffset AutoCardDue; public bool CardLayoutReady;
+	// 祭壇/悲嘆專用結算頁播完後伺服器主動回城（100客戶端不回C72選單，
+	// 11:41日誌208/209/37全送仍暗屏靠ESC C42退出）。Run以物件身分守衛，
+	// 玩家先手動回城/再挑戰換了run就不觸發。
+	public DateTimeOffset SettlementAutoReturnDue; public object? SettlementAutoReturnRun;
 	public bool FreeCardClaimed;
 	public bool PaidCardRevealed;
 

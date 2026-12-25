@@ -226,6 +226,18 @@ public sealed partial class GameServer {
   if(s.Expedition!=null || s.ExpeditionView!=null) await ExpeditionClockAsync(stream,s);
   if(s.Land!=null){await LandClockAsync(stream,s);return;}
   if(s.SoulRush!=null){await SoulRushClockAsync(stream,s);return;}
+  // 祭壇/悲嘆專用結算播完自動回城：同95JP第三段後伺服器主動返城，
+  // 只是不等60秒。獎勵結算時已入帳，走既有C42回城流程切場景。
+  if(s.SettlementAutoReturnDue!=default && now>=s.SettlementAutoReturnDue){
+   object? run=s.SettlementAutoReturnRun;
+   s.SettlementAutoReturnDue=default; s.SettlementAutoReturnRun=null;
+   if(s.Phase=="Dungeon" && s.SettlementPublished && run!=null &&
+      (s.Altar==run || s.Grief==run)){
+    _log.Write($"DIAG settlement-auto-return char={s.Selected?.Id} dungeon={s.DungeonId}");
+    await DispatchCoreAsync(stream,s,"settlement-auto-return",42,Array.Empty<byte>());
+    return;
+   }
+  }
   var due=s.CardRound?.Deadline??s.AutoCardDue;
   if(due==default||now<due||s.Phase!="Dungeon"||!s.SettlementPublished||!s.CardLayoutReady)return;
   bool changed=false;var round=s.CardRound;

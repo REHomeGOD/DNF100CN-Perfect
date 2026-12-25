@@ -169,6 +169,15 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond)
             Check(altarStage.ResultStage==0,"altar-result-stage0");
             altarStage.ResultStage=1; Check(altarStage.ResultStage==1,"altar-result-stage1");
             altarStage.ResultStage=2; Check(altarStage.ResultStage==2,"altar-result-stage2");
+            // 專用頁後無C72選單：結算播完排自動回城，run身分守衛。
+            var autoReturn=new GameSession();
+            Check(autoReturn.SettlementAutoReturnDue==default &&
+                autoReturn.SettlementAutoReturnRun==null,"settlement-auto-return-unset");
+            autoReturn.SettlementAutoReturnRun=altarStage;
+            autoReturn.SettlementAutoReturnDue=DateTimeOffset.UtcNow.AddSeconds(6);
+            Check(ReferenceEquals(autoReturn.SettlementAutoReturnRun,altarStage) &&
+                autoReturn.SettlementAutoReturnDue>DateTimeOffset.UtcNow,
+                "settlement-auto-return-armed");
         }
         finally { Directory.Delete(root,true); }
         return "perks-selftest PASS black-diamond-always-on missing/file-off/broken paid-card-cost-0 linked-flip-same-index/no-duplicate";

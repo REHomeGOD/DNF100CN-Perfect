@@ -404,6 +404,10 @@ public sealed partial class GameServer
                 await SendAsync(stream,s,0,37,Packets.ExpBody((byte)s.Selected.Level,
                     CharStore.GetExp(s.Selected),(ushort)AvailableSp(s,s.Selected.Level),
                     DuelWinPointGain(s,s.Selected)),"altar-exp37");
+                // 100客戶端專用頁後不出回城選單（11:41實證無C72）：
+                // 經驗收尾後6秒伺服器主動回城，不再等玩家ESC。
+                s.SettlementAutoReturnRun=run;
+                s.SettlementAutoReturnDue=DateTimeOffset.UtcNow.AddSeconds(6);
             }
             catch (Exception ex) { _log.Write($"DIAG altar-result-stage2 failed: {ex.Message}"); }
         });

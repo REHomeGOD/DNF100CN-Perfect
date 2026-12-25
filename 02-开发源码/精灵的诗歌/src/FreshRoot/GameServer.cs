@@ -6172,6 +6172,10 @@ public sealed partial class GameServer
                 s.AutoCardDue=default;
                 await SendAsync(stream,s,0,1267,GriefTowerCN.ClearReward1267(
                     (uint)elapsedMs,s.Grief.Start.Floor,s.Grief.Prizes),"grief-clear1267");
+                // 同祭壇：1267後10秒伺服器主動回城（獎勵已入帳），
+                // 不等不存在的C72選單；玩家先ESC/回城則run守衛擋下。
+                s.SettlementAutoReturnRun=s.Grief;
+                s.SettlementAutoReturnDue=DateTimeOffset.UtcNow.AddSeconds(10);
             }
             else
             {
