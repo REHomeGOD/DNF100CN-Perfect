@@ -6163,9 +6163,15 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)newLevel, newTotalExp, (ushort)AvailableSp(s, newLevel), DuelWinPointGain(s,s.Selected)), "settle-exp37");
             if (s.Grief!=null)
             {
+                // 專用獎勵頁後不送261：261緊跟1267會把客戶端切進EPLP暗屏、
+                // 獎勵頁不跑也不出回城選單（11:26日誌實證，無C72）。
+                // 同眩惑1595/95JP：1267後客戶端原生出選單送C72，通用退出接。
+                // FreeCardClaimed必須置位，否則C72被通用門擋下。
+                s.FreeCardClaimed=true;
+                s.CardRound=null;
+                s.AutoCardDue=default;
                 await SendAsync(stream,s,0,1267,GriefTowerCN.ClearReward1267(
                     (uint)elapsedMs,s.Grief.Start.Floor,s.Grief.Prizes),"grief-clear1267");
-                await SendAsync(stream,s,0,261,new byte[]{1},"grief-exit261");
             }
             else
             {

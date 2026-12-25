@@ -391,7 +391,22 @@ public sealed partial class GameServer
         if (s.Altar!=run || !run.Won || run.ResultStage!=0 || !s.SettlementPublished) return;
         run.ResultStage=1;
         await SendAsync(stream,s,0,209,BloodAltar.Reward209(run.Round,run.MaxRounds),"altar-reward209");
-        await SendAsync(stream,s,0,261,new byte[]{1},"altar-exit261");
+        // 不送261：261緊跟209把客戶端切進EPLP暗屏，獎勵頁不跑、不出
+        // 回城選單（11:30日誌實證，208/209/261全送仍無C72）。
+        // 同95JP三段：209後約8秒送經驗刷新收尾，客戶端原生出選單送C72。
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(8000);
+                if (s.Altar!=run || s.Phase!="Dungeon" || run.ResultStage!=1) return;
+                run.ResultStage=2;
+                await SendAsync(stream,s,0,37,Packets.ExpBody((byte)s.Selected.Level,
+                    CharStore.GetExp(s.Selected),(ushort)AvailableSp(s,s.Selected.Level),
+                    DuelWinPointGain(s,s.Selected)),"altar-exp37");
+            }
+            catch (Exception ex) { _log.Write($"DIAG altar-result-stage2 failed: {ex.Message}"); }
+        });
     }
 }
 

@@ -163,6 +163,12 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond)
             var griefEmpty=GriefTowerCN.ClearReward1267(1000,50,[]);
             Check(griefEmpty.Length==7 && griefEmpty[6]==0 &&
                 BitConverter.ToUInt16(griefEmpty,4)==50,"grief-clear1267-empty");
+            // 結算階段推進0排名->1獎勵->2經驗收尾；專用頁後不送261，
+            // 客戶端原生選單C72回城（261緊跟專用頁會暗屏卡死）。
+            var altarStage=new BloodAltar(1,11006);
+            Check(altarStage.ResultStage==0,"altar-result-stage0");
+            altarStage.ResultStage=1; Check(altarStage.ResultStage==1,"altar-result-stage1");
+            altarStage.ResultStage=2; Check(altarStage.ResultStage==2,"altar-result-stage2");
         }
         finally { Directory.Delete(root,true); }
         return "perks-selftest PASS black-diamond-always-on missing/file-off/broken paid-card-cost-0 linked-flip-same-index/no-duplicate";
