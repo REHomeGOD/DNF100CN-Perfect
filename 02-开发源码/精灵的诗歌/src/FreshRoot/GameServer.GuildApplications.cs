@@ -126,6 +126,18 @@ public sealed partial class GameServer
         var view=new GuildView(7,entry.Group,new GuildMember(Guild:3),leader,[(leader,new GuildMember(Guild:3))],0);
         Check(GuildApplicationPackets.Invitation(view,"会长").Length>20,"invitation");
         Check(GuildApplicationPackets.InvitationResult(true,"申请人")[0]==1,"invitation-result");
+        // N70 legacy intro/leader strings must never be empty (left
+        // panel abcdefghi placeholder); ranking rank at body 5/13/21.
+        var info=Packets.GuildInfo(view);
+        var codec=System.Text.Encoding.GetEncoding(54936);
+        Check(info.AsSpan().IndexOf(codec.GetBytes("简介"))>=0,"info-intro");
+        Check(info.AsSpan().IndexOf(codec.GetBytes("会长"))>=0,"info-leader");
+        var ranking=Packets.GuildRanking(7);
+        Check(ranking.Length==117&&ranking[0]==1
+            &&BitConverter.ToUInt32(ranking,5)==7
+            &&BitConverter.ToUInt32(ranking,13)==7
+            &&BitConverter.ToUInt32(ranking,21)==7
+            &&BitConverter.ToUInt32(ranking,1)==0,"ranking-offsets");
         var rolled=GuildCN.Roll(new GuildMember(Points:300,Monthly:500),DateTimeOffset.UtcNow);
         Check(rolled.Total>=500,"total-floor");
         Check(GuildCN.Earn(rolled,50).Total==rolled.Total+50,"total-earn");

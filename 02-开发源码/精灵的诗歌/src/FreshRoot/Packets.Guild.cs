@@ -75,11 +75,20 @@ public static partial class Packets
         w.Write((byte)(grade==1?1:0));w.Write((byte)0);
         w.Write((ushort)view.Members.Length);w.Write((byte)0);
         GuildText(w,GuildTrim(g.Notice,255),255);
-        w.Write((byte)0);w.Write((byte)0);w.Write((byte)0);
+        var (cls0,level0)=GuildReform(g);
+        // 95JP GuildPackets.Information semantics for the legacy slots
+        // 110cn writes empty: level byte, mark, experience, then the
+        // introduction (1023 cap) and leader name (16 cap) strings.
+        // Empty strings leave the client left panel on its abcdefghi
+        // placeholder under the guild name, so never send them empty.
+        string intro=g.Introduction.Length!=0?g.Introduction:
+            g.Notice.Length!=0?g.Notice:"欢迎加入"+g.Name;
+        w.Write(level0);w.Write((byte)0);w.Write((byte)0);
         w.Write(1); // guild mark; the 1.1 save has no mark, 1 is the native default slot value
-        w.Write(Math.Max(0,g.Funds)); // legacy fund slot
-        GuildText(w,"",1023);GuildText(w,"",16);w.Write((ushort)0);
-        GuildText(w,GuildTrim(g.Notice,255),255); // promotion falls back to the notice
+        w.Write(Math.Max(0,g.Xp)); // legacy experience slot (95JP), not funds
+        GuildText(w,GuildTrim(intro,1023),1023);
+        GuildText(w,GuildTrim(view.Leader.Name,16),16);w.Write((ushort)0);
+        GuildText(w,GuildTrim(intro,255),255); // promotion
         string[] names=["","会长","副会长","高级会员","普通会员","新进会员"];
         for(int n=0;n<names.Length;n++)
         {
@@ -92,10 +101,10 @@ public static partial class Packets
         w.Write(0);w.Write((byte)0);w.Write(0);w.Write((byte)0);
         w.Write(0);w.Write(0);w.Write(0);w.Write(0);w.Write((ushort)0);
         w.Write((byte)0);w.Write((byte)0);
-        w.Write(0); // recruitment tags
-        w.Write((byte)0); // recruitment mode
+        w.Write(g.Tags); // recruitment tags
+        w.Write(g.JoinMode); // recruitment mode
         w.Write(g.Created);
-        var (cls,level)=GuildReform(g);
+        var (cls,level)=(cls0,level0);
         w.Write((uint)cls);w.Write((uint)level);w.Write((long)Math.Max(0,g.Xp));
         w.Write(0); // today's guild experience
         w.Write(Math.Max(0,g.Funds));w.Write(Math.Max(0,g.Crystals));w.Write((byte)0);
@@ -112,11 +121,17 @@ public static partial class Packets
             w.Write(0u);
         }
     });
-    // ACK1498 joined-guild ranking: U8(1) + 116-byte struct
-    // (current rank, previous rank, reserved). Without it the left
-    // panel ranking/contribution figures stay on the 999 placeholder.
+    // ACK1498 joined-guild ranking: U8(1) + 116-byte struct. 95JP
+    // GuildRankingPackets.Summary (probe-verified): dispatcher eats
+    // the success byte, then current/official/previous rank sit at
+    // struct offsets 4/12/20 (body 5/13/21), each followed by its
+    // total factor float. Writing rank at body 1/5 left the left
+    // panel ranking figures on the 000/999 placeholders.
     internal static byte[] GuildRanking(uint rank)=>GuildPayload(w=>{
-        w.Write((byte)1);w.Write(rank);w.Write(rank);w.Write(new byte[108]);
+        var body=new byte[117];body[0]=1;
+        foreach(int at in new[]{5,13,21})
+            BitConverter.GetBytes(rank).CopyTo(body,at);
+        w.Write(body);
     });
     // ACK1294 guild hongbao list, empty: 15 bytes.
     internal static byte[] GuildHongbaoEmpty()=>GuildPayload(w=>{
