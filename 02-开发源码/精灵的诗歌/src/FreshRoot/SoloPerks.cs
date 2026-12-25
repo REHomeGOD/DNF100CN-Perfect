@@ -69,6 +69,20 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond)
             Check(GameServer.LinkedPaidIndex(2,false,false,true)==-1,"linked-slot-taken");
             Check(GameServer.LinkedPaidIndex(-1,false,false,false)==-1,"linked-bad-index-neg");
             Check(GameServer.LinkedPaidIndex(4,false,false,false)==-1,"linked-bad-index-big");
+            // 九項修復斷言：凝視禮盒全放行/294解析、緹娜2514常開、祭壇正常StartMap
+            Check(GuidanceItems.BoxCount==17,"watcher-box-count17");
+            Check(GuidanceItems.Charge(490024868)==30000,"watcher-box-30000");
+            Check(GuidanceItems.Charge(490709379)==30000 && GuidanceItems.Charge(490710730)==100000,"watcher-box-denominations");
+            Check(GuidanceItems.Charge(490023472)==10000 && GuidanceItems.Charge(12345)==0,"watcher-box-charge-scope");
+            var boxBody=new byte[19];
+            BitConverter.GetBytes((ushort)65).CopyTo(boxBody,0);
+            BitConverter.GetBytes(294u).CopyTo(boxBody,7);
+            Check(GameServer.TryParseWatcherBoxAction(boxBody,out ushort boxSlot) && boxSlot==65,"watcher-box507-parse");
+            boxBody[11]=1;
+            Check(!GameServer.TryParseWatcherBoxAction(boxBody,out _),"watcher-box507-forged-reject");
+            var visible=ActivityControl.VisibleEventIds(new ActivityControl.Snapshot(0,false,[]));
+            Check(Array.IndexOf(visible,(ushort)2514)>=0,"tina-2514-always-on");
+            Check(Array.IndexOf(visible,(ushort)2637)<0,"closed-activity-hidden");
         }
         finally { Directory.Delete(root,true); }
         return "perks-selftest PASS black-diamond-always-on missing/file-off/broken paid-card-cost-0 linked-flip-same-index/no-duplicate";

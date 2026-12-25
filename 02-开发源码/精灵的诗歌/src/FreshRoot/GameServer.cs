@@ -965,6 +965,7 @@ public sealed partial class GameServer
         if (await HandleGrowthItemActionAsync(stream,s,body)) return;
         if(await HandleBattlePassContractAsync(stream,s,body))return;
         if (await HandleStoryBookActionAsync(stream,s,body)) return;
+        if (await HandleWatcherBoxActionAsync(stream,s,body)) return;
 		int off = 0;
 		ushort slot = Wire.ReadU16(body, ref off);
 		byte zero0 = body[off++];
@@ -5082,8 +5083,9 @@ public sealed partial class GameServer
             if(SpecialDungeons.Find(s.DungeonId)!=null&&!s.SpecialPeerActorsInitialized)await SendPreMap29PeersAsync(s);
             if (altarEntry!=null)
             {
-                await SendAsync(stream,s,0,211,altarEntry.StartMap(),"altar-start211");
+                await SendAsync(stream,s,0,29,altarEntry.StartMap(),"altar-start29");
                 await SendAsync(stream,s,0,36,FatiguePacketFor(s),"altar-fatigue36");
+                await SendAsync(stream,s,0,120,S100LogBytes.TownOp120Noti.ToArray(),"altar-noti120");
                 break;
             }
             if(rushEntry!=null) await SendAsync(stream,s,0,1476,rushEntry.DungeonInfo(),"soul-rush-grid1476");
@@ -5292,9 +5294,12 @@ public sealed partial class GameServer
                     await HandleTournamentDefeatAsync(stream,s,tournamentRun,sid);
                 break;
             }
+            // 悲嘆BOSS是APC(type5)，死亡報告body88且[37]=1；原守衛只認[37]=0
+            // 把擊殺整包擋掉，任務不結算。放寬為0/1，物件報告仍擋。
             if (GriefTowerCN.Handles(s.DungeonId) && (!CurrentPlayer(s) || s.Phase!="Dungeon" ||
                 s.Grief?.Matches(s)!=true || s.SettlementStarted || s.SettlementPublished ||
-                body.Length<38 || body[37]!=0 || Packets.IsExtendedFriend(s.MapId,sid))) break;
+                body.Length<38 || body[37] is not (0 or 1) || QuestObjects.IsObjectReport(body) ||
+                Packets.IsExtendedFriend(s.MapId,sid))) break;
             if (AbaddonCN.Is(s.DungeonId) && (!CurrentPlayer(s) || s.Abaddon?.Ready(s)!=true)) break;
             if (NeoDimensionCN.Dungeon(s.DungeonId) && (!NeoUnlocked(s) || s.Neo?.Ready(s)!=true ||
                 s.SettlementStarted || s.Neo.Monster(s,sid)==0)) break;

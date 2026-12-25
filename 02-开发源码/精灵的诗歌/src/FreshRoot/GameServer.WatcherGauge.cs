@@ -58,10 +58,7 @@ public sealed partial class GameServer
         string reason="请在城镇使用。";
         CharRow? result=null;
         if (s.Phase=="Town" && CurrentPlayer(s))
-        {
-            reason="请在对应活动开启时使用。";
-            if (SupplyAvailable(s,item)) result=_store.OpenWatcherBox(s.Selected!,slot,item,out reason);
-        }
+            result=_store.OpenWatcherBox(s.Selected!,slot,item,out reason);
         if (result==null)
         {
             await SendAsync(stream,s,1,44,Packets.Fail(20),"watcher-box-keep44");
@@ -77,6 +74,50 @@ public sealed partial class GameServer
         await SendGrowthSupplyAsync(stream,s,slot,item);
         await PublishWatcherBalanceAsync(stream,s,"watcher-box2086");
         await ActivityFeedbackAsync(stream,s,$"凝视之光 +{GuidanceItems.Charge(item)}，当前 {CharStore.WatcherGauge(result)} / {CharStore.WatcherCap}。可在终末的引导选图时查看。");
+    }
+
+    // 凝視禮盒右鍵走 C507 action=294（body 19B同故事簿格式，參數段為0）。
+    // 此前507只認130/119/122/139，294落badbody無回覆，禮盒全部用不了。
+    internal static bool TryParseWatcherBoxAction(byte[] body,out ushort slot)
+    {
+        slot=0;
+        if (body==null || body.Length!=19 || body[2]!=0 ||
+            BitConverter.ToUInt32(body,3)!=0 || BitConverter.ToUInt32(body,7)!=294 ||
+            BitConverter.ToUInt32(body,11)!=0 || BitConverter.ToUInt32(body,15)!=0) return false;
+        slot=BitConverter.ToUInt16(body,0);
+        return true;
+    }
+
+    private async Task<bool> HandleWatcherBoxActionAsync(Stream stream,GameSession s,byte[] body)
+    {
+        if (!TryParseWatcherBoxAction(body,out ushort slot)) return false;
+        var item=CurrentPlayer(s)
+            ? CharStore.GetInventory(s.Selected!).FirstOrDefault(i=>i.Slot==slot)
+            : default;
+        if (item.ItemId==0 || !GuidanceItems.IsBox(item.ItemId)) return false;
+        string reason="请在城镇使用。";
+        CharRow? result=null;
+        if (s.Phase=="Town")
+            result=_store.OpenWatcherBox(s.Selected!,slot,item.ItemId,out reason);
+        if (result==null)
+        {
+            _log.Write($"DIAG watcher-box507-rejected char={s.Selected?.Id} slot={slot} item={item.ItemId} reason={reason}");
+            await SendTicket507FailAsync(stream,s,slot,294);
+            await PublishWatcherBalanceAsync(stream,s,"watcher-box507-rejected2086");
+            await ActivityFeedbackAsync(stream,s,"凝视之光 · "+reason+"礼盒已保留。");
+            return true;
+        }
+        ApplyTicketRow(s,result);
+        _log.Write($"DIAG watcher-box507-ok char={result.Id} slot={slot} item={item.ItemId} charge={GuidanceItems.Charge(item.ItemId)}");
+        var ack=new byte[8]; ack[0]=1;
+        BitConverter.GetBytes(slot).CopyTo(ack,1);
+        BitConverter.GetBytes(294u).CopyTo(ack,4);
+        await SendAsync(stream,s,1,507,ack,"watcher-box507");
+        long left=CharStore.GetInventory(result).FirstOrDefault(i=>i.Slot==slot && i.ItemId==item.ItemId).Count;
+        await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,left>0?item.ItemId:uint.MaxValue,left),"watcher-box507-item14");
+        await PublishWatcherBalanceAsync(stream,s,"watcher-box507-2086");
+        await ActivityFeedbackAsync(stream,s,$"凝视之光 +{GuidanceItems.Charge(item.ItemId)}，当前 {CharStore.WatcherGauge(result)} / {CharStore.WatcherCap}。可在终末的引导选图时查看。");
+        return true;
     }
 
     private async Task WatcherDeniedAsync(Stream stream,GameSession s,uint dungeon,int difficulty)

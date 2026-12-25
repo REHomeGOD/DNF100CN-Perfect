@@ -9,8 +9,10 @@ internal static class GuidanceItems
     internal static bool IsBox(long id) => Boxes.ContainsKey(id);
     // The quest gift is permanent. The flower and Danjin-shop templates
     // are live only with their respective GM switches.
-    internal static int Charge(long id) => id is 490022949 or 490025785 or >=490026087 and <=490026092
-        ? Boxes[id] : 0;
+    // 全部凝視禮盒放行（17種，含任務贈送的490022949），各按面額入帳，
+    // 不再綁活動來源；此前只有8種有Charge，其餘右鍵無反應/被拒。
+    internal static int Charge(long id) => Boxes.TryGetValue(id,out int amount) ? amount : 0;
+    internal static int BoxCount => Boxes.Count;
     internal static int BoxCooldown(long id) => id is >=490026087 and <=490026092 ? 0 : 1000;
 
     private static readonly HashSet<long> Materials =

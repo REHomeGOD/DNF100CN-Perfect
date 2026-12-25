@@ -57,15 +57,14 @@ internal sealed partial class BloodAltar
         s.Phase=="Dungeon" && Loaded;
     internal bool Current(GameSession s) => InRoom(s) && !s.SettlementStarted && !s.PlayerDead;
 
-    // N211 has its own map header and two zero counts. All combatants arrive in N210.
+    // 入場改正常StartMap(N29)序列：原N211自製頭在100客戶端進圖即閃退
+    // （無盡/極限祭壇皆然，C37都沒發出）。波次仍走215/214/210。
     internal byte[] StartMap()
     {
-        var packet=new List<byte>{(byte)Room,0};
-        Wire.PutU32(packet,(uint)Random.Shared.Next());
-        packet.AddRange(new byte[]{2,0});
-        Wire.PutU32(packet,Map);
-        packet.AddRange(new byte[]{0,0,0});
-        return packet.ToArray();
+        byte[] packet=Packets.StartMap(Map,(uint)Random.Shared.Next(),null,0,[]);
+        packet[0]=(byte)Room;
+        packet[1]=0;
+        return packet;
     }
 
     internal byte[] Interval()
@@ -160,8 +159,7 @@ public sealed partial class GameServer
         bool first=!run.Loaded;
         run.Loaded=true;
         s.Phase="Dungeon";
-        await SendAsync(stream,s,1,37,Packets.Ack(),"altar-load37");
-        await SendAsync(stream,s,0,30,new byte[5],"altar-loaded30");
+        await SendFinishLoadingAsync(stream,s,"altar");
         if (first) await SendAsync(stream,s,0,215,run.Interval(),"altar-interval215");
     }
 
@@ -259,7 +257,7 @@ public sealed partial class GameServer
         s.Phase="DungeonSelect";
         s.RoomKills.Clear();
         await SendAsync(stream,s,1,45,Packets.Ack(),"altar-move45");
-        await SendAsync(stream,s,0,211,run.StartMap(),"altar-next211");
+        await SendAsync(stream,s,0,29,run.StartMap(),"altar-next29");
     }
 
     private async Task FinishAltarAsync(Stream stream,GameSession s,byte[] body)

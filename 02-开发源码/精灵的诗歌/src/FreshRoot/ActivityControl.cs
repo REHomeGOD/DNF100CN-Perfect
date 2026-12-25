@@ -87,7 +87,8 @@ public sealed partial class ActivityControl
     //   462  (0x1CE) = 希洛克攻坚战 (ch_type=67)
     //   482  (0x1E2) = 混沌之奥兹玛 (ch_type=76)
     //   2449 (0x991) = 超时空漩涡   (ch_type=45)
-    private static readonly ushort[] PermanentRaidEventIds = new ushort[] { 414, 462, 482, 2449 };
+    // 2514 緹娜NPC可見事件：常開下發，否則旅館找不到緹娜。
+    private static readonly ushort[] PermanentRaidEventIds = new ushort[] { 414, 462, 482, 2449, 2514 };
 
     // GM 的总开关和各项开关共同决定是否开放。旧活动起日只用于轮换与局标识。
     internal static DateTimeOffset Anchor(Entry entry, DateTimeOffset now) =>

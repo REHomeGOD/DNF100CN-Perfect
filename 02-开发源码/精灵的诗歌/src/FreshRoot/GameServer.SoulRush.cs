@@ -120,7 +120,7 @@ internal static class SoulRushCN
         internal bool Defeat(GameSession s,byte[] body)
         {
             if(!Matches(s) || s.Phase!="Dungeon" || !Loaded || !Alive || s.PlayerDead || s.SettlementStarted ||
-               body.Length<38 || BitConverter.ToUInt32(body)!=Actor || body[37]!=0 ||
+               body.Length<38 || BitConverter.ToUInt32(body)!=Actor || body[37] is not (0 or 1) ||
                (body.Length>68 && body[68]==7 && BitConverter.ToUInt16(body,4)==ushort.MaxValue) ||
                Ended || !cleared.Add(Index)) return false;
             Points+=5*(Here.Type+1);

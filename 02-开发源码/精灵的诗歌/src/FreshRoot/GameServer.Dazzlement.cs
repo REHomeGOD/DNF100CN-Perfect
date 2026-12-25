@@ -95,7 +95,7 @@ public sealed partial class GameServer
 
     private async Task DazzleDefeatAsync(Stream stream,GameSession s,byte[] body)
     {
-        if(body.Length<38 || body[37]!=0 || !CurrentPlayer(s) || s.Selected is not {} entered || s.Dazzle is not {} run ||
+        if(body.Length<38 || body[37] is not (0 or 1) || !CurrentPlayer(s) || s.Selected is not {} entered || s.Dazzle is not {} run ||
             !run.Active(s) || QuestObjects.IsObjectReport(body)) return;
         uint actor=BitConverter.ToUInt32(body,0);
         if(!Packets.BaseRoomMonsters(s.MapId).Any(x=>x.Item1==actor)) return;

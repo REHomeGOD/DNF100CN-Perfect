@@ -131,13 +131,34 @@ public sealed partial class GameServer
         return true;
     }
 
+    // 正常副本載入完成序列（同GameServer C37主路徑）：只發37+30時
+    // 客戶端不啟動傳送門/計時（冥靈0/100層時間不動、祭壇進圖異常）。
+    private async Task SendFinishLoadingAsync(Stream stream,GameSession s,string tag)
+    {
+        await SendAsync(stream,s,1,37,Packets.Ack(),tag+"-load37");
+        await SendAsync(stream,s,0,30,new byte[5],tag+"-ready30");
+        await SendAsync(stream,s,0,19,SkillPacketFor(s),tag+"-skill19");
+        await SendSwitchInventoryAsync(stream,s,tag+"-1361");
+        await SendAsync(stream,s,0,120,S100LogBytes.TownOp120Noti.ToArray(),tag+"-noti120");
+        await SendAsync(stream,s,0,36,FatiguePacketFor(s),tag+"-fatigue36");
+        byte[] op3=S100LogBytes.DungeonOp3.ToArray();
+        op3[1]=(byte)(s.Selected!.Id & 0xFF);
+        op3[2]=(byte)((s.Selected!.Id >> 8) & 0xFF);
+        await SendAsync(stream,s,0,3,op3,tag+"-op3");
+        await SendAsync(stream,s,0,172,S100LogBytes.Town172.ToArray(),tag+"-172");
+        await SendAsync(stream,s,0,174,S100LogBytes.Town174.ToArray(),tag+"-174");
+        await SendAsync(stream,s,0,528,S100LogBytes.Town528.ToArray(),tag+"-528");
+        await SendPcRoomBuffAsync(stream,s,tag+"-473",DateTimeOffset.UtcNow);
+        await RefreshPrivilegeBuffAsync(stream,s);
+        if(s.PlayerDead) await SendAsync(stream,s,0,32,PlayerLife32(s),tag+"-dead32");
+    }
+
     private async Task LoadGraveAsync(Stream stream,GameSession s)
     {
         if(!CurrentPlayer(s) || s.Grave is not {} run || !run.Matches(s) || run.Ended) return;
         s.Phase="Dungeon";
         run.OnLoad();
-        await SendAsync(stream,s,1,37,Packets.Ack(),"grave-load37");
-        await SendAsync(stream,s,0,30,new byte[5],"grave-ready30");
+        await SendFinishLoadingAsync(stream,s,"grave");
         if(run.PendingObject is {} report && run.Floor==0 && !s.PlayerDead)
         {
             run.PendingObject=null;
@@ -254,7 +275,7 @@ public sealed partial class GameServer
             return;
         }
         if(!run.Loaded || s.Phase!="Dungeon" || run.Floor==0 || actor!=run.Actor ||
-            run.Actors.Length!=1 || body.Length<38 || body[37]!=0) return;
+            run.Actors.Length!=1 || body.Length<38 || body[37] is not (0 or 1)) return;
         byte[]? stage=null;
         if(run.Cleared!=run.Floor)
         {

@@ -86,7 +86,9 @@ public sealed partial class GameServer
         return rest;
     }
 
-    private int RestLeft(GameSession s) => s.Selected is {} row ? RestFor(s,row).Current() : 0;
+    // 黑鑽常開：出圖不虛弱，已有虛弱進城清除（顯示一律0，存檔在UpdateTownRest清）。
+    private int RestLeft(GameSession s) => s.Perks.BlackDiamond ? 0 :
+        s.Selected is {} row ? RestFor(s,row).Current() : 0;
 
     // Preserve this edition's 600 seconds of online rest, starting at 50%.
     // N4 updates the native stamina value. It is independent of fatigue.
@@ -109,6 +111,14 @@ public sealed partial class GameServer
     {
         if (s.Selected is not {} row || !CurrentPlayer(s)) return;
         var rest=RestFor(s,row);
+        if (s.Perks.BlackDiamond && rest.LeftMs>0)
+        {
+            if (_store.SaveTownRest(row,0) is {} cleared && !ReferenceEquals(cleared,row))
+                ApplyTicketRow(s,cleared);
+            rest.Reset(0,false);
+            await SendAsync(stream,s,0,4,new byte[]{100},"town-rest-blackdiamond-clear4");
+            return;
+        }
         if (rest.LeftMs<=0) return;
         int n=rest.Current();
         bool town=s.Phase=="Town";
@@ -145,6 +155,7 @@ public sealed partial class GameServer
 
     private void RecordRetreat(GameSession s)
     {
+        if (s.Perks.BlackDiamond) return; // 黑鑽常開，撤退不虛弱
         if (s.Selected is not {} row || !CurrentPlayer(s) || CharStore.PcRestProtected(row,DateTimeOffset.UtcNow) ||
             _store.SaveTownRest(row,600) is not {} saved) return;
         if (!ReferenceEquals(row,saved)) ApplyTicketRow(s,saved);
