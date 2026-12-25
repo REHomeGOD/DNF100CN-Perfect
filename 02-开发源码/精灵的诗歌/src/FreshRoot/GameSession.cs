@@ -20,6 +20,11 @@ public sealed class GameSession
 	// C45 for it; the request is held (no ack) until every living member in
 	// the room is ready at the same door, then all cross together.
 	internal (uint Party, uint Dungeon, uint From, byte Tx, byte Ty, long At, string Remote, byte[] Body)? PartyDoorReady;
+	// True only while the leader's settlement return pulls the whole
+	// cleared party to town: those members must not auto-leave one by
+	// one (the party stays together for the next run). An individual
+	// return while teammates are still in the dungeon does auto-leave.
+	internal bool SuppressPartyAutoLeave;
     internal SoulTournament SoulTournament;
     internal int AishaHintCharacter;
     internal uint LessonMeetHintQuest;

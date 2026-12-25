@@ -75,6 +75,14 @@ public sealed partial class GameServer
     internal static bool PartyReturnFollower(bool inDungeon, bool sameDungeon,
         bool settled, bool specialRun)
         => inDungeon && sameDungeon && settled && !specialRun;
+    // Individual dungeon exit: a member who returns to town while
+    // teammates are still in the dungeon auto-leaves the party (the
+    // remaining members keep playing; a new leader/host is refreshed
+    // to them). When the whole party is back in town together (leader
+    // settlement pull, or a town-formed party) nobody leaves, so the
+    // party can run again. A lone roster entry dissolves on return.
+    internal static bool PartyAutoLeaveGate(int roster, bool othersInDungeon, bool specialRun)
+        => !specialRun && roster >= 1 && (roster == 1 || othersInDungeon);
 
     public static string PartyDungeonSelfTest()
     {
@@ -146,10 +154,15 @@ public sealed partial class GameServer
                 new HashSet<uint> { 453, 451, 452 }, 453).Length == 11
             && BossClearAddTargets(58596, bossRoom,
                 new HashSet<uint>(bossRoom.Select(m => (uint)m.Item1)), 453).Length == 0;
+        bool autoLeave = PartyAutoLeaveGate(3, true, false)
+            && !PartyAutoLeaveGate(3, false, false)
+            && PartyAutoLeaveGate(1, false, false)
+            && !PartyAutoLeaveGate(2, true, true)
+            && !PartyAutoLeaveGate(0, true, false);
         bool pass = ok && nonLeader && offline && notTown && notHere && tired && freeOk && carrier && move
             && borrowedDoor && soloBorrowedDenied && jumpDenied
-            && leaderReturn && memberReturnSolo && previewRetrySolo && followerGate && bossAdds;
-        return $"party-dungeon-selftest {(pass ? "PASS" : "FAIL")} ok={ok} nonLeader={nonLeader} offline={offline} notTown={notTown} notHere={notHere} tired={tired} freeOk={freeOk} carrier={carrier} move={move} borrowedDoor={borrowedDoor} soloBorrowedDenied={soloBorrowedDenied} jumpDenied={jumpDenied} leaderReturn={leaderReturn} memberReturnSolo={memberReturnSolo} previewRetrySolo={previewRetrySolo} followerGate={followerGate} bossAdds={bossAdds}";
+            && leaderReturn && memberReturnSolo && previewRetrySolo && followerGate && bossAdds && autoLeave;
+        return $"party-dungeon-selftest {(pass ? "PASS" : "FAIL")} ok={ok} nonLeader={nonLeader} offline={offline} notTown={notTown} notHere={notHere} tired={tired} freeOk={freeOk} carrier={carrier} move={move} borrowedDoor={borrowedDoor} soloBorrowedDenied={soloBorrowedDenied} jumpDenied={jumpDenied} leaderReturn={leaderReturn} memberReturnSolo={memberReturnSolo} previewRetrySolo={previewRetrySolo} followerGate={followerGate} bossAdds={bossAdds} autoLeave={autoLeave}";
     }
 
     private async Task<bool> RouteOrdinaryPartyAsync(Stream stream, GameSession s, string remote, ushort op, byte[] body)
@@ -257,7 +270,11 @@ public sealed partial class GameServer
             // retries the linked lower card on exit).
             p.PartyDoorReady = null;
             await SendAsync(p.Stream, p, 1, 72, new byte[] { 1, 1, choice }, "party-return-ack72");
-            await SpecialDispatchAsync(p, remote, 42, Array.Empty<byte>());
+            // Whole-party return: no per-member auto-leave while the
+            // leader is still inside (handled once below).
+            p.SuppressPartyAutoLeave = true;
+            try { await SpecialDispatchAsync(p, remote, 42, Array.Empty<byte>()); }
+            finally { p.SuppressPartyAutoLeave = false; }
             if (p.Phase == "Town") pulled.Add(p);
             else
             {
@@ -276,8 +293,64 @@ public sealed partial class GameServer
         // no-card maps and strand the leader after the party left).
         if (op == 72)
             await SendAsync(stream, s, 1, 72, new byte[] { 1, 1, choice }, "party-return-leader-ack72");
-        await SpecialDispatchAsync(s, remote, 42, Array.Empty<byte>());
+        s.SuppressPartyAutoLeave = true;
+        try { await SpecialDispatchAsync(s, remote, 42, Array.Empty<byte>()); }
+        finally { s.SuppressPartyAutoLeave = false; }
+        // Members left behind in the dungeon keep the party (new
+        // leader/host refreshed to them); everyone already back in
+        // town auto-leaves so the town party cannot drag the dungeon
+        // members into its next entry. Nobody skipped: party intact.
+        if (s.Phase == "Town" && skipped.Any(p => p.Phase is "Dungeon" or "DungeonSelect"))
+        {
+            foreach (var p in pulled)
+                if (p.PartyId != 0) await RemoveFromPartyLockedAsync(p, "settlement-return-teammates-in-dungeon");
+            if (s.PartyId != 0) await RemoveFromPartyLockedAsync(s, "settlement-return-teammates-in-dungeon");
+        }
         return true;
+    }
+
+    // Caller holds _partyGate. Remove one member from their party,
+    // tell them, and refresh the remaining roster (in-dungeon members
+    // only get N9 + host N26 from RefreshPartyRosterAsync, so their
+    // run is undisturbed; the next roster member becomes leader/host).
+    private async Task<List<(string, uint)>> RemoveFromPartyLockedAsync(GameSession s, string reason)
+    {
+        uint oldParty = s.PartyId;
+        var remaining = _parties.Leave(oldParty, s.Account);
+        s.PartyId = 0;
+        s.PartyDoorReady = null;
+        _log.Write($"DIAG party-auto-leave char={s.Selected?.Id} party={oldParty} reason={reason} remaining=[{string.Join(",", remaining.Select(m => m.Item2))}]");
+        if (CurrentPlayer(s) && s.Stream != null)
+            await SendToSessionAsync(s, 0, 9, NativePartyRemoval(s, oldParty), "party-auto-leave9");
+        await RefreshPartyRosterAsync(remaining, "party-auto-leave");
+        var anchor = remaining.Select(m => _online.TryGetValue((int)m.Item2, out var a) ? a : null)
+            .FirstOrDefault(a => a != null);
+        await PartyDoorMemberGoneLockedAsync(s, anchor);
+        return remaining;
+    }
+
+    // Dungeon exit teardown (case 42) hook: an ordinary-party member
+    // back in town auto-leaves while teammates are still in the
+    // dungeon. Special runs/raids keep their own membership handling,
+    // and the leader settlement pull suppresses this per member.
+    private async Task AutoLeavePartyOnTownReturnAsync(GameSession s)
+    {
+        if (s.PartyId == 0 || s.SuppressPartyAutoLeave || !CurrentPlayer(s) || s.Phase != "Town") return;
+        if (s.SpecialRunKind != 0 || s.SpecialRunPartyId != 0 || s.MiangRun != null ||
+            DuelChannel(s) || IsAnyRaidChannel(s)) return;
+        await _partyGate.WaitAsync();
+        try
+        {
+            if (s.PartyId == 0 || s.SuppressPartyAutoLeave) return;
+            var roster = _parties.Members(s.PartyId);
+            if (!roster.Any(m => m.Item2 == (uint)s.Selected.Id)) return;
+            bool othersInDungeon = PartySessions(s).Any(p => p != s &&
+                p.Phase is "Dungeon" or "DungeonSelect");
+            if (!PartyAutoLeaveGate(roster.Count, othersInDungeon, specialRun: false)) return;
+            await RemoveFromPartyLockedAsync(s,
+                roster.Count == 1 ? "town-return-alone" : "town-return-teammates-in-dungeon");
+        }
+        finally { _partyGate.Release(); }
     }
 
     private async Task<bool> OrdinaryPartyEnterAsync(Stream stream, GameSession s, string remote,

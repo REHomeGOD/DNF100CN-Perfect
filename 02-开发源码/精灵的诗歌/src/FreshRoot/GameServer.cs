@@ -3103,7 +3103,13 @@ public sealed partial class GameServer
             await HandlePlayerMenuAsync(stream, s, body);
             break;
         case 8:
-            await LoginListAsync(stream, s);
+            // In-game C8 [actor U16, mode] is the view-info query
+            // (mode3 = personal info, guild/nearby menu); the roster
+            // request is the empty/FF FF 02 body before selection.
+            if (body.Length is 3 or 7 && body[2] != 2 && s.Selected != null)
+                await HandleCharacterInfoAsync(stream, s, body);
+            else
+                await LoginListAsync(stream, s);
             break;
         case 637:
             // 02FEC1B1 / 02FEE8F7 在选角时查询大区迁入的隐藏角色。02FEAB75
@@ -6636,6 +6642,9 @@ public sealed partial class GameServer
             // （同頁每日 1/2/3、週常 4/5 與各累計頁共用同一快照）；
             // RefreshGrowthWindowAsync 只同步面板，不補登錄、不發禮盒。
             await RefreshGrowthWindowAsync(stream,s);
+            // Back in town while teammates are still in the dungeon:
+            // auto-leave the party without disturbing their run.
+            await AutoLeavePartyOnTownReturnAsync(s);
             if (leftDazzle) await PublishDazzlementAsync(stream,s);
             if (leavingDestiny)
             {
