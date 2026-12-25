@@ -49,13 +49,17 @@ public sealed partial class GameServer
             await SendAsync(stream,s,0,58,Packets.GuildEntered(view.Group,row),"guild-entered58");
             await SendAsync(stream,s,0,2,UserInfo637For(s,2),"guild-entered-actor2");
         }
+        // N283 writes actor guild id the member-list ACK validates
+        // (dof100service main+branch); send before management state.
+        await SendAsync(stream,s,0,283,Packets.GuildActor(view.Character,view.Group.Id,view.Group.Name),"guild-actor283");
         await SendAsync(stream,s,1,737,GuildApplicationPackets.Details(
             new GuildDirectoryEntry(view.Group,view.Leader,view.Members.Length),
             _store.GuildRank(view.Group.Id)),"guild-detail737");
         await SendAsync(stream,s,1,1498,Packets.GuildRanking(_store.GuildRank(view.Group.Id)),"guild-ranking1498");
         await SendAsync(stream,s,0,127,new[]{Packets.GuildGrade(view)},"guild-grade127");
         int online=view.Members.Count(m=>GuildPresence(m.Row.Id)!=null);
-        await SendAsync(stream,s,0,70,Packets.GuildInfo(view,online),"guild-info70");
+        var chan=ChannelGroupId(s);
+        await SendAsync(stream,s,0,70,Packets.GuildInfo(view,online,chan.Group,chan.Id),"guild-info70");
         await SendAsync(stream,s,0,1819,Packets.GuildHall(view.Group),"guild-hall1819");
     }
     // Actor guild projection, 9f16bbc-proven form. CRASH ROLLBACK
@@ -225,6 +229,7 @@ public sealed partial class GameServer
             if(action is GuildAction.Leave or GuildAction.Disband)
             {
                 _guildIntents.Remove(s);
+                await SendAsync(stream,s,0,283,Packets.GuildActor(before.Id,0,""),"guild-out-actor283");
                 await SendAsync(stream,s,0,127,new byte[]{0},"guild-out-grade127");
                 await SendAsync(stream,s,0,(ushort)(action==GuildAction.Leave?151:61),Array.Empty<byte>(),"guild-out");
                 // Refresh the actor projection so the guild nameplate clears.
@@ -262,6 +267,7 @@ public sealed partial class GameServer
                 if(action==GuildAction.Expel&&prior?.Members.FirstOrDefault(m=>m.Row.Name==text).Row is {} expelled&&
                     _online.TryGetValue(expelled.Id,out var target)&&CurrentPlayer(target)&&target.Selected?.AccountId==expelled.AccountId)
                 {
+                    await SendToSessionAsync(target,0,283,Packets.GuildActor(expelled.Id,0,""),"guild-removed-actor283");
                     await SendToSessionAsync(target,0,127,new byte[]{0},"guild-removed-grade127");
                     await SendToSessionAsync(target,0,151,Array.Empty<byte>(),"guild-removed151");
                     await SendToSessionAsync(target,0,2,UserInfo637For(target,2),"guild-removed-actor2");
@@ -379,7 +385,7 @@ public sealed partial class GameServer
             await GuildUseAsync(stream,s,op,body,slot,(int)code);
             return true;
         }
-        if(op is not (67 or 68 or 74 or 139 or 140 or 141 or 153 or 154 or 155 or 156 or 158 or 224 or 303 or 339 or 348 or 352 or 365 or 733 or 735 or 736 or 737 or 1294 or 1445 or 1446 or 1447 or 1448 or 1498 or 1761))return false;
+        if(op is not (67 or 68 or 74 or 126 or 139 or 140 or 141 or 153 or 154 or 155 or 156 or 158 or 224 or 303 or 339 or 348 or 352 or 365 or 733 or 735 or 736 or 737 or 1294 or 1445 or 1446 or 1447 or 1448 or 1498 or 1761))return false;
         if(!CurrentPlayer(s)||s.Phase!="Town"||s.Selected is not {} row)
         {
             _guildIntents.Remove(s);
@@ -411,6 +417,25 @@ public sealed partial class GameServer
                 var pending=PendingGuild(s,"博肯");
                 if(body.Length!=4||BitConverter.ToInt32(body)!=1||pending==null)break;
                 await GuildCommandAsync(stream,s,op,GuildAction.Create,pending);return true;
+            case 126:
+            {
+                // C126: U8 region + STR name + U8 grade (2/3/4).
+                int gat=1;
+                if(!NativeSocialText.Read(body,ref gat,30,out var gname)||gat>=body.Length||
+                    body[0]!=ChannelOp1For(s)[7]){await Send(Packets.Fail(106));return true;}
+                byte grade=body[gat];
+                var before=s.Selected!;
+                var result=_store.GuildDo(before,GuildAction.Appoint,now,gname,grade);
+                await Send(result.Ok?Packets.GuildGradeChanged(body[0],gname,grade):Packets.Fail(106));
+                if(result.Ok)
+                {
+                    await RefreshGuildViewsAsync(_store.GuildFor(s.Selected,now)?.Group.Id??0,s);
+                    var target=_online.Values.FirstOrDefault(x=>CurrentPlayer(x)&&x.Selected?.Name==gname);
+                    if(target!=null)await SendToSessionAsync(target,0,140,new[]{grade},"guild-appointed140");
+                }
+                if(result.Message.Length>0)await ActivityFeedbackAsync(stream,s,result.Message);
+                return true;
+            }
             case 153 when valid:
                 await GuildCommandAsync(stream,s,op,name.Length==0||name==row.Name?GuildAction.Leave:GuildAction.Expel,name);
                 return true;

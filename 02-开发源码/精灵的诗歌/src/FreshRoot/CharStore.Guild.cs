@@ -211,7 +211,7 @@ public sealed partial class CharStore
             bool owner=g.Leader==who;
             GuildReply Commit(string message){b.Groups[g.Id]=g;return Save(message);}
             var people=b.People.Where(p=>p.Value.Guild==g.Id).Select(p=>p.Key).ToArray();
-            GuildMember Exit(GuildMember member,bool voluntary=true)=>member with {Guild=0,Left=voluntary?today:member.Left,SoloGoal=false,Memo=""};
+            GuildMember Exit(GuildMember member,bool voluntary=true)=>member with {Guild=0,Left=voluntary?today:member.Left,SoloGoal=false,Memo="",Grade=0};
             switch(op)
             {
                 case GuildAction.Status:
@@ -233,9 +233,18 @@ public sealed partial class CharStore
                     if(!owner)return No("仅会长可操作。");
                     var target=_file.Characters.FirstOrDefault(c=>people.Contains(c.Id)&&c.Id!=who&&c.Name==text);
                     if(target==null)return No("请选择本公会的另一名角色。");
-                    if(op==GuildAction.Delegate)g=g with {Leader=target.Id};
+                    if(op==GuildAction.Delegate){g=g with {Leader=target.Id};m=m with {Grade=2};}
                     else b.People[target.Id]=Exit(GuildCN.Roll(b.People[target.Id],now),false);
                     return Commit(op==GuildAction.Delegate?$"已转让给 {text}。":$"已移除 {text}。");
+                case GuildAction.Appoint:
+                    // C126 appoint grade 2/3/4 (dof100service main):
+                    // leader only, target is another member.
+                    if(!owner)return No("仅会长可任命职位。");
+                    if(value is <2 or >4)return No("职位只能设为副会长/高级会员/普通会员。");
+                    var appointee=_file.Characters.FirstOrDefault(c=>people.Contains(c.Id)&&c.Id!=who&&c.Name==text);
+                    if(appointee==null)return No("请选择本公会的另一名角色。");
+                    b.People[appointee.Id]=GuildCN.Roll(b.People[appointee.Id],now) with {Grade=value};
+                    return Commit($"已任命 {text}。");
                 case GuildAction.Announce:
                     if(!owner||!GuildCN.Line(text,160))return No("只有会长可以发布公告，最多 80 个汉字。");
                     g=g with {Notice=text};return Commit("公会公告已更新。");

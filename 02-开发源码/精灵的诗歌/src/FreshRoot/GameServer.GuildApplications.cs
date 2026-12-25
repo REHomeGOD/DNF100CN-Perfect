@@ -126,27 +126,38 @@ public sealed partial class GameServer
         var view=new GuildView(7,entry.Group,new GuildMember(Guild:3),leader,[(leader,new GuildMember(Guild:3))],0);
         Check(GuildApplicationPackets.Invitation(view,"会长").Length>20,"invitation");
         Check(GuildApplicationPackets.InvitationResult(true,"申请人")[0]==1,"invitation-result");
-        // N70 legacy slots are master name twice + online U16 (95JP
-        // Information), promotion carries the introduction; ranking
-        // rank at body 5/13/21. Parse field by field.
-        var info=Packets.GuildInfo(view,online:1);
+        // N70 capture layout (dof100service console-v4.2): class*10+
+        // level, 0x32 after member count, master flag after notice,
+        // empty homepage STR, master name, online, promotion; empty
+        // benefits, channel key/current, tags/join, created tail.
+        var info=Packets.GuildInfo(view,online:1,group:1,channel:10);
         int at=0;
         string ReadDstr(){int n=BitConverter.ToInt32(info,at);at+=4;
             string v=System.Text.Encoding.GetEncoding(54936).GetString(info,at,n);at+=n;return v;}
         Check(ReadDstr()=="测试公会","info-name");
-        at+=2;Check(BitConverter.ToUInt16(info,at)==1,"info-members");at+=3;
-        ReadDstr();at+=3+4+4;
-        Check(ReadDstr()=="会长"&&ReadDstr()=="会长","info-master-twice");
+        Check(info[at]==41&&info[at+1]==0,"info-class-level");at+=2;
+        Check(BitConverter.ToUInt16(info,at)==1&&info[at+2]==0x32,"info-members");at+=3;
+        ReadDstr();
+        Check(info[at]==1&&info[at+1]==0&&info[at+2]==0,"info-master-flag");at+=3+4+4;
+        Check(ReadDstr()==""&&ReadDstr()=="会长","info-homepage-master");
         Check(BitConverter.ToUInt16(info,at)==1,"info-online");at+=2;
         Check(ReadDstr()=="简介","info-promotion-intro");
-        // Contents block: one type-6 row carrying the member limit,
-        // then the fixed block and the created/class/level tail.
         at+=6*28;
-        Check(info[at]==1&&info[at+1]==6
-            &&BitConverter.ToInt32(info,at+7)==GuildCN.MemberLimit,"info-contents-limit");
-        Check(BitConverter.ToInt32(info,info.Length-33)==123
-            &&BitConverter.ToUInt32(info,info.Length-29)==4
-            &&BitConverter.ToUInt32(info,info.Length-25)==1,"info-created-class-level");
+        Check(info[at]==0,"info-benefits-empty");at+=1;
+        at+=4+1+4+1;
+        Check(BitConverter.ToUInt32(info,at)==1&&BitConverter.ToUInt32(info,at+4)==10,"info-channel-key");at+=8;
+        at+=4+4+2+1+1;
+        Check(BitConverter.ToUInt32(info,at)==5&&info[at+4]==0,"info-tags-join");at+=5;
+        Check(BitConverter.ToInt32(info,at)==123
+            &&BitConverter.ToUInt32(info,at+4)==4
+            &&BitConverter.ToUInt32(info,at+8)==1,"info-created-class-level");
+        // N283 actor label + ACK126 grade change layouts.
+        var actor=Packets.GuildActor(7,3,"测试公会");
+        Check(BitConverter.ToUInt16(actor,0)==7&&BitConverter.ToUInt32(actor,2)==3,"actor283");
+        var gradeChanged=Packets.GuildGradeChanged(1,"申请人",2);
+        Check(gradeChanged[0]==1&&gradeChanged[1]==0&&gradeChanged[2]==1&&gradeChanged[^1]==2,"grade126");
+        Check(Packets.MemberGrade(entry.Group,8,new GuildMember(Guild:3,Grade:2))==2
+            &&Packets.MemberGrade(entry.Group,7,new GuildMember(Guild:3,Grade:4))==1,"member-grade");
         // ACK737 detail tail: rank/created/capacity + reform class/level.
         var detail=GuildApplicationPackets.Details(entry,rank:7);
         Check(BitConverter.ToUInt32(detail,detail.Length-18)==7

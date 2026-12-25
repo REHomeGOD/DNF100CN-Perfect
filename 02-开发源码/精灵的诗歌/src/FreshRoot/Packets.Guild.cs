@@ -38,7 +38,9 @@ public static partial class Packets
         while(value.Length>0&&codec.GetByteCount(value)>maxBytes)value=value[..^1];
         return value;
     }
-    internal static byte GuildGrade(GuildView view)=>(byte)(view.Character==view.Group.Leader?1:4);
+    internal static byte GuildGrade(GuildView view)=>MemberGrade(view.Group,view.Character,view.Self);
+    internal static byte MemberGrade(GuildGroup g,int character,GuildMember member)=>
+        (byte)(character==g.Leader?1:member.Grade is >=2 and <=4?member.Grade:4);
     private static uint GuildPermissions(byte grade)=>grade switch
     {
         1=>(1U<<1)|(1U<<5)|(1U<<17)|(1U<<7)|(1U<<8)|(1U<<10)|(1U<<11)|(1U<<12)|(1U<<15)|(1U<<18),
@@ -68,28 +70,30 @@ public static partial class Packets
     });
     // N70, 110cn LocalGuildPackets.Info native100 layout. The U32 after
     // tags/recruitment carries the creation time (GUILDBIRTH slot).
-    internal static byte[] GuildInfo(GuildView view,int online=0)=>GuildPayload(w=>{
+    // N70 layout aligned to dof100service console-v4.2 capture-corrected
+    // ManagementState (成品服实抓): first U8 is class*10+level, member
+    // count is followed by 0x32, the master flag sits after the notice,
+    // then an empty homepage STR(0x400), master name(0x11), online count
+    // and promotion. Benefits block is empty; the guild channel button
+    // needs the channel-directory group key + current channel, then
+    // tags/join mode and the created/class/level/xp/funds/crystal tail.
+    // The previous 110cn/95JP hybrid (master flag first, mark+xp slots,
+    // type-6 benefit row) shifted these fields.
+    internal static byte[] GuildInfo(GuildView view,int online=0,byte group=1,byte channel=0)=>GuildPayload(w=>{
         var g=view.Group;
-        byte grade=GuildGrade(view);
-        GuildText(w,g.Name,49);
-        w.Write((byte)(grade==1?1:0));w.Write((byte)0);
-        w.Write((ushort)view.Members.Length);w.Write((byte)0);
-        GuildText(w,GuildTrim(g.Notice,255),255);
-        var (cls0,level0)=GuildReform(g);
-        // 95JP GuildPackets.Information semantics for the legacy slots
-        // 110cn writes empty: level byte, mark, experience, master name
-        // twice, online count U16, then the promotion/introduction.
-        // Writing the introduction into the first master slot and 0
-        // online left the sidebar on abcdefghi / online-000.
+        var (cls,level)=GuildReform(g);
         string intro=g.Introduction.Length!=0?g.Introduction:
             g.Notice.Length!=0?g.Notice:"欢迎加入"+g.Name;
-        w.Write(level0);w.Write((byte)0);w.Write((byte)0);
-        w.Write(1); // guild mark; the 1.1 save has no mark, 1 is the native default slot value
-        w.Write(Math.Max(0,g.Xp)); // legacy experience slot (95JP), not funds
-        GuildText(w,GuildTrim(view.Leader.Name,1023),1023);
+        GuildText(w,g.Name,49);
+        w.Write((byte)(cls*10+level));w.Write((byte)0);
+        w.Write((ushort)view.Members.Length);w.Write((byte)0x32);
+        GuildText(w,GuildTrim(g.Notice,255),255);
+        w.Write((byte)(GuildGrade(view)==1?1:0));w.Write((byte)0);w.Write((byte)0);
+        w.Write(0);w.Write(0);
+        GuildText(w,"",1023);
         GuildText(w,GuildTrim(view.Leader.Name,16),16);
         w.Write((ushort)Math.Clamp(online,0,ushort.MaxValue));
-        GuildText(w,GuildTrim(intro,255),255); // promotion
+        GuildText(w,GuildTrim(intro,255),255);
         string[] names=["","会长","副会长","高级会员","普通会员","新进会员"];
         for(int n=0;n<names.Length;n++)
         {
@@ -97,22 +101,25 @@ public static partial class Packets
             var label=new byte[24];Encoding.GetEncoding(54936).GetBytes(names[n]).CopyTo(label,0);
             w.Write(label);
         }
-        // Purchased contents: 95JP Benefits always ends with the
-        // type-6 row carrying the member limit in its last U32;
-        // writing an empty block left the sidebar capacity on the
-        // 999 placeholder. Row: type U8, state U32, flag U8, value U32.
-        w.Write((byte)1);w.Write((byte)6);w.Write(0);w.Write((byte)0);w.Write(GuildCN.MemberLimit);
-        // Native100 fixed 28-byte block.
-        w.Write(0);w.Write((byte)0);w.Write(0);w.Write((byte)0);
-        w.Write(0);w.Write(0);w.Write(0);w.Write(0);w.Write((ushort)0);
-        w.Write((byte)0);w.Write((byte)0);
-        w.Write(g.Tags); // recruitment tags
-        w.Write(g.JoinMode); // recruitment mode
-        w.Write(g.Created);
-        var (cls,level)=(cls0,level0);
-        w.Write((uint)cls);w.Write((uint)level);w.Write((long)Math.Max(0,g.Xp));
-        w.Write(0); // today's guild experience
+        w.Write((byte)0); // benefits empty (capture form)
+        w.Write(Math.Max(0,view.Coins));w.Write((byte)0);w.Write(0);w.Write((byte)1);
+        w.Write((uint)group);w.Write((uint)channel);w.Write(0);w.Write(0);
+        w.Write((ushort)0);w.Write((byte)0);w.Write((byte)0);
+        w.Write(g.Tags);w.Write(g.JoinMode);
+        w.Write(g.Created);w.Write((uint)cls);w.Write((uint)level);
+        w.Write((long)Math.Max(0,g.Xp));w.Write(0);
         w.Write(Math.Max(0,g.Funds));w.Write(Math.Max(0,g.Crystals));w.Write((byte)0);
+    });
+    // N283 actor guild label (dof100service main+branch): U16 actor,
+    // U32 guild id, STR guild name; writes actor+0x3F0 guild id that
+    // the member-list ACK validates. Id 0 clears the label.
+    internal static byte[] GuildActor(int actor,int guildId,string guildName)=>GuildPayload(w=>{
+        w.Write((ushort)actor);w.Write((uint)guildId);GuildText(w,guildName,49);
+    });
+    // ACK126 grade change (dof100service): U8(1), U8(0), U8 region,
+    // STR name, U8 grade.
+    internal static byte[] GuildGradeChanged(byte region,string name,byte grade)=>GuildPayload(w=>{
+        w.Write((byte)1);w.Write((byte)0);w.Write(region);GuildText(w,name,49);w.Write(grade);
     });
     // N1819 guild hall snapshot: fixed 128 bytes, eight NPC rows
     // (id/level/upgrade-ends/contract-ends). Only the guardian stone
@@ -169,9 +176,9 @@ public static partial class Packets
             w.Write((byte)r.Job);w.Write(CharStore.GetGrowType(r));
             byte ch=channel(r.Id);
             byte listable=ch==255?(byte)1:(byte)0;
-            w.Write(group);w.Write(group);w.Write(ch);
+            w.Write(group);w.Write((byte)1);w.Write(ch);
             w.Write((byte)0);w.Write((byte)0);
-            w.Write((byte)(r.Id==v.Group.Leader?1:4));
+            w.Write(MemberGrade(v.Group,r.Id,person));
             w.Write(Math.Max(0,person.Points));w.Write(r.Id);w.Write(listable);
             GuildText(w,"",30);
             w.Write(listable);w.Write(group);w.Write((byte)0);w.Write((byte)0);
@@ -197,7 +204,7 @@ public static partial class Packets
                 {
                     var r=v.Members[i].Row;
                     w.Write((byte)1);GuildText(w,r.Name,49);
-                    w.Write((byte)(r.Id==v.Group.Leader?1:4));
+                    w.Write(MemberGrade(v.Group,r.Id,v.Members[i].Member));
                     w.Write((byte)0);w.Write((byte)0);
                 }
             })));

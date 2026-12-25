@@ -11,7 +11,7 @@ internal sealed record GuildMember(int Guild=0, int Left=-1, int Login=-1, int S
     int Week=-1, int Points=0, int Month=0, int Monthly=0, int ClaimedMonth=0,
     int Due=0, long LastClear=0, bool SoloGoal=false, string Memo="",
     Dictionary<int,int>? Bought=null, int ScrollDay=-1, int[]? Scrolls=null,
-    long ElixirUntil=0, long ElixirNext=0, int HallDay=-1, Dictionary<int,GuildExpiry>? Timed=null, long Total=0);
+    long ElixirUntil=0, long ElixirNext=0, int HallDay=-1, Dictionary<int,GuildExpiry>? Timed=null, long Total=0, int Grade=0);
 internal sealed record GuildExpiry(int Week,int Count);
 internal sealed record GuildGroup(int Id, string Name, int Leader, int Created, string Notice="",
     int Xp=0, int Funds=0, int Crystals=0, int Tier=1, long Promotion=0, int Wins=0,
@@ -34,7 +34,7 @@ internal sealed record GuildView(int Character,GuildGroup Group, GuildMember Sel
 internal enum GuildAction
 {
     Check,Create,Join,Leave,Disband,Delegate,Expel,Announce,Memo,Login,Speech,
-    Clear,Goal,Claim,Donate,Promote,Visit,Buy,Use,Status
+    Clear,Goal,Claim,Donate,Promote,Visit,Buy,Use,Status,Appoint
 }
 internal sealed record GuildReply(bool Ok,string Message,CharRow Row,int Slot=-1,long Count=0,int Reward=0,int Amount=0);
 internal sealed record GuildOffer(int Item,int Currency,int Cost,int Limit=0,int Output=0,int Amount=0);
