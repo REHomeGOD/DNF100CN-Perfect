@@ -378,35 +378,20 @@ internal sealed class MainForm : Form
         if (!loggedIn) { Status("登入失敗" + lastErr, true); return; }
         SaveSettings();
 
-        // 直接啟動 DNF.exe，不經 DnfBridge。啟動票據沿用成品客戶端格式
-        // （明文 codec 方案的 outer token），頻道地址直接指向伺服器；
-        // 帳號綁定仍由伺服器以登入時送出的 MAC／IP 對應遊戲回報完成。
-        // 登入器以管理員權限執行（app.manifest），遊戲繼承同一權限，
-        // 與現用登入器跳管理員確認的行為一致。
-        // 啟動方式：優先自動搜尋遊戲包內的橋接組件（單机通信\\DnfBridge.exe，
-        // 不需用戶在介面選擇）。成品客戶端需要橋接組件做 TCLS／協議修補
-        // 才能起來；2026-12-26 實測直啟 DNF.exe 認證成功但 bootstrap
-        // 靜默退出、無窗口無頻道連線。找不到橋接組件才直啟作後備，
-        // 並監控 bootstrap 退出碼明確報錯，不無限卡在「正在載入插件」。
-        string? bridge = FindBridge(clientDir);
-        if (bridge != null)
-        {
-            Status("登入成功，正在透過橋接組件啟動遊戲…");
-            bool ok = await LaunchViaBridgeAsync(bridge, clientDir, account);
-            if (!ok) return;
-            Status($"已啟動遊戲（{account}），等待遊戲窗口載入輸入法插件…");
-            await Task.Run(() => ImePlugin.TryLoad(clientDir, gameExe,
-                msg => { try { BeginInvoke(() => Status(msg)); } catch { } }));
-            return;
-        }
-
-        Status("登入成功，未找到橋接組件，嘗試直接啟動遊戲…");
-        string ticket = $"99?{ServerConfig.Host}?{ServerConfig.ChannelPort}?0?de509f65e9ccaae621cb7278fc2b8e6c?01?1?0?0?0?0?1?9n2b1c8r3w7y?0?0?19847";
-        var psi = new ProcessStartInfo(gameExe)
+        // 直接啟動 DNF.exe，不經任何橋接組件。2026-12-26 實測對照：
+        // 現用登入器（Grok 版）靜態分析顯示它只有 ProcessStartInfo
+        // (fileName, arguments) + WorkingDirectory + Environment，
+        // 無注入、無記憶體修補、無內嵌橋接組件；成品客戶端票據令牌
+        // 是 1fde6505...（dof100service MiniLauncher 實證，讀自運行中
+        // DNF 進程），不是 Serve100 本地 plaintext 方案的 de509f65...。
+        // 先前用錯令牌，bootstrap 立即退出（退出碼 126）無窗口。
+        // 帳號綁定由伺服器以登入時送出的 MAC／IP 對應遊戲回報完成。
+        // 登入器以管理員權限執行（app.manifest），遊戲繼承同一權限。
+        string ticket = $"99?{ServerConfig.Host}?{ServerConfig.ChannelPort}?0?1fde6505ab691d443a5a4fc7bd9b275a?01?1?0?0?0?0?1?9n2b1c8r3w7y?0?0?19847";
+        var psi = new ProcessStartInfo(gameExe, ticket)
         {
             UseShellExecute = false, WorkingDirectory = clientDir
         };
-        psi.ArgumentList.Add(ticket);
         psi.Environment["AMIOKWSDOLN16HCHF9YWS530KM5D78QA"] = "06B07E94";
         string multi = Path.Combine(clientDir, "100Plugins", "MultiInstance", "MultiInstance.ini");
         if (File.Exists(multi) &&
@@ -415,135 +400,49 @@ internal sealed class MainForm : Form
         else
             psi.Environment.Remove("DNF_MULTI_CLIENT");
 
-        var game = Process.Start(psi) ?? throw new IOException("無法啟動 DNF.exe。");
+        Process game;
+        try { game = Process.Start(psi) ?? throw new IOException("無法啟動 DNF.exe。"); }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        { Status("已取消 Windows 管理員授權，遊戲沒有啟動。", true); return; }
         Status($"已啟動遊戲（{account}，PID {game.Id}），等待遊戲窗口…");
-        // 監控 bootstrap：15 秒內退出且無 DNF 窗口＝直啟失敗，明確報錯。
+        // DNF.exe 是 bootstrap，會再拉起子進程才是遊戲本體，bootstrap
+        // 本身退出不代表失敗。只有所有 DNF 進程都消失且無窗口，
+        // 才判定啟動失敗並回報 bootstrap 退出碼。
         var clock = Stopwatch.StartNew();
-        while (clock.Elapsed < TimeSpan.FromSeconds(15))
+        bool windowSeen = false;
+        while (clock.Elapsed < TimeSpan.FromSeconds(60))
         {
-            if (Process.GetProcessesByName("DNF").Any(p => { try { return p.MainWindowHandle != IntPtr.Zero; } catch { return false; } }))
-                break;
-            game.Refresh();
-            if (game.HasExited)
+            int dnfCount = 0;
+            foreach (var p in Process.GetProcessesByName("DNF"))
             {
-                Status($"遊戲啟動後立即退出（退出碼 {game.ExitCode}），未找到橋接組件（單机通信\\DnfBridge.exe）。請確認遊戲包完整，或把橋接組件放到遊戲目錄旁再試。", true);
+                try
+                {
+                    p.Refresh();
+                    if (p.HasExited) continue;
+                    dnfCount++;
+                    if (p.MainWindowHandle != IntPtr.Zero) windowSeen = true;
+                }
+                catch { }
+                finally { p.Dispose(); }
+            }
+            if (windowSeen) break;
+            game.Refresh();
+            if (game.HasExited && dnfCount == 0)
+            {
+                Status($"遊戲啟動後立即退出（退出碼 {game.ExitCode}），無遊戲窗口。請截圖此狀態欄回報，並確認遊戲目錄完整。", true);
                 return;
             }
             Status($"等待遊戲窗口…（{clock.Elapsed.TotalSeconds:0} 秒）");
             await Task.Delay(500);
         }
+        if (!windowSeen)
+        {
+            Status("60 秒內未看到遊戲窗口，遊戲可能仍在載入；輸入法插件先跳過。", true);
+            return;
+        }
+        Status($"遊戲窗口已打開（{account}），正在載入輸入法插件…");
         await Task.Run(() => ImePlugin.TryLoad(clientDir, gameExe,
             msg => { try { BeginInvoke(() => Status(msg)); } catch { } }));
-    }
-
-    // 在遊戲目錄、登入器目錄及其上層目錄附近搜尋橋接組件（深度有限，
-    // 只找已知相對位置與兩層子目錄，避免全碟掃描）。
-    private static string? FindBridge(string clientDir)
-    {
-        string[] rel =
-        {
-            "DnfBridge.exe", @"单机通信\DnfBridge.exe", @"程序\单机通信\DnfBridge.exe",
-            @"单机版本\单机通信\DnfBridge.exe", @"服务端\单机通信\DnfBridge.exe",
-        };
-        var roots = new List<string>();
-        foreach (var start in new[] { clientDir, AppContext.BaseDirectory })
-        {
-            var dir = new DirectoryInfo(start);
-            for (int i = 0; i < 4 && dir != null; i++, dir = dir.Parent)
-                if (!roots.Contains(dir.FullName)) roots.Add(dir.FullName);
-        }
-        foreach (var root in roots)
-            foreach (var r in rel)
-            {
-                try { var p = Path.GetFullPath(Path.Combine(root, r)); if (File.Exists(p)) return p; } catch { }
-            }
-        foreach (var root in roots)
-        {
-            try
-            {
-                foreach (var d in Directory.EnumerateDirectories(root))
-                {
-                    var p = Path.Combine(d, "DnfBridge.exe");
-                    if (File.Exists(p)) return p;
-                    foreach (var d2 in Directory.EnumerateDirectories(d))
-                    {
-                        p = Path.Combine(d2, "DnfBridge.exe");
-                        if (File.Exists(p)) return p;
-                    }
-                }
-            }
-            catch { }
-        }
-        return null;
-    }
-
-    private async Task<bool> LaunchViaBridgeAsync(string bridge, string clientDir, string account)
-    {
-        string bridgeDir = Path.GetDirectoryName(bridge)!;
-        // 寫橋接組件設定：頻道地址指向伺服器（地址不顯示在介面）。
-        try
-        {
-            string configDir = Path.Combine(bridgeDir, "Config");
-            Directory.CreateDirectory(configDir);
-            string config = Path.Combine(configDir, "launcher.json");
-            JsonElement root = default;
-            if (File.Exists(config))
-            {
-                try { root = JsonDocument.Parse(File.ReadAllText(config)).RootElement.Clone(); } catch { }
-            }
-            var dict = new Dictionary<string, object?>();
-            if (root.ValueKind == JsonValueKind.Object)
-                foreach (var prop in root.EnumerateObject()) dict[prop.Name] = prop.Value.Clone();
-            dict["serverAddress"] = $"{ServerConfig.Host}:{ServerConfig.ChannelPort}";
-            File.WriteAllText(config, JsonSerializer.Serialize(dict, new JsonSerializerOptions { WriteIndented = true }));
-        }
-        catch (Exception ex) { Status("寫入橋接組件設定失敗：" + ex.Message, true); return false; }
-
-        int localPort;
-        using (var l = new TcpListener(IPAddress.Loopback, 0)) { l.Start(); localPort = ((IPEndPoint)l.LocalEndpoint).Port; }
-        var psi = new ProcessStartInfo(bridge)
-        {
-            UseShellExecute = false, WorkingDirectory = bridgeDir,
-            CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden
-        };
-        psi.ArgumentList.Add("--port");
-        psi.ArgumentList.Add(localPort.ToString());
-        string multi = Path.Combine(clientDir, "100Plugins", "MultiInstance", "MultiInstance.ini");
-        if (File.Exists(multi) && GetPrivateProfileIntW("MultiInstance", "Enabled", 0, multi) == 1)
-            psi.Environment["DNF_MULTI_CLIENT"] = "1";
-        else
-            psi.Environment.Remove("DNF_MULTI_CLIENT");
-        var comp = Process.Start(psi) ?? throw new IOException("無法啟動橋接組件。");
-
-        using var local = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false, UseCookies = false })
-        {
-            BaseAddress = new Uri($"http://127.0.0.1:{localPort}/"), Timeout = TimeSpan.FromSeconds(15)
-        };
-        bool ready = false;
-        var sw = Stopwatch.StartNew();
-        while (sw.Elapsed < TimeSpan.FromSeconds(12) && !comp.HasExited)
-        {
-            try
-            {
-                using var ping = await local.GetAsync("api/ping");
-                if (ping.IsSuccessStatusCode && IsOk(JsonDocument.Parse(await ping.Content.ReadAsStringAsync()).RootElement)) { ready = true; break; }
-            }
-            catch { }
-            Status($"等待橋接組件就緒…（{sw.Elapsed.TotalSeconds:0} 秒）");
-            await Task.Delay(300);
-        }
-        if (!ready)
-        {
-            Status(comp.HasExited ? $"橋接組件啟動後立即結束（退出碼 {comp.ExitCode}）。" : "橋接組件未就緒（等待逾時）。", true);
-            return false;
-        }
-        var payload = JsonSerializer.Serialize(new { clientDir, account, host = ServerConfig.Host, port = ServerConfig.ChannelPort });
-        using var body = new StringContent(payload, Encoding.UTF8);
-        body.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-        using var resp = await local.PostAsync("api/launch", body);
-        bool ok = resp.IsSuccessStatusCode && IsOk(JsonDocument.Parse(await resp.Content.ReadAsStringAsync()).RootElement);
-        if (!ok) Status($"橋接組件拒絕啟動遊戲（HTTP {(int)resp.StatusCode}）。請查看橋接組件旁 Logs\\launcher.log。", true);
-        return ok;
     }
 
     [DllImport("kernel32.dll", EntryPoint = "GetPrivateProfileIntW", CharSet = CharSet.Unicode, ExactSpelling = true)]
