@@ -131,14 +131,14 @@ public sealed partial class GameServer
         // rank at body 5/13/21. Parse field by field.
         var info=Packets.GuildInfo(view,online:1);
         int at=0;
-        string Dstr(){int n=BitConverter.ToInt32(info,at);at+=4;
+        string ReadDstr(){int n=BitConverter.ToInt32(info,at);at+=4;
             string v=System.Text.Encoding.GetEncoding(54936).GetString(info,at,n);at+=n;return v;}
-        Check(Dstr()=="测试公会","info-name");
+        Check(ReadDstr()=="测试公会","info-name");
         at+=2;Check(BitConverter.ToUInt16(info,at)==1,"info-members");at+=3;
-        Dstr();at+=3+4+4;
-        Check(Dstr()=="会长"&&Dstr()=="会长","info-master-twice");
+        ReadDstr();at+=3+4+4;
+        Check(ReadDstr()=="会长"&&ReadDstr()=="会长","info-master-twice");
         Check(BitConverter.ToUInt16(info,at)==1,"info-online");at+=2;
-        Check(Dstr()=="简介","info-promotion-intro");
+        Check(ReadDstr()=="简介","info-promotion-intro");
         // ACK737 detail tail: rank/created/capacity + reform class/level.
         var detail=GuildApplicationPackets.Details(entry,rank:7);
         Check(BitConverter.ToUInt32(detail,detail.Length-18)==7
