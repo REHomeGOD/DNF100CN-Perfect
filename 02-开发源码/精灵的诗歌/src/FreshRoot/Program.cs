@@ -106,6 +106,12 @@ public static class Program
 				Console.WriteLine(hellTest);
 				return hellTest.Contains(" PASS ") ? 0 : 1;
 			}
+			case "pickup-broadcast-selftest":
+			{
+				string broadcastTest = GameServer.PickupBroadcastSelfTest();
+				Console.WriteLine(broadcastTest);
+				return broadcastTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "auto-pickup-selftest":
 			{
 				string pickupTest = GameServer.AutoPickupSelfTest();

@@ -119,6 +119,7 @@ input:disabled,select:disabled{background:#f1f5f9;color:#94a3b8}
       <button class="tab" data-pane="pane-gear">裝備強化打造</button>
       <button class="tab" data-pane="pane-guild">滿級公會管理</button>
       <button class="tab" data-pane="pane-sys">活動、帳號與系統</button>
+      <button class="tab" data-pane="pane-broadcast">拾取播報</button>
     </nav>
 
     <section id="pane-items" class="pane active">
@@ -333,6 +334,36 @@ input:disabled,select:disabled{background:#f1f5f9;color:#94a3b8}
         <div id="ev-box" class="scroll-box" style="max-height:260px;padding:8px">點擊「讀取活動清單」檢視目前活動設定。</div>
       </div>
     </section>
+    <section id="pane-broadcast" class="pane">
+      <div class="card">
+        <h3>拾取播報 <span><button id="btn-bc-load" class="sm" type="button">重新整理</button> <button id="btn-bc-test" class="sm pri" type="button">發送測試播報</button></span></h3>
+        <div class="hint" style="margin-bottom:10px">玩家在副本中拾取到達品級的物品時，以世界喇叭向全服播報；可附帶可點擊的物品連結。保存後立即生效，不需要重啟服務端。</div>
+        <div id="bc-msg" class="hint" style="margin-bottom:10px"></div>
+        <h3>播報開關與品級</h3>
+        <div class="row" style="gap:18px;flex-wrap:wrap">
+          <label><input id="bc-enabled" type="checkbox" checked> 啟用拾取播報（總開關）</label>
+          <label><input id="bc-link" type="checkbox" checked> 帶物品連結（喇叭內可點擊查看裝備）</label>
+          <label><input id="bc-artifact" type="checkbox"> 神器（品級 3）</label>
+          <label><input id="bc-epic" type="checkbox" checked> 史詩／勇者（品級 4-5）</label>
+          <label><input id="bc-legend" type="checkbox" checked> 傳說（品級 6）</label>
+          <label><input id="bc-mythic" type="checkbox" checked> 神話（品級 7）</label>
+        </div>
+        <div class="hint" style="margin:8px 0">默認只開啟史詩/勇者、傳說、神話；神器需自行勾選，低於神器的品級不會播報。金幣拾取不播報。</div>
+        <h3>播報文案</h3>
+        <label class="field">模板<textarea id="bc-template" rows="3" style="width:100%;box-sizing:border-box">恭喜玩家 {player} 在副本 [{dungeon}·{difficulty}] 中获得 [{item}]</textarea></label>
+        <div class="hint" style="margin:8px 0">可用佔位符：{player} 角色名、{dungeon} 副本名、{difficulty} 難度、{item} 物品名。啟用物品連結時模板中需保留 [{item}]。</div>
+        <div class="row"><button id="btn-bc-save" class="pri" style="margin-left:auto" type="button">保存設定</button></div>
+      </div>
+      <div class="card">
+        <h3>最近播報</h3>
+        <div class="scroll-box">
+          <table>
+            <thead><tr><th>時間</th><th>角色</th><th>物品</th><th>品級</th><th>副本</th><th>形式</th><th>送達</th><th>文案</th></tr></thead>
+            <tbody id="bc-recent"><tr><td colspan="8" class="hint">點擊「重新整理」讀取最近播報。</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
   </main>
 </div>
 
@@ -375,6 +406,7 @@ document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('.pane').forEach(x=>x.classList.remove('active'));
   b.classList.add('active'); $(b.dataset.pane).classList.add('active');
   if(b.dataset.pane==='pane-guild') loadGuilds();
+  if(b.dataset.pane==='pane-broadcast') loadBroadcast();
 });
 
 async function refreshAll(){
@@ -782,6 +814,40 @@ window.saveEvents = async () => {
     const r = await gm('events-update', {revision:evState.revision, masterEnabled:$('ev-master').checked, changes});
     evState = r.data;
     toast('活動設定已儲存');
+  }catch(e){ toast(e.message,'err'); }
+};
+
+
+async function loadBroadcast(){
+  try{
+    const r=await gm('pickup-broadcast-status',{});
+    const d=r.data||{};
+    $('bc-enabled').checked=!!d.enabled;
+    $('bc-link').checked=!!d.link;
+    $('bc-artifact').checked=!!d.artifact;
+    $('bc-epic').checked=!!d.epicBrave;
+    $('bc-legend').checked=!!d.legend;
+    $('bc-mythic').checked=!!d.mythic;
+    if(d.template) $('bc-template').value=d.template;
+    const list=d.recent||[];
+    $('bc-recent').innerHTML=list.length?list.map(e=>'<tr><td>'+esc(e.time)+'</td><td>'+esc(e.player)+'</td><td>'+esc(e.item)+'</td><td>'+(e.rarity>=0?e.rarity:'—')+'</td><td>'+esc(e.dungeon)+'·'+esc(e.difficulty)+'</td><td>'+esc(e.form)+'</td><td>送達 '+e.delivered+' 人</td><td>'+esc(e.text)+'</td></tr>').join(''):'<tr><td colspan="8" class="hint">尚無播報紀錄（重啟服務端後清空）。</td></tr>';
+  }catch(e){ toast(e.message,'err'); }
+}
+$('btn-bc-load').onclick=loadBroadcast;
+$('btn-bc-save').onclick=async()=>{
+  try{
+    await gm('pickup-broadcast-update',{enabled:$('bc-enabled').checked,link:$('bc-link').checked,artifact:$('bc-artifact').checked,epicBrave:$('bc-epic').checked,legend:$('bc-legend').checked,mythic:$('bc-mythic').checked,template:$('bc-template').value});
+    $('bc-msg').textContent='設定已保存，立即生效。';
+    toast('拾取播報設定已保存');
+    loadBroadcast();
+  }catch(e){ toast(e.message,'err'); }
+};
+$('btn-bc-test').onclick=async()=>{
+  try{
+    const r=await gm('pickup-broadcast-test',{});
+    $('bc-msg').textContent='已向 '+((r.data&&r.data.delivered)||0)+' 名在線角色發送測試播報。';
+    toast('測試播報已發送');
+    loadBroadcast();
   }catch(e){ toast(e.message,'err'); }
 };
 

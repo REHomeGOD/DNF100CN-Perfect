@@ -21,6 +21,7 @@ public sealed partial class GameServer {
   if(await PickModCoinAsync(stream,s,body)) return true;
   if(body.Length<4)return s.MiangRun!=null || IsStoryDropRoom(s)||WatcherDungeons.Handles(s.DungeonId)||Sanctuary.Handles(s.DungeonId)||StormLane.Is(s.DungeonId);if(!s.GroundDrops.TryGetValue(BitConverter.ToUInt32(body,0),out var drop)){if(s.MiangRun==null && !IsStoryDropRoom(s) && !WatcherDungeons.Handles(s.DungeonId) && s.DungeonId!=100000151u && !Sanctuary.Handles(s.DungeonId) && !StormLane.Is(s.DungeonId))return false;await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-unknown43");return true;}
   if(s.Phase!="Dungeon"||s.Selected==null||s.Account!=s.Selected.AccountId||drop.Map!=s.MapId)return true;
+  bool wasPicked=drop.Picked;
   if(drop.Item==JewelPouch && !drop.Picked && (!CurrentPlayer(s) ||
      drop.Count!=1 || !VisibleTogether(4181))){
    await SendAsync(stream,s,1,43,Packets.Fail(22),"jewel-pouch-expired43");return true;
@@ -127,7 +128,11 @@ public sealed partial class GameServer {
     }
    }
    s.GroundDrops[drop.Key]=drop;}
-  await SendAsync(stream,s,1,43,new byte[]{1},"ground-pick43");await SendAsync(stream,s,0,39,Packets.GroundPicked(drop,(ushort)s.Selected.Id,drop.Slot),"ground-remove39");return true;
+  await SendAsync(stream,s,1,43,new byte[]{1},"ground-pick43");await SendAsync(stream,s,0,39,Packets.GroundPicked(drop,(ushort)s.Selected.Id,drop.Slot),"ground-remove39");
+  // 拾取播報：本次新拾取（入帳前未 Picked）才播，重複 C43 不重播；
+  // 金幣/低品級/總開關在 MaybePickupBroadcastAsync 內判定。
+  if(!wasPicked && drop.Picked) await MaybePickupBroadcastAsync(s,drop);
+  return true;
  }
  // The native movie result grants the saved draw automatically. If any
  // tab is full the same receipt stays pending for town/login recovery.

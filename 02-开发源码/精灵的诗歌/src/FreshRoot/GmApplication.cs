@@ -39,6 +39,12 @@ public sealed class GmApplication
     {
 		switch (operation)
 		{
+		case "pickup-broadcast-status":
+            return _game.PickupBroadcastStatus();
+        case "pickup-broadcast-update":
+            return _game.PickupBroadcastUpdate(payload);
+        case "pickup-broadcast-test":
+            return await _game.PickupBroadcastTestAsync();
 		case "events-status":
             return _game.Activities.Read();
         case "events-update":

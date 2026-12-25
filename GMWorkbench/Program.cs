@@ -489,7 +489,7 @@ namespace GMWorkbench
         private static readonly HashSet<string> ReadOnlyOps = new HashSet<string>
         {
             "status", "characters", "fatigue-status", "gold-status", "cera-status",
-            "quests", "inbox", "gm-counts", "gm-gear", "gm-history", "events-status", "duel-status",
+            "quests", "inbox", "gm-counts", "gm-gear", "gm-history", "events-status", "duel-status", "pickup-broadcast-status",
         };
 
         private static object DispatchGm(JsonElement body, string actor)
@@ -602,6 +602,13 @@ namespace GMWorkbench
             {
                 case "status": return _store.StatusData();
                 case "characters": return _store.CharactersData();
+                case "pickup-broadcast-status":
+                case "pickup-broadcast-update":
+                case "pickup-broadcast-test":
+                    // 拾取播報設定與發送都在遊戲服進程內，離線無法代辦，
+                    // 也不走停服寫入（設定檔由遊戲服持有）。
+                    throw new InvalidDataException(
+                        "GM 熱更新通道不可用，拾取播報需遊戲服在線才能讀取/保存/測試，請等遊戲服啟動後再試。");
                 case "events-status": return _store.EventsData();
                 case "events-update": return _store.EventsUpdateOp(payload, actor);
                 case "fatigue": return _store.FatigueOp(payload, actor);
