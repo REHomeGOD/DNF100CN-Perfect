@@ -40,6 +40,28 @@ public sealed partial class GameServer
     }
     private const int PartyDoorWaitSeconds = 60;
 
+    // Settlement return: after the clear, the leader's confirmed C72
+    // town-bound choice (1 select dungeon / 2 town / 3, the choices the
+    // generic case-72 sends to town; 0 is retry/continue and stays on its
+    // own branches) or a post-settlement C42 exit pulls every member who
+    // cleared the same dungeon back to town with the leader. A member
+    // returning first is not the leader, so nobody is pulled. Preview
+    // (body[0]==2) never moves anyone.
+    internal static bool PartyLeaderReturn(bool leader, ushort op, byte[] body,
+        bool published, bool inDungeon)
+    {
+        if (!leader || !published || !inDungeon) return false;
+        if (op == 42) return body.Length == 0;
+        return op == 72 && body.Length is 2 or 3 && body[0] == 1 &&
+            body[1] is >= 1 and <= 3;
+    }
+    // A follower must still be in the cleared dungeon with a settlement
+    // of their own to finish; members already in town (returned first),
+    // in another dungeon, or who never cleared are left alone.
+    internal static bool PartyReturnFollower(bool inDungeon, bool sameDungeon,
+        bool settled, bool specialRun)
+        => inDungeon && sameDungeon && settled && !specialRun;
+
     public static string PartyDungeonSelfTest()
     {
         var okMembers = new[] { (true, true, 100), (true, true, 50) };
@@ -73,14 +95,33 @@ public sealed partial class GameServer
         bool soloBorrowedDenied = !StoryRouteDoors.CanMove(borrower, route, route.Rooms[1]);
         borrower.PartyId = 1;
         bool jumpDenied = !StoryRouteDoors.CanMove(borrower, route, route.Rooms[2]);
+        // Settlement return follow: leader C72 choice 1/2/3 and C42 pull
+        // the party; member-first, preview, retry choice 0 and an
+        // unpublished leader never do. Followers must be settled in the
+        // same dungeon; already-town / unsettled / elsewhere stay put.
+        bool leaderReturn = PartyLeaderReturn(true, 72, new byte[] { 1, 2, 1 }, true, true)
+            && PartyLeaderReturn(true, 72, new byte[] { 1, 1 }, true, true)
+            && PartyLeaderReturn(true, 42, Array.Empty<byte>(), true, true);
+        bool memberReturnSolo = !PartyLeaderReturn(false, 72, new byte[] { 1, 2, 1 }, true, true)
+            && !PartyLeaderReturn(false, 42, Array.Empty<byte>(), true, true);
+        bool previewRetrySolo = !PartyLeaderReturn(true, 72, new byte[] { 2, 2, 1 }, true, true)
+            && !PartyLeaderReturn(true, 72, new byte[] { 1, 0, 1 }, true, true)
+            && !PartyLeaderReturn(true, 72, new byte[] { 1, 2, 1 }, false, true)
+            && !PartyLeaderReturn(true, 42, new byte[] { 1 }, true, true);
+        bool followerGate = PartyReturnFollower(true, true, true, false)
+            && !PartyReturnFollower(false, true, true, false)
+            && !PartyReturnFollower(true, true, false, false)
+            && !PartyReturnFollower(true, false, true, false)
+            && !PartyReturnFollower(true, true, true, true);
         bool pass = ok && nonLeader && offline && notTown && notHere && tired && freeOk && move
-            && borrowedDoor && soloBorrowedDenied && jumpDenied;
-        return $"party-dungeon-selftest {(pass ? "PASS" : "FAIL")} ok={ok} nonLeader={nonLeader} offline={offline} notTown={notTown} notHere={notHere} tired={tired} freeOk={freeOk} move={move} borrowedDoor={borrowedDoor} soloBorrowedDenied={soloBorrowedDenied} jumpDenied={jumpDenied}";
+            && borrowedDoor && soloBorrowedDenied && jumpDenied
+            && leaderReturn && memberReturnSolo && previewRetrySolo && followerGate;
+        return $"party-dungeon-selftest {(pass ? "PASS" : "FAIL")} ok={ok} nonLeader={nonLeader} offline={offline} notTown={notTown} notHere={notHere} tired={tired} freeOk={freeOk} move={move} borrowedDoor={borrowedDoor} soloBorrowedDenied={soloBorrowedDenied} jumpDenied={jumpDenied} leaderReturn={leaderReturn} memberReturnSolo={memberReturnSolo} previewRetrySolo={previewRetrySolo} followerGate={followerGate}";
     }
 
     private async Task<bool> RouteOrdinaryPartyAsync(Stream stream, GameSession s, string remote, ushort op, byte[] body)
     {
-        if (_specialDispatch.Value == s || op is not (16 or 45 or 39)) return false;
+        if (_specialDispatch.Value == s || op is not (16 or 45 or 39 or 72 or 42)) return false;
         if (s.PartyId == 0 || s.SpecialRunPartyId != 0 || s.SpecialRunKind != 0 || s.MiangRun != null) return false;
         if (!CurrentPlayer(s) || DuelChannel(s) || IsAnyRaidChannel(s)) return false;
         var roster = _parties.Members(s.PartyId);
@@ -92,6 +133,7 @@ public sealed partial class GameServer
             bool leader = party.Length > 0 && party[0] == s;
             if (op == 16) return await OrdinaryPartyEnterAsync(stream, s, remote, body, roster.Count, party, leader);
             if (op == 45) return await OrdinaryPartyMoveAsync(stream, s, remote, body);
+            if (op is 72 or 42) return await OrdinaryPartyReturnAsync(stream, s, remote, op, body, roster);
             // C39: only fan out while the whole party shares this room; a
             // member who left or desynced keeps the existing solo handling.
             if (party.Length != roster.Count || party.Any(p =>
@@ -100,6 +142,109 @@ public sealed partial class GameServer
             return true;
         }
         finally { _partyGate.Release(); }
+    }
+
+    // Solo-run states keep their own settlement/exit handling, as in
+    // OrdinaryPartyMoveAsync; a party roster alone does not make them
+    // ordinary party dungeons.
+    private static bool PartySoloRunState(GameSession p)
+        => p.Altar != null || p.SoulRush != null || p.Grave != null || p.Land != null ||
+           p.Dazzle != null || p.SoulTournament != null || p.ForestRun != null ||
+           p.GrowthRun != null || p.AccelerationRun != null;
+
+    // Finish one member's own settlement before they are pulled to town:
+    // publish it if their C46 never arrived (lag/AFK on the result
+    // board), then claim the free card (with the linked lower card) even
+    // if they never opened the card layout. Returns a skip reason, or
+    // null when their rewards are secured. A member who cannot finish
+    // (settlement save failed, bag full) is left in the dungeon to
+    // settle and return themselves instead of losing the reward.
+    private async Task<string> EnsurePartyReturnReadyAsync(GameSession p, string remote)
+    {
+        if (!p.SettlementPublished)
+        {
+            if (!p.SettlementStarted) return "not-settled";
+            await SpecialDispatchAsync(p, remote, 46, Array.Empty<byte>());
+            if (!p.SettlementPublished) return "settle-unpublished";
+        }
+        if (!p.FreeCardClaimed && p.CardEquipment != 0)
+        {
+            p.CardLayoutReady = true;
+            if (!await ClaimFreeCardAsync(p.Stream, p, "party-return", linkPaid: true))
+                return "card-unclaimed";
+            await SendCardOwnersAsync(p.Stream, p);
+        }
+        return null;
+    }
+
+    // Caller holds _partyGate. Leader settlement return pulls the whole
+    // cleared party to town; member-first return falls through to the
+    // solo case-72/42 handling and pulls nobody.
+    private async Task<bool> OrdinaryPartyReturnAsync(Stream stream, GameSession s, string remote,
+        ushort op, byte[] body, List<(string, uint)> roster)
+    {
+        bool leader = roster.Count > 0 && s.Selected != null && roster[0].Item2 == (uint)s.Selected.Id;
+        if (!PartyLeaderReturn(leader, op, body, s.SettlementPublished, s.Phase == "Dungeon"))
+            return false;
+        if (PartySoloRunState(s) || LukeNormal.Continuing(s) || RubyFloor03.Managed(s.DungeonId) ||
+            TutorialCatalog.IsTutorial(s.DungeonId) || SpecialDungeons.Find(s.DungeonId) != null)
+            return false;
+        var followers = PartySessions(s).Where(p => p != s &&
+            PartyReturnFollower(p.Phase == "Dungeon", p.DungeonId == s.DungeonId,
+                p.SettlementStarted || p.SettlementPublished,
+                p.SpecialRunKind != 0 || p.SpecialRunPartyId != 0 || p.MiangRun != null) &&
+            !PartySoloRunState(p)).ToArray();
+        if (followers.Length == 0) return false; // solo return, unchanged
+        byte choice = op == 72 ? body[1] : (byte)2;
+        // The leader's own card first: if it cannot be claimed (bag
+        // full) nobody moves, matching the solo card-full case-72.
+        if (await EnsurePartyReturnReadyAsync(s, remote) is { } leaderSkip)
+        {
+            _log.Write($"DIAG party-return-abort leader={s.Selected?.Id} party={s.PartyId} dungeon={s.DungeonId} op={op} reason={leaderSkip}");
+            if (op == 72)
+                await SendAsync(stream, s, 1, 72, new byte[] { 0, 22, 0, choice }, "party-return-card-full72");
+            await ActivityFeedbackAsync(stream, s,
+                "组队副本 · 你的结算翻牌奖励尚未领取（背包已满），全队未回城；请清理背包后再回城。");
+            return true;
+        }
+        var pulled = new List<GameSession>();
+        var skipped = new List<GameSession>();
+        foreach (var p in followers)
+        {
+            if (await EnsurePartyReturnReadyAsync(p, remote) is { } skip)
+            {
+                skipped.Add(p);
+                _log.Write($"DIAG party-return-skip char={p.Selected?.Id} party={s.PartyId} dungeon={s.DungeonId} reason={skip}");
+                await ActivityFeedbackAsync(p.Stream, p,
+                    "组队副本 · 队长已回城，你的结算奖励尚未完成（背包已满或结算未保存），请处理后自行回城，奖励不会丢。");
+                continue;
+            }
+            // Same packets as the member's own settlement return: the
+            // C72 choice ack, then the case-42 town teardown (which
+            // retries the linked lower card on exit).
+            p.PartyDoorReady = null;
+            await SendAsync(p.Stream, p, 1, 72, new byte[] { 1, 1, choice }, "party-return-ack72");
+            await SpecialDispatchAsync(p, remote, 42, Array.Empty<byte>());
+            if (p.Phase == "Town") pulled.Add(p);
+            else
+            {
+                skipped.Add(p);
+                _log.Write($"DIAG party-return-partial char={p.Selected?.Id} party={s.PartyId} dungeon={s.DungeonId} phase={p.Phase}");
+            }
+        }
+        _log.Write($"DIAG party-return leader={s.Selected?.Id} party={s.PartyId} dungeon={s.DungeonId} op={op} choice={choice} pulled=[{string.Join(",", pulled.Select(p => p.Selected?.Id))}] skipped=[{string.Join(",", skipped.Select(p => p.Selected?.Id))}]");
+        if (skipped.Count > 0)
+            await ActivityFeedbackAsync(stream, s,
+                $"组队副本 · 队员 {string.Join("、", skipped.Select(p => p.Selected?.Id))} 结算奖励尚未完成，已留在副本自行回城，其余队员已跟随回城。");
+        s.PartyDoorReady = null;
+        // Leader last, with the same ack+exit the followers got (the
+        // generic case-72 claim/ack is already done above; dispatching
+        // the original C72 could still hit its FreeCardClaimed gate on
+        // no-card maps and strand the leader after the party left).
+        if (op == 72)
+            await SendAsync(stream, s, 1, 72, new byte[] { 1, 1, choice }, "party-return-leader-ack72");
+        await SpecialDispatchAsync(s, remote, 42, Array.Empty<byte>());
+        return true;
     }
 
     private async Task<bool> OrdinaryPartyEnterAsync(Stream stream, GameSession s, string remote,
