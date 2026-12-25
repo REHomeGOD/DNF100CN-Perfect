@@ -625,12 +625,12 @@ async function loadGuilds(){
     const gs=(r.data && r.data.guilds)||[];
     $('guild-list').innerHTML = gs.length ? gs.map(g=>
       '<div style="border:1px solid var(--line);border-radius:8px;padding:12px;margin-bottom:8px;background:#f8fafc">'+
-      '<div class="row" style="justify-content:space-between"><div><b>'+esc(g.name)+'</b> <span class="badge eq">Lv.'+g.level+' · '+esc(g.tierName)+'</span></div><span class="hint">ID:'+g.id+' · 會長：'+esc(g.leaderName)+'</span></div>'+
+      '<div class="row" style="justify-content:space-between"><div><b>'+esc(g.name)+'</b> <span class="badge eq">'+esc(g.tierName)+' Lv.'+Math.max(1,Math.min(10,g.level-(g.tier-1)*10))+'（累計 '+g.level+'/50）+'</span></div><span class="hint">ID:'+g.id+' · 會長：'+esc(g.leaderName)+'</span></div>'+
       '<div class="hint" style="margin-top:4px">經驗：'+fmt(g.xp)+' / '+fmt(g.maxXp)+' · 公會資金：'+fmt(g.funds)+' / '+fmt(g.maxFunds)+' · 晶體：'+fmt(g.crystals)+' / '+fmt(g.maxCrystals)+'</div>'+
       '<div class="hint">公告：'+esc(g.notice||'（無）')+'</div>'+
       '<div class="hint" style="margin-top:4px">成員 ('+g.memberCount+')：'+(g.members||[]).map(m=>esc(m.name)+(m.isLeader?'[會長]':'')).join('、')+'</div>'+
       '</div>'
-    ).join('') : '<div class="hint">尚未建立公會，點擊下方按鈕可一鍵建立 Lv.50 滿級公會。</div>';
+    ).join('') : '<div class="hint">尚未建立公會，點擊下方按鈕可一鍵建立征服之翼 Lv.10（累計 50/50）滿級公會。</div>';
   }catch(e){ toast(e.message,'err'); }
 }
 $('btn-g-load').onclick = loadGuilds;
@@ -640,7 +640,7 @@ $('btn-g-max').onclick = async () => {
     if($('g-name').value.trim()) body.name = $('g-name').value.trim();
     if($('g-notice').value.trim()) body.notice = $('g-notice').value.trim();
     const r = await api('/api/guild/max', body);
-    toast('公會「'+r.data.name+'」已更新為 Lv.'+r.data.level+' 滿級（新加入 '+r.data.joined+' 人）');
+    toast('公會「'+r.data.name+'」已更新為累計 Lv.'+r.data.level+'/50 滿級（遊戲顯示征服之翼 Lv.10）（新加入 '+r.data.joined+' 人）');
     loadGuilds(); refreshAll();
   }catch(e){ toast(e.message,'err'); }
 };
@@ -656,7 +656,7 @@ $('btn-g-create').onclick = async () => {
     const name=$('g-new-name').value.trim();
     if(!name) throw new Error('請輸入新公會名稱');
     const r=await api('/api/guild/create',{name, leaderCharId:cid});
-    toast('已建立滿級公會「'+r.data.name+'」Lv.'+r.data.level);
+    toast('已建立滿級公會「'+r.data.name+'」累計 Lv.'+r.data.level+'/50（遊戲顯示征服之翼 Lv.10）);
     loadGuilds(); refreshAll();
   }catch(e){ toast(e.message,'err'); }
 };
