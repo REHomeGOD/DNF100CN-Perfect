@@ -29,7 +29,7 @@ public static partial class Packets
     // S737NAME/737/732, ACK1498 ranks 741/742/743, N58 S58NAME,
     // ACK140 S140NAME, actor SACTOR, directory S1446NAME/746.
     // Remove by flipping this flag once identified.
-    internal const bool GuildSentinel=true;
+    internal static readonly bool GuildSentinel=true;
     private static byte[] GuildPayload(Action<BinaryWriter> write)
     {
         using var ms=new MemoryStream();
