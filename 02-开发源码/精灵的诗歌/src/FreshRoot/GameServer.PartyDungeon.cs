@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -26,9 +27,18 @@ public sealed partial class GameServer
         if (!freeFatigue && !freeEntry && members.Any(m => m.Fatigue <= 0)) return "member-fatigue";
         return null;
     }
-    // 0 deny, 1 leader fans out to all, 2 member follows leader into target room.
-    internal static int OrdinaryPartyMoveDecision(bool leader, bool allSameRoom, bool leaderAtTarget)
-        => leader ? (allSameRoom ? 1 : 0) : (leaderAtTarget ? 2 : 0);
+    // Door readiness: C45 MOVE_MAP carries only the target grid cell, no
+    // position, so a member's own C45 is the evidence they reached that
+    // door. The party crosses only when every living member in the room
+    // has sent C45 for the same door (nobody crosses first alone). Dead
+    // members in the room do not block and are carried through; offline
+    // or elsewhere members do not block either.
+    internal static bool PartyDoorComplete((bool InRoom, bool Dead, bool Ready)[] members)
+    {
+        var required = members.Where(m => m.InRoom && !m.Dead).ToArray();
+        return required.Length > 0 && required.All(m => m.Ready);
+    }
+    private const int PartyDoorWaitSeconds = 60;
 
     public static string PartyDungeonSelfTest()
     {
@@ -44,10 +54,11 @@ public sealed partial class GameServer
             new[] { (true, true, 100), (true, true, 0) }, false, false) == "member-fatigue";
         bool freeOk = OrdinaryPartyEntryDenial(true, 2, 2,
             new[] { (true, true, 0), (true, true, 0) }, true, false) == null;
-        bool move = OrdinaryPartyMoveDecision(true, true, false) == 1
-            && OrdinaryPartyMoveDecision(true, false, false) == 0
-            && OrdinaryPartyMoveDecision(false, true, true) == 2
-            && OrdinaryPartyMoveDecision(false, true, false) == 0;
+        bool move = PartyDoorComplete(new[] { (true, false, true), (true, false, true) })
+            && !PartyDoorComplete(new[] { (true, false, true), (true, false, false) })
+            && PartyDoorComplete(new[] { (true, false, true), (true, true, false) })
+            && PartyDoorComplete(new[] { (true, false, true), (false, false, false) })
+            && !PartyDoorComplete(new[] { (true, true, false), (false, false, false) });
         // Borrowed leader route (dungeon 3, quest 3145, 76121 -> 76122):
         // borrower SirocoChainQuest=0 must still pass the door gate in a
         // party, must not pass solo, and a non-door jump stays denied.
@@ -80,7 +91,7 @@ public sealed partial class GameServer
             var party = SpecialMembers(s);
             bool leader = party.Length > 0 && party[0] == s;
             if (op == 16) return await OrdinaryPartyEnterAsync(stream, s, remote, body, roster.Count, party, leader);
-            if (op == 45) return await OrdinaryPartyMoveAsync(stream, s, remote, body, roster.Count, party, leader);
+            if (op == 45) return await OrdinaryPartyMoveAsync(stream, s, remote, body);
             // C39: only fan out while the whole party shares this room; a
             // member who left or desynced keeps the existing solo handling.
             if (party.Length != roster.Count || party.Any(p =>
@@ -189,54 +200,182 @@ public sealed partial class GameServer
         return false;
     }
 
-    private async Task<bool> OrdinaryPartyMoveAsync(Stream stream, GameSession s, string remote,
-        byte[] body, int roster, GameSession[] party, bool leader)
+    // Online roster sessions, tolerating offline members (SpecialMembers
+    // returns empty when anyone is offline, which must not block the door).
+    private GameSession[] PartySessions(GameSession s)
     {
-        if (body.Length < 2 || s.Phase != "Dungeon") return false;
-        bool allSameRoom = party.Length == roster && party.All(p =>
-            p.Phase == "Dungeon" && p.DungeonId == s.DungeonId && p.MapId == s.MapId);
-        var target = SpecialRoomAt(s, body[0], body[1]);
-        bool leaderAtTarget = !leader && party.Length > 0 && party[0].Phase == "Dungeon" &&
-            party[0].DungeonId == s.DungeonId && target.Index >= 0 && target.MapId == party[0].MapId;
-        int decision = OrdinaryPartyMoveDecision(leader, allSameRoom, leaderAtTarget);
-        if (decision == 1)
+        var sessions = new List<GameSession>();
+        foreach (var (account, id) in _parties.Members(s.PartyId))
+            if (_online.TryGetValue((int)id, out var p) && CurrentPlayer(p) &&
+                p.Account == account && p.Selected?.Id == id && p.PartyId == s.PartyId &&
+                p.GamePort == s.GamePort && p.Stream != null)
+                sessions.Add(p);
+        return sessions.ToArray();
+    }
+
+    private static bool SameDoor(GameSession p, uint party, uint dungeon, uint from, byte tx, byte ty)
+        => p.PartyDoorReady is { } r && r.Party == party && r.Dungeon == dungeon &&
+           r.From == from && r.Tx == tx && r.Ty == ty;
+
+    // Caller holds _partyGate. When every living member in the room is
+    // ready at the same door, cross together: the leader (or first ready
+    // member when the leader is dead/elsewhere) goes first under their own
+    // gates; if that move is denied nobody crosses and every held C45 is
+    // released with a fail. The rest follow with their own held C45 body,
+    // dead members are carried with the validator's body.
+    private async Task<bool> TryCompletePartyDoorAsync(GameSession anchor)
+    {
+        if (anchor.PartyId == 0) return false;
+        var party = PartySessions(anchor);
+        foreach (var waiter in party.Where(p => p.PartyDoorReady != null).ToArray())
         {
-            // Leader first under their own gates (quest/cleared). Fanning out
-            // unconditionally let a denied leader stay while members moved,
-            // or a moved leader strand denied members: either way the party
-            // desynced and peer publication black-screened the mover.
-            var before = (s.MapId, s.Room, s.Phase);
-            await SpecialDispatchAsync(s, remote, 45, body);
-            if ((s.MapId, s.Room, s.Phase) == before)
+            var key = waiter.PartyDoorReady.Value;
+            if (key.Party != anchor.PartyId) continue;
+            var inRoom = party.Where(p => p.Phase == "Dungeon" &&
+                p.DungeonId == key.Dungeon && p.MapId == key.From).ToArray();
+            bool complete = PartyDoorComplete(inRoom.Select(p => (true, p.PlayerDead,
+                SameDoor(p, key.Party, key.Dungeon, key.From, key.Tx, key.Ty))).ToArray());
+            if (!complete) continue;
+            var required = inRoom.Where(p => !p.PlayerDead).ToArray();
+            var carried = inRoom.Where(p => p.PlayerDead).ToArray();
+            var bodies = required.ToDictionary(p => p, p => p.PartyDoorReady.Value);
+            foreach (var p in inRoom) p.PartyDoorReady = null;
+            var validator = party.Length > 0 && required.Contains(party[0]) ? party[0] : required[0];
+            _log.Write($"DIAG party-door-complete party={key.Party} dungeon={key.Dungeon} from={key.From} grid={key.Tx},{key.Ty} members=[{string.Join(",", required.Select(p => p.Selected?.Id))}] carried=[{string.Join(",", carried.Select(p => p.Selected?.Id))}]");
+            var before = (validator.MapId, validator.Room, validator.Phase);
+            await SpecialDispatchAsync(validator, bodies[validator].Remote, 45, bodies[validator].Body);
+            if ((validator.MapId, validator.Room, validator.Phase) == before)
             {
-                _log.Write($"DIAG party-move-leader-denied char={s.Selected?.Id} map={s.MapId} target={target.MapId} members=[{string.Join(",", party.Select(p => $"{p.Selected?.Id}:{p.Phase}/{p.DungeonId}/{p.MapId}"))}]");
+                _log.Write($"DIAG party-door-abort validator={validator.Selected?.Id} map={validator.MapId} grid={key.Tx},{key.Ty}");
+                foreach (var p in required)
+                {
+                    await SendAsync(p.Stream, p, 1, 45, Packets.Fail(20), "party-door-abort45");
+                    await ActivityFeedbackAsync(p.Stream, p,
+                        "组队副本 · 换房条件未满足（房间未清或剧情门未开），全队未过图；清完后全队再到同一扇门前集合。");
+                }
                 return true;
             }
-            foreach (var p in party.Where(p => p != s))
+            foreach (var p in required.Where(p => p != validator))
             {
                 p.PartyMoveFanout = true;
-                try { await SpecialDispatchAsync(p, remote, 45, body); }
+                try { await SpecialDispatchAsync(p, bodies[p].Remote, 45, bodies[p].Body); }
                 finally { p.PartyMoveFanout = false; }
             }
-            var stranded = party.Where(p => p.MapId != s.MapId).Select(p => p.Selected?.Id).ToArray();
+            foreach (var p in carried)
+            {
+                p.PartyMoveFanout = true;
+                try { await SpecialDispatchAsync(p, bodies[validator].Remote, 45, bodies[validator].Body); }
+                finally { p.PartyMoveFanout = false; }
+            }
+            var stranded = inRoom.Where(p => p.MapId != validator.MapId).Select(p => p.Selected?.Id).ToArray();
             if (stranded.Length > 0)
-                _log.Write($"DIAG party-move-partial leader={s.Selected?.Id} map={s.MapId} stranded=[{string.Join(",", stranded)}] members=[{string.Join(",", party.Select(p => $"{p.Selected?.Id}:{p.Phase}/{p.DungeonId}/{p.MapId}"))}]");
+                _log.Write($"DIAG party-door-partial party={key.Party} map={validator.MapId} stranded=[{string.Join(",", stranded)}]");
             return true;
         }
-        if (decision == 2)
+        return false;
+    }
+
+    // A held C45 must not wait forever (teammate AFK, walked away, left the
+    // dungeon): release it with a fail so the client clears its pending
+    // transition and the player can push the door again.
+    private void SchedulePartyDoorExpiry(GameSession s, long at)
+    {
+        _ = Task.Run(async () =>
         {
-            _log.Write($"DIAG party-follow45 char={s.Selected?.Id} from={s.MapId} target={target.MapId} leader={party[0].Selected?.Id}");
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(PartyDoorWaitSeconds));
+                await _partyGate.WaitAsync();
+                try
+                {
+                    if (s.PartyDoorReady is not { } r || r.At != at) return;
+                    s.PartyDoorReady = null;
+                    _log.Write($"DIAG party-door-expire char={s.Selected?.Id} dungeon={r.Dungeon} from={r.From} grid={r.Tx},{r.Ty}");
+                    if (CurrentPlayer(s) && s.Phase == "Dungeon" && s.DungeonId == r.Dungeon &&
+                        s.MapId == r.From && s.Stream != null)
+                    {
+                        await SendAsync(s.Stream, s, 1, 45, Packets.Fail(20), "party-door-expire45");
+                        await ActivityFeedbackAsync(s.Stream, s,
+                            "组队副本 · 等待队友到门前超时，已取消过图；全队到同一扇门前后再一起过。");
+                    }
+                }
+                finally { _partyGate.Release(); }
+            }
+            catch (Exception ex) { _log.Write($"DIAG party-door-expire-error char={s.Selected?.Id} {ex.GetType().Name}"); }
+        });
+    }
+
+    // A member died: they no longer block the door (carried through), so a
+    // waiting party may now be complete. Caller must not hold _partyGate.
+    private async Task PartyDoorMemberDiedAsync(GameSession s)
+    {
+        if (s.PartyId == 0) return;
+        await _partyGate.WaitAsync();
+        try { s.PartyDoorReady = null; await TryCompletePartyDoorAsync(s); }
+        finally { _partyGate.Release(); }
+    }
+
+    // Caller holds _partyGate (party leave/disconnect): release the gone
+    // member's held C45 and re-check whether the rest are now complete.
+    private async Task PartyDoorMemberGoneLockedAsync(GameSession gone, GameSession anchor)
+    {
+        if (gone.PartyDoorReady != null)
+        {
+            gone.PartyDoorReady = null;
+            if (CurrentPlayer(gone) && gone.Phase == "Dungeon" && gone.Stream != null)
+                await SendAsync(gone.Stream, gone, 1, 45, Packets.Fail(20), "party-door-left45");
+        }
+        if (anchor != null) await TryCompletePartyDoorAsync(anchor);
+    }
+
+    private async Task<bool> OrdinaryPartyMoveAsync(Stream stream, GameSession s, string remote, byte[] body)
+    {
+        if (body.Length < 2 || s.Phase != "Dungeon") return false;
+        // Solo-run states keep their own room handling.
+        if (s.Altar != null || s.SoulRush != null || s.Grave != null || s.Land != null ||
+            s.SoulTournament != null || s.ForestRun != null) return false;
+        var sessions = PartySessions(s);
+        if (!sessions.Contains(s)) return false;
+        if (s.PlayerDead)
+        {
+            s.PartyDoorReady = null;
+            await SendAsync(stream, s, 1, 45, Packets.Fail(20), "party-door-dead45");
+            return true;
+        }
+        var target = SpecialRoomAt(s, body[0], body[1]);
+        bool othersAliveHere = sessions.Any(p => p != s && p.Phase == "Dungeon" &&
+            p.DungeonId == s.DungeonId && p.MapId == s.MapId && !p.PlayerDead);
+        // Follow recovery only: sole living member left in this room and a
+        // party member already stands in the target room (desync/partial).
+        if (!othersAliveHere && target.Index >= 0 && target.MapId != s.MapId &&
+            sessions.Any(p => p != s && p.Phase == "Dungeon" &&
+                p.DungeonId == s.DungeonId && p.MapId == target.MapId))
+        {
+            _log.Write($"DIAG party-follow45 char={s.Selected?.Id} from={s.MapId} target={target.MapId}");
+            s.PartyDoorReady = null;
             s.PartyMoveFanout = true;
             try { await SpecialDispatchAsync(s, remote, 45, body); }
             finally { s.PartyMoveFanout = false; }
             return true;
         }
-        // Desynced party (member left/loading/other room): keep solo handling
-        // for a leader whose party is no longer together in this dungeon.
-        if (leader && party.Any(p => p.DungeonId != s.DungeonId)) return false;
-        _log.Write($"DIAG party-move-denied char={s.Selected?.Id} leader={leader} map={s.MapId} target={target.MapId} members=[{string.Join(",", party.Select(p => $"{p.Selected?.Id}:{p.Phase}/{p.DungeonId}/{p.MapId}"))}]");
-        await SendAsync(stream, s, 1, 45, Packets.Fail(20), "party-move-denied45");
-        if (leader) await ActivityFeedbackAsync(stream, s, "组队副本 · 等全队到齐同一房间后，再由队长带队换房。");
+        // Register at this door and hold the C45 (no ack) until the whole
+        // living party in the room is ready at the same door.
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        bool already = SameDoor(s, s.PartyId, s.DungeonId, s.MapId, body[0], body[1]);
+        s.PartyDoorReady = (s.PartyId, s.DungeonId, s.MapId, body[0], body[1], now, remote, (byte[])body.Clone());
+        SchedulePartyDoorExpiry(s, now);
+        if (await TryCompletePartyDoorAsync(s)) return true;
+        if (already) return true; // refresh only, no prompt spam
+        var required = sessions.Where(p => p.Phase == "Dungeon" && p.DungeonId == s.DungeonId &&
+            p.MapId == s.MapId && !p.PlayerDead).ToArray();
+        var ready = required.Where(p => SameDoor(p, s.PartyId, s.DungeonId, s.MapId, body[0], body[1])).ToArray();
+        var missing = required.Except(ready).ToArray();
+        _log.Write($"DIAG party-door-wait char={s.Selected?.Id} party={s.PartyId} dungeon={s.DungeonId} from={s.MapId} grid={body[0]},{body[1]} target={target.MapId} ready={ready.Length}/{required.Length} missing=[{string.Join(",", missing.Select(p => p.Selected?.Id))}]");
+        await ActivityFeedbackAsync(stream, s,
+            $"组队副本 · 已到门前，等待队友到同一扇门前一起过图（{ready.Length}/{required.Length}），未到：{string.Join("、", missing.Select(p => p.Selected?.Id))}。");
+        foreach (var p in missing)
+            await ActivityFeedbackAsync(p.Stream, p,
+                $"组队副本 · 队友 {s.Selected?.Id} 已到门前，请到同一扇门前集合一起过图（{ready.Length}/{required.Length}）。");
         return true;
     }
 }

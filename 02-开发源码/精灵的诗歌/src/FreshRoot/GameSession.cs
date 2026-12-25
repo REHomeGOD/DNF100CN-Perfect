@@ -16,6 +16,10 @@ public sealed class GameSession
 	// member (or a member follows the leader); per-member room gates that
 	// the leader already satisfied must not strand this member behind.
 	internal bool PartyMoveFanout;
+	// Ordinary-party door readiness: this member reached a door and sent
+	// C45 for it; the request is held (no ack) until every living member in
+	// the room is ready at the same door, then all cross together.
+	internal (uint Party, uint Dungeon, uint From, byte Tx, byte Ty, long At, string Remote, byte[] Body)? PartyDoorReady;
     internal SoulTournament SoulTournament;
     internal int AishaHintCharacter;
     internal uint LessonMeetHintQuest;

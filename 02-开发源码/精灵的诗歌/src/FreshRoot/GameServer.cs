@@ -5269,7 +5269,7 @@ public sealed partial class GameServer
                 s.PlayerDead=true;
                 if (s.DarkRun is { Floor:0 } lostTrace) lostTrace.Fallen=true;
                 s.Land?.CancelWarp();
-                s.PotionReadyAt.Clear();s.RaidTitles?.Death(s);await PublishPlayerLifeAsync(s);}
+                s.PotionReadyAt.Clear();s.RaidTitles?.Death(s);await PublishPlayerLifeAsync(s);await PartyDoorMemberDiedAsync(s);}
             break;
         case 41:
             if (s.Grave!=null || s.ForestRun != null || s.DungeonId==DestinyCN.Dungeon)

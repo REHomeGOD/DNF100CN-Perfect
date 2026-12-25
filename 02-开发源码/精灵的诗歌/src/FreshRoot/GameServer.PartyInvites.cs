@@ -223,12 +223,14 @@ public sealed partial class GameServer
             foreach(var m in remaining)
                 if(_online.TryGetValue((int)m.Item2,out var member))
                     await SendToSessionAsync(member,0,9,NativePartyInfo(member),"party-remaining9");
+            var anchor=remaining.Select(m=>_online.TryGetValue((int)m.Item2,out var a)?a:null).FirstOrDefault(a=>a!=null);
+            await PartyDoorMemberGoneLockedAsync(s,anchor);
         }
         finally{_partyGate.Release();}
     }
     private async Task ClearPartyOnDisconnectAsync(GameSession s)
     {
-        await _partyGate.WaitAsync();try{SaveWeeklyRetry(s);foreach(var key in _invitations.Where(x=>x.Value.From==s||x.Value.To==s).Select(x=>x.Key).ToArray())_invitations.Remove(key);var left=_parties.Leave(s.PartyId,s.Account??"");s.PartyId=0;foreach(var m in left)if(_online.TryGetValue((int)m.Item2,out var member))await SendToSessionAsync(member,0,9,NativePartyInfo(member),"party-disconnect9");}finally{_partyGate.Release();}
+        await _partyGate.WaitAsync();try{SaveWeeklyRetry(s);foreach(var key in _invitations.Where(x=>x.Value.From==s||x.Value.To==s).Select(x=>x.Key).ToArray())_invitations.Remove(key);var left=_parties.Leave(s.PartyId,s.Account??"");s.PartyId=0;foreach(var m in left)if(_online.TryGetValue((int)m.Item2,out var member))await SendToSessionAsync(member,0,9,NativePartyInfo(member),"party-disconnect9");var anchor=left.Select(m=>_online.TryGetValue((int)m.Item2,out var a)?a:null).FirstOrDefault(a=>a!=null);await PartyDoorMemberGoneLockedAsync(s,anchor);}finally{_partyGate.Release();}
     }
     private byte[] NativePartyRemoval(GameSession s,uint partyId)
     {var channel=ChannelGroupId(s);var b=new List<byte>();Wire.PutU16(b,1);Wire.PutU16(b,9999);Wire.PutU16(b,(ushort)partyId);b.Add(channel.Group);b.Add(channel.Id);b.Add(0);b.Add(3);Wire.PutU16(b,0);return b.ToArray();}
