@@ -7,8 +7,11 @@ using System.Threading.Tasks;
 namespace FreshRoot;
 
 // 便利優化：刷圖掉落自動入包（用戶 2026-12-25）。
-// 裝備不限品級、金錢、材料紫品級（稀有 2）以上，掉落即由服務端代拾；
-// 史詩以上不經客戶端手動拾取，自然不彈確認框。
+// 裝備粉品級（神器 3）以下、金錢、材料紫品級（稀有 2）以上代拾；
+// 史詩（4）/傳說（6）/神話（7）裝備留地面手動拾（用戶同日改）：
+// 地面行只帶物品 ID，客戶端依 PVF 品級原生觸發史詩閃光（光柱），
+// 服務端無閃光包可送；此前 0.35 秒代拾移除，閃光來不及播。
+// 留地面後閃光原生播放，手動拾取走原生流程（史詩確認框照原生）。
 // 實作點：N38 地面掉落包發出後，解析其中地面物件，逐件複用既有
 // HandleDungeonPickupAsync（與一鍵拾取快捷同一路徑，含各特殊掉落的
 // 專屬校驗與入帳回執），背包滿則物品留地面並提示一次。
@@ -82,13 +85,15 @@ public sealed partial class GameServer
         if (item is RubyFloor03.NormalStone or RubyFloor03.BrightStone or KnightFragment03)
             return false;
         if (QuestCollectionDrops.IsQuestItem(item)) return false;
-        // 裝備不限品級：可穿戴位、裝備欄、符文/護石、寵物欄、辟邪玉/司南。
+        // 裝備粉品級以下代拾：可穿戴位、裝備欄、符文/護石、寵物欄、
+        // 辟邪玉/司南。史詩 4/勇者 5/傳說 6/神話 7 留地面閃光手動拾；
+        // 品級不明（-1）維持代拾，避免漏拾普通裝備。
         if (EquipmentMetadata.WornSlot(item) >= 0 || QuestRewards.IsEquipment(item) ||
             CharStore.CategoryRange(item).Start == 9 ||
             CharStore.IsRune(item) || CharStore.IsTalisman(item) ||
             CharStore.IsPetTabItem(item) ||
             JadeInventory.IsJade(item) || JadeInventory.IsCompass(item))
-            return true;
+            return KnownItemRarity(item) < 4;
         // 怪物卡片（專家欄）全為紫品級以上，同樣不在拍賣池/禮盒定義，
         // 品級查不到會留地面，整類代拾（含魂卡 3779-3792）。
         if (EnchantCards.Items.ContainsKey(item) || item is >= 3779 and <= 3792)
@@ -173,8 +178,9 @@ public sealed partial class GameServer
         Check("white-gear", AutoPickupEligible(10018));   // rarity 0 可穿戴
         Check("blue-gear", AutoPickupEligible(10019));    // rarity 1
         Check("purple-gear", AutoPickupEligible(10020));  // rarity 2
-        Check("epic-gear", AutoPickupEligible(10114));    // rarity 4 史詩不彈確認代拾
-        Check("mythic-gear", AutoPickupEligible(100050897)); // rarity 7
+        Check("pink-gear", AutoPickupEligible(10021));    // rarity 3 神器仍代拾
+        Check("epic-gear-stays", !AutoPickupEligible(10114)); // rarity 4 史詩留地面閃光
+        Check("mythic-gear-stays", !AutoPickupEligible(100050897)); // rarity 7 神話留地面
         Check("guidance-stone-material", AutoPickupEligible(10312874)); // 材料欄 品級3
         Check("plain-material-stays", !AutoPickupEligible(3028)); // 白/藍材料留地面
         // 經典紫材料（2026-12-25 截圖留地面實證 3052/3332，同類整批）：
