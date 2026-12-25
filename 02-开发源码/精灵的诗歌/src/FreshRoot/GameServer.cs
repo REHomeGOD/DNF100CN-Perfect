@@ -196,8 +196,10 @@ public sealed partial class GameServer
 				{
 					int peerId = (session.Peer = Interlocked.Increment(ref _peerCounter));
 					session.IsLoopback = IPAddress.IsLoopback(((IPEndPoint)client.Client.RemoteEndPoint).Address);
-            // 单机连接的选图确认、首房和放行需要立即发出，不能等下一次小包。
-            if (session.IsLoopback) client.NoDelay = true;
+            // 小包（接任/完成 ACK、561/342/21 投影）必須立即發出：
+            // 遠端連線若開 Nagle，會等客戶端延遲 ACK（40-200ms）才送下一包，
+            // 表現為接任/完成偶爾停一下才出來。loopback 與遠端一律 NoDelay。
+            client.NoDelay = true;
 					session.Account = null;
 					session.Authed = false;
                     session.LoginClient = SoloLogin.GameClient(client.Client);
@@ -248,6 +250,8 @@ public sealed partial class GameServer
 			}
 			finally
 			{
+				// 斷線即落盤，debounce 窗口不跨會話。
+				_store.FlushPendingSave();
                 RememberPublicTown(session);
                 try { await RecordFestivalTimeAsync(session,leaving:true); }
                 catch (Exception ex) { _log.Write("event-playtime-close "+ex.GetType().Name); }
@@ -303,14 +307,18 @@ public sealed partial class GameServer
                 return;
             }
 			_log.LogOp("S2C", "game", op, body.Length, what + (compressed ? " compressed seq=0" : $" seq={num}"));
-			await stream.WriteAsync(array);
             // Keep the two notifications together, including on a channel change.
+            // 561+342 合併一次寫入，少一次系統呼叫與小包等待。
             if (completed != null)
             {
                 byte[] snapshot = Wire.EncodeServer(0, 342, 0, completed, compressed: true);
                 _log.LogOp("S2C", "game", 342, completed.Length, completedTag + " compressed seq=0");
-                await stream.WriteAsync(snapshot);
+                byte[] both = new byte[array.Length + snapshot.Length];
+                array.CopyTo(both, 0);
+                snapshot.CopyTo(both, array.Length);
+                await stream.WriteAsync(both);
             }
+            else await stream.WriteAsync(array);
 		}
 		finally
 		{

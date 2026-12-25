@@ -180,6 +180,13 @@ public static partial class QuestCatalog
         ThirdAwakeningEntry(row, id)
         || !ById.Value.TryGetValue(id, out var q) || RequirementsMet(q, EffectiveCompleted(row).ToHashSet());
 
+    // 同 RequirementsMet(row,id)，但完成集合由呼叫端算好傳入。
+    // Available 全表掃描時逐任務重建集合曾耗時約60ms（2639候選×1500完成）。
+    private static bool RequirementsMet(CharRow row, Quest q, HashSet<uint> completed) =>
+        (q.Id == 12313 && row.Level >= 100 && (CharStore.GetGrowType(row) >> 4) == 2
+            && !completed.Contains(12313u) && !completed.Contains(6413u))
+        || RequirementsMet(q, completed);
+
     // This gate only controls new offers. Expiration must not erase a quest
     // that the player had accepted, or add it to their completed list.
     private static bool OpenForOffer(Quest q, IReadOnlySet<ushort> events,
@@ -249,7 +256,7 @@ public static partial class QuestCatalog
             !OpenForOffer(q, activities.VisibleEventIds().ToHashSet(), CharStore.UnlockedStoryBooks(row), dungeonEntry))) return false;
         return EpicQuests.CanUseStep(id,active,completed) && EpicQuests.DailyAvailable(id,active,completed)
             && (active.Contains(id)
-            || (InOfferRange(row.Level, q, completed, dungeonEntry) && RequirementsMet(row, q.Id)));
+            || (InOfferRange(row.Level, q, completed, dungeonEntry) && RequirementsMet(row, q, completed)));
     }
     // 任務鏈後繼表（Previous/OtherPrevious 反向），供完成位圖判斷
     // 加速通行標記是否落在正在進行的任務鏈後面。
@@ -317,17 +324,19 @@ public static partial class QuestCatalog
         var blade = BladeSongRestrictions.Parse(row);
         // 20698-20701 決鬥稱號任務在客戶端 PVF 無名稱, 投影到可接列表會顯示
         // 空名「角色」任務; 只保留愛莎旁聊天接取路徑, 不進可接投影。
+        // 便宜的職業/資格判定先行，短路掉大半候選再做前置鏈檢查。
         var offered = Quests.Value.Where(q => q.Id is not (>=20698 and <=20701)
-            && !complete.Contains(q.Id) && !EpicQuests.IsSubOfCompletedParent(q.Id,complete)
+            && !complete.Contains(q.Id)
+            && CharacterEligible(row, q, grow) && FactionQuests.Visible(row, q.Id)
+            && BladeSongRestrictions.AllowsQuest(blade,row.Level,q.Id)
+            && !EpicQuests.IsSubOfCompletedParent(q.Id,complete)
             && (!Sanctuary.Quest(q.Id) || Sanctuary.Unlocked(q.Id,sanctuaryWeek))
             && EpicQuests.CanUseStep(q.Id,accepted,complete)
             && EpicQuests.DailyAvailable(q.Id,accepted,complete)
             && (accepted.Contains(q.Id) || (InOfferRange(row.Level, q, complete, false)
                 && OpenForOffer(q, events, books, false) && !q.Excluded.Any(accepted.Contains)
                 && !(NorthmyreChoice(q.Id) && accepted.Any(NorthmyreChoice))
-                && q.Grade != "`[invisible]`" && q.Grade != "`[system]`" && RequirementsMet(row, q.Id)))
-            && CharacterEligible(row, q, grow) && FactionQuests.Visible(row, q.Id)
-            && BladeSongRestrictions.AllowsQuest(blade,row.Level,q.Id))
+                && q.Grade != "`[invisible]`" && q.Grade != "`[system]`" && RequirementsMet(row, q, complete))))
             .Select(q=>q.Id).ToList();
         // 手冊候選（N21）必須包含全部已接任務，客戶端才會把 N561 的
         // 已接狀態顯示出來。事件活動關閉、聖域週次未開、資格變化只
@@ -534,6 +543,44 @@ public static partial class QuestCatalog
         if (badAction || GameServer.TryParseStoryBookAction(bookBody,out _,out _))
             throw new InvalidOperationException("quest-selftest FAIL story-book507-reject");
         return "quest-selftest PASS accepted-projection event/sanctuary/ineligible/bitmap siroco-dup-ack-only sanctuary-bhan-inn sanctuary-handin-town hunt-remaining-packed sanctuary-hunt-targets sanctuary-closed bitmap-successor village-elevator-76384 minette-dual-anchor fragment-topup story-book507";
+    }
+
+    // 接任/完成投影耗時量測（合成滿級角色：已完成約1500、已接20）。
+    // 只印耗時不判 PASS/FAIL，供優化前後對比；不碰真存檔。
+    internal static string PerfSelfTest()
+    {
+        string dir = Path.Combine(Path.GetTempPath(),
+            "quest-perf-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var activities = new ActivityControl(dir);
+            var completed = string.Join(",", Enumerable.Range(3000, 1500));
+            var accepted = string.Join(",", Enumerable.Range(12000, 20));
+            var row = new CharRow(1, "perf", 0, "quest-perf", 100, 0,
+                "{\"grow_type\":49,\"accepted_quests\":[" + accepted +
+                "],\"completed_quests\":[" + completed + "]}");
+            string Bench(string name, Func<object> run)
+            {
+                run();
+                var times = new List<double>();
+                for (int i = 0; i < 50; i++)
+                {
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    run();
+                    times.Add(sw.Elapsed.TotalMilliseconds);
+                }
+                times.Sort();
+                return $"{name} median={times[25]:F2}ms p90={times[45]:F2}ms";
+            }
+            return "quest-perf " + string.Join(" | ",
+                Bench("Available21", () => Available(row, activities)),
+                Bench("Completed342", () => Completed(row, null)),
+                Bench("EffectiveAccepted561",
+                    () => EffectiveAccepted(row, CharStore.GetAcceptedQuests(row))),
+                Bench("CanAccept", () => CanAccept(row, 12171, activities)));
+        }
+        finally { Directory.Delete(dir, true); }
     }
     // The existing solo campaign boost belongs to a completed episode.
     // Only a direct successor in a satisfied route can set the level floor.

@@ -73,6 +73,7 @@ public sealed class ChannelServer
 	{
 		using (client)
 		{
+			client.NoDelay = true;
 			NetworkStream stream = client.GetStream();
 			string key = DateTime.Now.ToString("yyyyMMdd") + "000006";
 			string remote = client.Client.RemoteEndPoint?.ToString() ?? "?";

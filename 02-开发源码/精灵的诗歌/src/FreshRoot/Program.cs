@@ -78,6 +78,12 @@ public static class Program
 			case "quest-selftest":
 				Console.WriteLine(QuestCatalog.SelfTest());
 				return 0;
+			case "quest-perf":
+				Console.WriteLine(QuestCatalog.PerfSelfTest());
+				return 0;
+			case "save-selftest":
+				Console.WriteLine(CharStore.SaveSelfTest());
+				return 0;
 			case "perks-selftest":
 				Console.WriteLine(SoloPerks.SelfTest());
 				return 0;
@@ -127,6 +133,7 @@ public static class Program
 				using var saveLock = LockState(root);
 				CharStore charStore = new CharStore(appConfig, fileLog, root);
 				charStore.CreateAccount(array[1], array[2]);
+				charStore.FlushPendingSave();
 				fileLog.Write("create-account " + array[1] + " backend=" + charStore.Backend);
 				return 0;
 			}
