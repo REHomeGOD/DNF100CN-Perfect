@@ -29,37 +29,52 @@ public sealed partial class GameServer
     // Sidebar construction reads only already-installed caches (95JP
     // GuildPanelHandler: ranking reply is sent before N70 on refresh
     // and member list, because the ranking callback never rebuilds an
-    // open sidebar). Answering C1498 after the window opened left the
-    // rank/member/birth figures on 999/000/GUILDBIRTH placeholders, so
-    // install ACK1498 first, then N70/N127/N1819. On an explicit panel
-    // refresh (C339) also push the ACK737 detail struct first: it is
-    // the only packet carrying master name + member capacity + rank +
-    // creation time together, matching the placeholder group exactly.
-    // Entered also sends N58 first, which builds the joined state.
-    private async Task GuildShowAsync(Stream stream,GameSession s,GuildView view,bool entered=false,bool detail=false)
+    // open sidebar). The placeholder group (abcdefghi name, 000/000,
+    // online 000, 999/999, GUILDBIRTH) survived installing ACK1498 +
+    // N70 at login and ACK737 only on C339: the master name then
+    // live-updated from the detail struct, but name/counts/birth are
+    // construction-only, and at first window open the ACK737 detail
+    // cache (the only struct carrying name + members + capacity +
+    // rank + creation time together) had never been installed, since
+    // login never sent it and the client never asks C737 on open
+    // (open sequence is C339/C352/C140/C1498/C1774/C1294). Install
+    // the detail struct on every show, login included, before the
+    // ranking; grade N127 goes before N70 as in 95JP JoinedAsync
+    // (N58, actor, N127, N70). Entered also sends N58 first, which
+    // builds the joined state.
+    private async Task GuildShowAsync(Stream stream,GameSession s,GuildView view,bool entered=false)
     {
         if(entered&&s.Selected is {} row)
             await SendAsync(stream,s,0,58,Packets.GuildEntered(view.Group,row),"guild-entered58");
-        if(detail)
-            await SendAsync(stream,s,1,737,GuildApplicationPackets.Details(
-                new GuildDirectoryEntry(view.Group,view.Leader,view.Members.Length),
-                _store.GuildRank(view.Group.Id)),"guild-detail737");
+        await SendAsync(stream,s,1,737,GuildApplicationPackets.Details(
+            new GuildDirectoryEntry(view.Group,view.Leader,view.Members.Length),
+            _store.GuildRank(view.Group.Id)),"guild-detail737");
         await SendAsync(stream,s,1,1498,Packets.GuildRanking(_store.GuildRank(view.Group.Id)),"guild-ranking1498");
+        await SendAsync(stream,s,0,127,new[]{Packets.GuildGrade(view)},"guild-grade127");
         int online=view.Members.Count(m=>GuildPresence(m.Row.Id)!=null);
         await SendAsync(stream,s,0,70,Packets.GuildInfo(view,online),"guild-info70");
-        await SendAsync(stream,s,0,127,new[]{Packets.GuildGrade(view)},"guild-grade127");
         await SendAsync(stream,s,0,1819,Packets.GuildHall(view.Group),"guild-hall1819");
     }
     // 110cn LocalEntryPackets.Mode0 actor guild projection: guild id
     // after the name-tag/reserved slots and before the pet section,
     // guild name DSTR + mark after the pet section and before the
     // U32(1)/expert-job tail. Anchors in the 637 template: name tag
-    // 519, pet 545, U32(1) 570, expert 577, giving guildId 536,
-    // name length 560, mark 564 (verified in game 2026-12-24; the
-    // earlier 562/566 shifted the left panel). Without it the client actor guild
-    // cache is empty and the guild window left panel stays on its
-    // placeholders. Written at the fixed-layout stage; later aura,
-    // pet-name and actor-name insertions shift the tail together.
+    // 519, pet 545, U32(1) 570, expert 577, giving name length 560,
+    // mark 564 (verified in game 2026-12-24; the earlier 562/566
+    // shifted the left panel) and the overhead guild name renders.
+    // The guild id slot is not pinned by those anchors: counting
+    // back from the pet template at 545 (pet section is empirically
+    // correct, do not move it) through U8 + guildId gives 540,
+    // while counting forward from the name tag at 519 through
+    // expiry + two reserved U32 + U8 gives 536, with four unaccounted
+    // bytes either before the id or between its flag byte and the
+    // pet. Writing only 536 left the sidebar name/counts/birth on
+    // placeholders while the overhead name showed, consistent with
+    // the actor guild cache keyed by an id slot that stayed 0.
+    // Write the id at both candidate slots (536 and 540); neither
+    // touches the pet section at 545. Written at the fixed-layout
+    // stage; later aura, pet-name and actor-name insertions shift
+    // the tail together.
     private byte[] WriteSceneGuild(byte[] template,GameSession s)
     {
         if(template.Length!=637||template[160]!=14||s.Selected is not {} row)return template;
@@ -70,6 +85,7 @@ public sealed partial class GameServer
         catch(EncoderFallbackException){return template;}
         if(name.Length==0||name.Length>14)return template;
         BitConverter.GetBytes((uint)view.Group.Id).CopyTo(template,536);
+        BitConverter.GetBytes((uint)view.Group.Id).CopyTo(template,540);
         BitConverter.GetBytes(1u).CopyTo(template,564); // mark; no mark in the 1.1 save
         byte[] result=new byte[template.Length+name.Length];
         template.AsSpan(0,560).CopyTo(result);
@@ -393,7 +409,7 @@ public sealed partial class GameServer
                 if(body.Length!=0&&(body.Length!=4||BitConverter.ToInt32(body)!=view.Group.Id))break;
                 // C339: native100 sends no ACK339; detail/ranking caches
                 // install before N70/N127/N1819 (see GuildShowAsync).
-                await GuildShowAsync(stream,s,view,detail:true);return true;
+                await GuildShowAsync(stream,s,view);return true;
             case 67:case 139:case 140:case 141:
             {
                 if(body.Length>8)break;
