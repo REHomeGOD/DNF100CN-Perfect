@@ -16,8 +16,10 @@ internal static class ImePlugin
 
     internal static void TryLoad(string? clientDir, string? gameExe, Action<string> log)
     {
-        if (string.IsNullOrEmpty(clientDir)) return;
-        string dll = Path.Combine(clientDir, "DnfDebug", "DnfIme.dll");
+        // clientDir 未知時直接用登入器旁的 DLL，不放棄載入。
+        string dll = string.IsNullOrEmpty(clientDir)
+            ? Path.Combine(AppContext.BaseDirectory, "DnfDebug", "DnfIme.dll")
+            : Path.Combine(clientDir, "DnfDebug", "DnfIme.dll");
         if (!File.Exists(dll))
         {
             string bundled = Path.Combine(AppContext.BaseDirectory, "DnfDebug", "DnfIme.dll");
