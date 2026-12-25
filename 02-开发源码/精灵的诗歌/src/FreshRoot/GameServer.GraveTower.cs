@@ -264,9 +264,15 @@ public sealed partial class GameServer
 
     private async Task GraveDefeatAsync(Stream stream,GameSession s,byte[] body)
     {
-        if(body.Length<4 || s.Grave is not {} run || !CurrentPlayer(s) || !run.Matches(s) ||
-            s.PlayerDead || s.SettlementStarted) return;
+        if(body.Length<4 || s.Grave is not {} run || !CurrentPlayer(s) || !run.Matches(s)) return;
         uint actor=BitConverter.ToUInt32(body,0);
+        // 玩家已死/已結算時仍回 N38，否則屍體白影不消失且客戶端重送。
+        if(s.PlayerDead || s.SettlementStarted)
+        {
+            if(actor<=ushort.MaxValue)
+                await SendAsync(stream,s,0,38,[(byte)actor,(byte)(actor>>8),0,0,0,0,255,0,0],"grave-death-replay38");
+            return;
+        }
         if(QuestObjects.IsObjectReport(body))
         {
             if(run.Floor!=0 || actor!=GraveTowerCN.Dummy || !s.AcceptedQuests.Contains(12476u)) return;
@@ -302,7 +308,7 @@ public sealed partial class GameServer
         }
     }
 
-    private async Task EndGraveAsync(Stream stream,GameSession s,byte[] body,bool results)
+    private async Task EndGraveAsync(Stream stream,GameSession s,string remote,byte[] body,bool results)
     {
         ushort command=(ushort)(results?1893:1892);
         if(s.Grave is not {} run || !CurrentPlayer(s) || !run.Matches(s) ||
@@ -317,7 +323,11 @@ public sealed partial class GameServer
         run.Ended=true;
         if(!results)
         {
+            // C1892 是死亡/放棄離開：只回 Ack 客戶端不動（幽靈卡死、ESC 無效，
+            // 實測 09:49:30 後無下文）。Ack 後直接走 C42 回城流程，
+            // 已結算樓層獎勵由 case42 的 DeliverGrave 投遞。
             await SendAsync(stream,s,1,1892,Packets.Ack(),"grave-end1892");
+            await DispatchCoreAsync(stream,s,remote,42,Array.Empty<byte>());
             return;
         }
         if(run.Result==null)

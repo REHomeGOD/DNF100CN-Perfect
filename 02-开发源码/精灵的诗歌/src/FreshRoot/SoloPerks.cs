@@ -94,6 +94,21 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond)
                 BitConverter.ToUInt32(rows707,13)==490026233u && BitConverter.ToUInt32(rows707,17)==2 &&
                 BitConverter.ToUInt32(rows707,21)==490026240u && BitConverter.ToUInt32(rows707,25)==1 &&
                 BitConverter.ToUInt32(rows707,29)==0,"npc-shop707-account-group");
+            // 哈林強襲/黎明裂縫 N537 次數：新角色黎明2/強襲3，扣次與加次正確，跨日重置。
+            var now=DateTimeOffset.UtcNow;
+            string day=CharStore.DungeonCountsDay(now);
+            CharRow HarlemRow(string json)=>new(1,"selftest",0,"harlem",100,0,json);
+            Check(CharStore.HarlemRemaining(HarlemRow("{}"),now)==((byte)2,(byte)3),"harlem-fresh");
+            Check(CharStore.HarlemRemaining(HarlemRow(
+                $"{{\"daybreak_day\":\"{day}\",\"daybreak_spent\":2,\"daybreak_extra\":1," +
+                $"\"assault_day\":\"{day}\",\"assault_spent\":3,\"assault_extra\":0}}"),now)==((byte)1,(byte)0),
+                "harlem-spent-extra");
+            Check(CharStore.HarlemRemaining(HarlemRow(
+                "{\"daybreak_day\":\"20000101\",\"daybreak_spent\":9," +
+                "\"assault_day\":\"20000101\",\"assault_spent\":9}"),now)==((byte)2,(byte)3),
+                "harlem-day-reset");
+            Check(CharStore.AssaultDungeons.Length==7 && CharStore.IsAssault(7327) &&
+                !CharStore.IsAssault(7322) && !CharStore.IsAssault(530),"harlem-assault-set");
         }
         finally { Directory.Delete(root,true); }
         return "perks-selftest PASS black-diamond-always-on missing/file-off/broken paid-card-cost-0 linked-flip-same-index/no-duplicate";

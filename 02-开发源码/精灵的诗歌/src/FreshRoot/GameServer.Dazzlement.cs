@@ -95,14 +95,20 @@ public sealed partial class GameServer
 
     private async Task DazzleDefeatAsync(Stream stream,GameSession s,byte[] body)
     {
-        if(body.Length<38 || body[37] is not (0 or 1) || !CurrentPlayer(s) || s.Selected is not {} entered || s.Dazzle is not {} run ||
-            !run.Active(s) || QuestObjects.IsObjectReport(body)) return;
+        if(body.Length<4 || !CurrentPlayer(s) || s.Selected is not {} entered || s.Dazzle is not {} run) return;
         uint actor=BitConverter.ToUInt32(body,0);
-        if(!Packets.BaseRoomMonsters(s.MapId).Any(x=>x.Item1==actor)) return;
+        // 不回 N38 客戶端不移除屍體（白影）且重送。重複/召喚物/未知 actor
+        // 只回空死亡確認，不進擊殺結算（通關判定仍只認房間 BOSS 清單）。
+        async Task Echo38() => await SendAsync(stream,s,0,38,
+            Packets.GroundDeath((ushort)actor,0,[]),"dazzlement-death-replay38");
+        if(actor>ushort.MaxValue) return;
+        if(body.Length<38 || body[37] is not (0 or 1) || !run.Active(s) ||
+            QuestObjects.IsObjectReport(body) ||
+            !Packets.BaseRoomMonsters(s.MapId).Any(x=>x.Item1==actor)) { await Echo38(); return; }
         if(!s.KilledByMap.TryGetValue(s.MapId,out var killed)) s.KilledByMap[s.MapId]=killed=new();
         bool fresh=killed.Add(actor);
         bool won=run.Won(s);
-        if(!fresh && !won) return;
+        if(!fresh && !won) { await Echo38(); return; }
         if(won)
         {
             var saved=_store.FinishDazzlement(s,run);

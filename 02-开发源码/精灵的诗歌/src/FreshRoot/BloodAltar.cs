@@ -163,39 +163,72 @@ public sealed partial class GameServer
         if (first) await SendAsync(stream,s,0,215,run.Interval(),"altar-interval215");
     }
 
+    // 死亡確認 N38 必送（無掉落也送）：不送客戶端不移除屍體（白影）
+    // 且會每秒重送 C39。重複/未知 actor 只回空 N38，不重複結算。
+    private async Task<bool> SlayAltarEnemyAsync(Stream stream,GameSession s,BloodAltar run,ushort actor)
+    {
+        if (!run.Active.TryGetValue(actor,out var enemy))
+        {
+            await SendAsync(stream,s,0,38,Packets.GroundDeath(actor,0,[]),"altar-death-replay38");
+            return true;
+        }
+        if (!await CreditAltarEnemyAsync(stream,s,enemy.Code))
+        {
+            await ActivityFeedbackAsync(stream,s,"本次任务材料未保存，请检查任务栏空间。");
+            return false;
+        }
+        run.Active.Remove(actor);
+        s.Kills++;
+        var drops=AddModDrops(s,TrialLoot(s,enemy.Code));
+        await SendAsync(stream,s,0,38,Packets.GroundDeath(actor,0,drops),"altar-death38");
+        return true;
+    }
+
+    private async Task AdvanceAltarAsync(Stream stream,GameSession s,BloodAltar run)
+    {
+        if (run.Active.Count!=0 || !run.Prepared || run.Won) return;
+        run.Advance();
+        if (run.Won)
+        {
+            s.Op31Sent=true;
+            await SendAsync(stream,s,0,31,new byte[1],"altar-boss31");
+            await FinishAltarAsync(stream,s,[]);
+        }
+        else if (run.RoomDone)
+            await ActivityFeedbackAsync(stream,s,"本房间五轮试炼已完成，请从右侧进入下一个房间。");
+        else
+            await SendAsync(stream,s,0,215,run.Interval(),"altar-next215");
+    }
+
     private async Task HandleAltarAsync(Stream stream,GameSession s,ushort op,byte[] body)
     {
-        if (!CurrentPlayer(s) || s.Altar is not {} run || !run.Current(s) || run.Won) return;
+        if (!CurrentPlayer(s) || s.Altar is not {} run) return;
+        // C39 死亡報告：即使已通關/玩家死亡也要回 N38，否則白影+重送洪水。
+        if (op==39)
+        {
+            if (body.Length<4) return;
+            uint actor=BitConverter.ToUInt32(body,0);
+            if (actor>ushort.MaxValue) return;
+            if (!run.Current(s) || run.Won)
+            {
+                await SendAsync(stream,s,0,38,Packets.GroundDeath((ushort)actor,0,[]),"altar-death-replay38");
+                return;
+            }
+            if (await SlayAltarEnemyAsync(stream,s,run,(ushort)actor))
+                await AdvanceAltarAsync(stream,s,run);
+            return;
+        }
+        if (!run.Current(s) || run.Won) return;
         if (op==255)
         {
             var slain=run.Deaths(body);
             if (slain.Length==0) return;
             foreach (var enemy in slain)
             {
-                if (!run.Current(s) || !run.Active.ContainsKey(enemy.Actor)) return;
-                if (!await CreditAltarEnemyAsync(stream,s,enemy.Code))
-                {
-                    await ActivityFeedbackAsync(stream,s,"本次任务材料未保存，请检查任务栏空间。");
-                    return;
-                }
-                run.Active.Remove(enemy.Actor);
-                s.Kills++;
-                var drops=AddModDrops(s,TrialLoot(s,enemy.Code));
-                if (drops.Count>0)
-                    await SendAsync(stream,s,0,38,Packets.GroundDeath(enemy.Actor,0,drops),"altar-drops38");
+                if (!run.Current(s)) return;
+                if (!await SlayAltarEnemyAsync(stream,s,run,enemy.Actor)) return;
             }
-            if (run.Active.Count!=0 || !run.Prepared) return;
-            run.Advance();
-            if (run.Won)
-            {
-                s.Op31Sent=true;
-                await SendAsync(stream,s,0,31,new byte[1],"altar-boss31");
-                await FinishAltarAsync(stream,s,[]);
-            }
-            else if (run.RoomDone)
-                await ActivityFeedbackAsync(stream,s,"本房间五轮试炼已完成，请从右侧进入下一个房间。");
-            else
-                await SendAsync(stream,s,0,215,run.Interval(),"altar-next215");
+            await AdvanceAltarAsync(stream,s,run);
             return;
         }
         if (op==317)

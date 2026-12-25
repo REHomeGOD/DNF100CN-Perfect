@@ -305,6 +305,12 @@ public sealed partial class CharStore
                 if (next == null) return null;
                 state = next;
             }
+            if (IsAssault(dungeon))
+            {
+                var next = SpendAssaultEntry(state,now);
+                if (next == null) return null;
+                state = next;
+            }
             if (rule.Cost.Length > 0 && !GmPanelRates.FreeTickets)
             {
                 var inventory = GetInventory(row);

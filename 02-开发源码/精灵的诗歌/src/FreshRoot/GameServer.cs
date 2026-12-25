@@ -2318,6 +2318,7 @@ public sealed partial class GameServer
 		{
 			var townCounts = CharStore.GetDungeonCounts(s.Selected, DateTimeOffset.UtcNow);
             await PublishAltarEntriesAsync(stream,s);
+            await PublishHarlemEntriesAsync(stream,s);
             if(CharStore.HopeUnlocked(s.Selected))
                 await SendAsync(stream,s,0,537,CharStore.HopeEntryCounts(s.Selected,DateTimeOffset.UtcNow),"town-hope537");
 			await SendAsync(stream, s, 0, 537, BlackCrowRun.EntryCounts537(townCounts), "town-blackcrow-537");
@@ -2554,6 +2555,7 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 537, S100LogBytes.Town537_3.ToArray(), "dungeon-537-3");
         if(Ekern.OnRoute(s)) await PublishEkernCountsAsync(stream,s);
         if(s.Altar!=null) await PublishAltarEntriesAsync(stream,s);
+        await PublishHarlemEntriesAsync(stream,s);
 		await SendAsync(stream, s, 0, 1947, s.Selected==null?S100LogBytes.Town1947.ToArray():ExileCounts1947(s.Selected,DateTimeOffset.UtcNow), "dungeon-1947");
 		await SendAsync(stream, s, 0, 14, Packets.ItemUpdate14A(), "dungeon-item14a");
 		await SendAsync(stream, s, 0, 14, Packets.ItemUpdate14B(), "dungeon-item14b");
@@ -2681,7 +2683,7 @@ public sealed partial class GameServer
             break;
         }
         case 520 when s.Land!=null:await LandSummonAsync(stream,s,body);break;
-        case 1892:case 1893:await EndGraveAsync(stream,s,body,op==1893);break;
+        case 1892:case 1893:await EndGraveAsync(stream,s,remote,body,op==1893);break;
         case 1894:await FinishDestinyAsync(stream,s,body);break;
         case 1895:await WearDestinyAsync(stream,s,body);break;
         case 1896:DestinyChoice(s,body);break;
@@ -4242,6 +4244,7 @@ public sealed partial class GameServer
             await SyncStoryGateAsync(stream,s);
             if(s.Town==35 && s.Area==1) await PublishEkernCountsAsync(stream,s);
             if(s.Town==38 && s.Area==5) await PublishAltarEntriesAsync(stream,s);
+            await PublishHarlemEntriesAsync(stream,s);
             if(s.Town==22 && s.Area==4) await SendLukeNormalAsync(stream,s);
             if(AtAbaddon(s)) await PublishDazzlementAsync(stream,s);
             await PublishSoulRushAsync(stream,s);
@@ -5233,7 +5236,9 @@ public sealed partial class GameServer
                 _stormEntries.Remove(s);
             }
             if (s.DungeonId==GatheringRun.Dungeon) { await DefeatGatheringAsync(stream,s,body); break; }
-            if (s.Altar!=null) break; // Blood enemies report groups via C255.
+            // 祭壇怪物死亡實測走 C39（body88，actor 在 offset0），C255 從未出現；
+            // 此前整包丟棄，客戶端收不到 N38 死亡確認，怪物成白影且每秒重送。
+            if (s.Altar!=null) { await HandleAltarAsync(stream,s,op,body); break; }
             if (s.SoulRush!=null) { await DefeatSoulRushAsync(stream,s,body); break; }
             if (s.Grave!=null) { await GraveDefeatAsync(stream,s,body); break; }
             if (s.Dazzle!=null) { await DazzleDefeatAsync(stream,s,body); break; }

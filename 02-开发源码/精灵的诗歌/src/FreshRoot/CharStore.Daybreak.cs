@@ -1,8 +1,10 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text.Json.Nodes;
+using System.Threading.Tasks;
 
 namespace FreshRoot;
 
@@ -38,20 +40,53 @@ public sealed partial class CharStore
     }
 
     private CharRow? AddDaybreakEntry(CharRow row, ushort slot, DateTimeOffset now)
+        => AddHarlemEntry(row,slot,now,DaybreakExtra,"daybreak");
+
+    // 哈林強襲：7 張強襲圖共用每日 3 次（10306647 加 1 次），與黎明裂縫
+    // 每日 2 次（10306646 加 1 次）同模型。客戶端靠 N537 顯示/解鎖，
+    // 此前從未下發，強襲鎖「今日無法入場」、黎明顯示 0/0。
+    internal static readonly uint[] AssaultDungeons = [7320,7321,7323,7324,7325,7326,7327];
+    private const int AssaultBase = 3;
+    internal const long AssaultExtra = 10306647;
+    internal static bool IsAssault(uint dungeon) => AssaultDungeons.Contains(dungeon);
+
+    private static (int Spent,int Extra) HarlemUsage(JsonObject root,string prefix,DateTimeOffset now)
+        => root[prefix+"_day"]?.GetValue<string>() == DungeonCountsDay(now)
+            ? (ReadCount(root,prefix+"_spent"),ReadCount(root,prefix+"_extra")) : (0,0);
+
+    internal static (byte Daybreak,byte Assault) HarlemRemaining(CharRow row,DateTimeOffset now)
     {
-        // [minimum level] 1, [cool time] 10000, [add crackofdaybreak dungeon enter count] 1.
+        var root = JsonNode.Parse(row.StateJson)!.AsObject();
+        var d = HarlemUsage(root,"daybreak",now);
+        var a = HarlemUsage(root,"assault",now);
+        return ((byte)Math.Clamp(DaybreakBase+d.Extra-d.Spent,0,127),
+                (byte)Math.Clamp(AssaultBase+a.Extra-a.Spent,0,127));
+    }
+
+    private static string? SpendAssaultEntry(string state, DateTimeOffset now)
+    {
+        var root = JsonNode.Parse(state)!.AsObject();
+        var (spent,extra) = HarlemUsage(root,"assault",now);
+        if (spent >= AssaultBase + (long)extra) return null;
+        root["assault_day"] = DungeonCountsDay(now);
+        root["assault_spent"] = spent + 1;
+        root["assault_extra"] = extra;
+        return root.ToJsonString();
+    }
+
+    private CharRow? AddHarlemEntry(CharRow row, ushort slot, DateTimeOffset now,long item,string prefix)
+    {
+        // [minimum level] 1, [cool time] 10000, [add dungeon enter count] 1.
         if (row.Level < 1) return null;
-        var root = PrepareBagRemoval(row,[(0u,slot,DaybreakExtra,1L)],out var remaining);
-        if (root == null || (root["daybreak_ticket_after"]?.GetValue<long>() ?? 0) >
+        var root = PrepareBagRemoval(row,[(0u,slot,item,1L)],out var remaining);
+        if (root == null || (root[prefix+"_ticket_after"]?.GetValue<long>() ?? 0) >
                 now.ToUnixTimeMilliseconds()) return null;
-        var day = DungeonCountsDay(now);
-        bool same = root["daybreak_day"]?.GetValue<string>() == day;
-        int extra = same ? ReadCount(root,"daybreak_extra") : 0;
-        if (extra >= int.MaxValue - DaybreakBase) return null;
-        root["daybreak_spent"] = same ? ReadCount(root,"daybreak_spent") : 0;
-        root["daybreak_day"] = day;
-        root["daybreak_extra"] = extra + 1;
-        root["daybreak_ticket_after"] = now.AddMilliseconds(10000).ToUnixTimeMilliseconds();
+        var (spent,extra) = HarlemUsage(root,prefix,now);
+        if (extra >= int.MaxValue - AssaultBase) return null;
+        root[prefix+"_spent"] = spent;
+        root[prefix+"_day"] = DungeonCountsDay(now);
+        root[prefix+"_extra"] = extra + 1;
+        root[prefix+"_ticket_after"] = now.AddMilliseconds(10000).ToUnixTimeMilliseconds();
         return CommitCharacterState(row,WithInventory(root.ToJsonString(),remaining));
     }
 
@@ -73,5 +108,24 @@ public sealed partial class CharStore
             if (inventory.Any(v => v.ItemId == pass && v.Count > 0 && !LockedInBag(row,v.Slot)))
                 return [pass,1];
         return regular;
+    }
+}
+
+public sealed partial class GameServer
+{
+    // N537 入場次數：黎明裂縫 530 + 每張強襲圖各一包（共用剩餘），
+    // 每日重置、無每週上限（255）。不下發客戶端就鎖定/顯示 0/0。
+    private async Task PublishHarlemEntriesAsync(Stream stream,GameSession s)
+    {
+        if(!CurrentPlayer(s) || s.Selected is not { Level:>=95 } row ||
+           s.Account!=row.AccountId || s.SpecialRunKind!=0)return;
+        var left=CharStore.HarlemRemaining(row,DateTimeOffset.UtcNow);
+        async Task Publish(uint dungeon,byte daily)
+        {
+            byte[] body=[..BitConverter.GetBytes(dungeon),daily,byte.MaxValue];
+            await SendAsync(stream,s,0,537,body,"harlem-remaining537");
+        }
+        await Publish(530,left.Daybreak);
+        foreach(uint dungeon in CharStore.AssaultDungeons) await Publish(dungeon,left.Assault);
     }
 }
