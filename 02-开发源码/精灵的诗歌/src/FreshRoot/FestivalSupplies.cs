@@ -111,6 +111,9 @@ public sealed partial class GameServer
             s.PotionReadyAt.TryGetValue(group,out long ready) && ready>tick)
         {
             await SendAsync(stream,s,1,44,Packets.Fail(20),"festival-quick-potion-denied44");
+            await ActivityFeedbackAsync(stream,s,slot is <3 or >8
+                ? "無盡秘藥 · 請先放進快捷欄（1-6 號格）再使用，未扣除道具。"
+                : "無盡秘藥 · 冷卻中或狀態不符，未扣除道具。");
             return;
         }
         s.PotionReadyAt[group]=tick+delay;

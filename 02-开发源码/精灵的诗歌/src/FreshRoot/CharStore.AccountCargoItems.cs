@@ -103,6 +103,19 @@ public sealed partial class CharStore {
  }
 }
 public static partial class Packets {
+ // 租賃裝備（網咖史詩/武器、優享主套/增益套）物品行 +56 客戶端按
+ // 「剩餘秒數」讀（對照 95JP 租賃投影：+0x38 為剩余秒，存檔保留 Unix
+ // 截止）；此前寫 Unix 時間戳，客戶端以 now+剩餘換算溢出判過期，
+ // 整套標紅、屬性與套裝效果不適用（2026-12-25 鮮紅血紋 2/3/5 件綠字
+ // 未亮實證）。非租賃限時裝（試用/成長型）維持 Unix 到期。
+ internal static uint ExpiryProjection(long item,CharStore.CraftState state,long now)
+ {
+  bool rental=PcRoomRental.IsRental(item) || PrivilegeRentals.Contains(item) ||
+      state.PrivilegeLease!=0;
+  return rental
+      ? (uint)Math.Clamp(state.GrowthUntil-now,0,int.MaxValue)
+      : checked((uint)state.GrowthUntil);
+ }
  internal static void ApplyCraftAttributes(byte[] copy,int at,int key,
      Dictionary<int,CharStore.CraftState> states,Dictionary<int,CharStore.ChangeAbilityState> abilities)
  {
@@ -122,7 +135,7 @@ public static partial class Packets {
    if(state.Fusion is {} fusion) AmalgamationCN.Write(copy,at+114,at+119,at+123,at+124,fusion);
    copy[at+10]=(byte)state.Upgrade;
    if(state.Forge>0)copy[at+87]=state.Forge;
-   if(state.GrowthUntil>0)BitConverter.GetBytes(checked((uint)state.GrowthUntil)).CopyTo(copy,at+56);
+   if(state.GrowthUntil>0)BitConverter.GetBytes(ExpiryProjection(item,state,DateTimeOffset.UtcNow.ToUnixTimeSeconds())).CopyTo(copy,at+56);
    copy[at+19]=(byte)(state.Type>=128?128:state.Type);
    BitConverter.GetBytes((ushort)(state.Type>=128?0:state.Value)).CopyTo(copy,at+20);
   }

@@ -236,9 +236,20 @@ public sealed partial class GameServer
             && CompletionTickets.Active[490025821].Level==50
             && CompletionTickets.Active[490025826].Level==75
             && CompletionTickets.Active[490025829].Level==90;
+        // 租賃件 +56 投影剩餘秒（網咖鮮紅血紋件/優享件），非租賃限時
+        // 裝維持 Unix；已過期租賃投影 0 不溢出。
+        long until=1798236000;
+        bool rentalExpiry=Packets.ExpiryProjection(400090157,
+                new CharStore.CraftState(400090157,GrowthUntil:until),until-3600)==3600
+            && Packets.ExpiryProjection(privilegeMain,
+                new CharStore.CraftState(privilegeMain,GrowthUntil:until,PrivilegeLease:1),until-60)==60
+            && Packets.ExpiryProjection(100180699,
+                new CharStore.CraftState(100180699,GrowthUntil:until),until-3600)==until
+            && Packets.ExpiryProjection(400090157,
+                new CharStore.CraftState(400090157,GrowthUntil:until),until+10)==0;
         bool ok=parse && forgeRejected && ackOk && capsule && capsuleForge && exp
-            && rentalWear && contractUse && ticketLevels;
-        return $"consumable-selftest {(ok?"PASS":"FAIL")} notebook1122-parse={parse} forge-rejected={forgeRejected} ack1122={ackOk} capsule193-parse={capsule} capsule-forge-rejected={capsuleForge} capsule-exp95={exp} rental-wear={rentalWear} contract-use={contractUse} ticket-levels={ticketLevels}";
+            && rentalWear && contractUse && ticketLevels && rentalExpiry;
+        return $"consumable-selftest {(ok?"PASS":"FAIL")} notebook1122-parse={parse} forge-rejected={forgeRejected} ack1122={ackOk} capsule193-parse={capsule} capsule-forge-rejected={capsuleForge} capsule-exp95={exp} rental-wear={rentalWear} contract-use={contractUse} ticket-levels={ticketLevels} rental-expiry={rentalExpiry}";
     }
 
     internal static byte[] CapsuleActionBody(ushort slot,uint action=193)

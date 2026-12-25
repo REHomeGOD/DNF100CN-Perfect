@@ -166,6 +166,38 @@ public sealed partial class CharStore
             ? (uint)Math.Min(uint.MaxValue, (ulong)original * 110 / 100) : original;
     }
 
+    // 活動升級券（名稱帶範圍者按名稱，舊活動券 1-99）：+1 級到
+    // 下一級起點經驗，扣 1 張（可堆疊）。此前無專用路徑，落通用
+    // 消耗品兜底會被吞掉無效果（2026-12-25 活動物品審計實證持有
+    // 490017318×10、490025879 等）。範圍外/滿級不扣券。
+    internal static (int Min,int Max)? LevelUpTicketRange(long item) => item switch
+    {
+        490017318 => (1,99),   // 升级券 (Lv1~99)
+        490025879 => (50,99),  // 升级券 (Lv50~99)
+        10002493 or 10002494 or 10002495 or 10002496 or 10002823 or
+        10002964 or 10002965 or 10003925 or 10005816 => (1,99),
+        _ => null
+    };
+
+    internal CharRow? UseLevelUpTicket(CharRow row, int slot, long item)
+    {
+        if (LevelUpTicketRange(item) is not { } range ||
+            row.Level < range.Min || row.Level > range.Max ||
+            LockedInBag(row, slot) || !AllowedBagPosition(row, item, slot)) return null;
+        var root = PrepareBagRemoval(row, [(0u, slot, item, 1L)], out var inv);
+        if (root == null) return null;
+        int level = row.Level + 1;
+        ulong exp = TotalExpForLevel(level), current = GetExp(row);
+        if (exp <= current) return null;
+        string state = WithExpAndLevel(WithInventory(root.ToJsonString(), inv), exp, level);
+        lock (_gate)
+        {
+            var old = AdventureData(row.AccountId);
+            var next = old with { Redeemed = SumExperience(old.Redeemed, exp - current) };
+            return CommitTeamAndCharacter(row, next, state, level);
+        }
+    }
+
     internal CharRow? UseAdventureGrowth(CharRow row, int slot, ShopItem product)
     {
         if (!AdventureItemUsable(row, slot, product)) return null;

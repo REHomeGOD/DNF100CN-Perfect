@@ -51,8 +51,10 @@ internal static partial class AdventureRules
         bool previewOk = CapsulePreview(0) == 0 && CapsulePreview(CapsuleUnit - 1) == 0 &&
             CapsulePreview(CapsuleUnit) == CapsuleReward &&
             CapsulePreview(ulong.MaxValue) == CapsuleMaxCount * CapsuleReward;
-        bool ok = infoOk && updateOk && previewOk;
-        return $"adventure-capsule-selftest {(ok ? "PASS" : "FAIL")} info1331={infoOk} update1337={updateOk} preview={previewOk}";
+        // 私服放寬 50-99：Lv95 可領、Lv100/Lv20 不領。
+        bool levelOk = CapsuleMinLevel == 50 && CapsuleMaxLevel == 99;
+        bool ok = infoOk && updateOk && previewOk && levelOk;
+        return $"adventure-capsule-selftest {(ok ? "PASS" : "FAIL")} info1331={infoOk} update1337={updateOk} preview={previewOk} level50-99={levelOk}";
     }
 
     internal static int StatBonus(int level) => Attribute[Math.Clamp(level, 1, MaximumLevel)];

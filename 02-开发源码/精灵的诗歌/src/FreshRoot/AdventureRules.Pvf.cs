@@ -10,7 +10,10 @@ internal static partial class AdventureRules
     internal const int CapsuleUnit = 11691495;
     internal const int CapsuleMaxCount = 10;
     internal const int CapsuleMinLevel = 50;
-    internal const int CapsuleMaxLevel = 94;
+    // PVF 原表 50-94；私服放寬至 99（2026-12-25 實證：帳號角色
+    // 100/95/95/20 無一在 50-94，膠囊滿 10 顆永遠領不了，客戶端
+    // 按鈕亦按等級灰掉、從未發 C1491）。Lv100 仍不領（經驗無用）。
+    internal const int CapsuleMaxLevel = 99;
     internal const int CapsuleReward = 1000000;
     internal const int PointsLimit = 250;
     internal const int PointInterval = 15000000;

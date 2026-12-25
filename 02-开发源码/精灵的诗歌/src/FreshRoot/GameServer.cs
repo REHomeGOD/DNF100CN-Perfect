@@ -1767,6 +1767,7 @@ public sealed partial class GameServer
                 CharStore.LockedInBag(s.Selected,slot)))
         {
             await SendAsync(stream,s,1,44,Packets.Fail(20),"festival-supply-unavailable44");
+            await ActivityFeedbackAsync(stream,s,"活動消耗品 · 對應活動未開啟、物品不在可用欄位或被鎖定，未扣除道具。");
             return;
         }
         if (WatcherPursuit.Find(item.ItemId) is {} pursuit)
@@ -1856,6 +1857,9 @@ public sealed partial class GameServer
             !CharStore.AllowedBagPosition(s.Selected,item.ItemId,slot)))
         {
             await SendAsync(stream,s,1,44,Packets.Fail(20),"danjin-town-speed-denied44");
+            await ActivityFeedbackAsync(stream,s,s.DanjinTownSpeedUntil>Environment.TickCount64
+                ? "土罐的移動速度藥水 · 加速效果仍在生效中，未扣除藥水。"
+                : "土罐的移動速度藥水 · 請在普通城鎮使用，未扣除藥水。");
             return;
         }
         if (item.ItemId == ElfForest.Spice)
@@ -1946,6 +1950,35 @@ public sealed partial class GameServer
         if (PremiumContracts.Rules.ContainsKey(item.ItemId))
         {
             await UsePremiumContractAsync(stream,s,slot,instance,item.ItemId);
+            return;
+        }
+        if (CharStore.LevelUpTicketRange(item.ItemId) is { } levelRange)
+        {
+            var beforeTicket = s.Selected;
+            var afterTicket = s.Phase == "Town" && CurrentPlayer(s)
+                ? _store.UseLevelUpTicket(beforeTicket, slot, item.ItemId) : null;
+            if (afterTicket == null)
+            {
+                await SendAsync(stream, s, 1, 44, Packets.Fail(20), "levelup-ticket-rejected44");
+                await ActivityFeedbackAsync(stream, s,
+                    $"升級券 · 僅供 {levelRange.Min}-{levelRange.Max} 級角色在城鎮使用，當前 {beforeTicket.Level} 級，券已保留。");
+                return;
+            }
+            ApplyTicketRow(s, afterTicket);
+            var ticketAck = new List<byte> { 1 };
+            Wire.PutU16(ticketAck, slot);
+            ticketAck.Add(list);
+            Wire.PutU32(ticketAck, instance);
+            Wire.PutU32(ticketAck, (uint)item.ItemId);
+            await SendAsync(stream, s, 1, 44, ticketAck.ToArray(), "levelup-ticket44");
+            long ticketLeft = CharStore.GetInventory(afterTicket)
+                .FirstOrDefault(i => i.Slot == slot && i.ItemId == item.ItemId).Count;
+            await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(slot,
+                ticketLeft > 0 ? item.ItemId : uint.MaxValue, ticketLeft,
+                CharStore.GetUnsealed(afterTicket), CharStore.GetDurability(afterTicket)), "levelup-ticket14");
+            await SendAdventureLevelAsync(stream, s);
+            await ActivityTextAsync(stream, s,
+                $"升級券 · {beforeTicket.Name} Lv{beforeTicket.Level}→Lv{afterTicket.Level}。");
             return;
         }
         if (await UseGrowthTicketAsync(stream, s, s.Selected, slot, item.ItemId, 44, instance)) return;
@@ -2620,6 +2653,7 @@ public sealed partial class GameServer
         if (op is 21 or 707 or 885 && await TryTerraniumAsync(stream,s,op,body)) return;
         if (op==17 && await TryEarringTradeAsync(stream,s,body)) return;
         if (op==17 && await TryAnnouncementChatAsync(stream,s,body)) return;
+        if (op==17 && await TryCapsuleChatAsync(stream,s,body)) return;
         if (op==17 && await TrySanctuaryWeaponBoxChatAsync(stream,s,body)) return;
         if (op==17 && await TryGrowthRegistrationAsync(stream,s,body)) return;
         if (op==17 && await TrySummerJuiceChatAsync(stream,s,body)) return;
