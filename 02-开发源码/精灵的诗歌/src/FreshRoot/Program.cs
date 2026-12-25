@@ -93,6 +93,12 @@ public static class Program
 				Console.WriteLine(cargoTest);
 				return cargoTest.Contains(" PASS ") ? 0 : 1;
 			}
+			case "soul-crystal-selftest":
+			{
+				string soulTest = CharStore.SoulCrystalSelfTest();
+				Console.WriteLine(soulTest);
+				return soulTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "save-selftest":
 				Console.WriteLine(CharStore.SaveSelfTest());
 				return 0;

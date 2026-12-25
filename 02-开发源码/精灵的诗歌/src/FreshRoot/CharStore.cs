@@ -61,6 +61,10 @@ public sealed partial class CharStore
         public Dictionary<string,Dictionary<byte,long>> PremiumExpirations {get;set;} = new();
         public Dictionary<string,string> AccountCargoItems {get;set;} = new();
         public Dictionary<string,int> AccountCera {get;set;} = new();
+        // 晶體倉庫（363-368）+靈魂倉庫（369-374）帳號總量，順序見
+        // CharStore.AccountFixedItemIds；舊存檔缺此欄位=首次載入加總遷移。
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string,long[]>? AccountFixedItems {get;set;}
         // 舊版新角色點卷一次性發放標記，保留欄位兼容舊存檔；
         // 現行規則為每次創角都補足至 100 萬，不再以此標記限制。
         [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -147,6 +151,7 @@ public sealed partial class CharStore
 			if (_file.Accounts == null || _file.Characters == null)
 				throw new InvalidDataException("存档内容不完整。" + _filePath);
             PrepareAccountCera(_file);
+            PrepareAccountFixed(_file);
 		}
 		AppDomain.CurrentDomain.ProcessExit += (_, _) => FlushPendingSave();
 	}
@@ -222,6 +227,7 @@ public sealed partial class CharStore
 			if (next != null)
 			{
 				StageAccountCera(next);
+				StageAccountFixed(next);
 				_file = next;
 			}
 			_savePending = true;
@@ -1292,7 +1298,8 @@ public sealed partial class CharStore
 				Job = item2
 			};
             SaveRosterRow(num, charRow2);
-			return charRow2;
+            // 回傳同步後（點券/晶體/靈魂鏡像）的存檔列，而非同步前副本。
+			return _file.Characters[num];
 		}
 	}
 
@@ -1892,8 +1899,9 @@ public sealed partial class CharStore
 	// == the fixed slot makes AddInventoryItem stack/place them there
 	// instead of first-free in 65-120. Route A (user chose 2026-12-02):
 	// cubes stay in the crystal warehouse, they do NOT go to materials.
-	// Storage stays per-character (FreshRoot has no account-level
-	// inventory infra); only the slot is S100-aligned.
+	// Crystal (363-368) and soul (369-374) warehouses are account-shared
+	// like the original: totals live in FileDb.AccountFixedItems and are
+	// mirrored into every character's fixed slots (CharStore.AccountFixed).
 	public static int FixedCubeSlot(long itemId)
 	{
 		switch (itemId)
@@ -2956,7 +2964,8 @@ public sealed partial class CharStore
                 DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             next.Characters.Add(charRow);
             SaveFile(next);
-			return charRow;
+            // 回傳已繼承帳號晶體/靈魂鏡像的存檔列。
+			return _file.Characters.First(c => c.Id == id);
 		}
 	}
 
