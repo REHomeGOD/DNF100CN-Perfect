@@ -28,15 +28,29 @@ public sealed partial class GameServer
         return null;
     }
     // Door readiness: C45 MOVE_MAP carries only the target grid cell, no
-    // position, so a member's own C45 is the evidence they reached that
-    // door. The party crosses only when every living member in the room
-    // has sent C45 for the same door (nobody crosses first alone). Dead
-    // members in the room do not block and are carried through; offline
-    // or elsewhere members do not block either.
+    // position. Live evidence 2026-12-25 (dungeon 3, three members at the
+    // door in the screenshot): only the leader's client ever sent C45
+    // (19:57:00 ready=1/3, members silent for the full 60s wait, then
+    // 1/2 after one left; the room was already cleared and a member
+    // crossed fine alone once the leader disconnected). The client only
+    // lets the party leader/host issue MOVE_MAP, and only once the party
+    // is gathered at the door, so the leader's C45 IS the all-at-door
+    // evidence: it carries every living and dead member in the room.
+    // A non-leader C45 (desync, leader elsewhere) still registers as
+    // ready and waits for the carrier; dead members never block.
     internal static bool PartyDoorComplete((bool InRoom, bool Dead, bool Ready)[] members)
     {
         var required = members.Where(m => m.InRoom && !m.Dead).ToArray();
         return required.Length > 0 && required.All(m => m.Ready);
+    }
+    // Carrier = first roster member alive in the sender's room (the
+    // leader normally; the next living member when the leader is dead
+    // or in another room). Only the carrier's C45 carries the room.
+    internal static int PartyDoorCarrier((bool InRoom, bool Dead)[] roster)
+    {
+        for (int i = 0; i < roster.Length; i++)
+            if (roster[i].InRoom && !roster[i].Dead) return i;
+        return -1;
     }
     private const int PartyDoorWaitSeconds = 60;
 
@@ -76,6 +90,13 @@ public sealed partial class GameServer
             new[] { (true, true, 100), (true, true, 0) }, false, false) == "member-fatigue";
         bool freeOk = OrdinaryPartyEntryDenial(true, 2, 2,
             new[] { (true, true, 0), (true, true, 0) }, true, false) == null;
+        // Carrier: leader alive in room carries; dead leader passes to
+        // the next living member; leader elsewhere does not carry this
+        // room; nobody alive in room, no carrier.
+        bool carrier = PartyDoorCarrier(new[] { (true, false), (true, false), (true, false) }) == 0
+            && PartyDoorCarrier(new[] { (true, true), (true, false), (true, false) }) == 1
+            && PartyDoorCarrier(new[] { (false, false), (true, false) }) == 1
+            && PartyDoorCarrier(new[] { (true, true), (false, false) }) == -1;
         bool move = PartyDoorComplete(new[] { (true, false, true), (true, false, true) })
             && !PartyDoorComplete(new[] { (true, false, true), (true, false, false) })
             && PartyDoorComplete(new[] { (true, false, true), (true, true, false) })
@@ -113,10 +134,10 @@ public sealed partial class GameServer
             && !PartyReturnFollower(true, true, false, false)
             && !PartyReturnFollower(true, false, true, false)
             && !PartyReturnFollower(true, true, true, true);
-        bool pass = ok && nonLeader && offline && notTown && notHere && tired && freeOk && move
+        bool pass = ok && nonLeader && offline && notTown && notHere && tired && freeOk && carrier && move
             && borrowedDoor && soloBorrowedDenied && jumpDenied
             && leaderReturn && memberReturnSolo && previewRetrySolo && followerGate;
-        return $"party-dungeon-selftest {(pass ? "PASS" : "FAIL")} ok={ok} nonLeader={nonLeader} offline={offline} notTown={notTown} notHere={notHere} tired={tired} freeOk={freeOk} move={move} borrowedDoor={borrowedDoor} soloBorrowedDenied={soloBorrowedDenied} jumpDenied={jumpDenied} leaderReturn={leaderReturn} memberReturnSolo={memberReturnSolo} previewRetrySolo={previewRetrySolo} followerGate={followerGate}";
+        return $"party-dungeon-selftest {(pass ? "PASS" : "FAIL")} ok={ok} nonLeader={nonLeader} offline={offline} notTown={notTown} notHere={notHere} tired={tired} freeOk={freeOk} carrier={carrier} move={move} borrowedDoor={borrowedDoor} soloBorrowedDenied={soloBorrowedDenied} jumpDenied={jumpDenied} leaderReturn={leaderReturn} memberReturnSolo={memberReturnSolo} previewRetrySolo={previewRetrySolo} followerGate={followerGate}";
     }
 
     private async Task<bool> RouteOrdinaryPartyAsync(Stream stream, GameSession s, string remote, ushort op, byte[] body)
@@ -396,7 +417,7 @@ public sealed partial class GameServer
                 {
                     await SendAsync(p.Stream, p, 1, 45, Packets.Fail(20), "party-door-abort45");
                     await ActivityFeedbackAsync(p.Stream, p,
-                        "组队副本 · 换房条件未满足（房间未清或剧情门未开），全队未过图；清完后全队再到同一扇门前集合。");
+                        "组队副本 · 换房条件未满足（房间未清或剧情门未开），全队未过图；清完后全队到同一扇门前由队长带队过图。");
                 }
                 return true;
             }
@@ -441,7 +462,7 @@ public sealed partial class GameServer
                     {
                         await SendAsync(s.Stream, s, 1, 45, Packets.Fail(20), "party-door-expire45");
                         await ActivityFeedbackAsync(s.Stream, s,
-                            "组队副本 · 等待队友到门前超时，已取消过图；全队到同一扇门前后再一起过。");
+                            "组队副本 · 等待队长到门前超时，已取消过图；全队到同一扇门前后由队长带队过图。");
                     }
                 }
                 finally { _partyGate.Release(); }
@@ -503,10 +524,28 @@ public sealed partial class GameServer
             finally { s.PartyMoveFanout = false; }
             return true;
         }
-        // Register at this door and hold the C45 (no ack) until the whole
-        // living party in the room is ready at the same door.
-        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        // Register at this door. The carrier's C45 (leader/host, the only
+        // client that sends MOVE_MAP in a party) carries the whole room:
+        // mark every living member in the room ready at this door with
+        // the carrier's body and cross together, validator first under
+        // the room-clear/story gates. A non-carrier C45 is held (no ack)
+        // until the carrier arrives at the same door.
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         bool already = SameDoor(s, s.PartyId, s.DungeonId, s.MapId, body[0], body[1]);
+        int carrierIdx = PartyDoorCarrier(sessions.Select(p =>
+            (p.Phase == "Dungeon" && p.DungeonId == s.DungeonId && p.MapId == s.MapId,
+             p.PlayerDead)).ToArray());
+        bool carrier = carrierIdx >= 0 && sessions[carrierIdx] == s;
+        if (carrier)
+        {
+            var inRoom = sessions.Where(p => p.Phase == "Dungeon" &&
+                p.DungeonId == s.DungeonId && p.MapId == s.MapId && !p.PlayerDead).ToArray();
+            foreach (var p in inRoom)
+                p.PartyDoorReady = (s.PartyId, s.DungeonId, s.MapId, body[0], body[1], now, remote, (byte[])body.Clone());
+            _log.Write($"DIAG party-door-carry char={s.Selected?.Id} party={s.PartyId} dungeon={s.DungeonId} from={s.MapId} grid={body[0]},{body[1]} target={target.MapId} members=[{string.Join(",", inRoom.Select(p => p.Selected?.Id))}]");
+            if (await TryCompletePartyDoorAsync(s)) return true;
+            foreach (var p in inRoom) if (p != s) p.PartyDoorReady = null;
+        }
         s.PartyDoorReady = (s.PartyId, s.DungeonId, s.MapId, body[0], body[1], now, remote, (byte[])body.Clone());
         SchedulePartyDoorExpiry(s, now);
         if (await TryCompletePartyDoorAsync(s)) return true;
@@ -517,10 +556,10 @@ public sealed partial class GameServer
         var missing = required.Except(ready).ToArray();
         _log.Write($"DIAG party-door-wait char={s.Selected?.Id} party={s.PartyId} dungeon={s.DungeonId} from={s.MapId} grid={body[0]},{body[1]} target={target.MapId} ready={ready.Length}/{required.Length} missing=[{string.Join(",", missing.Select(p => p.Selected?.Id))}]");
         await ActivityFeedbackAsync(stream, s,
-            $"组队副本 · 已到门前，等待队友到同一扇门前一起过图（{ready.Length}/{required.Length}），未到：{string.Join("、", missing.Select(p => p.Selected?.Id))}。");
+            $"组队副本 · 已到门前，等待队长到同一扇门前带队过图（{ready.Length}/{required.Length}），未到：{string.Join("、", missing.Select(p => p.Selected?.Id))}。");
         foreach (var p in missing)
             await ActivityFeedbackAsync(p.Stream, p,
-                $"组队副本 · 队友 {s.Selected?.Id} 已到门前，请到同一扇门前集合一起过图（{ready.Length}/{required.Length}）。");
+                $"组队副本 · 队友 {s.Selected?.Id} 已到门前，请队长到同一扇门前带队过图（{ready.Length}/{required.Length}）。");
         return true;
     }
 }
