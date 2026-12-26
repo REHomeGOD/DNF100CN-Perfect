@@ -45,20 +45,20 @@ internal static class GuildApplicationPackets
     internal static byte[] SearchReply(int total,byte page,GuildDirectoryEntry[] rows)=>Write(w=>{
         w.Write((byte)1);w.Write((uint)total);w.Write(page);w.Write((byte)rows.Length);
         foreach(var row in rows) {
-            var (cls,level)=Packets.GuildReform(row.Group);
-            w.Write((uint)row.Group.Id);w.Write(row.Group.JoinMode);w.Write(row.Group.Tags);w.Write((ushort)row.Members);w.Write(1u);
+            var (_,level)=Packets.GuildReform(row.Group);
+            w.Write((uint)row.Group.Id);w.Write(row.Group.JoinMode);w.Write(row.Group.Tags);w.Write((ushort)row.Members);w.Write((uint)level);
             Text(w,row.Group.Name,49);Text(w,row.Leader.Name,30);Text(w,row.Group.Introduction);
-            w.Write(0u);w.Write(cls);w.Write(level);
+            w.Write(0u);w.Write((byte)0);w.Write((byte)0);
         }
     });
     internal static byte[] Details(GuildDirectoryEntry row,uint rank=0)=>Write(w=>{
         var guild=row.Group;
-        var (cls,level)=Packets.GuildReform(guild);
-        w.Write((byte)1);w.Write((uint)guild.Id);Text(w,guild.Name,49);w.Write((ushort)row.Members);Text(w,row.Leader.Name,30);w.Write(0u);
+        var (_,level)=Packets.GuildReform(guild);
+        w.Write((byte)1);w.Write((uint)guild.Id);Text(w,guild.Name,49);w.Write((ushort)row.Members);Text(w,row.Leader.Name,30);w.Write((uint)level);
         var tags=Enumerable.Range(0,7).Where(n=>(guild.Tags&(1u<<n))!=0).Select(n=>(byte)n).ToArray();
         w.Write((byte)tags.Length);w.Write(tags);Text(w,guild.Introduction);
-        w.Write(guild.JoinMode);w.Write(guild.Tags);w.Write(rank);w.Write((uint)guild.Created);
-        w.Write((uint)GuildCN.MemberLimit);w.Write(0u);w.Write(cls);w.Write(level);
+        w.Write(guild.JoinMode);w.Write(guild.Tags);w.Write(0u);w.Write((uint)guild.Created);
+        w.Write((uint)GuildCN.MemberLimit);w.Write(0u);w.Write((byte)0);w.Write((byte)0);
     });
     internal static byte[] Check(GuildDirectoryEntry row)=>Write(w=>{
         w.Write((byte)1);Text(w,row.Group.Name,49);Text(w,row.Leader.Name,30);
@@ -70,14 +70,14 @@ internal static class GuildApplicationPackets
     });
     internal static byte[] Pending(GuildDirectoryEntry? row)=>row==null?[0]:Write(w=>{
         w.Write((byte)1);w.Write((uint)row.Group.Id);Text(w,row.Group.Name,49);Text(w,row.Leader.Name,30);
-        w.Write(0u);w.Write((uint)row.Members);w.Write((byte)0);Text(w,row.Group.Introduction);
+        w.Write(0u);w.Write((uint)row.Members);w.Write(row.Group.JoinMode);Text(w,row.Group.Introduction);
     });
     internal static byte[] Applications((CharRow Row,GuildApplication Application)[] rows)=>Write(w=>{
         w.Write((byte)1);w.Write((uint)rows.Length);
         foreach(var (row,application) in rows) {
             w.Write((uint)row.Id);Text(w,row.Name,30);w.Write((byte)row.Job);w.Write(CharStore.GetGrowType(row));
             w.Write((byte)row.Level);w.Write((byte)0);Text(w,application.Message);w.Write((uint)Math.Clamp(application.Created,0,uint.MaxValue));
-            w.Write((byte)0);w.Write(application.Group);
+            w.Write((byte)0);w.Write((byte)0); // region 0
         }
     });
     internal static byte[] Invitation(GuildView view,string inviter)=>Write(w=>{

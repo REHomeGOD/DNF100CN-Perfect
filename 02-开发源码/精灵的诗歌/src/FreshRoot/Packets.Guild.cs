@@ -66,7 +66,7 @@ public static partial class Packets
     // ACK153 seceded: U8(1), kind (1 leave / 2 expel), guild, U8(1), target.
     internal static byte[] GuildExit(string guild,string target,bool removed)=>GuildPayload(w=>{
         w.Write((byte)1);w.Write((byte)(removed?2:1));GuildText(w,guild,49);
-        w.Write((byte)1);GuildText(w,target,49);
+        w.Write((byte)0);GuildText(w,target,49); // region = ticket server group 0
     });
     // N70, 110cn LocalGuildPackets.Info native100 layout. The U32 after
     // tags/recruitment carries the creation time (GUILDBIRTH slot).
@@ -158,13 +158,18 @@ public static partial class Packets
     });
     // ACK67/ACK140 member list, 110cn LocalGuildPackets.Members layout:
     // level is the U16 after the memo, grade sits after the channel.
-    // Member row region/key bytes must equal the actor header server
-    // group: the client binds a member row to the scene actor by
-    // region+name, and a mismatch leaves the guild window left panel
-    // on its abcdefghi/000/999 placeholder (dof100service db26f2a8,
-    // client 0x3FC97D0->0x3FAE070 compares actor+0x4EC). Earlier
-    // attempts only changed N70/737/ranking/actor guild projection,
-    // none of which the sidebar construction reads.
+    // Member row tail region must equal the actor server group: the
+    // client binds a member row to the scene actor by region+name,
+    // and a mismatch leaves the guild window left panel on its
+    // abcdefghi/000/999 placeholder (dof100service db26f2a8, client
+    // 0x3FC97D0->0x3FAE070 compares actor+0x4EC). The actor group is
+    // the launcher-ticket server number 0, NOT the channel-directory
+    // group (1 here): dof keeps every region field at ServerGroup=0
+    // while its channels also live under group 0, so copying their
+    // channel group into the tail was the mismatch. key1 stays the
+    // channel-directory group for the channel-name lookup, key2=1.
+    // The U32 after grade is offline seconds (0 while online), not
+    // contribution points.
     internal static byte[] GuildMembers(GuildView v,Func<int,byte> channel,bool all,byte group=1)=>GuildPayload(w=>{
         w.Write((byte)1);w.Write(v.Group.Id);
         GuildText(w,v.Group.Name,30);
@@ -179,9 +184,9 @@ public static partial class Packets
             w.Write(group);w.Write((byte)1);w.Write(ch);
             w.Write((byte)0);w.Write((byte)0);
             w.Write(MemberGrade(v.Group,r.Id,person));
-            w.Write(Math.Max(0,person.Points));w.Write(r.Id);w.Write(listable);
+            w.Write(ch==255?1:0);w.Write(r.Id);w.Write(listable);
             GuildText(w,"",30);
-            w.Write(listable);w.Write(group);w.Write((byte)0);w.Write((byte)0);
+            w.Write(listable);w.Write((byte)0);w.Write((byte)0);w.Write((byte)0);
             w.Write(0);w.Write(0);w.Write(0);w.Write((byte)0);w.Write((byte)0);
         }
         if(all)w.Write(0);
@@ -203,7 +208,7 @@ public static partial class Packets
                 for(int i=at;i<at+count;i++)
                 {
                     var r=v.Members[i].Row;
-                    w.Write((byte)1);GuildText(w,r.Name,49);
+                    w.Write((byte)0);GuildText(w,r.Name,49); // region 0
                     w.Write(MemberGrade(v.Group,r.Id,v.Members[i].Member));
                     w.Write((byte)0);w.Write((byte)0);
                 }
@@ -237,7 +242,7 @@ public static partial class Packets
             w.Write((byte)Math.Min(255,accountMembers.Count));
             foreach(var member in accountMembers.Take(255))
             {
-                w.Write(member.Guild);w.Write((byte)1);GuildText(w,member.Character,255);
+                w.Write(member.Guild);w.Write((byte)0);GuildText(w,member.Character,255);
             }
         }
     });

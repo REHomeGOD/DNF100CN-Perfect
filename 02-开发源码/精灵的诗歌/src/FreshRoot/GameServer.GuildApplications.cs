@@ -158,12 +158,12 @@ public sealed partial class GameServer
         Check(gradeChanged[0]==1&&gradeChanged[1]==0&&gradeChanged[2]==1&&gradeChanged[^1]==2,"grade126");
         Check(Packets.MemberGrade(entry.Group,8,new GuildMember(Guild:3,Grade:2))==2
             &&Packets.MemberGrade(entry.Group,7,new GuildMember(Guild:3,Grade:4))==1,"member-grade");
-        // ACK737 detail tail: rank/created/capacity + reform class/level.
+        // ACK737 detail tail (dof): 0/created/capacity/0/0/region0.
         var detail=GuildApplicationPackets.Details(entry,rank:7);
-        Check(BitConverter.ToUInt32(detail,detail.Length-18)==7
+        Check(BitConverter.ToUInt32(detail,detail.Length-18)==0
             &&BitConverter.ToUInt32(detail,detail.Length-14)==123
             &&BitConverter.ToUInt32(detail,detail.Length-10)==(uint)GuildCN.MemberLimit
-            &&detail[^2]==4&&detail[^1]==1,"detail-tail");
+            &&detail[^2]==0&&detail[^1]==0,"detail-tail");
         var ranking=Packets.GuildRanking(7);
         Check(ranking.Length==117&&ranking[0]==1
             &&BitConverter.ToUInt32(ranking,5)==7
@@ -181,7 +181,7 @@ public sealed partial class GameServer
         mAt+=2+2+1+2+1+4+4;
         Check(members[mAt]==0,"member-row-online-listable");
         int en=BitConverter.ToInt32(members,mAt+1);
-        Check(en==0&&members[mAt+5]==0&&members[mAt+6]==1,"member-row-region");
+        Check(en==0&&members[mAt+5]==0&&members[mAt+6]==0,"member-row-region0");
         Check(Packets.GuildHongbaoEmpty(7).Length==15
             &&BitConverter.ToUInt16(Packets.GuildHongbaoEmpty(7),1)==7,"hongbao-count");
         var rolled=GuildCN.Roll(new GuildMember(Points:300,Monthly:500),DateTimeOffset.UtcNow);

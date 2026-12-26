@@ -49,18 +49,25 @@ public sealed partial class GameServer
             await SendAsync(stream,s,0,58,Packets.GuildEntered(view.Group,row),"guild-entered58");
             await SendAsync(stream,s,0,2,UserInfo637For(s,2),"guild-entered-actor2");
         }
-        // N283 writes actor guild id the member-list ACK validates
-        // (dof100service main+branch); send before management state.
+        // dof100service SendState order: N283 label, N70 management,
+        // N127 grade, N308 pending, N1819 hall, N1821 benefits,
+        // N1822 trainer buff. Detail/ranking caches follow after, so
+        // no unsolicited class-1 ACK precedes the member-list ACK.
         await SendAsync(stream,s,0,283,Packets.GuildActor(view.Character,view.Group.Id,view.Group.Name),"guild-actor283");
+        int online=view.Members.Count(m=>GuildPresence(m.Row.Id)!=null);
+        var chan=ChannelGroupId(s);
+        await SendAsync(stream,s,0,70,Packets.GuildInfo(view,online,chan.Group,chan.Id),"guild-info70");
+        await SendAsync(stream,s,0,127,new[]{Packets.GuildGrade(view)},"guild-grade127");
+        if(s.Selected is {} selfRow)
+            await SendAsync(stream,s,0,308,GuildApplicationPackets.Pending(
+                _store.PendingGuildApplication(selfRow,DateTimeOffset.UtcNow)),"guild-pending308");
+        await SendAsync(stream,s,0,1819,Packets.GuildHall(view.Group),"guild-hall1819");
+        await SendAsync(stream,s,0,1821,new byte[1080],"guild-benefits1821");
+        await SendAsync(stream,s,0,1822,new byte[16],"guild-trainer1822");
         await SendAsync(stream,s,1,737,GuildApplicationPackets.Details(
             new GuildDirectoryEntry(view.Group,view.Leader,view.Members.Length),
             _store.GuildRank(view.Group.Id)),"guild-detail737");
         await SendAsync(stream,s,1,1498,Packets.GuildRanking(_store.GuildRank(view.Group.Id)),"guild-ranking1498");
-        await SendAsync(stream,s,0,127,new[]{Packets.GuildGrade(view)},"guild-grade127");
-        int online=view.Members.Count(m=>GuildPresence(m.Row.Id)!=null);
-        var chan=ChannelGroupId(s);
-        await SendAsync(stream,s,0,70,Packets.GuildInfo(view,online,chan.Group,chan.Id),"guild-info70");
-        await SendAsync(stream,s,0,1819,Packets.GuildHall(view.Group),"guild-hall1819");
     }
     // Actor guild projection, 9f16bbc-proven form. CRASH ROLLBACK
     // 2026-12-25: 86968ce moved this chain -4 (guildId only 536,
@@ -422,7 +429,7 @@ public sealed partial class GameServer
                 // C126: U8 region + STR name + U8 grade (2/3/4).
                 int gat=1;
                 if(!NativeSocialText.Read(body,ref gat,30,out var gname)||gat>=body.Length||
-                    body[0]!=ChannelOp1For(s)[7]){await Send(Packets.Fail(106));return true;}
+                    body[0]!=0&&body[0]!=ChannelOp1For(s)[7]){await Send(Packets.Fail(106));return true;}
                 byte grade=body[gat];
                 var before=s.Selected!;
                 var result=_store.GuildDo(before,GuildAction.Appoint,now,gname,grade);
