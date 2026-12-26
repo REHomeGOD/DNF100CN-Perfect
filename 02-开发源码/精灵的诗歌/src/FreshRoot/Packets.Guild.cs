@@ -41,11 +41,20 @@ public static partial class Packets
     internal static byte GuildGrade(GuildView view)=>MemberGrade(view.Group,view.Character,view.Self);
     internal static byte MemberGrade(GuildGroup g,int character,GuildMember member)=>
         (byte)(character==g.Leader?1:member.Grade is >=2 and <=4?member.Grade:4);
-    private static uint GuildPermissions(byte grade)=>grade switch
+    // Permission bits aligned to dof100service console-v4.2
+    // LocalGuildRules.Permissions (master = full mask 0x1FFFFE).
+    // The 110cn-derived table lacked bit14, so the client greyed
+    // the small-group create button even for the guild master.
+    // Private-server convenience: bit14 (small-group create) is
+    // granted to every grade so any member can create a group;
+    // the server-side create rule is relaxed to match.
+    internal static uint GuildPermissions(byte grade)=>grade switch
     {
-        1=>(1U<<1)|(1U<<5)|(1U<<17)|(1U<<7)|(1U<<8)|(1U<<10)|(1U<<11)|(1U<<12)|(1U<<15)|(1U<<18),
-        2=>(1U<<1)|(1U<<7)|(1U<<8)|(1U<<10)|(1U<<15)|(1U<<18),
-        3 or 4=>1U<<15,
+        1=>0x1FFFFE,
+        2=>(1U<<14)|(1U<<10)|(1U<<4)|(1U<<1)|(1U<<7)|(1U<<15)|(1U<<18),
+        3=>(1U<<1)|(1U<<14)|(1U<<15),
+        4=>(1U<<14)|(1U<<15),
+        5=>1U<<14,
         _=>0
     };
     // Reform class is 0-based (Tier 1..5 -> class 0..4), level is the

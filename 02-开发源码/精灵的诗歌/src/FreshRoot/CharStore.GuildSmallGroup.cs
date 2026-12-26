@@ -9,8 +9,9 @@ namespace FreshRoot;
 // (LocalGuildSmallGroup + LocalGuildModule.SmallGroup): C1774 actions
 // 1 create, 2 disband, 3 appoint leader, 4 rename, 5 describe,
 // 6 protect, 7 join, 8 leave, 9 invite, 10 kick, 11 list; C1775 info.
-// Only master/vice (grade 1/2) may create or lead a group; at most 10
-// groups per guild. Error codes are the ACK1774 client prompt branch:
+// Private-server convenience: any guild member may create and lead
+// a group (client create button unlocked via permission bit14 in
+// Packets.GuildPermissions); at most 10 groups per guild. Error codes are the ACK1774 client prompt branch:
 // 1 rejected, 3 words, 4 already joined, 6 full, 7 password.
 public sealed partial class CharStore
 {
@@ -83,10 +84,6 @@ public sealed partial class CharStore
             var g=stored;
             var groups=(g.SmallGroups??[]).ToList();
             var people=b.People.Where(p=>p.Value.Guild==guildId).Select(p=>p.Key).ToHashSet();
-            byte GradeOf(int character)=>character==g.Leader?(byte)1:
-                b.People.GetValueOrDefault(character)?.Grade is >=2 and <=4
-                    ?(byte)b.People[character].Grade:(byte)4;
-            bool CanManage(int character)=>GradeOf(character) is 1 or 2;
             GuildSmallGroup? Of(int character)=>groups.FirstOrDefault(x=>x.Members.Contains(character));
             GuildSmallGroup? Managed(int groupId)=>groups.FirstOrDefault(x=>
                 x.Id==groupId&&(x.Leader==who||g.Leader==who));
@@ -102,7 +99,7 @@ public sealed partial class CharStore
             switch(action)
             {
                 case 1: // create
-                    if(!CanManage(who)||groups.Count>=10)error=1;
+                    if(groups.Count>=10)error=1;
                     else if(Of(who)!=null)error=4;
                     else if(!ValidName(name)||!ValidText(text))error=3;
                     else if(secret&&!ValidPassword(password))error=7;
@@ -117,8 +114,8 @@ public sealed partial class CharStore
                     if(Managed(id) is not {} disband)error=1;
                     else {changed=disband;groups.Remove(disband);}
                     break;
-                case 3: // appoint leader (must be vice or above)
-                    if(Managed(id) is not {} appoint||!appoint.Members.Contains(target)||!CanManage(target))error=1;
+                case 3: // appoint leader (any member may lead)
+                    if(Managed(id) is not {} appoint||!appoint.Members.Contains(target))error=1;
                     else changed=Replace(appoint with {Leader=target});
                     break;
                 case 4: // rename

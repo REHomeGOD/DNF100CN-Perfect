@@ -275,6 +275,12 @@ public sealed partial class GameServer
         var oldSmall=JsonSerializer.Deserialize<GuildGroup>(
             "{\"Id\":3,\"Name\":\"测试公会\",\"Leader\":7,\"Created\":123}");
         Check(oldSmall is {SmallGroups:null,NextSmallGroupId:1},"small-group-old-save");
+        // Create button permission: master full mask, every grade
+        // carries bit14 so any member can create (private server).
+        Check(Packets.GuildPermissions(1)==0x1FFFFE
+            &&(Packets.GuildPermissions(2)&(1U<<14))!=0
+            &&(Packets.GuildPermissions(4)&(1U<<14))!=0
+            &&Packets.GuildPermissions(0)==0,"small-group-create-permission");
         Check(GuildCN.HallContractOption(1,1) is {Days:7,Funds:21000}
             &&GuildCN.HallContractOption(4,2) is {Days:15,Funds:225000}
             &&GuildCN.HallContractOption(1,3)==null,"hall-contract-options");

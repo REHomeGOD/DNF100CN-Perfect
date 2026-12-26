@@ -364,7 +364,6 @@ public sealed partial class CharStore
                     var appointee=_file.Characters.FirstOrDefault(c=>people.Contains(c.Id)&&c.Id!=who&&c.Name==text);
                     if(appointee==null)return No("请选择本公会的另一名角色。");
                     b.People[appointee.Id]=GuildCN.Roll(b.People[appointee.Id],now) with {Grade=value};
-                    if(value>2)g=SmallGroupDeparted(g,appointee.Id);
                     return Commit($"已任命 {text}。");
                 case GuildAction.Announce:
                     if(!owner||!GuildCN.Line(text,160))return No("只有会长可以发布公告，最多 80 个汉字。");
