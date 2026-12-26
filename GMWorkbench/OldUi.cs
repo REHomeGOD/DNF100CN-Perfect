@@ -750,12 +750,19 @@ async function loadGuilds(){
       '<div class="row" style="justify-content:space-between"><div><b>'+esc(g.name)+'</b> <span class="badge eq">'+esc(g.tierName)+' Lv.'+Math.max(1,Math.min(10,g.level-(g.tier-1)*10))+'（累計 '+g.level+'/50）</span></div><span class="hint">ID:'+g.id+' · 會長：'+esc(g.leaderName)+'</span></div>'+
       '<div class="hint" style="margin-top:4px">經驗：'+fmt(g.xp)+' / '+fmt(g.maxXp)+' · 公會資金：'+fmt(g.funds)+' / '+fmt(g.maxFunds)+' · 晶體：'+fmt(g.crystals)+' / '+fmt(g.maxCrystals)+'</div>'+
       '<div class="hint">公告：'+esc(g.notice||'（無）')+'</div>'+
-      '<div class="hint" style="margin-top:4px">成員 ('+g.memberCount+')：'+(g.members||[]).map(m=>esc(m.name)+(m.isLeader?'[會長]':'')).join('、')+'</div>'+
+      '<div class="hint" style="margin-top:4px">成員 ('+g.memberCount+')，等級離線可調：</div>'+
+      (g.members||[]).map(m=>'<div class="row" style="justify-content:space-between;padding:3px 0"><span>'+esc(m.name)+' Lv.'+m.level+(m.isLeader?' [會長]':'')+'</span>'+(m.isLeader?'<span class="hint">會長固定</span>':'<span><select id="g-grade-'+m.characterId+'"><option value="2"'+(m.grade===2?' selected':'')+'>副會長</option><option value="3"'+(m.grade===3?' selected':'')+'>資深會員</option><option value="4"'+((!m.grade||m.grade===4)?' selected':'')+'>普通會員</option></select> <button class="sm" type="button" onclick="setGuildGrade('+m.characterId+')">調整等級</button></span>')+'</div>').join('')+
       '</div>'
     ).join('') : '<div class="hint">尚未建立公會，點擊下方按鈕可一鍵建立征服之翼 Lv.10（累計 50/50）滿級公會。</div>';
   }catch(e){ toast(e.message,'err'); }
 }
 $('btn-g-load').onclick = loadGuilds;
+async function setGuildGrade(cid){
+  try{ const grade=parseInt($('g-grade-'+cid).value,10);
+    const r=await api('/api/guild/grade',{characterId:cid,grade});
+    toast(r.data.name+' 等級已調整'); loadGuilds();
+  }catch(e){ toast(e.message,'err'); }
+}
 $('btn-g-max').onclick = async () => {
   try{
     const body = { joinAll: $('g-joinall').checked };

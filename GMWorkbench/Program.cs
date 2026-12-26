@@ -472,6 +472,8 @@ namespace GMWorkbench
                                     return _store.GuildJoinOp(body, actor);
                                 case "/api/guild/leave":
                                     return _store.GuildLeaveOp(body, actor);
+                                case "/api/guild/grade":
+                                    return _store.GuildGradeOp(body, actor);
                                 case "/api/inbox-clear":
                                     return _store.InboxClearOp(GameStore.RequireCharId(body), actor);
                                 default:
@@ -523,6 +525,7 @@ namespace GMWorkbench
                 case "/api/guild/create": return "guild-create";
                 case "/api/guild/join": return "guild-join";
                 case "/api/guild/leave": return "guild-leave";
+                case "/api/guild/grade": return "guild-grade";
                 case "/api/inbox-clear": return "inbox-clear";
                 default: return null;
             }

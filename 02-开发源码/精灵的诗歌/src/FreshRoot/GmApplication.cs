@@ -99,6 +99,12 @@ public sealed class GmApplication
 			await _game.RefreshGmGuildAsync();
 			return data;
 		}
+		case "guild-grade":
+		{
+			var data = _store.GmGuildGrade(payload);
+			await _game.RefreshGmGuildAsync();
+			return data;
+		}
 		case "create-account":
 		{
 			string account = payload.TryGetProperty("account", out var accEl)

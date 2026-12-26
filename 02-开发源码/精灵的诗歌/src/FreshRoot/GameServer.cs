@@ -115,6 +115,7 @@ public sealed partial class GameServer
 		{
 			if (item.Value == s)
 			{
+                _ = NotifyFriendPresenceAsync(s,false);
                 LeaveRest(s,item.Key);
 				if (_online.TryRemove(item.Key, out GameSession _))
 					_store.MarkAradConnection(s.Account, item.Key, false);
@@ -2455,6 +2456,7 @@ public sealed partial class GameServer
         // sidebar construction reads (name/members/rank/birth froze
         // on placeholders when guild login ran before them).
         await GuildLoginAsync(stream,s);
+        await FriendLoginAsync(stream,s);
         await OfferRaidRejoinAsync(s);
 	}
 
@@ -3783,6 +3785,12 @@ public sealed partial class GameServer
             break;
         case 118: case 119: case 1530:
             await EditSocialBlocksAsync(stream,s,op,body);break;
+        case 290: case 291:
+            await EditFriendsAsync(stream,s,op,body);break;
+        case 1676:
+            await SendFriendListAsync(stream,s);break;
+        case 94: case 315: case 324:
+            await PlayerMailAsync(stream,s,op,body);break;
 		case 120:
             await SendSocialBlocksAsync(stream,s);
             // 决斗大厅就绪(110cn DuelReady): 补全量 Mode1 与空房间列表，只发一次。

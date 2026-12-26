@@ -12,7 +12,72 @@ public sealed partial class CharStore
     // The client does not supply the standing in its request to speak.
     internal sealed record BlockedAccount(string Account,string Name,string Group,string Note,
         byte Job,byte Growth,byte Region,DateOnly Added);
-    private sealed record SocialAccount(BlockedAccount[]? Blocks=null,Dictionary<int,int>? Standing=null);
+    private sealed record SocialAccount(BlockedAccount[]? Blocks=null,Dictionary<int,int>? Standing=null,
+        Dictionary<int,int[]>? Friends=null);
+
+    // Friend list (dof100service LocalFriendService): per character,
+    // one-way, max 50. Stored in the account social record so old
+    // saves without the field read as an empty list.
+    internal CharRow? CharacterByName(string name)
+    {
+        lock(_gate) return _file.Characters
+            .Where(c=>SameSocialName(c.Name,name)).OrderBy(c=>c.Id).FirstOrDefault();
+    }
+    internal CharRow[] FriendRows(CharRow owner)
+    {
+        lock(_gate)
+        {
+            var ids=SocialData(owner.AccountId).Friends?.GetValueOrDefault(owner.Id)??[];
+            return ids.Select(id=>_file.Characters.FirstOrDefault(c=>c.Id==id))
+                .OfType<CharRow>().ToArray();
+        }
+    }
+    internal int[] FriendOwnersOf(int characterId)
+    {
+        lock(_gate) return _file.SocialAccounts.Values
+            .SelectMany(a=>a.Friends??new Dictionary<int,int[]>())
+            .Where(p=>p.Value.Contains(characterId)).Select(p=>p.Key).Distinct().ToArray();
+    }
+    // 0 added, 1 already present, 2 full, 3 invalid/self, 4 save failed
+    internal int AddFriend(CharRow owner,string name,out CharRow? target)
+    {
+        lock(_gate)
+        {
+            target=_file.Characters.Where(c=>SameSocialName(c.Name,name))
+                .OrderBy(c=>c.Id).FirstOrDefault();
+            if(target==null||target.Id==owner.Id)return 3;
+            var data=SocialData(owner.AccountId);
+            var friends=new Dictionary<int,int[]>(data.Friends??new());
+            var list=friends.GetValueOrDefault(owner.Id)??[];
+            if(list.Contains(target.Id))return 1;
+            if(list.Length>=50)return 2;
+            friends[owner.Id]=[..list,target.Id];
+            var next=_file.Stage();
+            next.SocialAccounts=new(_file.SocialAccounts)
+                {[owner.AccountId]=data with {Friends=friends}};
+            try{SaveFile(next);return 0;}
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){return 4;}
+        }
+    }
+    internal bool RemoveFriend(CharRow owner,string name,out CharRow? target)
+    {
+        lock(_gate)
+        {
+            target=_file.Characters.Where(c=>SameSocialName(c.Name,name))
+                .OrderBy(c=>c.Id).FirstOrDefault();
+            if(target==null)return false;
+            var data=SocialData(owner.AccountId);
+            var friends=new Dictionary<int,int[]>(data.Friends??new());
+            var list=friends.GetValueOrDefault(owner.Id)??[];
+            if(!list.Contains(target.Id))return false;
+            friends[owner.Id]=list.Where(id=>id!=target.Id).ToArray();
+            var next=_file.Stage();
+            next.SocialAccounts=new(_file.SocialAccounts)
+                {[owner.AccountId]=data with {Friends=friends}};
+            try{SaveFile(next);return true;}
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){return false;}
+        }
+    }
     private SocialAccount SocialData(string account) => _file.SocialAccounts.GetValueOrDefault(account) ?? new();
 
     internal int SpeechStanding(CharRow row)
@@ -62,8 +127,11 @@ public sealed partial class CharStore
                 if(matches.Length==0 || matches.Select(c=>c.AccountId).Distinct().Count()!=1) return null;
                 var target=matches[0];
                 if(target.AccountId==owner.AccountId) { reason="不能将自己账号的角色加入黑名单"; return null; }
+                // Guild-menu blacklist: the target account may have no
+                // adventure-group name registered; fall back to the
+                // character name as the list key so the menu works.
                 string key=_file.AdventureGroups.GetValueOrDefault(target.AccountId) ?? "";
-                if(string.IsNullOrWhiteSpace(key)) { reason="对方尚未登记冒险团名称"; return null; }
+                if(string.IsNullOrWhiteSpace(key)) key=target.Name;
                 if(current.Any(x=>x.Account==target.AccountId || SameSocialName(x.Group,key)))
                 { reason="该冒险团已在黑名单中"; return null; }
                 if(current.Length>=300) { reason="黑名单已满，请先移除不需要的记录"; return null; }
@@ -125,6 +193,38 @@ public sealed partial class CharStore
             reason="这次喊话未保存，请稍后再试";
             var state=WriteReceivedItems(row,root.ToJsonString(),bag);
             return state==null ? null : CommitCharacterState(row,state);
+        }
+    }
+}
+
+public sealed partial class CharStore
+{
+    // Player mail send spend: gold + bag attachments in one commit.
+    // Attachment rows are (slot,item,count); empty list is a plain
+    // letter. Returns the updated sender row or null (nothing spent).
+    internal CharRow? SpendForPlayerMail(CharRow row,long gold,
+        IReadOnlyList<(int Slot,long Item,long Count)> attachments)
+    {
+        lock(_gate)
+        {
+            if(gold<0||gold>GetGold(row))return null;
+            if(_file.Characters.All(c=>c.Id!=row.Id||c.AccountId!=row.AccountId))return null;
+            System.Text.Json.Nodes.JsonObject root;
+            var inv=GetInventory(row);
+            if(attachments.Count>0)
+            {
+                var lines=attachments.Select(a=>(0u,a.Slot,a.Item,a.Count)).ToArray();
+                var prepared=PrepareBagRemoval(row,lines,out inv);
+                if(prepared==null)return null;
+                root=prepared;
+            }
+            else
+            {
+                root=System.Text.Json.Nodes.JsonNode.Parse(row.StateJson)!.AsObject();
+            }
+            if(gold>0)root["gold"]=GetGold(row)-(int)gold;
+            var state=WithInventory(root.ToJsonString(),inv);
+            return state==null?null:CommitCharacterState(row,state);
         }
     }
 }

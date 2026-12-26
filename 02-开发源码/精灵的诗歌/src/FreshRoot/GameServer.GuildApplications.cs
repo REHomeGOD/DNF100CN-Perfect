@@ -34,7 +34,11 @@ public sealed partial class GameServer
     private (byte Group,byte Channel)? GuildPresence(int actor)
     {
         if(!_online.TryGetValue(actor,out var session)||!CurrentPlayer(session)||session.Phase is not ("Town" or "Dungeon"))return null;
-        var channel=ChannelOp1For(session);return(channel[7],channel[9]);
+        // ChannelGroupId, not ChannelOp1For bytes: N1 is protobuf
+        // varint, so fixed offsets 7/9 read tag bytes, and the
+        // member row carried a wrong channel (channel-follow and
+        // the status column read this byte).
+        var channel=ChannelGroupId(session);return(channel.Group,channel.Id);
     }
     private async Task<bool> TryGuildDirectoryAsync(Stream stream,GameSession sender,ushort opcode,byte[] body)
     {

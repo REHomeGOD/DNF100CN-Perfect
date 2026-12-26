@@ -1358,6 +1358,9 @@ namespace GMWorkbench
                                 name = GetString(cr, "Name"),
                                 level = (int)GetLong(cr, "Level", 1),
                                 isLeader = cid == leader,
+                                grade = cid == leader ? 1
+                                    : GetLong(m, "Grade", 0) is >= 2 and <= 4
+                                        ? (int)GetLong(m, "Grade", 0) : 4,
                                 points = (int)GetLong(m, "Points", 0),
                                 monthly = (int)GetLong(m, "Monthly", 0),
                             };
@@ -1654,6 +1657,35 @@ namespace GMWorkbench
                 object data = new { characterId = charId, left = true, oldGuildId = gid };
                 return ("guild-leave char=" + charId + " guild=" + gid, data);
             }, ParseStore, "guild-leave", actor).Data;
+        }
+
+        public object GuildGradeOp(JsonElement p, string actor)
+        {
+            int charId = RequireCharId(p);
+            int grade = PInt(p, "grade", 0);
+            if (grade < 2 || grade > 4)
+                throw new InvalidDataException("等級請選 2 副會長、3 資深會員或 4 普通會員。");
+            return EditFileData(StorePath, root =>
+            {
+                JsonObject book = GuildBookOf(root, false);
+                JsonObject people = book?["People"] as JsonObject;
+                JsonObject groups = book?["Groups"] as JsonObject;
+                string key = charId.ToString(CultureInfo.InvariantCulture);
+                JsonObject m = people?[key] as JsonObject;
+                long gid = m == null ? 0 : GetLong(m, "Guild", 0);
+                JsonObject g = gid > 0
+                    ? groups?[gid.ToString(CultureInfo.InvariantCulture)] as JsonObject : null;
+                if (m == null || g == null)
+                    throw new InvalidDataException("該角色不在任何公會。");
+                if (GetLong(g, "Leader", 0) == charId)
+                    throw new InvalidDataException("會長等級固定，請先在遊戲內轉讓會長。");
+                m["Grade"] = grade;
+                string name = CharList(root)
+                    .Where(c => GetLong(c, "Id", 0) == charId)
+                    .Select(c => GetString(c, "Name")).FirstOrDefault() ?? "";
+                object data = new { characterId = charId, name, guildId = gid, grade };
+                return ("guild-grade char=" + charId + " grade=" + grade, data);
+            }, ParseStore, "guild-grade", actor).Data;
         }
 
         // ---- activities ---------------------------------------------------------------------

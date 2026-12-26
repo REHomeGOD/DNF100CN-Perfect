@@ -76,6 +76,12 @@ public sealed partial class GameServer
             new GuildDirectoryEntry(view.Group,view.Leader,view.Members.Length),
             _store.GuildRank(view.Group.Id)),"guild-detail737");
         await SendAsync(stream,s,1,1498,Packets.GuildRanking(view.Group.Id,_store.GuildRankingFor(view.Group.Id,DateTimeOffset.UtcNow)),"guild-ranking1498");
+        // Grade pages install the per-member grade cache the
+        // right-click menu reads for "adjust grade"; they were
+        // only sent on C1447 request, which the window does not
+        // always issue before the menu is built.
+        foreach(var page in Packets.GuildGradePages(view))
+            await SendAsync(stream,s,1,page.Opcode,page.Body,"guild-grade-page-show");
     }
     // Actor guild projection, 9f16bbc-proven form. CRASH ROLLBACK
     // 2026-12-25: 86968ce moved this chain -4 (guildId only 536,

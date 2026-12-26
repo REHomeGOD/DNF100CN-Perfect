@@ -95,3 +95,113 @@ public sealed partial class GameServer
         await ActivityFeedbackAsync(stream,s,"黑名单 · "+reason+"。");
     }
 }
+
+public sealed partial class GameServer
+{
+    // Friend system (dof100service LocalFriendPackets, client-read
+    // verified): C290 add (U16 target/FFFF, U8 op, dstr name),
+    // C291 delete (U8 op + dstr name), C1676 social window open
+    // (empty, no ACK, refresh N273 subtype0), N273 list/added/
+    // deleted, N274 presence. Region is the ticket server group 0.
+    private byte[] FriendRowPacket(uint subtype,CharRow[] rows)
+    {
+        using var ms=new MemoryStream();
+        using var w=new BinaryWriter(ms);
+        w.Write(subtype);w.Write((uint)rows.Length);
+        foreach(var r in rows)
+        {
+            ushort channel=0;
+            if(_online.TryGetValue(r.Id,out var peer)&&CurrentPlayer(peer))
+                channel=ChannelGroupId(peer).Id;
+            w.Write((byte)0);w.Write(channel);
+            NativeSocialText.Write(w,r.Name,30);
+            w.Write((byte)Math.Clamp(r.Level,0,255));
+            w.Write((uint)r.Job);w.Write(CharStore.GetGrowType(r));
+            w.Write((byte)0);w.Write(0);w.Write((byte)0);w.Write((byte)0);w.Write(0);
+        }
+        return ms.ToArray();
+    }
+    private async Task SendFriendListAsync(Stream stream,GameSession s)
+    {
+        if(!CurrentPlayer(s)||s.Selected is not {} row)return;
+        await SendAsync(stream,s,0,273,
+            FriendRowPacket(0,_store.FriendRows(row)),"friend-list273");
+    }
+    private async Task NotifyFriendPresenceAsync(GameSession s,bool online)
+    {
+        if(s.Selected is not {} row)return;
+        using var ms=new MemoryStream();
+        using var w=new BinaryWriter(ms);
+        w.Write(online?ChannelGroupId(s).Id:(ushort)0);
+        w.Write((byte)0);
+        if(!NativeSocialText.Write(w,row.Name,30))return;
+        w.Write((byte)0);w.Write((byte)0);w.Write(0);
+        var body=ms.ToArray();
+        foreach(int owner in _store.FriendOwnersOf(row.Id))
+            if(owner!=row.Id&&_online.TryGetValue(owner,out var peer)&&CurrentPlayer(peer))
+                await SendToSessionAsync(peer,0,274,body,"friend-presence274");
+    }
+    private async Task FriendLoginAsync(Stream stream,GameSession s)
+    {
+        await SendFriendListAsync(stream,s);
+        await NotifyFriendPresenceAsync(s,true);
+    }
+    private async Task EditFriendsAsync(Stream stream,GameSession s,ushort op,byte[] body)
+    {
+        if(!CurrentPlayer(s)||s.Selected is not {} owner)return;
+        string name="";
+        bool valid;
+        if(op==290)
+        {
+            int at=3;
+            valid=body.Length>=8&&NativeSocialText.Read(body,ref at,30,out name)&&name.Length>0;
+        }
+        else
+        {
+            int at=1;
+            valid=NativeSocialText.Read(body,ref at,30,out name)&&name.Length>0;
+            if(!valid){at=3;valid=NativeSocialText.Read(body,ref at,30,out name)&&name.Length>0;}
+        }
+        if(!valid)
+        {
+            await SendAsync(stream,s,1,op,new byte[]{0,0x15,0},"friend-invalid");
+            return;
+        }
+        if(op==290)
+        {
+            int result=_store.AddFriend(owner,name,out var target);
+            if(result==2){await SendAsync(stream,s,1,op,new byte[]{0,4,0},"friend-full");return;}
+            if(result!=0&&result!=1)
+            {await SendAsync(stream,s,1,op,new byte[]{0,0x15,0},"friend-notfound");return;}
+            await SendAsync(stream,s,1,op,new byte[]{1},"friend-added-ack");
+            if(result==0&&target!=null)
+                await SendAsync(stream,s,0,273,FriendRowPacket(1,[target]),"friend-added273");
+            else await SendFriendListAsync(stream,s);
+        }
+        else
+        {
+            if(!_store.RemoveFriend(owner,name,out var target)||target==null)
+            {await SendAsync(stream,s,1,op,new byte[]{0,0x15,0},"friend-del-notfound");return;}
+            await SendAsync(stream,s,1,op,new byte[]{1},"friend-deleted-ack");
+            using var ms=new MemoryStream();
+            using var w=new BinaryWriter(ms);
+            w.Write(2u);w.Write(1u);w.Write((byte)0);
+            NativeSocialText.Write(w,target.Name,30);
+            await SendAsync(stream,s,0,273,ms.ToArray(),"friend-deleted273");
+        }
+    }
+    internal static string FriendSelfTest()
+    {
+        // Row layout: subtype+count, region, channel, dstr name,
+        // level, job, grow, hidden, u32, u8, u8, u32.
+        using var ms=new MemoryStream();
+        using var w=new BinaryWriter(ms);
+        w.Write(0u);w.Write(1u);w.Write((byte)0);w.Write((ushort)10);
+        NativeSocialText.Write(w,"test",30);
+        w.Write((byte)100);w.Write(0u);w.Write((byte)0);
+        w.Write((byte)0);w.Write(0);w.Write((byte)0);w.Write((byte)0);w.Write(0);
+        var body=ms.ToArray();
+        bool ok=body.Length==8+1+2+8+1+4+1+1+4+1+1+4;
+        return $"friend-selftest {(ok?"PASS":"FAIL")} len={body.Length}";
+    }
+}

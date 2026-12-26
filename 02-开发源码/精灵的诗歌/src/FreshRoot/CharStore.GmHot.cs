@@ -110,6 +110,8 @@ public sealed partial class CharStore
                                 name = cr.Name,
                                 level = cr.Level,
                                 isLeader = kv.Key == g.Leader,
+                                grade = kv.Key == g.Leader ? 1
+                                    : kv.Value.Grade is >= 2 and <= 4 ? kv.Value.Grade : 4,
                                 points = kv.Value.Points,
                                 monthly = kv.Value.Monthly,
                             };
@@ -354,6 +356,30 @@ public sealed partial class CharStore
                 else book.Groups.Remove(g.Id);
             }
             return new { characterId = charId, left = true, oldGuildId = gid };
+        });
+    }
+
+    // GM member grade (reliable entry while the in-game right-click
+    // "adjust grade" item does not render): grade 2 vice, 3 elite,
+    // 4 member; the leader stays grade 1 and cannot be demoted here.
+    // Works for offline members.
+    internal object GmGuildGrade(JsonElement p)
+    {
+        int charId = GmPInt(p, "characterId");
+        int grade = GmPInt(p, "grade");
+        if (grade is < 2 or > 4)
+            throw new InvalidDataException("等級請選 2 副會長、3 資深會員或 4 普通會員。");
+        return GmGuildEdit((book, chars) =>
+        {
+            var target = chars.FirstOrDefault(c => c.Id == charId)
+                ?? throw new InvalidDataException("找不到角色 ID=" + charId + "。");
+            if (!book.People.TryGetValue(charId, out var m) || m.Guild <= 0
+                || !book.Groups.TryGetValue(m.Guild, out var g))
+                throw new InvalidDataException(target.Name + " 不在任何公會。");
+            if (g.Leader == charId)
+                throw new InvalidDataException("會長等級固定，請先在遊戲內轉讓會長。");
+            book.People[charId] = m with { Grade = grade };
+            return new { characterId = charId, name = target.Name, guildId = g.Id, grade };
         });
     }
 }

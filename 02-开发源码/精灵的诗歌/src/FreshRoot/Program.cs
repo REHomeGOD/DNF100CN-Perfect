@@ -74,6 +74,9 @@ public static class Program
 			case "chat-selftest":
 				Console.WriteLine(GameServer.ChatSelfTest());
 				return 0;
+			case "friend-selftest":
+				Console.WriteLine(GameServer.FriendSelfTest());
+				return 0;
 			case "guild-selftest":
 				Console.WriteLine(GameServer.GuildSelfTest());
 				return 0;
