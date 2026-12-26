@@ -2349,6 +2349,12 @@ public sealed partial class GameServer
             await SendAsync(stream,s,0,19,SkillPacketFor(s),"town-skill19");
 		await SendAsync(stream, s, 0, 2, TownUserInfo549For(s), "town-userinfo549");
 		await EnsureLevel100MailAsync(s);
+		// 進城合併背包/個人/帳號倉庫既有同 ID 分開疊，總量不變。
+		if (s.Selected != null && s.Account == s.Selected.AccountId)
+		{
+			var mergedRow = _store.NormalizeStacks(s.Selected);
+			if (mergedRow != null) ApplyTicketRow(s, mergedRow);
+		}
 		uint townGold = (((object)s.Selected != null) ? ((uint)Math.Max(0, CharStore.GetGold(s.Selected))) : 0u);
 		List<(int Slot, long ItemId, long Count)> townInv = (((object)s.Selected == null) ? new List<(int, long, long)>() : CharStore.GetInventory(s.Selected));
 		ushort townExtra = (ushort)(((object)s.Selected != null) ? CharStore.GetExpansionExtraSlots(s.Selected) : 0);

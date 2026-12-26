@@ -119,6 +119,12 @@ public static class Program
 				Console.WriteLine(pickupTest);
 				return pickupTest.Contains(" PASS ") ? 0 : 1;
 			}
+			case "stack-merge-selftest":
+			{
+				string stackTest = CharStore.StackMergeSelfTest();
+				Console.WriteLine(stackTest);
+				return stackTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "account-cargo-selftest":
 			{
 				string cargoTest = AccountCargoPolicy.SelfTest();

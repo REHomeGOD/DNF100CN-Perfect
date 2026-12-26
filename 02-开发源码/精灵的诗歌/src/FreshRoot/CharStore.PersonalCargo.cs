@@ -56,6 +56,15 @@ public sealed partial class CharStore {
       targetSlot=Enumerable.Range(3,6).FirstOrDefault(pos=>!used.Contains(pos)&&Allowed(pos),-1);
    }
   }
+  // 顯式拖到空位也併入既有同 ID 疊，不另開一疊（2026-12-26
+  // 倉庫同類分開實證）；裝備/單件維持原位。
+  if(!single&&targetSlot!=ushort.MaxValue&&
+     !target.Any(i=>i.Slot==targetSlot))
+  {
+   var stack=target.FirstOrDefault(i=>i.ItemId==item.ItemId&&
+       i.Count<=StackCapacity(item.ItemId)-count&&Allowed(i.Slot)&&CanStackAt(i.Slot));
+   if(stack.ItemId>0)targetSlot=stack.Slot;
+  }
   if(!Allowed(targetSlot))return(null,0);
   var other=target.SingleOrDefault(i=>i.Slot==targetSlot);
   if(other.ItemId>0&&(other.ItemId!=item.ItemId||single)||other.Count>StackCapacity(item.ItemId)-count)return(null,0);
