@@ -24,6 +24,11 @@ internal sealed partial class BloodAltar
     internal bool Ultimate => Dungeon==11007;
     internal int CoinLimit => Ultimate ? 7 : 5;
     internal int CoinsUsed;
+    // 通關獎勵：擊殺權重（種類 0 記 1、種類 1 記 2），結算時按 etc/bloodclearreward.etc 規則抽一次。
+    internal uint KillWeight;
+    internal uint PrizeGold;
+    internal (uint Item,uint Count)[] Prizes=[];
+    internal bool PrizePaid;
     internal int Room { get; private set; }
     internal int Round { get; private set; }
     internal int MaxRounds => Ultimate ? 7 : 15;
@@ -33,6 +38,11 @@ internal sealed partial class BloodAltar
     internal bool RoomDone { get; private set; }
     internal bool Won => Round==MaxRounds;
     internal bool NeedChoice => Ultimate && Round is >=1 and <=5;
+    // 0/210 末尾 u16 是開門開關：客戶端清空怪物後，只有最近一次收到 0 才開門。
+    // 每個房間只有最後一波發 0（無盡每房 5 輪、極限 7 輪），其餘波次必須非 0。
+    internal static bool LastWaveOfRoom(uint dungeon,int round) =>
+        round==(dungeon==11007 ? 7 : 15)-1 || dungeon!=11007 && round%5==4;
+    internal bool LastWave => LastWaveOfRoom(Dungeon,Round);
     internal byte Choice;
     internal bool Prepared;
     internal bool Spawned;
@@ -118,7 +128,7 @@ internal sealed partial class BloodAltar
             Wire.PutU16(packet,enemy.Y);
             Wire.PutU16(packet,enemy.Z);
         }
-        Wire.PutU16(packet,0);
+        Wire.PutU16(packet,(ushort)(LastWave ? 0 : 1));
         return packet.ToArray();
     }
 
@@ -159,8 +169,9 @@ internal sealed partial class BloodAltar
 
     // 祭壇原生結算不是普通翻牌（34/35 客戶端不開）：208 排名六個 u32
     // [本次耗時,完成回合,最佳耗時,最佳回合,最大回合,經驗]，209 獎勵
-    // [完成回合,最大回合] 後固定四個隊員槽（count u8 + 物品/數量 u32 對）。
-    // 本服祭壇通關不另發結算物品（波次掉落已入帳），209 四槽皆空如實顯示。
+    // [完成回合 u8,最大回合 u8,自己那組條數 u8,(物品/數量 u32 對)*條數,其餘三個隊員條數 u8=0]。
+    // dof 亡者峽谷修復：排名頁播完客戶端自己打開獎勵窗口；自己那組一件獎勵都沒有時，
+    // 窗口停在黑幕和藍色魔法陣上不會關閉，所以 209 必須帶 1–10 件。物品號 0 表示金幣。
     internal static byte[] Ranking208(uint elapsedMs,int rounds,int maxRounds)
     {
         var packet=new List<byte>();
@@ -169,8 +180,64 @@ internal sealed partial class BloodAltar
         return packet.ToArray();
     }
 
-    internal static byte[] Reward209(int rounds,int maxRounds) =>
-        [(byte)rounds,(byte)maxRounds,0,0,0,0];
+    internal static byte[] Reward209(int rounds,int maxRounds,(uint Item,uint Count)[] own)
+    {
+        // 保底一件金幣，避免空列表讓客戶端卡在黑幕。
+        if (own.Length==0) own=[(0u,1u)];
+        if (own.Length>10) own=own[..10];
+        var packet=new List<byte>{(byte)rounds,(byte)maxRounds,(byte)own.Length};
+        foreach (var (item,count) in own)
+        {
+            Wire.PutU32(packet,item);
+            Wire.PutU32(packet,count);
+        }
+        packet.AddRange([0,0,0]);
+        return packet.ToArray();
+    }
+
+    internal sealed record PrizePlan(uint Gold,(uint Item,uint Count)[] Cards);
+
+    // etc/bloodclearreward.etc（dof 亡者峽谷修復的讀法）：打滿抽 10 張，每完成一輪中獎率提高一檔、
+    // 十輪封頂；無盡每張 50% 金幣、47% 物品、3% 空，極限只有 7 輪所以按七成算。
+    // 空牌不下發，全空時補一份金幣。金幣是同級普通翻牌的 7 倍。
+    // 本服普通翻牌金幣為 等級*170..等級*230；物品沿用普通翻牌的同級裝備池。
+    internal static PrizePlan DrawPrizes(int level,int round,int rounds,uint weightedKills,Random rng)
+    {
+        int count=Math.Clamp(round*10/Math.Max(1,rounds),1,10),progress=Math.Clamp(round,0,10);
+        int basis=Math.Max(1,level);
+        uint Gold()
+        {
+            uint ordinary=(uint)rng.Next(basis*170,basis*230+1);
+            return (uint)Math.Clamp((ulong)ordinary*7,1UL,100_000_000UL);
+        }
+        var cards=new List<(uint Item,uint Count)>();
+        ulong gold=0;
+        for (int n=0;n<count;n++)
+        {
+            int roll=rng.Next(10000);
+            if (roll<500*progress)
+            {
+                uint g=Gold();
+                gold+=g;
+                cards.Add((0u,g));
+            }
+            else if (roll<970*progress)
+            {
+                uint item;
+                try { item=DungeonRewards.Card(basis); }
+                catch (InvalidDataException) { item=0; }
+                if (item!=0) cards.Add((item,1u));
+            }
+        }
+        if (cards.Count==0)
+        {
+            uint g=Gold();
+            gold+=g;
+            cards.Add((0u,g));
+        }
+        _=weightedKills;
+        return new((uint)Math.Min(gold,100_000_000UL),cards.Take(10).ToArray());
+    }
 }
 
 public sealed partial class GameServer
@@ -205,6 +272,7 @@ public sealed partial class GameServer
             return false;
         }
         run.Active.Remove(actor);
+        run.KillWeight+=enemy.Kind==1 ? 2u : 1u;
         s.Kills++;
         var drops=AddModDrops(s,TrialLoot(s,enemy.Code));
         await SendAsync(stream,s,0,38,Packets.GroundDeath(actor,0,drops),"altar-death38");
@@ -224,7 +292,9 @@ public sealed partial class GameServer
             await SendAsync(stream,s,0,31,new byte[1],"altar-boss31");
         }
         else if (run.RoomDone)
-            await ActivityFeedbackAsync(stream,s,"本房间五轮试炼已完成，请从右侧进入下一个房间。");
+        {
+            // 原版沒有「本房间五轮试炼已完成」彈窗（dof 亡者峽谷修復），門由 210 末尾的開門開關打開。
+        }
         else
         {
             await SendAsync(stream,s,0,215,run.Interval(),"altar-next215");
@@ -363,6 +433,7 @@ public sealed partial class GameServer
         var saved=_store.RecordSettlementProgress(s);
         if (saved==null) return;
         ApplyTicketRow(s,saved);
+        await PayAltarPrizesAsync(stream,s,run);
         s.SettlementStarted=s.SettlementPublished=s.FreeCardClaimed=true;
         s.CardRound=null;
         s.AutoCardDue=default;
@@ -390,7 +461,7 @@ public sealed partial class GameServer
     {
         if (s.Altar!=run || !run.Won || run.ResultStage!=0 || !s.SettlementPublished) return;
         run.ResultStage=1;
-        await SendAsync(stream,s,0,209,BloodAltar.Reward209(run.Round,run.MaxRounds),"altar-reward209");
+        await SendAsync(stream,s,0,209,BloodAltar.Reward209(run.Round,run.MaxRounds,run.Prizes),"altar-reward209");
         // 不送261：261緊跟209把客戶端切進EPLP暗屏，獎勵頁不跑、不出
         // 回城選單（11:30日誌實證，208/209/261全送仍無C72）。
         // 同95JP三段：209後約8秒送經驗刷新收尾，客戶端原生出選單送C72。
@@ -434,5 +505,77 @@ public sealed partial class CharStore
             }
         }
         return true;
+    }
+}
+
+public sealed partial class GameServer
+{
+    // 獎勵先入帳再顯示。背包放不下時物品整份寄到本角色郵箱，金幣照常入帳。
+    private async Task PayAltarPrizesAsync(Stream stream,GameSession s,BloodAltar run)
+    {
+        if (run.PrizePaid || s.Selected is not {} row) return;
+        run.PrizePaid=true;
+        int level=run.Ultimate ? 70 : 60;
+        var plan=BloodAltar.DrawPrizes(level,run.Round,run.MaxRounds,run.KillWeight,Random.Shared);
+        run.PrizeGold=plan.Gold;
+        run.Prizes=plan.Cards;
+        var items=plan.Cards.Where(c=>c.Item!=0).GroupBy(c=>c.Item)
+            .Select(g=>((long)g.Key,(long)g.Sum(c=>c.Count))).ToList();
+        var before=row;
+        var paid=_store.GrantAltarPrizes(row,plan.Gold,items,out bool bagFull);
+        var mailed=new List<(long,long)>();
+        if (paid==null && bagFull && items.Count>0)
+        {
+            paid=_store.GrantAltarPrizes(row,plan.Gold,[],out _);
+            if (paid!=null) mailed=items;
+        }
+        if (paid==null)
+        {
+            _log.Write($"DIAG altar-prize-save-failed id={row.Id} dungeon={run.Dungeon}");
+            return;
+        }
+        ApplyTicketRow(s,paid);
+        if (plan.Gold>0)
+            await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)Math.Max(0,CharStore.GetGold(paid))),"altar-prize-gold14");
+        if (mailed.Count==0)
+            await SendQuestInventoryChangesAsync(stream,s,before,paid);
+        else
+        {
+            var state=await EnsureAuctionStateAsync();
+            AppendAuctionMail(state,paid.Id,paid.AccountId,"亡者峡谷",run.Ultimate ? "极限的祭坛" : "无尽的祭坛",
+                "领取时背包空间不足，奖励已随信寄出。",0,0,mailed);
+            await AlarmMailboxAsync(paid.Id);
+            await ActivityFeedbackAsync(stream,s,"背包空间不足，祭坛奖励已寄往邮箱。");
+        }
+        _log.Write($"DIAG altar-prize id={paid.Id} dungeon={run.Dungeon} rounds={run.Round}/{run.MaxRounds} gold={plan.Gold} cards={plan.Cards.Length} mailed={mailed.Count}");
+    }
+}
+
+public sealed partial class CharStore
+{
+    internal CharRow? GrantAltarPrizes(CharRow expected,uint gold,List<(long,long)> items,out bool bagFull)
+    {
+        bagFull=false;
+        if (PostgresUp) return null;
+        lock (_gate)
+        {
+            if (!_file.Characters.Any(c=>c.Id==expected.Id && c.AccountId==expected.AccountId &&
+                c.StateJson==expected.StateJson)) return null;
+            long total=(long)GetGold(expected)+gold;
+            if (total>int.MaxValue) total=int.MaxValue;
+            string state=WithGold(expected.StateJson,(int)total);
+            if (items.Count>0)
+            {
+                var inventory=GetInventory(expected);
+                if (!AddQuestItems(expected,inventory,items,ref state))
+                {
+                    bagFull=true;
+                    return null;
+                }
+                if (WriteReceivedItems(expected,state,inventory) is not {} updated) return null;
+                state=updated;
+            }
+            return CommitCharacterState(expected,state);
+        }
     }
 }

@@ -18,6 +18,9 @@ internal static class GriefTowerCN
     internal sealed record State(string Day="", int Passed=0, int Tries=0, bool Cleared=false, Guid Entry=default)
     {
         internal int Floor => Cleared ? Passed : Passed%100+1;
+        // 悲嘆通關後選圖立刻顯示下一層（dof 亡者峽谷修復），不再等到第二天；
+        // 入場仍用 Floor，當天已通關本來就會被 Left=0 擋下。
+        internal int SelectorFloor => Cleared && Passed<100 ? Passed+1 : Floor;
         internal uint Dungeon => (uint)(First+Floor-1);
         internal int Left => Cleared ? 0 : Math.Max(0,2-Tries);
         internal State? On(string day)
@@ -37,7 +40,7 @@ internal static class GriefTowerCN
         {
             // N27 with empty variable-length lists. Index 43 is the second tower's U16.
             var b=new byte[47];
-            BitConverter.GetBytes((ushort)Role.Floor).CopyTo(b,43);
+            BitConverter.GetBytes((ushort)Role.SelectorFloor).CopyTo(b,43);
             return b;
         }
     }
@@ -66,8 +69,11 @@ internal static class GriefTowerCN
     }
 
     // 悲嘆原生結算不是普通翻牌（34/35 客戶端不開、不回 C69/C70）：
-    // 1267 TOG_CLEAR_REWARD = [耗時 u32][通關層 u16][條數 u8][物品/數量 u32 對]。
-    internal static byte[] ClearReward1267(uint elapsedMs,int floor,(uint Item,uint Count)[] prizes)
+    // 專用結算頁 1255 = [耗時 u32][通關層 u16][條數 u8][物品/數量 u32 對]。
+    // dof100service 亡者峽谷修復（b09b9255/763899fd）按 100 客戶端讀取函數核對：
+    // 0/1267 在 100 客戶端沒有處理函數，發了不會彈窗，改發 1255。
+    internal const ushort ClearRewardOpcode=1255;
+    internal static byte[] ClearReward1255(uint elapsedMs,int floor,(uint Item,uint Count)[] prizes)
     {
         var body=new byte[7+prizes.Length*8];
         BitConverter.GetBytes(elapsedMs).CopyTo(body,0);
