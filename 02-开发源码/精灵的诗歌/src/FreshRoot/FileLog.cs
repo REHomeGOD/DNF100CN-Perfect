@@ -205,7 +205,7 @@ public sealed class FileLog
 
 	internal static string SelfTest()
 	{
-		string root = Path.Combine(Path.GetTempPath(), "dungeon-log-selftest-" + Guid.NewGuid().ToString("N"));
+		string root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "dungeon-log-selftest-" + Guid.NewGuid().ToString("N"));
 		var log = new FileLog(root);
 		var buffer = new DungeonLogBuffer(maxLines: 3, maxChars: 1024 * 1024);
 		log.UseDungeon(buffer);
