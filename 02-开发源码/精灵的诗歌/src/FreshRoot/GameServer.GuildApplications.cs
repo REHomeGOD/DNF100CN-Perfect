@@ -146,7 +146,7 @@ public sealed partial class GameServer
         Check(ReadDstr()==""&&ReadDstr()=="会长","info-homepage-master");
         Check(BitConverter.ToUInt16(info,at)==1,"info-online");at+=2;
         Check(ReadDstr()=="简介","info-promotion-intro");
-        Check(BitConverter.ToUInt32(info,at)==0
+        Check(BitConverter.ToUInt32(info,at)==0x1FFFFE
             &&BitConverter.ToUInt32(info,at+28)==0x1FFFFE,"info-grade-permissions");
         at+=6*28;
         Check(info[at]==0,"info-benefits-empty");at+=1;
