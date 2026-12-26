@@ -21,6 +21,9 @@ public sealed partial class CharStore
     // 3-match and 15-win milestones, and a daily guild-dungeon
     // quest settled on the next recommended clear. Rewards are
     // guild coins through the existing Due/claim path.
+    // Owner-closed 2026-12-26; flip only with a native packet
+    // implementation or an explicit reopen decision.
+    private static readonly bool FestivalClosed=true;
     internal static bool FestivalOpen(DateTimeOffset now)
     {
         var cn=now.ToOffset(TimeSpan.FromHours(8)).AddHours(-6);
@@ -29,6 +32,13 @@ public sealed partial class CharStore
 
     internal GuildReply GuildFestival(CharRow expected,string kind,string arg,DateTimeOffset now)
     {
+        // Closed by owner decision 2026-12-26: the native celebration
+        // page has no same-version packet evidence and the chat
+        // substitute is disabled too, so misclicks cannot enter a
+        // half-implemented activity. Saved counters/fields stay for
+        // save compatibility; already-earned Due remains claimable
+        // through 公会领奖.
+        if(FestivalClosed)return new(false,"公会庆典未开放。",expected);
         lock(_gate)
         {
             GuildReply No(string message)=>new(false,message,expected);

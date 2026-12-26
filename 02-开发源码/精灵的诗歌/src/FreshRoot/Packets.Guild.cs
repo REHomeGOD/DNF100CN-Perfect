@@ -187,12 +187,15 @@ public static partial class Packets
                 w.Write(new byte[3]);
             }
         });
-    // ACK1294 guild hongbao list, empty: 15 bytes (dof100service
-    // db26f2a8: U16 member count, issued/taken totals, row count).
-    internal static byte[] GuildHongbaoEmpty(int members)=>GuildPayload(w=>{
-        w.Write((byte)1);w.Write((ushort)Math.Clamp(members,0,ushort.MaxValue));
-        w.Write(0);w.Write(0);w.Write(0);
-    });
+    // Guild hongbao is closed (not implemented): C1294/C1296 fail
+    // body [U8 0][U16 34][U32 0] and C1297/C1298 result bodies
+    // (dof100service console-v4.2 LocalGuildPackets shapes), so a
+    // misclick gets a refusal instead of an empty working page.
+    // The tab itself is gated by activity 2378, never published.
+    internal static byte[] GuildHongbaoClosed(ushort op)=>op switch{
+        1297=>GuildPayload(w=>{w.Write((byte)1);w.Write(34);w.Write(0);w.Write(0);}),
+        1298=>GuildPayload(w=>{w.Write((byte)1);w.Write(1);w.Write(0);w.Write(0);}),
+        _=>GuildPayload(w=>{w.Write((byte)0);w.Write((ushort)34);w.Write(0);})};
     internal static byte[] GuildEmptyMembers()=>GuildPayload(w=>{
         w.Write((byte)1);w.Write(0);GuildText(w,"",30);
         w.Write((ushort)0);w.Write((ushort)0);w.Write(0);

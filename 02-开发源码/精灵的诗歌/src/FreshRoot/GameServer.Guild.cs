@@ -314,8 +314,7 @@ public sealed partial class GameServer
                 await Tell(GuildCN.Solo?"满 10 级，准备 30 万金币，输入“创建公会 会名”，再输入“确认建会 会名”。":"满 100 级、名望 7743，准备 30 万金币找博肯创建。");
                 await Tell("公会加入 会名（本账号分身）｜公会信息｜公会成员｜公会公告 内容｜公会留言 内容｜公会发言 内容");
                 await Tell("公会转让 角色名｜公会移除 角色名｜退出公会｜解散公会 会名｜取消建会");
-                await Tell("公会庆典｜公会庆典跳舞｜公会庆典剪刀布 石头/剪刀/布｜公会庆典地下城（周四周五）");
-                await Tell("公会捐款 金额｜公会晋阶｜公会领奖｜公会商店"+(GuildCN.Solo?"｜公会协作（接取后单人通关推荐图，10 至 24 级可走主线）":""));
+                                await Tell("公会捐款 金额｜公会晋阶｜公会领奖｜公会商店"+(GuildCN.Solo?"｜公会协作（接取后单人通关推荐图，10 至 24 级可走主线）":""));
                 return true;
             case "创建公会":
                 if(!GuildCN.Solo)return false;
@@ -443,7 +442,7 @@ public sealed partial class GameServer
             await GuildUseAsync(stream,s,op,body,slot,(int)code);
             return true;
         }
-        if(op is not (67 or 68 or 74 or 126 or 139 or 140 or 141 or 153 or 154 or 155 or 156 or 158 or 224 or 303 or 339 or 348 or 352 or 365 or 733 or 735 or 736 or 737 or 1294 or 1445 or 1446 or 1447 or 1448 or 1498 or 1499 or 1761))return false;
+        if(op is not (67 or 68 or 74 or 126 or 139 or 140 or 141 or 153 or 154 or 155 or 156 or 158 or 224 or 303 or 339 or 348 or 352 or 365 or 733 or 735 or 736 or 737 or 1294 or 1296 or 1297 or 1298 or 1445 or 1446 or 1447 or 1448 or 1498 or 1499 or 1761))return false;
         if(!CurrentPlayer(s)||s.Phase!="Town"||s.Selected is not {} row)
         {
             _guildIntents.Remove(s);
@@ -553,8 +552,13 @@ public sealed partial class GameServer
                 await Send(Packets.GuildRankingSearch(queryMode,_store.GuildRankingRows(now)));
                 return true;
             }
-            case 1294:
-                await Send(Packets.GuildHongbaoEmpty(_store.GuildFor(row,now)?.Members.Length??0));return true;
+            case 1294:case 1296:case 1297:case 1298:
+                // Hongbao closed: refuse with the native fail shape
+                // plus a prompt; activity 2378 is never published, so
+                // the tab should not survive the guild window opening.
+                await Send(Packets.GuildHongbaoClosed(op));
+                await ActivityFeedbackAsync(stream,s,"公会红包未开放。");
+                return true;
             case 736:
                 await Send(new byte[]{1,0});return true;
             case 1446:

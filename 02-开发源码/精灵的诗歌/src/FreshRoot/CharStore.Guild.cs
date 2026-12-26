@@ -393,13 +393,9 @@ public sealed partial class CharStore
                     m=GuildCN.Earn(m with {LastClear=run.DungeonEnteredAt.UtcTicks,SoloGoal=m.SoloGoal&&!solo},gain);
                     int xp=(int)Math.Min(GuildCN.Goals[^1],(long)g.Xp+experience);
                     g=g with {Xp=xp,Wins=checked(g.Wins+1),Crystals=Math.Min(5000,g.Crystals+1),RankClears=g.RankClears+1};
-                    string fest="";
-                    if(m.FestQuestDay==today)
-                    {
-                        m=m with {FestQuestDay=-1,Due=m.Due+100};
-                        fest="公会庆典地下城任务完成，公会硬币 +100（公会领奖领取）。";
-                    }
-                    return Commit($"{(solo?"协作目标完成，":"")}公会贡献 +{gain}，本周 {m.Points}，本月 {m.Monthly}。{fest}");
+                    // Guild celebration closed: no festival dungeon
+                    // credit on clear (stale FestQuestDay is ignored).
+                    return Commit($"{(solo?"协作目标完成，":"")}公会贡献 +{gain}，本周 {m.Points}，本月 {m.Monthly}。");
                 case GuildAction.Donate:
                     if(value<=0||GetGold(row)<value||value>GuildCN.FundsCap[g.Tier]-g.Funds)
                         return No("请核对捐款金额、金币余额和公会资金上限。");

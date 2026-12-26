@@ -197,8 +197,17 @@ public sealed partial class GameServer
         Check(members[mAt]==0,"member-row-online-listable");
         int en=BitConverter.ToInt32(members,mAt+1);
         Check(en==0&&members[mAt+5]==0&&members[mAt+6]==0,"member-row-region0");
-        Check(Packets.GuildHongbaoEmpty(7).Length==15
-            &&BitConverter.ToUInt16(Packets.GuildHongbaoEmpty(7),1)==7,"hongbao-count");
+        // Hongbao closed: native fail shapes per opcode, and
+        // activity 2378 (the tab gate) is never published even if
+        // a GM entry enables it.
+        Check(Packets.GuildHongbaoClosed(1294).SequenceEqual(new byte[]{0,34,0,0,0,0,0})
+            &&Packets.GuildHongbaoClosed(1296).Length==7
+            &&Packets.GuildHongbaoClosed(1297) is [1,34,0,0,0,..]
+            &&Packets.GuildHongbaoClosed(1297).Length==13
+            &&Packets.GuildHongbaoClosed(1298) is [1,1,0,0,0,..]
+            &&Packets.GuildHongbaoClosed(1298).Length==13,"hongbao-closed");
+        Check(!ActivityControl.VisibleEventIds(new ActivityControl.Snapshot(1,true,
+            [new ActivityControl.Entry(2378,"公会红包",true)])).Contains((ushort)2378),"hongbao-2378-hidden");
         var rolled=GuildCN.Roll(new GuildMember(Points:300,Monthly:500),DateTimeOffset.UtcNow);
         Check(rolled.Total>=500,"total-floor");
         Check(GuildCN.Earn(rolled,50).Total==rolled.Total+50,"total-earn");
