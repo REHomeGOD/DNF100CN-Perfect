@@ -123,6 +123,29 @@ public sealed partial class GameServer
 		}
 	}
 
+	// 副本日誌緩衝同步：進副本啟用，Boss結算 flush 後繼續，
+	// 回城/離開副本 flush 並停用。錯誤行在 FileLog 內即時寫。
+	private void SyncDungeonLog(GameSession s, bool entering = false)
+	{
+		if (s.Phase == "Dungeon" || entering)
+		{
+			if (s.DungeonLog == null) s.DungeonLogSettlementFlushed = false;
+			s.DungeonLog = _log.BeginDungeon(s.DungeonLog);
+			if ((s.SettlementStarted || s.SettlementPublished) && !s.DungeonLogSettlementFlushed)
+			{
+				s.DungeonLogSettlementFlushed = true;
+				_log.FlushDungeon(s.DungeonLog, "boss-settlement");
+			}
+		}
+		else if (s.DungeonLog != null)
+		{
+			_log.EndDungeon(s.DungeonLog, "town");
+			s.DungeonLog = null;
+			s.DungeonLogSettlementFlushed = false;
+		}
+		else _log.UseDungeon(null);
+	}
+
 	public GameServer(AppConfig cfg, CharStore store, FileLog log, AuthPending? pending = null, ChannelTable? table = null, ChannelHandoff? handoff = null)
 	{
 		_cfg = cfg;
@@ -231,11 +254,13 @@ public sealed partial class GameServer
                         if(session.EpicMachineOpens.Count>0)++session.EpicMachineFrame;
                         if(op is 780 or 1409 or 1411 or 1412)session.EpicMachineSeq=tuple.Item3;
                         if (op == 33) session.TrialSequence = tuple.Item3;
+						SyncDungeonLog(session, entering: op == 16);
 						_log.LogOp("C2S", "game", op, body.Length, "from=" + remote + " account=" + (session.Account ?? "-"));
 						await RefreshDailyFatigueAsync(stream,session);
                         TracePlayerInteraction(session, op, body);
                         await ReconcileTicketProjectionAsync(stream, session, op);
                         await DispatchAsync(stream, session, remote, op, body);
+                        SyncDungeonLog(session);
                         await CheckLoginWaitAsync(stream, session);
                     await SyncTownPresenceAsync(session, op, body);
                     await CompleteInitialTownAppearanceAsync(stream, session, op, body);
@@ -252,6 +277,8 @@ public sealed partial class GameServer
 			}
 			finally
 			{
+				_log.EndDungeon(session.DungeonLog, "disconnect");
+				session.DungeonLog = null;
 				// 斷線即落盤，debounce 窗口不跨會話。
 				_store.FlushPendingSave();
                 RememberPublicTown(session);
@@ -5472,8 +5499,21 @@ public sealed partial class GameServer
 				(s.DungeonId == 7115 ? !SwordTutorialEnemy(s.Room,sid) : !TryGetRoomMonsterFor(s, (ushort)sid, out _, out _, out _)))
 			{
 				_log.Write($"DIAG monster-death-ignored id={s.Selected?.Id} map={s.MapId} actor={sid}");
+				// 已死/不在本房的重送也回空N38，客戶端不必等1秒重送留白影。
+				if (sid <= ushort.MaxValue)
+					await SendAsync(stream,s,0,38,Packets.GroundDeath((ushort)sid,0,[]),"death-ignored-echo38");
 				break;
 			}
+            // 死亡先確認、結算後做：普通副本已驗證本房活怪，先回空N38
+            // 讓屍體立刻消失，任務/經驗/掉落記帳在後面照常跑，
+            // 掉落仍由原N38帶出。特殊副本守衛多，不在此搶先。
+            if (s.SpecialRunKind==0 && s.Altar==null && s.Grave==null && s.Dazzle==null &&
+                s.Land==null && s.Neo==null && s.DarkRun==null && s.SanctuaryRun==null &&
+                s.Expedition==null && s.MiangRun==null && s.SoulTournament==null &&
+                !QuestObjects.IsObjectReport(body) && !Packets.IsExtendedFriend(s.MapId,sid) &&
+                TryGetRoomMonsterFor(s,(ushort)sid,out uint fastCode,out _,out byte fastSpecial) &&
+                fastCode is not (0 or 56718) && fastSpecial!=1)
+                await SendAsync(stream,s,0,38,Packets.GroundDeath((ushort)sid,0,[]),"death-fast38");
             if(s.MiangRun!=null)
             {
                 if(_store.RecordMiangDefeat(s,(ushort)sid) is not {} afterMiangKill)break;

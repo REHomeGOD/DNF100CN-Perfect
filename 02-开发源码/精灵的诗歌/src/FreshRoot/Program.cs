@@ -71,6 +71,12 @@ public static class Program
 				Console.WriteLine(duelTest);
 				return duelTest.Contains(" PASS ") ? 0 : 1;
 			}
+			case "dungeon-log-selftest":
+			{
+				string logTest = FileLog.SelfTest();
+				Console.WriteLine(logTest);
+				return logTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "chat-selftest":
 				Console.WriteLine(GameServer.ChatSelfTest());
 				return 0;

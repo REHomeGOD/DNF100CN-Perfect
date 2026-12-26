@@ -140,6 +140,9 @@ public sealed class GameSession
     internal readonly Dictionary<int,long> PotionReadyAt = new();
 
 	public string Phase = "CharacterList";
+	// 副本日誌記憶體緩衝（Boss結算/回城/斷線/上限才落檔）。
+	internal FileLog.DungeonLogBuffer? DungeonLog;
+	internal bool DungeonLogSettlementFlushed;
     // N2 mode1 重建角色會清掉客戶端 Buff 強化登記，置位後於本次請求尾部恢復。
     internal bool SwitchRestorePending;
 
