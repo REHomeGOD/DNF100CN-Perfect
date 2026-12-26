@@ -8,6 +8,27 @@ public sealed partial class GameServer
 {
     private async Task RestoreTownPartyMembershipAsync(GameSession session)
     {
+#if CN100_SHORTCUTS
+        if (session.PartyId==0 && session.TownAvatarRefreshPending && session.CompanionGroup!=null)
+        {
+            bool owns=!_testCommandContext.Value;
+            if (owns) { await _testCommandGate.WaitAsync(); _testCommandContext.Value=true; }
+            try
+            {
+                if (session.Phase=="Town" && session.Stream is {} stream &&
+                    ActiveCompanionRoster(session) is {} group &&
+                    _companionViews.TryGetValue(session,out var view) && !view.Away &&
+                    view.Here(session) && view.Same(group))
+                {
+                    await SendAsync(stream,session,0,9,CompanionNativeInfo(session,group,true),
+                        "companion-appearance-restore9");
+                    await SendAsync(stream,session,0,26,PartyUdp.BuildHost26(0),
+                        "companion-appearance-host26");
+                }
+            }
+            finally { if (owns) { _testCommandContext.Value=false; _testCommandGate.Release(); } }
+        }
+#endif
         if(session.PartyId==0)return;
         await RefreshPartyEndpointsAsync(session,includeHosts:false);
         var members=_parties.Members(session.PartyId);
@@ -36,7 +57,15 @@ public sealed partial class GameServer
         if (body[2]==10) {await HandleRaidInviteAsync(session,body);return;}
         if (body[2]!=15 || body.AsSpan(3).IndexOfAnyExcept((byte)0)>=0) {await Deny();return;}
         ushort targetId=BitConverter.ToUInt16(body,0);
-        if (!_online.TryGetValue(targetId,out var target) || !CurrentPlayer(target)) {await Deny();return;}
+        if (!_online.TryGetValue(targetId,out var target))
+        {
+#if CN100_SHORTCUTS
+            if (await TryInspectCompanionAsync(stream, session, targetId)) return;
+#endif
+            await Deny();
+            return;
+        }
+        if (!CurrentPlayer(target)) {await Deny();return;}
         bool partyMember=SameActiveParty(session,target);
         // Guild-page / directory right-click: the target is usually in
         // another town or area (or the private Seria room), so the
@@ -50,11 +79,16 @@ public sealed partial class GameServer
         // N2 appearance refresh can rebuild actors and drop their party pointer.
         // Rebind native membership before opening the existing teammate menu.
         if(partyMember)await RestoreTownPartyMembershipAsync(session);
+        await SendPlayerMenuAsync(stream,session,targetId,target.PartyId == 0 ? ushort.MaxValue : (ushort)target.PartyId);
+    }
+
+    private async Task SendPlayerMenuAsync(Stream stream, GameSession session, ushort targetId, ushort partyNumber)
+    {
         var reply = new List<byte>();
         Wire.PutU16(reply, targetId);
         reply.Add(15);
         Wire.PutU32(reply, 0);
-        Wire.PutU16(reply, target.PartyId == 0 ? ushort.MaxValue : (ushort)target.PartyId);
+        Wire.PutU16(reply, partyNumber);
         await SendAsync(stream, session, 0, 7, reply.ToArray(), $"player-menu7 target={targetId}");
         await SendAsync(stream,session,1,10,Packets.Ack(),"player-menu10");
     }

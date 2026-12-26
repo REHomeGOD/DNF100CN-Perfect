@@ -4,7 +4,13 @@ public sealed partial class GameServer {
  // CN100 N29: 030453C9 reads a map and actors only in modes 1/2.
  // Mode 0 reuses the loaded cell. After byte 13 only the two shared fields
  // remain (03045AA2, 03045B6B). No new map script, actor or drop list.
+#if CN100_SHORTCUTS
+ private byte[] RoomVisitPacket(GameSession s,byte[] packet) =>
+    ProjectCompanionRoom(s,NativeRoomVisitPacket(s,packet));
+ private static byte[] NativeRoomVisitPacket(GameSession s,byte[] packet)
+#else
  private static byte[] RoomVisitPacket(GameSession s, byte[] packet)
+#endif
  {
     s.PendingRoom = null;
     if (s.SpecialRunKind != 0 || s.DungeonId == 7115 || s.Expedition != null ||

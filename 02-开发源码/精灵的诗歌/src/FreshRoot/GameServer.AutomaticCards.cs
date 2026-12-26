@@ -6,6 +6,7 @@ namespace FreshRoot;
 // 发给全队其他人（op71 SendCardOwnersAsync），让他们的界面当时就更新，不是等到最后汇总。
 public sealed class SettlementCardRound {
  public readonly GameSession[] Members;
+ internal readonly ushort[] CharacterIds;
  public readonly Dictionary<int,uint> Rewards;
  internal readonly Dictionary<int,uint> DaybreakCounts = new();
  internal readonly Dictionary<int,uint> HopeCounts = new();
@@ -20,7 +21,7 @@ public sealed class SettlementCardRound {
  public readonly Dictionary<int,int> FreeOwners=new(),PaidOwners=new();
  public readonly Dictionary<GameSession,HashSet<int>> PublishedFree=new(),PublishedPaid=new();
  public DateTimeOffset Deadline;
- public SettlementCardRound(GameSession[] members){Members=members;PaidRewards=members.Select((p,i)=>(i,Item:DungeonRewards.Card(p.Selected.Level))).ToDictionary(x=>x.i,x=>x.Item);Gold=members.Select((p,i)=>(i,Amount:(uint)Random.Shared.Next(Math.Max(1,p.Selected.Level)*170,Math.Max(1,p.Selected.Level)*230+1))).ToDictionary(x=>x.i,x=>x.Amount);Rewards=members.Select((p,i)=>(i,p.CardEquipment)).ToDictionary(x=>x.i,x=>x.CardEquipment);}
+ public SettlementCardRound(GameSession[] members){Members=members;CharacterIds=members.Select(p=>(ushort)p.Selected.Id).ToArray();PaidRewards=members.Select((p,i)=>(i,Item:DungeonRewards.Card(p.Selected.Level))).ToDictionary(x=>x.i,x=>x.Item);Gold=members.Select((p,i)=>(i,Amount:(uint)Random.Shared.Next(Math.Max(1,p.Selected.Level)*170,Math.Max(1,p.Selected.Level)*230+1))).ToDictionary(x=>x.i,x=>x.Amount);Rewards=members.Select((p,i)=>(i,p.CardEquipment)).ToDictionary(x=>x.i,x=>x.CardEquipment);}
 }
 public sealed partial class GameServer {
  private static bool NoOrdinaryCard(GameSession s) => s.MiangRun!=null || s.SpecialRunKind==6 ||
@@ -193,6 +194,11 @@ public sealed partial class GameServer {
   var row=_store.GrantDungeonLoot(s.Selected,receipt,grantList,gold);
   bool fieldCard=s.CardRound.FieldCardMail.Contains(member) &&
       s.CardRound.Rewards.TryGetValue(member,out uint frozen) && frozen==s.CardEquipment;
+#if CN100_SHORTCUTS
+  // 同行者没有自己的牌。仅主角本轮已公布的普通装备牌可以复用满包邮件。
+  if(row==null && !raidCard && !fieldCard && member==0 && freeCount==1 &&
+     DungeonRewards.OrdinaryCardItem(s.CardEquipment) && CompanionOwnerCard(s)) fieldCard=true;
+#endif
   if(row==null && !raidCard && (daybreak || hope || fieldCard || LukeNormal.OnRoute(s) || s.DungeonId==CharStore.HopeDungeon || IsStoryDropRoom(s)) && s.CardEquipment!=0 &&
      grantList.Count==1 && grantList[0]==((long)s.CardEquipment,(long)freeCount))
       row=_store.ReserveStoryCardMail(s.Selected,receipt,s.CardEquipment,gold,freeCount);

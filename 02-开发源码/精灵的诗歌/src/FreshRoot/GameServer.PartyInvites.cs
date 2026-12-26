@@ -99,6 +99,10 @@ public sealed partial class GameServer
             leader.PartyId!=0&&(leader.SpecialRunPartyId==leader.PartyId||
             _parties.Members(leader.PartyId).FirstOrDefault().Item2!=(uint)leader.Selected.Id||
             _parties.Members(leader.PartyId).Count>=_parties.Capacity(leader.PartyId))){await Deny();return;}
+        #if CN100_SHORTCUTS
+        await DismissCompanionGroupAsync(leader);
+        await DismissCompanionGroupAsync(applicant);
+#endif
         var formed=_parties.Join(leader.PartyId,leader.Account,(uint)leader.Selected.Id);leader.PartyId=formed.PartyId;var joined=_parties.Join(leader.PartyId,applicant.Account,(uint)applicant.Selected.Id);applicant.PartyId=joined.PartyId;applicant.SpecialPartyMode=leader.SpecialPartyMode;
         var ack=new List<byte>{1};Wire.PutU16(ack,(ushort)from.Selected.Id);ack.Add(0);await SendAsync(stream,to,1,11,ack.ToArray(),"party-accept11");
         // Membership changes may introduce a character from another area.
@@ -196,7 +200,11 @@ public sealed partial class GameServer
         if(s.PartyId!=0){var roster=_parties.Members(s.PartyId);
             if(capacity<roster.Count||roster.Any(m=>_online.TryGetValue((int)m.Item2,out var ms)&&ms.Phase!="Town"))
             {await SendAsync(stream,s,1,12,Packets.Fail(20),"party-settings-rejected");return;}}
-        if(s.PartyId==0)s.PartyId=_parties.Join(0,s.Account,(uint)s.Selected.Id).PartyId;
+        if(s.PartyId==0){
+#if CN100_SHORTCUTS
+        await DismissCompanionGroupAsync(s);
+#endif
+        s.PartyId=_parties.Join(0,s.Account,(uint)s.Selected.Id).PartyId;}
         _parties.SetCapacity(s.PartyId,capacity);_log.Write($"DIAG party-capacity char={s.Selected?.Id} party={s.PartyId} capacity={capacity}");
         await SendAsync(stream,s,1,12,new byte[]{1},"party-created12");await SendAsync(stream,s,0,9,NativePartyInfo(s),"party-created9");
         }finally{_partyGate.Release();}
@@ -245,17 +253,33 @@ public sealed partial class GameServer
         if(s.Selected!=null&&_online.TryGetValue(s.Selected.Id,out var live)&&live!=s&&live.PartyId!=0){s.PartyId=0;return;}
         var left=_parties.Leave(s.PartyId,s.Account??"");s.PartyId=0;await RefreshPartyRosterAsync(left,"party-disconnect");var anchor=left.Select(m=>_online.TryGetValue((int)m.Item2,out var a)?a:null).FirstOrDefault(a=>a!=null);await PartyDoorMemberGoneLockedAsync(s,anchor);}finally{_partyGate.Release();}
     }
+    private static byte[] NativePartyHeader(byte[] channel, ushort rosterId, ushort partyId, byte action)
+    {
+        var header = new byte[11];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(header, 1);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(header.AsSpan(2), rosterId);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(header.AsSpan(4), partyId);
+        header[6] = channel[7];
+        header[7] = channel[9];
+        header[9] = action;
+        return header;
+    }
     private byte[] NativePartyRemoval(GameSession s,uint partyId)
     {var channel=ChannelGroupId(s);var b=new List<byte>();Wire.PutU16(b,1);Wire.PutU16(b,9999);Wire.PutU16(b,(ushort)partyId);b.Add(channel.Group);b.Add(channel.Id);b.Add(0);b.Add(3);Wire.PutU16(b,0);return b.ToArray();}
     private byte[] NativePartyInfo(GameSession s, bool refresh = false)
     {
-        var channel=ChannelGroupId(s);var b=new List<byte>();Wire.PutU16(b,1);Wire.PutU16(b,s.PartyId==0?(ushort)9999:(ushort)s.PartyId);Wire.PutU16(b,(ushort)s.PartyId);b.Add(channel.Group);b.Add(channel.Id);b.Add(0);b.Add(s.PartyId==0?(byte)3:refresh?(byte)1:(byte)0);b.Add(0);
-        if(s.PartyId==0)return b.ToArray();
-        // This client reads wire[14] as party+5C (capacity / free-slot check).
-        // wire[13] and the roster-tail repeat hold the minimum member count.
-        byte capacity=(byte)Math.Clamp(_parties.Capacity(s.PartyId),1,4);
-        var members=_parties.Members(s.PartyId);
-        byte kind=SpecialPartyKind(s);
+#if CN100_SHORTCUTS
+        if (ActiveCompanionRoster(s) is {} group)
+            return CompanionNativeInfo(s,group,refresh || s.Phase=="DungeonSelect");
+#endif
+        if(s.PartyId==0)return NativePartyRemoval(s,0);
+        return ComposePartyInfo(s,s.PartyId,_parties.Members(s.PartyId),
+            (byte)Math.Clamp(_parties.Capacity(s.PartyId),1,4),SpecialPartyKind(s),refresh,false);
+    }
+    private byte[] ComposePartyInfo(GameSession s,uint partyId,List<(string,uint)> members,
+        byte capacity,byte kind,bool refresh,bool local)
+    {
+        var channel=ChannelGroupId(s);var b=new List<byte>();Wire.PutU16(b,1);Wire.PutU16(b,(ushort)partyId);Wire.PutU16(b,(ushort)partyId);b.Add(channel.Group);b.Add(channel.Id);b.Add(0);b.Add(refresh?(byte)1:(byte)0);b.Add(0);
         // Black Purgatory (kind 11) start dialog (DNF.exe 0x0087A43D) hard-requires
         // currentMembers >= party+0x5C (wire[14]). Keep wire[14]=capacity in area 1
         // so leaders can recruit up to 4 members, and shrink wire[14] to members.Count
@@ -281,8 +305,8 @@ public sealed partial class GameServer
         var statuses=new List<(ushort Used,ushort Max,int Daily,int Weekly)>();
         foreach(var m in members){
             CharRow row=null;
-            if(_online.TryGetValue((int)m.Item2,out var ms)&&ms.Selected!=null)row=ms.Selected;
-            else row=_store.FindCharacter((int)m.Item2);
+            if(!local && _online.TryGetValue((int)m.Item2,out var ms)&&ms.Selected!=null)row=ms.Selected;
+            else if(!local) row=_store.FindCharacter((int)m.Item2);
             int limit=156,remaining=156,daily=0,weekly=0;
             if(row!=null){
                 limit=Math.Clamp(CharStore.GetFatigueLimit(row),1,ushort.MaxValue);

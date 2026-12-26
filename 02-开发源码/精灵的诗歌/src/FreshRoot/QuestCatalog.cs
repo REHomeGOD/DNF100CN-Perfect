@@ -137,6 +137,7 @@ public static partial class QuestCatalog
     private static bool CharacterEligible(CharRow row, Quest q, int grow)
     {
         int branch=grow&15,stage=grow>>4;
+        if (branch==5) branch=ModCareers.QuestBranch(row.Job,q.Id,branch);
         string job=row.Job>=0&&row.Job<Jobs.Length?"`["+Jobs[row.Job]+"]`":"";
         // The nine OP Hope objectives have no individual [pre required quest].
         // They belong to the 8523 area list unlocked by Operation_open (6170).

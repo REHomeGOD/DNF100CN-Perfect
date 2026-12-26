@@ -12,6 +12,9 @@ namespace FreshRoot;
 // sent at character selection carry different data from the account table.
 internal sealed record NativeCharacterOptions(byte[]? Values = null, byte[]? Bindings = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public System.Text.Json.JsonElement Companions { get; init; }
+
     // C439/032F17A0 -> N376/03035F90. The 256 shorts include unset values.
     internal const int Size = 512;
     // C198/032F1D99 sends a counted string. N440/032F0473 reads < 1400 bytes.

@@ -85,8 +85,34 @@ public sealed partial class GameServer
 		}
 	}
 
+#if CN100_SHORTCUTS
+    private async Task WithdrawCompanionForTransitionAsync(GameSession s,bool keepForExit=false)
+    {
+        if (s.CompanionGroup is not {} group) return;
+        try
+        {
+            if (!keepForExit)
+            {
+                await DismissCompanionGroupAsync(s);
+                return;
+            }
+            await ClearCompanionRosterAsync(s,group);
+            if (s.Phase=="Town") await RemoveCompanionTownActorsAsync(s);
+        }
+        catch (Exception error) when (error is IOException or SocketException or ObjectDisposedException or OperationCanceledException)
+        {
+            _log.Write($"MOD-0020 companion-transition-close char={group.Owner} error={error.GetType().Name}");
+        }
+    }
+#endif
 	private void UnregisterOnline(GameSession s)
 	{
+#if CN100_SHORTCUTS
+        ForgetCompanionParty(s);
+        s.CompanionRosterNumber=0;
+        _companionViews.Remove(s);
+#endif
+        System.Threading.Interlocked.Increment(ref s.RelayVisit);
         CleanupFreeDuelRoomOnDisconnect(s);
         ClearGuildInvitations(s);
         CancelTradeOnDisconnect(s);
@@ -952,6 +978,11 @@ public sealed partial class GameServer
         await PublishAnnouncementAsync(stream,s);
         await MaybeLoginBroadcastAsync(s);
     }
+
+    private static bool AcceptedTownMovement(GameSession s, ushort op, byte[] body) =>
+        (op == 35 && body.Length == 7 || op == 623 && body.Length == 13) &&
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(body) == s.X &&
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(2)) == s.Y && body[4] == s.Dir;
 
 	private async Task CompleteInitialTownAppearanceAsync(Stream stream, GameSession session, ushort readiness, byte[] body)
     {
@@ -2570,6 +2601,11 @@ public sealed partial class GameServer
         await DispatchCoreAsync(stream,s,remote,op,body,rubyFrom72);
 #if CN100_SHORTCUTS
         if (op == 37 && s.Phase == "Dungeon") NoteShortcutRoomLoad(s);
+        if (s.CompanionGroup!=null && (s.PartyId!=0 || s.SpecialRunPartyId!=0 ||
+            s.RaidWaiting || !ModCatalog.CollectionEnabled || !CurrentPlayer(s)))
+            await DismissCompanionGroupAsync(s);
+        await RefreshCompanionTownAsync(s,op,body);
+        if (op==39 || (op==37 && body.Length==8)) await PublishCompanionDeathsAsync(stream,s);
 #endif
         if(!DuelChannel(s)){await ObserveTownTitleAsync(stream,s);await UpdateTownRestAsync(stream,s);}
         if (!DuelChannel(s) && s.Phase == "Town" && s.Selected is { } actor && _clocks03.TryGetValue(s, out var growthClock) &&
@@ -2759,6 +2795,10 @@ public sealed partial class GameServer
         if (op==17 && await TryGrowthRegistrationAsync(stream,s,body)) return;
         if (op==17 && await TrySummerJuiceChatAsync(stream,s,body)) return;
         if (op==17 && await TryStormChatAsync(stream,s,body)) return;
+#if CN100_SHORTCUTS
+        if (op is 7 or 42 or 43 or 72 && s.CompanionTrip!=null &&
+            await HandleCompanionSettlementAsync(stream,s,remote,op,body)) return;
+#endif
         if (op==17 && await TrySoloLessonAsync(stream,s,remote,body)) return;
         if(op is 17 or 416 && body.Length!=0 && body[0] is 11 or 12 or 61 or 62 or 77)
         {
@@ -3218,7 +3258,12 @@ public sealed partial class GameServer
             if (body.Length is 3 or 7 && body[2] != 2 && s.Selected != null)
                 await HandleCharacterInfoAsync(stream, s, body);
             else
+            {
+#if CN100_SHORTCUTS
+                if (await TryHandleCompanionProfileAsync(stream, s, body)) break;
+#endif
                 await LoginListAsync(stream, s);
+            }
             break;
         case 637:
             // 02FEC1B1 / 02FEE8F7 在选角时查询大区迁入的隐藏角色。02FEAB75
@@ -3231,6 +3276,10 @@ public sealed partial class GameServer
             break;
 		case 3:
 		{
+#if CN100_SHORTCUTS
+            if (!s.Closing && !s.ExitHandled)
+                await WithdrawCompanionForTransitionAsync(s,keepForExit:true);
+#endif
 			// EXIT: body[0] is the reason (S100: body fixed length 1).
 			// reason==1 means channel switch: retire the session and issue a
 			// one-time handoff ticket (the original login was already consumed).
@@ -3359,7 +3408,9 @@ public sealed partial class GameServer
 			}
 			int off8 = 0;
 			ushort num32 = Wire.ReadU16(body, ref off8);
-			if (num32 >= s.Roster.Count || s.Roster[num32].AccountId != s.Account)
+			if (num32 >= s.Roster.Count || s.Roster[num32].AccountId != s.Account ||
+                _store.FindCharacter(s.Roster[num32].Id) is not { } selectedRow || selectedRow.AccountId != s.Account ||
+                !ModCareers.CanEnter(selectedRow))
 			{
 				await SendAsync(stream, s, 1, 4, Packets.Fail(20), "fail-select");
 				break;
@@ -3369,6 +3420,10 @@ public sealed partial class GameServer
             s.AuctionSearchRequest = null;
             s.Beast=null;
 #if CN100_SHORTCUTS
+            ForgetCompanionParty(s);
+            foreach (var other in _online.Values)
+                if (other!=s && !other.Closing && !other.ExitHandled && other.CompanionGroup!=null)
+                    await WithdrawCompanionForTransitionAsync(other);
             if (_rosterReturn is { } notice && notice.Source.TryGetTarget(out var source) && source == s)
                 _rosterReturn=null;
 #endif
@@ -3531,6 +3586,10 @@ public sealed partial class GameServer
 			break;
 		}
 		case 7:
+#if CN100_SHORTCUTS
+            await EndCompanionPartyAsync(stream,s);
+            await DismissCompanionGroupAsync(s);
+#endif
             bool returnFromRaid = CurrentPlayer(s) && s.IsLoopback && IsAnyRaidChannel(s);
             byte priorRaidType = returnFromRaid ? LoginChannelType(s) : (byte)0;
             LeaveExpedition(s);
@@ -4490,6 +4549,9 @@ public sealed partial class GameServer
         case 1858:
 		case 16:
 		{
+#if CN100_SHORTCUTS
+            var departingGroup=op==16 && s.Phase=="Town" ? s.CompanionGroup : null;
+#endif
             long entryStart = System.Diagnostics.Stopwatch.GetTimestamp();
             AeternaCN.Run expeditionEntry=null;
             string expeditionReason="当前区域的挑战已变化";
@@ -5321,6 +5383,10 @@ public sealed partial class GameServer
             s.ThroneVisibleActors.Clear();
             s.SpecialPeerReadyMap=s.SpecialPeerPublishedMap=0;
 			s.Phase = "DungeonSelect";
+#if CN100_SHORTCUTS
+            LockCompanionDeparture(s,departingGroup);
+            await RefreshCompanionTownAsync(s,op,body);
+#endif
             BeginEventCampaign(s);
             s.WeddingEntry=WeddingMap(s) ? (s.Selected.Id,s.DungeonId,s.DungeonEnteredAt.UtcTicks) : null;
             await PublishTeamBuffsAsync(stream,s,entering:true);
@@ -5337,6 +5403,9 @@ public sealed partial class GameServer
 			Wire.PutU16(list5, (ushort)(s.Selected?.Id ?? 0));
             if(expeditionEntry!=null) await AcceptExpeditionAsync(stream,s,expeditionEntry);
             else await SendAsync(stream, s, 1, 16, list5.ToArray(), "ack-select-dungeon16");
+#if CN100_SHORTCUTS
+            if (expeditionEntry==null && tournament==null) await BeginCompanionPartyAsync(stream,s);
+#endif
             if(ruby03!=null) await PublishRubyFloorAsync(stream,s,ruby03);
             if(hope!=null)await RefreshHopeAsync(stream,s);
             if(s.Abaddon!=null) await PublishAbaddonAsync(stream,s);
@@ -5467,6 +5536,9 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 1, 37, Packets.Ack(), "ack-finish-loading37");
             if (s.SpecialRunKind==8) await LoadOzmaSanityAsync(s);
             if (s.SpecialRunKind==9) await PublishFlightAsync(s,force:true);
+#if CN100_SHORTCUTS
+            if (s.CompanionVisit is {} deployed) ConfirmCompanions(s,deployed);
+#endif
 			await SendAsync(stream, s, 0, 30, new byte[5], "finish-loading30-zeros");
             if (s.RoomLoad is { } timing)
             {
@@ -5481,6 +5553,9 @@ public sealed partial class GameServer
 			array2[1] = (byte)(s.Selected.Id & 0xFF);
 			array2[2] = (byte)((s.Selected.Id >> 8) & 0xFF);
 			await SendAsync(stream, s, 0, 3, array2, "finish-op3");
+#if CN100_SHORTCUTS
+            await PublishCompanionLoadedAsync(stream,s,body);
+#endif
 			await SendAsync(stream, s, 0, 172, S100LogBytes.Town172.ToArray(), "finish-172");
 			await SendAsync(stream, s, 0, 174, S100LogBytes.Town174.ToArray(), "finish-174");
 			await SendAsync(stream, s, 0, 528, S100LogBytes.Town528.ToArray(), "finish-528");
@@ -5541,6 +5616,9 @@ public sealed partial class GameServer
             if (remote=="local-test-tool" || s.PartyId!=0) {
                 _stormEntries.Remove(s);
             }
+#if CN100_SHORTCUTS
+            if (s.CompanionTrip!=null && await HandleCompanionDeathAsync(stream,s,body)) break;
+#endif
             if (s.DungeonId==GatheringRun.Dungeon) { await DefeatGatheringAsync(stream,s,body); break; }
             // 祭壇怪物死亡實測走 C39（body88，actor 在 offset0），C255 從未出現；
             // 此前整包丟棄，客戶端收不到 N38 死亡確認，怪物成白影且每秒重送。
@@ -5917,7 +5995,12 @@ public sealed partial class GameServer
 				killedInRoom = new HashSet<uint>();
 				s.KilledByMap[s.MapId] = killedInRoom;
 			}
-			if(killedInRoom.Add(sid) && killedInRoom.Count==1 && !sceneRemoval)
+			bool companionAdded=killedInRoom.Add(sid);
+#if CN100_SHORTCUTS
+            if (companionAdded && s.CompanionVisit!=null && AwakeningTrial.DeathFrame(body) && CombatDeathFrame.ActorFlag(body) && monCode!=75100 && !StoryBoss.NoReward(s,(ushort)sid))
+                RecordCompanionKill(s,remote);
+#endif
+			if(companionAdded && killedInRoom.Count==1 && !sceneRemoval)
                 await CombatWearAsync(stream,s,body);
             if(!sceneRemoval) s.Expedition?.Defeated(s);
             s.Abaddon?.NoteKill(s,sid);
@@ -5940,6 +6023,10 @@ public sealed partial class GameServer
 				_log.Write($"DIAG op31 dungeon-clear room4 kills={s.RoomKills.Count}");
 				await SendAsync(stream, s, 0, 31, new byte[1], "dungeon-clear31");
 			}
+#if CN100_SHORTCUTS
+            if (s.Op31Sent && s.CompanionVisit!=null && TutorialCatalog.IsTutorial(s.DungeonId))
+                CreditCompanionVisit(s);
+#endif
 			// DIAG fix-boss-clear: boss room fully cleared -> noti 31 opens the
 			// dungeon-clear (settlement) screen. S100 sends ENABLE_CLEAR_DUNGEON
 			// (noti 31, 1-byte body) when RoomCleared && BossRoom.
@@ -6409,6 +6496,9 @@ public sealed partial class GameServer
                             (weddingWins==5 ? "请回赫顿玛尔广场找我交付。" : "");
                 }
             }
+#if CN100_SHORTCUTS
+            if (s.CompanionVisit!=null) CreditCompanionVisit(s);
+#endif
             if (s.GrowthRun != null || s.DungeonId==CharStore.RevelationDungeon)
             {
                 await RecordEventClearAsync(stream,s,body,recommendedBooked);
@@ -6804,6 +6894,9 @@ public sealed partial class GameServer
             if (!leavingDestiny && s.ForestRun == null && s.Phase == "Dungeon" && s.DungeonId != 0 && !TutorialCatalog.IsTutorial(s.DungeonId) &&
                 CurrentPlayer(s) && _store.RecordTitleReturn(s.Selected) is { } titleReturn)
                 ApplyTicketRow(s, titleReturn);
+#if CN100_SHORTCUTS
+            await EndCompanionPartyAsync(stream,s);
+#endif
 			s.Phase = "Town";
             // 已完成本局退出与退场记账，城镇不能沿用上一张图的死亡标记。
             s.PlayerDead=false;
@@ -6930,9 +7023,23 @@ public sealed partial class GameServer
             await HandlePartyCreateAsync(stream,s,body);
             break;
         case 13:
+#if CN100_SHORTCUTS
+            if (s.PartyId==0 && s.CompanionGroup!=null)
+            {
+                await HandleCompanionLeaveAsync(stream,s,body);
+                break;
+            }
+#endif
             await HandlePartyLeaveAsync(stream,s,body);
             break;
         case 14:
+#if CN100_SHORTCUTS
+            if (s.PartyId==0 && s.CompanionGroup!=null)
+            {
+                await HandleCompanionKickAsync(stream,s,body);
+                break;
+            }
+#endif
             await HandlePartyKickAsync(stream,s,body);
             break;
         case 121:
@@ -6940,6 +7047,13 @@ public sealed partial class GameServer
             break;
 		case 166:
 		{
+#if CN100_SHORTCUTS
+            if (ActiveCompanionRoster(s)!=null)
+            {
+                await SendAsync(stream,s,0,153,new byte[]{0},"companion-party-no-update153");
+                break;
+            }
+#endif
 			await SendAsync(stream, s, 0, 153, PartyRealtimePacket(s.PartyId), "party-realtime153");
 			break;
 		}

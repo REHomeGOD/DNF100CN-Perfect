@@ -80,6 +80,13 @@ public sealed class GameSession
     internal GatheringRun? Gathering;
     internal EliteParty? LoadedEliteParty;
     internal int EliteOwner;
+#if CN100_SHORTCUTS
+    internal CompanionDeparture? CompanionTrip;
+    internal CompanionDeployment? CompanionVisit;
+    internal CompanionFormation? CompanionGroup;
+    internal ushort CompanionRosterNumber;
+    internal int RelayVisit;
+#endif
     internal bool ChallengeAwardPending;
     internal int ChallengeMasteryLevel;
     internal ulong LastMasteryExperience;
