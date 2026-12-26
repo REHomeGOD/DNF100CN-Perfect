@@ -20,11 +20,17 @@ internal sealed record GuildGroup(int Id, string Name, int Leader, int Created, 
     string Introduction="", byte JoinMode=0, uint Tags=0,
     int[]? FacilityLevels=null, long[]? FacilityContracts=null,
     int RankMonth=0, int[]? RankLast=null, int RankPrev=0, int RankClears=0,
-    GuildSmallGroup[]? SmallGroups=null, int NextSmallGroupId=1);
+    GuildSmallGroup[]? SmallGroups=null, int NextSmallGroupId=1,
+    GuildHongbao[]? Hongbaos=null, int NextHongbaoId=1);
 // Guild small group (dof100service console-v4.2 LocalGuildSmallGroup):
 // leader is also in Members; private groups carry a 1-4 char password.
 // Optional save fields, old guilds load with no groups.
 internal sealed record GuildSmallGroup(int Id,string Name,string Text,string Password,int Leader,int[] Members);
+// Guild hongbao (dof100service console-v4.2 LocalGuildHongbao):
+// item tiers/prices/percent from PVF etc/chn_hongbao; takers are
+// per account. Optional save fields, old guilds load empty.
+internal sealed record GuildHongbao(int Id,int Item,string Sender,int Shares,int Total,long ExpiresAt,GuildHongbaoTaker[] Takers);
+internal sealed record GuildHongbaoTaker(string Account,string Name,int Amount,long At);
 // Guild applications/directory ported from hackno0/dnf100-cn-mysql
 // (100CN snapshot 32f1b58), adapted to the local file store. New save
 // fields are optional with defaults, so existing guilds load unchanged:

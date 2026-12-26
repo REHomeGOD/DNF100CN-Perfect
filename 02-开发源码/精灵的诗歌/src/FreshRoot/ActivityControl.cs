@@ -168,14 +168,12 @@ public sealed partial class ActivityControl
         // This alias is output only. Never read it as a second toggle.
         activeEvents=activeEvents.Where(id=>id!=4179)
             .SelectMany(id=>id==4181 ? new ushort[]{4181,4179} : new ushort[]{id});
-        // Guild hongbao (red packet) is not implemented here (only an
-        // empty ACK1294 existed); the guild-window hongbao tab is kept
-        // only while activity 2378 is active (dof100service
-        // console-v4.2 NativeFinishedModule), so 2378 must never be
-        // published, even if a GM entry for it is added and enabled.
+        // Guild hongbao tab gate: activity 2378 is always published
+        // (dof100service console-v4.2 NativeFinishedModule WithEvent
+        // 2378), now that C1294/1296/1297/1298 are implemented.
         // The anniversary town is an event. Its portal follows the same
         // explicit switch as both quests, independently of the raid channels.
-        return activeEvents.Where(id=>id!=2378).Concat(PermanentRaidEventIds).Distinct().OrderBy(id=>id).ToArray();
+        return activeEvents.Concat(new ushort[]{2378}).Concat(PermanentRaidEventIds).Distinct().OrderBy(id=>id).ToArray();
     }
     // 官方抓包 108 長記錄（活動日曆條目）：短記錄只影響開關判定，不生成
     // 日曆/HUD 入口。字符串長度為 GBK 字節數，逐條原樣保留，勿手改。

@@ -343,6 +343,14 @@ public sealed partial class CharStore
         }
         if (FatiguePotions.CashShop(offer.Item) &&
             FatigueDay(DateTimeOffset.FromUnixTimeSeconds(now))!=FatigueDay(DateTimeOffset.UtcNow))return null;
+        if (IsHongbaoItem(offer.Item))
+        {
+            // Guild hongbao daily purchase cap (PVF chn_hongbao).
+            var stamped = HongbaoPurchaseState(row,state,offer.Cera*quantity,
+                DateTimeOffset.FromUnixTimeSeconds(now));
+            if (stamped == null) return null;
+            state = stamped;
+        }
         if (state == row.StateJson) return null;
         int balance = GetCera(row) - (int)(offer.Cera*quantity);
         var paid = WithCera(state,balance);

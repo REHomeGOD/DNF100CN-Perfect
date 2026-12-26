@@ -58,7 +58,7 @@ public static partial class Packets
     // cache 0 / grade-1 indexing); row 0 is otherwise unused.
     internal static uint GuildPermissions(byte grade)=>grade switch
     {
-        0 or 1=>0x1FFFFF,
+        1=>0x1FFFFE,
         2=>(1U<<14)|(1U<<10)|(1U<<4)|(1U<<1)|(1U<<7)|(1U<<15)|(1U<<18),
         3=>(1U<<1)|(1U<<14)|(1U<<15),
         4=>(1U<<14)|(1U<<15),
@@ -204,15 +204,38 @@ public static partial class Packets
                 w.Write(new byte[3]);
             }
         });
-    // Guild hongbao is closed (not implemented): C1294/C1296 fail
-    // body [U8 0][U16 34][U32 0] and C1297/C1298 result bodies
-    // (dof100service console-v4.2 LocalGuildPackets shapes), so a
-    // misclick gets a refusal instead of an empty working page.
-    // The tab itself is gated by activity 2378, never published.
-    internal static byte[] GuildHongbaoClosed(ushort op)=>op switch{
-        1297=>GuildPayload(w=>{w.Write((byte)1);w.Write(34);w.Write(0);w.Write(0);}),
-        1298=>GuildPayload(w=>{w.Write((byte)1);w.Write(1);w.Write(0);w.Write(0);}),
-        _=>GuildPayload(w=>{w.Write((byte)0);w.Write((ushort)34);w.Write(0);})};
+    // Guild hongbao (dof100service console-v4.2 LocalGuildPackets):
+    // ACK1294 U8(1)+U16 members+U32 spent today+U32 taken today
+    // +U32 rows, row 44B id/item/name[30]/remaining/finished/expires.
+    internal static byte[] GuildHongbaoList(CharStore.HongbaoListReply reply)=>GuildPayload(w=>{
+        w.Write((byte)1);w.Write((ushort)Math.Clamp(reply.Members,0,ushort.MaxValue));
+        w.Write(reply.Spent);w.Write(reply.TakenToday);w.Write(reply.Rows.Length);
+        foreach(var row in reply.Rows)
+        {
+            w.Write(row.Id);w.Write(row.Item);FixedGuildText(w,row.Sender,30);
+            w.Write((byte)row.Remaining);w.Write((byte)(row.Finished?1:0));
+            w.Write((uint)Math.Clamp(row.ExpiresAt,0,uint.MaxValue));
+        }
+    });
+    // ACK1296 U8(1)+U32 rows, row 36B seq/name[30]/amount/U8.
+    internal static byte[] GuildHongbaoHistory((string Name,int Amount)[] rows)=>GuildPayload(w=>{
+        w.Write((byte)1);w.Write(rows.Length);
+        for(int i=0;i<rows.Length;i++)
+        {
+            w.Write((byte)(i+1));FixedGuildText(w,rows[i].Name,30);
+            w.Write(rows[i].Amount);w.Write((byte)0);
+        }
+    });
+    // ACK1297 result/item/id; ACK1298 result/0/amount.
+    internal static byte[] GuildHongbaoGiven(uint result,int item,int id)=>GuildPayload(w=>{
+        w.Write((byte)1);w.Write(result);w.Write(item);w.Write(id);});
+    internal static byte[] GuildHongbaoTaken(uint result,int amount)=>GuildPayload(w=>{
+        w.Write((byte)1);w.Write(result);w.Write(0);w.Write(amount);});
+    // N1256 claimable/taken-today counts for the chat hint.
+    internal static byte[] GuildHongbaoCount(int claimable,int taken)=>GuildPayload(w=>{
+        w.Write(claimable);w.Write(taken);});
+    internal static byte[] GuildHongbaoFail()=>GuildPayload(w=>{
+        w.Write((byte)0);w.Write((ushort)34);w.Write(0);});
     internal static byte[] GuildEmptyMembers()=>GuildPayload(w=>{
         w.Write((byte)1);w.Write(0);GuildText(w,"",30);
         w.Write((ushort)0);w.Write((ushort)0);w.Write(0);

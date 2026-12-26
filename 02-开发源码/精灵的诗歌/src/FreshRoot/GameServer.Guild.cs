@@ -50,19 +50,15 @@ public sealed partial class GameServer
             await SendAsync(stream,s,0,58,Packets.GuildEntered(view.Group,row),"guild-entered58");
             await SendAsync(stream,s,0,2,UserInfo637For(s,2),"guild-entered-actor2");
         }
-        // dof100service SendState order, with N127 grade moved
-        // before N70 (成品服 C339 capture order 127->70->1819):
-        // the small-group create button stayed grey for the master
-        // even with the full permission mask in N70, so the grade
-        // cache must be installed before the management state that
-        // carries the permission table. Detail/ranking caches
-        // follow after, so no unsolicited class-1 ACK precedes the
-        // member-list ACK.
+        // dof100service SendState order exactly (283 label, 70
+        // management, 127 grade, 308 pending, hall, then group
+        // lists + hongbao count): the earlier 127-before-70 variant
+        // left the small-group create button grey for the master.
         await SendAsync(stream,s,0,283,Packets.GuildActor(view.Character,view.Group.Id,view.Group.Name),"guild-actor283");
-        await SendAsync(stream,s,0,127,new[]{Packets.GuildGrade(view)},"guild-grade127");
         int online=view.Members.Count(m=>GuildPresence(m.Row.Id)!=null);
         var chan=ChannelGroupId(s);
         await SendAsync(stream,s,0,70,Packets.GuildInfo(view,online,chan.Group,chan.Id),"guild-info70");
+        await SendAsync(stream,s,0,127,new[]{Packets.GuildGrade(view)},"guild-grade127");
         if(s.Selected is {} selfRow)
             await SendAsync(stream,s,0,308,GuildApplicationPackets.Pending(
                 _store.PendingGuildApplication(selfRow,DateTimeOffset.UtcNow)),"guild-pending308");
@@ -72,6 +68,11 @@ public sealed partial class GameServer
         var (groupRows,groupMembers)=_store.GuildSmallGroupsFor(view.Group.Id);
         await SendAsync(stream,s,0,1912,Packets.GuildSmallGroupList(groupRows),"guild-groups1912");
         await SendAsync(stream,s,0,1914,Packets.GuildSmallGroupMembers(groupMembers),"guild-group-members1914");
+        if(s.Selected is {} countRow)
+        {
+            var (claimable,taken)=_store.GuildHongbaoCount(countRow,DateTimeOffset.UtcNow);
+            await SendAsync(stream,s,0,1256,Packets.GuildHongbaoCount(claimable,taken),"guild-hongbao1256");
+        }
         await SendAsync(stream,s,1,737,GuildApplicationPackets.Details(
             new GuildDirectoryEntry(view.Group,view.Leader,view.Members.Length),
             _store.GuildRank(view.Group.Id)),"guild-detail737");
@@ -635,12 +636,63 @@ public sealed partial class GameServer
                 await Send(Packets.GuildRankingSearch(queryMode,_store.GuildRankingRows(now)));
                 return true;
             }
-            case 1294:case 1296:case 1297:case 1298:
-                // Hongbao closed: silent native fail shape only.
-                // Opening the guild window polls this every time, so
-                // no prompt (user asked not to be spammed).
-                await Send(Packets.GuildHongbaoClosed(op));
+            case 1294:
+            {
+                var list=_store.GuildHongbaoList(row,now);
+                await Send(list==null?Packets.GuildHongbaoFail():Packets.GuildHongbaoList(list));
                 return true;
+            }
+            case 1296:
+            {
+                // C1296: 13B client stack head + U32 hongbao id.
+                int hid=body.Length>=17?BitConverter.ToInt32(body,13):0;
+                var history=_store.GuildHongbaoHistory(row,hid);
+                await Send(history==null?Packets.GuildHongbaoFail():Packets.GuildHongbaoHistory(history));
+                return true;
+            }
+            case 1297:
+            {
+                // C1297: 13B stack head + U32 item + U8 shares.
+                int item=body.Length>=17?BitConverter.ToInt32(body,13):0;
+                int shares=body.Length>=18?body[17]:0;
+                var given=_store.GuildHongbaoGive(row,item,shares,now);
+                if(given.Row!=null)
+                {
+                    ApplyTicketRow(s,given.Row);
+                    await SendAsync(stream,s,0,13,Packets.ItemMain13Town(
+                        (uint)Math.Max(0,CharStore.GetGold(given.Row)),
+                        CharStore.GetInventory(given.Row),
+                        CharStore.GetExpansionExtraSlots(given.Row),
+                        CharStore.GetUnsealed(given.Row),
+                        CharStore.GetDurability(given.Row)),"guild-hongbao-bag13");
+                }
+                await Send(Packets.GuildHongbaoGiven(given.Error,item,given.Id));
+                if(given.Error==0)
+                    foreach(var member in given.Members)
+                    {
+                        var target=_online.Values.FirstOrDefault(x=>CurrentPlayer(x)
+                            &&x.Selected?.Id==member.Character);
+                        if(target?.Selected is not {} memberRow)continue;
+                        var (claimable,taken)=_store.GuildHongbaoCount(memberRow,now);
+                        await SendToSessionAsync(target,0,1256,
+                            Packets.GuildHongbaoCount(claimable,taken),"guild-hongbao1256");
+                    }
+                return true;
+            }
+            case 1298:
+            {
+                int hid=body.Length>=17?BitConverter.ToInt32(body,13):0;
+                var took=_store.GuildHongbaoTake(row,hid,now);
+                if(took.Row!=null)
+                {
+                    ApplyTicketRow(s,took.Row);
+                    await SendAsync(stream,s,0,53,
+                        Packets.CeraWallet53(CharStore.GetCera(took.Row)),"guild-hongbao-cera53");
+                }
+                await Send(took.Result==34?Packets.Fail(34)
+                    :Packets.GuildHongbaoTaken(took.Result,took.Amount));
+                return true;
+            }
             case 736:
                 await Send(new byte[]{1,0});return true;
             case 1446:

@@ -203,17 +203,28 @@ public sealed partial class GameServer
         Check(members[mAt]==0,"member-row-online-listable");
         int en=BitConverter.ToInt32(members,mAt+1);
         Check(en==0&&members[mAt+5]==0&&members[mAt+6]==0,"member-row-region0");
-        // Hongbao closed: native fail shapes per opcode, and
-        // activity 2378 (the tab gate) is never published even if
-        // a GM entry enables it.
-        Check(Packets.GuildHongbaoClosed(1294).SequenceEqual(new byte[]{0,34,0,0,0,0,0})
-            &&Packets.GuildHongbaoClosed(1296).Length==7
-            &&Packets.GuildHongbaoClosed(1297) is [1,34,0,0,0,..]
-            &&Packets.GuildHongbaoClosed(1297).Length==13
-            &&Packets.GuildHongbaoClosed(1298) is [1,1,0,0,0,..]
-            &&Packets.GuildHongbaoClosed(1298).Length==13,"hongbao-closed");
-        Check(!ActivityControl.VisibleEventIds(new ActivityControl.Snapshot(1,true,
-            [new ActivityControl.Entry(2378,"公会红包",true)])).Contains((ushort)2378),"hongbao-2378-hidden");
+        // Hongbao (dof100service console-v4.2): packet shapes and
+        // activity 2378 (the tab gate) always published.
+        var hbList=Packets.GuildHongbaoList(new CharStore.HongbaoListReply(30,5000,1,
+            [new CharStore.HongbaoRow(7,490003266,"会长",4,false,1893456000)]));
+        Check(hbList.Length==15+44&&hbList[0]==1
+            &&BitConverter.ToUInt16(hbList,1)==30
+            &&BitConverter.ToInt32(hbList,3)==5000
+            &&BitConverter.ToInt32(hbList,11)==1
+            &&BitConverter.ToInt32(hbList,15)==7
+            &&hbList[15+38]==4&&hbList[15+39]==0,"hongbao-list1294");
+        Check(Packets.GuildHongbaoHistory([("成员",123)]).Length==5+36
+            &&Packets.GuildHongbaoGiven(0,490003266,7).Length==13
+            &&Packets.GuildHongbaoTaken(0,123).Length==13
+            &&Packets.GuildHongbaoCount(2,1).Length==8
+            &&Packets.GuildHongbaoFail().SequenceEqual(new byte[]{0,34,0,0,0,0,0})
+            &&CharStore.IsHongbaoItem(490003263)&&!CharStore.IsHongbaoItem(490003267),
+            "hongbao-packets");
+        Check(ActivityControl.VisibleEventIds(new ActivityControl.Snapshot(1,true,[]))
+            .Contains((ushort)2378),"hongbao-2378-visible");
+        var hbOld=JsonSerializer.Deserialize<GuildGroup>(
+            "{\"Id\":3,\"Name\":\"测试公会\",\"Leader\":7,\"Created\":123}");
+        Check(hbOld is {Hongbaos:null,NextHongbaoId:1},"hongbao-old-save");
         var rolled=GuildCN.Roll(new GuildMember(Points:300,Monthly:500),DateTimeOffset.UtcNow);
         Check(rolled.Total>=500,"total-floor");
         Check(GuildCN.Earn(rolled,50).Total==rolled.Total+50,"total-earn");
@@ -283,9 +294,8 @@ public sealed partial class GameServer
         Check(oldSmall is {SmallGroups:null,NextSmallGroupId:1},"small-group-old-save");
         // Create button permission: master full mask, every grade
         // carries bit14 so any member can create (private server).
-        Check(Packets.GuildPermissions(1)==0x1FFFFF
-            &&(Packets.GuildPermissions(1)&1U)!=0
-            &&Packets.GuildPermissions(0)==0x1FFFFF
+        Check(Packets.GuildPermissions(1)==0x1FFFFE
+            &&Packets.GuildPermissions(0)==0
             &&(Packets.GuildPermissions(2)&(1U<<14))!=0
             &&(Packets.GuildPermissions(4)&(1U<<14))!=0,"small-group-create-permission");
         Check(GuildCN.HallContractOption(1,1) is {Days:7,Funds:21000}
