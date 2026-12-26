@@ -42,7 +42,11 @@ public static partial class Packets
     internal static byte MemberGrade(GuildGroup g,int character,GuildMember member)=>
         (byte)(character==g.Leader?1:member.Grade is >=2 and <=4?member.Grade:4);
     // Permission bits aligned to dof100service console-v4.2
-    // LocalGuildRules.Permissions (master = full mask 0x1FFFFE).
+    // LocalGuildRules.Permissions, plus bit0: the branch master
+    // mask 0x1FFFFE omits bit0 (dof main full mask 0x3FFFF has
+    // it), and the member right-click "adjust grade" item stayed
+    // hidden for the master online and offline (2026-12-26);
+    // expel showed, so the master grade itself was recognised.
     // The 110cn-derived table lacked bit14, so the client greyed
     // the small-group create button even for the guild master.
     // Private-server convenience: bit14 (small-group create) is
@@ -54,7 +58,7 @@ public static partial class Packets
     // cache 0 / grade-1 indexing); row 0 is otherwise unused.
     internal static uint GuildPermissions(byte grade)=>grade switch
     {
-        0 or 1=>0x1FFFFE,
+        0 or 1=>0x1FFFFF,
         2=>(1U<<14)|(1U<<10)|(1U<<4)|(1U<<1)|(1U<<7)|(1U<<15)|(1U<<18),
         3=>(1U<<1)|(1U<<14)|(1U<<15),
         4=>(1U<<14)|(1U<<15),

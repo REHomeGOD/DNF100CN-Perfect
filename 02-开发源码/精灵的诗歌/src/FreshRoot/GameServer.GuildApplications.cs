@@ -142,8 +142,8 @@ public sealed partial class GameServer
         Check(ReadDstr()==""&&ReadDstr()=="会长","info-homepage-master");
         Check(BitConverter.ToUInt16(info,at)==1,"info-online");at+=2;
         Check(ReadDstr()=="简介","info-promotion-intro");
-        Check(BitConverter.ToUInt32(info,at)==0x1FFFFE
-            &&BitConverter.ToUInt32(info,at+28)==0x1FFFFE,"info-grade-permissions");
+        Check(BitConverter.ToUInt32(info,at)==0x1FFFFF
+            &&BitConverter.ToUInt32(info,at+28)==0x1FFFFF,"info-grade-permissions");
         at+=6*28;
         Check(info[at]==0,"info-benefits-empty");at+=1;
         at+=4+1+4+1;
@@ -279,8 +279,9 @@ public sealed partial class GameServer
         Check(oldSmall is {SmallGroups:null,NextSmallGroupId:1},"small-group-old-save");
         // Create button permission: master full mask, every grade
         // carries bit14 so any member can create (private server).
-        Check(Packets.GuildPermissions(1)==0x1FFFFE
-            &&Packets.GuildPermissions(0)==0x1FFFFE
+        Check(Packets.GuildPermissions(1)==0x1FFFFF
+            &&(Packets.GuildPermissions(1)&1U)!=0
+            &&Packets.GuildPermissions(0)==0x1FFFFF
             &&(Packets.GuildPermissions(2)&(1U<<14))!=0
             &&(Packets.GuildPermissions(4)&(1U<<14))!=0,"small-group-create-permission");
         Check(GuildCN.HallContractOption(1,1) is {Days:7,Funds:21000}

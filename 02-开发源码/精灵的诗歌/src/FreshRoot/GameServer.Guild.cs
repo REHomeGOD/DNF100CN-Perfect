@@ -565,7 +565,7 @@ public sealed partial class GameServer
                 {
                     await RefreshGuildViewsAsync(_store.GuildFor(s.Selected,now)?.Group.Id??0,s);
                     var target=_online.Values.FirstOrDefault(x=>CurrentPlayer(x)&&x.Selected?.Name==gname);
-                    if(target!=null)await SendToSessionAsync(target,0,140,new[]{grade},"guild-appointed140");
+                    if(target!=null)await SendToSessionAsync(target,0,127,new[]{grade},"guild-appointed127");
                 }
                 if(result.Message.Length>0)await ActivityFeedbackAsync(stream,s,result.Message);
                 return true;
