@@ -119,6 +119,12 @@ public static class Program
 				Console.WriteLine(pickupTest);
 				return pickupTest.Contains(" PASS ") ? 0 : 1;
 			}
+			case "epic-book-selftest":
+			{
+				string epicBookTest = EpicBookSelfTest.Run();
+				Console.WriteLine(epicBookTest);
+				return epicBookTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "stack-merge-selftest":
 			{
 				string stackTest = CharStore.StackMergeSelfTest();

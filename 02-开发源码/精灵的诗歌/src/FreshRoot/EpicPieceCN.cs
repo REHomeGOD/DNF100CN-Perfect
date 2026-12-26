@@ -61,6 +61,21 @@ public sealed partial class CharStore
     }
 }
 
+internal static class EpicBookSelfTest
+{
+    internal static string Run()
+    {
+        void Check(bool ok,string name){if(!ok)throw new InvalidOperationException("epic-book-selftest FAIL "+name);}
+        Check(EpicPieceCN.Material(450004)!=0,"recipe");
+        Check(EpicPieceCN.Material(1)==0,"unknown-no-recipe");
+        Check(EpicPieceCN.SelectBox(10316041),"select-box");
+        Check(EpicPieceCN.ValidGift(10316041,10313064,50),"gift-valid");
+        Check(!EpicPieceCN.ValidGift(10316041,10313064,49),"gift-count");
+        Check(EpicPieceCN.KnownPiece(10313064),"known-piece");
+        return "epic-book-selftest PASS catalog/gift";
+    }
+}
+
 public sealed partial class GameServer
 {
     private async Task SendEpicPieceListAsync(Stream stream,GameSession s)
