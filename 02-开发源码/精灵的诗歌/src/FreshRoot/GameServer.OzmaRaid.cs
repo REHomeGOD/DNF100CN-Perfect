@@ -62,7 +62,8 @@ public sealed partial class GameServer {
   if (support) await PublishKhazanSupportAsync(run,now);
   else await OzmaRecoveryClearAsync(s,run,now);
   _log.Write($"DIAG ozma-clear id={s.Selected?.Id} raid={run.Id} dungeon={s.DungeonId} phase={run.Phase} break={run.InBreak} chaos={run.ChaosLevel} cleared=[{string.Join(",", run.Cleared)}] unlocked=[{string.Join(",", run.Unlocked)}]");
-  foreach (var member in SpecialMembers(s)) await SendAsync(member.Stream, member, 0, 583, run.TimerPacket(now), "ozma-clear-timer597");
+  if (s.Anton != null) await BroadcastRaidProgressAsync(s, s.DungeonId);
+  else foreach (var member in SpecialMembers(s)) await SendAsync(member.Stream, member, 0, 583, run.TimerPacket(now), "ozma-clear-timer597");
  }
  // CN100 phase rewards. Keep manual card selection and send the actual primary prize.
  private CharRow GrantOzmaLoot(GameSession s) {

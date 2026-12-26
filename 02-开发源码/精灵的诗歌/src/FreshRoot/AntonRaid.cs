@@ -53,6 +53,13 @@ public sealed class AntonRaid
     public Dictionary<int, AntonLoot> Rewards { get; set; } = new();
     public Dictionary<int, AntonLoot> RewardPlan { get; set; } = new();
     public Dictionary<int, int> SelectedCards { get; set; } = new();
+    // 攻堅隊席位順序與小隊編成（1 起，0 未分配）。放在 raid 物件上，
+    // 成員斷線後仍保留，歸隊時按原小隊還原；團長為 CharacterId。
+    public List<int> MemberOrder { get; set; } = new();
+    public Dictionary<int, byte> Squads { get; set; } = new();
+    public Dictionary<byte, uint> SquadParties { get; set; } = new();
+    public byte RecruitRoles { get; set; } = 7;
+    public List<(byte Squad, uint Dungeon, int[] Actors)> BoardRooms { get; set; } = new();
     public int ReturnTown { get; set; }
     public int ReturnArea { get; set; }
     public int ReturnX { get; set; }
@@ -314,9 +321,8 @@ public sealed class AntonRaid
     public bool Tick(long now)
     {
         int version = Version;
-        if (DisconnectedAt > 0 && now - DisconnectedAt >= AntonRaidCatalog.ReconnectSeconds
-            && State != AntonState.Finished && State != AntonState.Failed)
-            Fail();
+        // 斷線保留席位 300 秒由 GameServer 的保留席註冊表逐人管理；
+        // 單人斷線不再讓整個攻堅隊失敗（多人團更不能被一人拖垮）。
         if (State == AntonState.Preparing && now >= Deadline)
             Start(now);
         if (State == AntonState.Fighting && now >= Deadline)

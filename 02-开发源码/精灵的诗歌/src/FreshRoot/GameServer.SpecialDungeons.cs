@@ -229,6 +229,7 @@ public sealed partial class GameServer {
    }
    if(clearRun)foreach(var p in party){bool wasBc=p.SpecialRunKind==11;p.SpecialRunPartyId=0;p.SpecialRunKind=0;p.SpecialRunMembers=0;p.Evildom=null;p.Oculus=null;p.Ozma=null;p.Prey=null;p.Sirocco=null;p.CosmoFiend=null;p.Exile=null;p.BlackCrow=null;if(wasBc)await SendAsync(p.Stream,p,0,2002,BuildBlackCrowState2002(5,2),"blackcrow-state2002-clear");}
    if(auction!=null)await OpenAuctionAsync(s,auction);
+   if(s.Anton!=null)await BroadcastRaidProgressAsync(s);
    _log.Write($"DIAG special-retreat waiting-room party={s.PartyId} members={party.Length} clearRun={clearRun}");return true;
   }finally{_partyGate.Release();}
  }
@@ -264,6 +265,7 @@ public sealed partial class GameServer {
    {
     raid.State=AntonState.Recruiting;raid.Phase=0;raid.Version++;
     foreach(var member in RaidSessions(s))await AntonProjectAsync(member.Stream,member,create:true);
+    await PublishRaidBoardAsync(raid,s.GamePort);
    }
    _log.Write($"DIAG special-abandon complete party={s.PartyId} members={party.Length}");return true;
   }finally{_partyGate.Release();}

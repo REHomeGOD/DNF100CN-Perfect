@@ -258,8 +258,10 @@ public sealed partial class GameServer
                 catch (Exception ex) { _log.Write("event-playtime-close "+ex.GetType().Name); }
 				await TryIssueDamagedCompassMailAsync(session);
 				session.Stream = null;
+                await RetainRaidSeatOnDisconnectAsync(session);
                 await ClearPartyOnDisconnectAsync(session);
 				UnregisterOnline(session);
+                await PublishRaidAfterDisconnectAsync(session);
 				await SyncTownPresenceAsync(session, 0, Array.Empty<byte>(), disconnected: true);
 			}
 		}
@@ -2451,6 +2453,7 @@ public sealed partial class GameServer
         // sidebar construction reads (name/members/rank/birth froze
         // on placeholders when guild login ran before them).
         await GuildLoginAsync(stream,s);
+        await OfferRaidRejoinAsync(s);
 	}
 
     private bool CanRetryWisdom(GameSession s) => s.Selected != null && s.Account == s.Selected.AccountId &&
@@ -2674,6 +2677,8 @@ public sealed partial class GameServer
         }
         if(op is 17 or 416 && await TryChatAsync(stream,s,op,body)) return;
 		if(op>=650&&op<=662){await HandleAntonOpAsync(stream,s,op,body);return;}
+        if(op==814){await HandleRaidApplyAsync(s,body);return;}
+		if(op==825){await HandleRaidSearchAsync(s,body);return;}
 		switch (op)
 		{
         case 1015 or 1016 or 1017 or 1018:

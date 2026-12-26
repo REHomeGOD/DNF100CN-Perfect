@@ -33,15 +33,16 @@ public static class AntonPackets
     }
 
     // One raid member (used by the directory Object and the Modify create body).
-    private static void Member(List<byte> w, CharRow row, uint raidId)
+    private static void Member(List<byte> w, CharRow row, uint raidId, byte squad = 0, byte slot = 0)
     {
         Wire.PutU16(w, (ushort)row.Id);
         w.Add(1);
         PutStr(w, row.Name, 30);
         w.Add((byte)row.Job);
         w.Add((byte)CharStore.GetGrowType(row));
-        w.Add(0);
-        w.Add(0);
+        // 與 dof100service WriteSeat 相同位置：小隊編號、隊內槽位。
+        w.Add(squad);
+        w.Add(slot);
         Wire.PutU32(w, (uint)row.Id);
         w.Add((byte)(raidId >> 16));
         w.Add((byte)(raidId >> 24));
@@ -80,14 +81,21 @@ public static class AntonPackets
         Z(w, 8);
         w.Add(7);
         Z(w, 2);
-        Member(w, row, raid.Id);
+        Member(w, row, raid.Id, raid.Squads.TryGetValue(row.Id, out byte sq) ? sq : (byte)0);
     }
 
     // 本版 02A4E7E0，名单跟在详情之后或单独返回。两个入口共用相同的成员布局。
     private static void Members(List<byte> w, AntonRaid raid, IReadOnlyList<CharRow> members)
     {
         w.Add(checked((byte)members.Count));
-        foreach (var member in members) Member(w, member, raid.Id);
+        var slots = new Dictionary<byte, byte>();
+        foreach (var member in members)
+        {
+            byte squad = raid.Squads.TryGetValue(member.Id, out byte sq) ? sq : (byte)0;
+            byte slot = squad == 0 ? (byte)0 : slots.TryGetValue(squad, out byte n) ? n : (byte)0;
+            if (squad != 0) slots[squad] = (byte)(slot + 1);
+            Member(w, member, raid.Id, squad, slot);
+        }
     }
 
     // 38.9.12.0, C1353, 02FF0D20. 0 = 团资料，1 = 名单，2 = 两者。
@@ -133,6 +141,11 @@ public static class AntonPackets
         else if (kind == 2)
         {
             Object(w, raid, row);
+        }
+        else if (kind == 3)
+        {
+            // dof100service Members：只更新成員表（小隊編成變化走這條）。
+            Members(w, raid, members ?? new[] { row });
         }
         return w.ToArray();
     }
@@ -297,6 +310,80 @@ public static class AntonPackets
             }
         }
         return data.ToArray();
+    }
+
+    // noti 743 RAID_SEARCH_RESULT (C825)：U32 總數 + U32 offset + I32 本頁數，
+    // 每行 Object + U8 成員數 + 5*成員數 個零（dof100service SearchResults）。
+    public static byte[] SearchResults(uint total, uint offset, IReadOnlyList<(AntonRaid Raid, CharRow Leader, int Count)> page)
+    {
+        List<byte> w = new();
+        Wire.PutU32(w, total);
+        Wire.PutU32(w, offset);
+        Wire.PutU32(w, (uint)page.Count);
+        foreach (var (raid, leader, count) in page)
+        {
+            Object(w, raid, leader);
+            w.Add((byte)Math.Clamp(count, 1, 20));
+            Z(w, 5 * Math.Clamp(count, 1, 20));
+        }
+        return w.ToArray();
+    }
+
+    // noti 745 RAID_APPLICANT (C814)：固定 78B。actor@0、channel@4、group@5、
+    // coins@6、level@16、job@18、growth@19、name@20(29B)、removed@51。
+    public static byte[] Applicant(CharRow row, byte group, byte channel, uint coins, bool removed = false)
+    {
+        var body = new byte[78];
+        BitConverter.GetBytes((ushort)row.Id).CopyTo(body, 0);
+        body[4] = channel;
+        body[5] = group;
+        BitConverter.GetBytes(coins).CopyTo(body, 6);
+        body[16] = (byte)row.Level;
+        body[18] = (byte)row.Job;
+        body[19] = (byte)CharStore.GetGrowType(row);
+        byte[] name = Gbk.GetBytes(row.Name ?? "");
+        if (name.Length <= 29) name.CopyTo(body, 20);
+        else
+        {
+            int len = 29;
+            while (len > 0 && (name[len - 1] & 0x80) != 0 && (len == 1 || (name[len - 2] & 0x80) == 0)) len--;
+            Array.Copy(name, 0, body, 20, len);
+        }
+        if (removed) body[51] = 1;
+        return body;
+    }
+
+    // noti 571 RAID_DUNGEON_PARTICIPATION_INFO（看板版）：U8 組數 +
+    // 每組 U32 dungeon + U8 operation(0撤下/1加入/2整組/4通關) + U8 人數 + U16 actor*。
+    public static byte[] BoardParticipation(IReadOnlyList<(uint Dungeon, byte Operation, int[] Actors)> changes)
+    {
+        List<byte> w = new() { checked((byte)changes.Count) };
+        foreach (var (dungeon, operation, actors) in changes)
+        {
+            Wire.PutU32(w, dungeon);
+            w.Add(operation);
+            w.Add(checked((byte)actors.Length));
+            foreach (int actor in actors) Wire.PutU16(w, (ushort)actor);
+        }
+        return w.ToArray();
+    }
+
+    // noti 621 RAID_SQUAD_STATUS：U8 小隊數 + 每隊 U16 squad + U8 人數 +
+    // U16 actor* + U32 coins + U32 0 + U8 0。
+    public static byte[] SquadStatus(IReadOnlyList<(byte Squad, uint Dungeon, int[] Actors)> rooms)
+    {
+        var rows = rooms.Where(r => r.Squad != 0).ToArray();
+        List<byte> w = new() { checked((byte)rows.Length) };
+        foreach (var (squad, _, actors) in rows)
+        {
+            Wire.PutU16(w, squad);
+            w.Add(checked((byte)actors.Length));
+            foreach (int actor in actors) Wire.PutU16(w, (ushort)actor);
+            Wire.PutU32(w, 0);
+            Wire.PutU32(w, 0);
+            w.Add(0);
+        }
+        return w.ToArray();
     }
 
     // noti 575 RAID_MESSAGE style failure: U8(0) U16 code (used by

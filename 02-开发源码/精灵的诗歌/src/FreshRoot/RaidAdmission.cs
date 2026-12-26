@@ -36,7 +36,7 @@ internal sealed partial class RaidAdmission
     };
 
     internal sealed record Receipt(CharRow[] Rows,int[] Slots,long Item);
-    internal readonly (int Id,string Owner)[] Members;
+    internal (int Id,string Owner)[] Members { get; private set; }
     internal RaidPath Paths { get; private set; }
     internal long Paid { get; private set; }
     private RaidAdmission(CharRow[] rows,RaidPath paths)
@@ -106,6 +106,23 @@ internal sealed partial class RaidAdmission
     // Payment needs the original live roster. Later selections only need
     // the participating subgroup. An unrelated disconnected group cannot
     // keep a paid group from advancing to the next room.
+    // 成員在扣票前退團/被踢/斷線逾時：移出共同扣票名單，剩下的人照常扣票進圖。
+    internal void RemoveMember(int id,string owner)
+    {
+        if (Paid!=0) return;
+        Members=Members.Where(m=>m!=(id,owner)).ToArray();
+    }
+    internal bool HasMember(int id,string owner)=>Members.Contains((id,owner));
+    // 斷線歸隊時若全團已扣票而本人不在名單（扣票前掉線被移出），單獨補扣同一張票。
+    internal bool ChargeLate(CharStore store,CharRow row,DateTimeOffset now,out Receipt? receipt)
+    {
+        receipt=null;
+        if (Paid==0 || HasMember(row.Id,row.AccountId)) return Paid!=0;
+        receipt=store.PayRaidTickets(new[]{row},Paid,now);
+        if (receipt==null) return false;
+        Members=Members.Append((row.Id,row.AccountId)).ToArray();
+        return true;
+    }
     internal bool Follow(uint dungeon)
     {
         if (Paid==0 || !Allows(dungeon)) return false;

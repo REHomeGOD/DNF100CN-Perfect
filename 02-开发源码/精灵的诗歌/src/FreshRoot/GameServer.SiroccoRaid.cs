@@ -74,10 +74,10 @@ public sealed partial class GameServer
         if (!changed) return;
         await UpdateSiroccoDoorsAsync(s,s.Sirocco,now);
         _log.Write($"DIAG sirocco-clear party={s.PartyId} raid={s.Sirocco.Id} dungeon={s.DungeonId} phase={s.Sirocco.Phase} inBreak={s.Sirocco.InBreak} finished={s.Sirocco.Finished}");
-        foreach (var member in SpecialMembers(s))
-        {
+        // 跨小隊同步：整團收到狀態/計時/看板，不只清圖小隊。
+        if (s.Anton != null) await BroadcastRaidProgressAsync(s, s.DungeonId);
+        else foreach (var member in SpecialMembers(s))
             await SendAsync(member.Stream, member, 0, 583, s.Sirocco.TimerPacket(now), "sirocco-clear-timer597");
-        }
     }
 
     // CN100 phase rewards. Only prepare a card after a real phase transition.

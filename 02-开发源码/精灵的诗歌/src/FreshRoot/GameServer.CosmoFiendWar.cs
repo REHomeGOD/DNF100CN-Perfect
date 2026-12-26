@@ -112,11 +112,11 @@ public sealed partial class GameServer
         if (run.SoloPlanets && run.PlanetVisit!=null)
             await SendPlanetsAsync(s,run,cleared:true);
         foreach (var member in SpecialMembers(s))
-        {
             if (!alerted && run.BaseAlert && member.AcceptedQuests.Contains(7004u))
                 await ActivityFeedbackAsync(member.Stream,member,"我军基地有危险！本轮不计入称号 7004，仍可继续攻坚。");
+        if (s.Anton != null) await BroadcastRaidProgressAsync(s, s.DungeonId);
+        else foreach (var member in SpecialMembers(s))
             await SendAsync(member.Stream, member, 0, 583, run.TimerPacket(now), "cosmofiend-clear-timer597");
-        }
     }
 
     private async Task<CharRow> GrantCosmoFiendLootAsync(Stream stream, GameSession s)

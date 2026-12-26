@@ -5,7 +5,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 namespace FreshRoot;
 public sealed partial class GameServer {
- private sealed record RaidInvite(GameSession From,GameSession To,AntonRaid Raid,bool Application,DateTime Expires);
+ private sealed record RaidInvite(GameSession From,GameSession To,AntonRaid Raid,bool Application,DateTime Expires,bool ViaBoard=false);
  private readonly Dictionary<int,RaidInvite> _raidInvites=new();
  private GameSession[] RaidSessions(GameSession s)=>_online.Values.Where(p=>p.GamePort==s.GamePort&&p.Anton==s.Anton&&p.Selected!=null&&p.Stream!=null).OrderBy(p=>p.Selected.Id==s.Anton.CharacterId?0:1).ThenBy(p=>p.Selected.Id).ToArray();
  private GameSession[] RaidStartMembers(GameSession s)=>s.Anton!=null?RaidSessions(s):SpecialMembers(s);
@@ -84,7 +84,9 @@ public sealed partial class GameServer {
    _raidInvites.Remove(to.Selected.Id);
    if(choice!=0){
     await SendAsync(stream,to,1,11,Packets.Ack(body[0],body[1],10),"raid-declined11");
-    var denied=new List<byte>();Wire.PutU16(denied,(ushort)to.Selected.Id);denied.Add(10);Wire.PutU32(denied,choice);await SendToSessionAsync(from,0,8,denied.ToArray(),"raid-invite-declined8");return;}
+    if(invitation.Application&&invitation.ViaBoard)await SendApplicantNoticeAsync(to,from,removed:true);
+    else{var denied=new List<byte>();Wire.PutU16(denied,(ushort)to.Selected.Id);denied.Add(10);Wire.PutU32(denied,choice);await SendToSessionAsync(from,0,8,denied.ToArray(),"raid-invite-declined8");}
+    return;}
    var leader=invitation.Application?to:from;var applicant=invitation.Application?from:to;var raid=invitation.Raid;
    if(leader.Anton!=raid||raid.CharacterId!=leader.Selected.Id||raid.State!=AntonState.Recruiting||applicant.Anton!=null||applicant.PartyId!=0||RaidRoster(leader).Length>=RaidCapacity(leader)){await Deny();return;}
    // A raid owns independent four-player combat squads; never send >4 actors in N9.
@@ -92,7 +94,9 @@ public sealed partial class GameServer {
    var squad=_online.Values.Where(p=>p.Anton==raid&&p.PartyId!=0).Select(p=>p.PartyId).Distinct().FirstOrDefault(id=>_parties.Members(id).Count<4);
    if(squad==0){var formed=_parties.Join(0,applicant.Account,(uint)applicant.Selected.Id);applicant.PartyId=formed.PartyId;}
    else applicant.PartyId=_parties.Join(squad,applicant.Account,(uint)applicant.Selected.Id).PartyId;
-   applicant.Anton=raid;applicant.RaidWaiting=false;applicant.SpecialPartyMode=leader.SpecialPartyMode;
+   applicant.Anton=raid;applicant.RaidWaiting=false;applicant.SpecialPartyMode=leader.SpecialPartyMode;EnsureRaidSeat(applicant);
+   if(invitation.Application&&invitation.ViaBoard)await SendApplicantNoticeAsync(leader,applicant,removed:true);
+   foreach(var key in _raidInvites.Where(x=>x.Value.From==applicant&&x.Value.Application).Select(x=>x.Key).ToArray()){var other=_raidInvites[key];_raidInvites.Remove(key);if(other.ViaBoard)await SendApplicantNoticeAsync(other.To,applicant,removed:true);}
    var ack=new List<byte>{1};Wire.PutU16(ack,(ushort)from.Selected.Id);ack.Add(10);await SendAsync(stream,to,1,11,ack.ToArray(),"raid-accepted11");
    await RefreshPartyEndpointsAsync(applicant,includeHosts:false);
    foreach(var m in SpecialMembers(applicant)) {await SendToSessionAsync(m,0,9,NativePartyInfo(m),"raid-squad9");await SendPartyHostAsync(m,_parties.Members(m.PartyId));}

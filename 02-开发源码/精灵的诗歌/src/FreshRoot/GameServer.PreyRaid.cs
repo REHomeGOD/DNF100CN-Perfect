@@ -82,7 +82,8 @@ public sealed partial class GameServer {
       s.AcceptedQuests.Contains(8921u) && CharStore.QuestRemaining(s.Selected,8921)>0)
    await ActivityFeedbackAsync(s.Stream,s,run.DefenceHint);
   await PublishFlightAsync(s,force:true);
-  foreach (var member in SpecialMembers(s)) await SendAsync(member.Stream, member, 0, 583, run.TimerPacket(now), "prey-clear-timer597");
+  if (s.Anton != null) await BroadcastRaidProgressAsync(s, s.DungeonId);
+  else foreach (var member in SpecialMembers(s)) await SendAsync(member.Stream, member, 0, 583, run.TimerPacket(now), "prey-clear-timer597");
  }
  // Only the separate 400000032..46 maps retain their old settlement.
  private async Task<CharRow> GrantPreyLootAsync(Stream stream, GameSession s) {
