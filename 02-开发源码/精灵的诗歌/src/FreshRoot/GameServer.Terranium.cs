@@ -241,12 +241,12 @@ public sealed partial class GameServer
                 await _auctionLock.WaitAsync();
                 try { festival=ReadFestival(state,shopRow.AccountId); }
                 finally { _auctionLock.Release(); }
-                // 商店「持有材料（大区）」讀帳號共用容器44；進城下發後
+                // 商店「持有材料（大区）」讀帳號共用容器45（不是44活動收藏）；進城下發後
                 // 切城鎮/場景重建會清掉它（世界樹之葉錢包有219、伽拉德
                 // 商店顯示0）。開商店查詢時先重發絕對餘額再回限購。
                 await SendAsync(stream,s,0,13,
-                    Packets.AradInventory(_store.AdventureMaterials(shopRow.AccountId)),
-                    "npc-shop-materials44-13");
+                    Packets.CommonInventory45(_store.AdventureMaterials(shopRow.AccountId)),
+                    "npc-shop-materials45-13");
                 await SendAsync(stream,s,1,707,
                     ShopLimitCounts707(festival,FestivalDay(DateTimeOffset.UtcNow)),"npc-shop-limits707");
                 return true;

@@ -2384,6 +2384,7 @@ public sealed partial class GameServer
 		ushort num = (ushort)(((object)s.Selected == null) ? 8 : CharStore.GetCargoCapacity(s.Selected));
         await SendAsync(stream,s,0,13,Packets.PersonalCargo13(s.Selected),"town-item13-c2");
 		await SendAsync(stream, s, 0, 13, AccountCargo13(s), "town-item13-c12");
+		if (s.Selected != null) await SendAsync(stream, s, 0, 13, Packets.CommonInventory45(_store.AdventureMaterials(s.Selected.AccountId)), "town-item13-c45");
         if (s.Selected != null) await SendTitleBookAsync(stream, s, s.Selected);
 		await SendAsync(stream, s, 0, 205, ExpertJobs.Details(s.Selected), "town-205");
 		await SendAsync(stream, s, 0, 537, S100LogBytes.Town537_0.ToArray(), "town-537-0");
@@ -2537,7 +2538,7 @@ public sealed partial class GameServer
         if (walletBefore is {} prior && CurrentPlayer(s) && s.Selected.Id==before.Id &&
             _store.AdventureMaterials(s.Account) is {} balance && balance.Festival!=prior &&
             (s.AdventureOwner!=s.Selected.Id || op is 21 or 680 or 681 || balance!=s.Adventure.Materials))
-            await SendAsync(stream,s,0,13,Packets.AradInventory(balance),"festival-settled44-13");
+            { await SendAsync(stream,s,0,13,Packets.AradInventory(balance),"festival-settled44-13"); await SendAsync(stream,s,0,13,Packets.CommonInventory45(balance),"festival-settled45-13"); }
         if (op!=1421 && before!=null && s.Selected?.Id==before.Id && s.Phase=="Town" && !DuelChannel(s) &&
             before.StateJson!=s.Selected.StateJson && SkillSwitchCN.Has(before))
             await SyncSwitchChangesAsync(stream,s,before);

@@ -21,6 +21,22 @@ public static partial class Packets
         return output.ToArray();
     }
 
+    // 帳號共用材料是容器45（[stack in account common item inventory]），
+    // 不是活動收藏容器44。NPC商店「持有材料（大区）」讀45，
+    // 世界樹之葉等 FestivalMaterials 必須下發到這裡才顯示。
+    internal static byte[] CommonInventory45(AradMaterials wallet)
+    {
+        var output = new List<byte> { 45, 0, 0 };
+        for (int slot = 0; slot < FestivalMaterials.Ids.Length; ++slot)
+        {
+            int id = FestivalMaterials.Ids[slot], n = wallet.Count(id);
+            if (n < 1) continue;
+            output.AddRange(InventoryRow156(slot, id, n)[3..]);
+            output[1]++;
+        }
+        return output.ToArray();
+    }
+
     internal static byte[] AradSkills(AradView v) => AradSkills(v.Team.Level,v.State.Skills);
 
     internal static byte[] AradSkills(int level,int[] skills)

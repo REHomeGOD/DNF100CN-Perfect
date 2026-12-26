@@ -94,12 +94,12 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond)
                 BitConverter.ToUInt32(rows707,13)==490026233u && BitConverter.ToUInt32(rows707,17)==2 &&
                 BitConverter.ToUInt32(rows707,21)==490026240u && BitConverter.ToUInt32(rows707,25)==1 &&
                 BitConverter.ToUInt32(rows707,29)==0,"npc-shop707-account-group");
-            // 世界樹之葉在帳號共用容器44：伽拉德商店持有材料讀此包。
-            var leaf44=Packets.AradInventory(new AradMaterials(0,0,0,0,0,
+            // 世界樹之葉在帳號共用容器45：伽拉德商店持有材料讀此包（44是活動收藏）。
+            var leaf44=Packets.CommonInventory45(new AradMaterials(0,0,0,0,0,
                 Festival:new FestivalMaterials(219,0,0,0,0,0,0,0,0)));
-            Check(leaf44[0]==44 && BitConverter.ToUInt16(leaf44,1)==1 &&
+            Check(leaf44[0]==45 && BitConverter.ToUInt16(leaf44,1)==1 &&
                 BitConverter.ToUInt32(leaf44,5)==490025698u &&
-                BitConverter.ToUInt32(leaf44,9)==219u,"world-tree-leaf-container44");
+                BitConverter.ToUInt32(leaf44,9)==219u,"world-tree-leaf-container45");
             // 哈林強襲/黎明裂縫 N537 次數：新角色黎明2/強襲3，扣次與加次正確，跨日重置。
             var now=DateTimeOffset.UtcNow;
             string day=CharStore.DungeonCountsDay(now);
