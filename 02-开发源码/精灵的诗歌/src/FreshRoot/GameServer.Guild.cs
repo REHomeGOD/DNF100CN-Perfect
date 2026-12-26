@@ -50,15 +50,19 @@ public sealed partial class GameServer
             await SendAsync(stream,s,0,58,Packets.GuildEntered(view.Group,row),"guild-entered58");
             await SendAsync(stream,s,0,2,UserInfo637For(s,2),"guild-entered-actor2");
         }
-        // dof100service SendState order: N283 label, N70 management,
-        // N127 grade, N308 pending, N1819 hall, N1821 benefits,
-        // N1822 trainer buff. Detail/ranking caches follow after, so
-        // no unsolicited class-1 ACK precedes the member-list ACK.
+        // dof100service SendState order, with N127 grade moved
+        // before N70 (成品服 C339 capture order 127->70->1819):
+        // the small-group create button stayed grey for the master
+        // even with the full permission mask in N70, so the grade
+        // cache must be installed before the management state that
+        // carries the permission table. Detail/ranking caches
+        // follow after, so no unsolicited class-1 ACK precedes the
+        // member-list ACK.
         await SendAsync(stream,s,0,283,Packets.GuildActor(view.Character,view.Group.Id,view.Group.Name),"guild-actor283");
+        await SendAsync(stream,s,0,127,new[]{Packets.GuildGrade(view)},"guild-grade127");
         int online=view.Members.Count(m=>GuildPresence(m.Row.Id)!=null);
         var chan=ChannelGroupId(s);
         await SendAsync(stream,s,0,70,Packets.GuildInfo(view,online,chan.Group,chan.Id),"guild-info70");
-        await SendAsync(stream,s,0,127,new[]{Packets.GuildGrade(view)},"guild-grade127");
         if(s.Selected is {} selfRow)
             await SendAsync(stream,s,0,308,GuildApplicationPackets.Pending(
                 _store.PendingGuildApplication(selfRow,DateTimeOffset.UtcNow)),"guild-pending308");

@@ -47,10 +47,14 @@ public static partial class Packets
     // the small-group create button even for the guild master.
     // Private-server convenience: bit14 (small-group create) is
     // granted to every grade so any member can create a group;
-    // the server-side create rule is relaxed to match.
+    // the server-side create rule is relaxed to match. Row 0 also
+    // carries the full mask: with row 1 already full the master
+    // create button stayed grey in game (2026-12-26), so the client
+    // permission lookup is not reading row 1 for the master (grade
+    // cache 0 / grade-1 indexing); row 0 is otherwise unused.
     internal static uint GuildPermissions(byte grade)=>grade switch
     {
-        1=>0x1FFFFE,
+        0 or 1=>0x1FFFFE,
         2=>(1U<<14)|(1U<<10)|(1U<<4)|(1U<<1)|(1U<<7)|(1U<<15)|(1U<<18),
         3=>(1U<<1)|(1U<<14)|(1U<<15),
         4=>(1U<<14)|(1U<<15),
