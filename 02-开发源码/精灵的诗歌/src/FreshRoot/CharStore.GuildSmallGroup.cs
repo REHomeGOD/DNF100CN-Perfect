@@ -44,6 +44,18 @@ public sealed partial class CharStore
             return SmallGroupRows(_file,g).FirstOrDefault(r=>r.Id==groupId);
         }
     }
+    // Own small-group ID for the Mode0 tail (+29); 0 when not grouped.
+    internal int GuildSmallGroupIdOf(CharRow row)
+    {
+        lock(_gate)
+        {
+            if(_file.Guilds is not {} b)return 0;
+            int guildId=b.People.GetValueOrDefault(row.Id)?.Guild??0;
+            if(guildId<=0||!b.Groups.TryGetValue(guildId,out var g))return 0;
+            return (g.SmallGroups??[]).FirstOrDefault(x=>x.Members.Contains(row.Id))?.Id??0;
+        }
+    }
+
     // Small-group chat (kind 73) recipients: the sender's group members.
     internal int[] GuildSmallGroupChatMembers(CharRow row)
     {
@@ -138,8 +150,15 @@ public sealed partial class CharStore
                     else if(join.Password.Length!=0&&join.Password!=password)error=7;
                     else error=Enter(join,who,out changed);
                     break;
-                case 8: // leave (leader must appoint or disband first)
-                    if(Of(who) is not {} leave||leave.Id!=id||leave.Leader==who)error=1;
+                case 8: // leave; a lone leader leaving disbands the group,
+                        // otherwise the leader must appoint or disband first
+                        // (dof100service ac8a6ef).
+                    if(Of(who) is not {} leave||leave.Id!=id)error=1;
+                    else if(leave.Leader==who)
+                    {
+                        if(leave.Members.Length==1){changed=leave;groups.Remove(leave);}
+                        else error=1;
+                    }
                     else changed=Replace(leave with {Members=leave.Members.Where(m=>m!=who).ToArray()});
                     break;
                 case 9: // invite

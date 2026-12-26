@@ -116,6 +116,16 @@ public sealed partial class GameServer
     // sidebar placeholders. Written at the fixed-layout stage;
     // later aura, pet-name and actor-name insertions shift the
     // tail together.
+    internal static void WriteSceneGuildIds(byte[] template,uint guildId,uint smallGroupId)
+    {
+        BitConverter.GetBytes(guildId).CopyTo(template,536);
+        BitConverter.GetBytes(smallGroupId).CopyTo(template,540);
+    }
+    // C1774 privacy byte at +0x12 (body[18]): dof100service ac8a6ef live
+    // capture shows public creates with empty password send 00 or 09, so
+    // only 01 marks private there; other actions keep nonzero = private.
+    internal static bool GuildSmallGroupSecret(uint action,byte privacy,string password)
+        =>action==1&&password.Length==0?privacy==1:privacy!=0;
     private byte[] WriteSceneGuild(byte[] template,GameSession s)
     {
         if(template.Length!=637||template[160]!=14||s.Selected is not {} row)return template;
@@ -125,8 +135,12 @@ public sealed partial class GameServer
             .GetBytes(view.Group.Name);}
         catch(EncoderFallbackException){return template;}
         if(name.Length==0||name.Length>14)return template;
-        BitConverter.GetBytes((uint)view.Group.Id).CopyTo(template,536);
-        BitConverter.GetBytes((uint)view.Group.Id).CopyTo(template,540);
+        // Mode0 tail after the last appearance row (dof100service ac8a6ef,
+        // client RVA 0376C6A2/0376C70A): +25 (536) guild ID -> actor +0x3F0,
+        // +29 (540) own small-group ID -> actor +0x3F8. The client enables
+        // the small-group create/join buttons from +0x3F8, so writing the
+        // guild ID here made every member look already grouped (grey button).
+        WriteSceneGuildIds(template,(uint)view.Group.Id,(uint)Math.Max(0,_store.GuildSmallGroupIdOf(row)));
         BitConverter.GetBytes(1u).CopyTo(template,564); // mark; no mark in the 1.1 save
         byte[] result=new byte[template.Length+name.Length];
         template.AsSpan(0,560).CopyTo(result);
@@ -463,10 +477,11 @@ public sealed partial class GameServer
             return true;
         }
         int id=BitConverter.ToInt32(body,13);
-        bool secret=body[18]!=0;
+        byte privacy=body[18];
         string name=Fixed(23,30),text=Fixed(53,51),password=Fixed(104,5);
         int target=BitConverter.ToInt32(body,109);
         uint action=BitConverter.ToUInt32(body,114);
+        bool secret=GuildSmallGroupSecret(action,privacy,password);
         var result=_store.GuildSmallGroupDo(row,action,id,secret,name,text,password,target);
         await SendAsync(stream,s,1,1774,Packets.GuildSmallGroupResult(action,result.Error),"guild-group1774");
         if(result.Error!=0)return true;
@@ -494,10 +509,13 @@ public sealed partial class GameServer
             return true;
         }
         var notices=new List<(ushort,byte[])>();
-        if(action==2)
+        // Explicit disband, or a lone leader leaving (action 8), removes
+        // the group: send N1908(2) plus the full lists (dof ac8a6ef).
+        bool disbanded=action==2||(result.Changed!=null&&!result.Rows.Any(r=>r.Id==result.Changed.Id));
+        if(disbanded)
         {
             if(result.Changed!=null)
-                notices.Add((1908,Packets.GuildSmallGroupNotice(action,result.Changed)));
+                notices.Add((1908,Packets.GuildSmallGroupNotice(2,result.Changed)));
             notices.Add((1912,Packets.GuildSmallGroupList(result.Rows)));
             notices.Add((1914,Packets.GuildSmallGroupMembers(result.Members)));
         }
