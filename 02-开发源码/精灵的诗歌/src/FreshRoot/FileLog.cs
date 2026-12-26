@@ -31,8 +31,8 @@ public sealed class FileLog
 	private readonly string _path;
 	private readonly AsyncLocal<DungeonLogBuffer?> _dungeon = new();
 
-	private readonly BlockingCollection<(string Text, bool Console)> _queue =
-		new BlockingCollection<(string, bool)>(50000);
+	private readonly BlockingCollection<(string? Text, bool Console, ManualResetEventSlim? Done)> _queue =
+		new BlockingCollection<(string?, bool, ManualResetEventSlim?)>(50000);
 
 	public string Path => _path;
 
@@ -150,21 +150,21 @@ public sealed class FileLog
 					stream.Flush();
 					continue;
 				}
-				stream.WriteLine(item.Text);
-				if (item.Console)
+				var done = new System.Collections.Generic.List<ManualResetEventSlim>();
+				do
 				{
-					try { Console.WriteLine(item.Text); } catch { }
-				}
-				// 一次排空當前批次再 flush，減少寫入次數。
-				while (_queue.TryTake(out item))
-				{
-					stream.WriteLine(item.Text);
-					if (item.Console)
+					if (item.Text != null)
 					{
-						try { Console.WriteLine(item.Text); } catch { }
+						stream.WriteLine(item.Text);
+						if (item.Console)
+						{
+							try { Console.WriteLine(item.Text); } catch { }
+						}
 					}
-				}
+					if (item.Done != null) done.Add(item.Done);
+				} while (_queue.TryTake(out item));
 				stream.Flush();
+				foreach (var e in done) e.Set();
 			}
 		}
 		catch
@@ -177,11 +177,11 @@ public sealed class FileLog
 		}
 	}
 
-	// 等佇列排空（關機/自測用），最多等約2秒。
+	// 等佇列排空且批次已落檔（關機/自測用），最多等約2秒。
 	public void Flush()
 	{
-		for (int i = 0; i < 200 && _queue.Count > 0; i++)
-			Thread.Sleep(10);
+		using var done = new ManualResetEventSlim();
+		if (_queue.TryAdd((null, false, done))) done.Wait(2000);
 	}
 
     // 进入单机房间时一次追加整批通知。保留原来的逐包记录格式。
