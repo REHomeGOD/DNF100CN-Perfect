@@ -367,13 +367,13 @@ public sealed partial class CharStore
                     // them); costs still come out of guild funds and
                     // crystals in the same staged save.
                     uint npcId=unchecked((uint)value);
-                    int index=GuildCN.FacilityIndex(npcId);
-                    if(index<0)return No("未识别的大厅设施。",14);
-                    int level=GuildCN.FacilityLevel(g,index);
+                    int facilityIndex=GuildCN.FacilityIndex(npcId);
+                    if(facilityIndex<0)return No("未识别的大厅设施。",14);
+                    int facilityLevel=GuildCN.FacilityLevel(g,facilityIndex);
                     if(op==GuildAction.HallUpgrade)
                     {
-                        if(index==0)return No("守护石随公会品阶升级。",14);
-                        if(GuildCN.HallUpgrade(npcId,level) is not {} tier)
+                        if(facilityIndex==0)return No("守护石随公会品阶升级。",14);
+                        if(GuildCN.HallUpgrade(npcId,facilityLevel) is not {} tier)
                             return No("该设施已满级。",14);
                         int cls=Math.Clamp(g.Tier,1,5)-1;
                         int classLevel=Math.Clamp(GuildCN.Level(g)-(g.Tier-1)*10,1,10);
@@ -383,20 +383,20 @@ public sealed partial class CharStore
                             return No($"升级需要公会资金 {tier.Funds}、晶体 {tier.Crystals}。",183);
                         var levels=new int[8];
                         for(int i=0;i<8;i++)levels[i]=GuildCN.FacilityLevel(g,i);
-                        levels[index]=level+1;
+                        levels[facilityIndex]=facilityLevel+1;
                         g=g with {Funds=g.Funds-tier.Funds,Crystals=g.Crystals-tier.Crystals,
                             FacilityLevels=levels};
-                        return Commit($"大厅设施已升级到 Lv.{level+1}，扣除公会资金 {tier.Funds}、晶体 {tier.Crystals}。");
+                        return Commit($"大厅设施已升级到 Lv.{facilityLevel+1}，扣除公会资金 {tier.Funds}、晶体 {tier.Crystals}。");
                     }
-                    if(!GuildCN.IsContractFacility(index))return No("该设施不需要契约。",14);
-                    if(GuildCN.HallContractOption(level,quantity) is not {} option)
+                    if(!GuildCN.IsContractFacility(facilityIndex))return No("该设施不需要契约。",14);
+                    if(GuildCN.HallContractOption(facilityLevel,quantity) is not {} option)
                         return No("契约选项无效。",14);
-                    long contractEnd=Math.Max(GuildCN.FacilityContract(g,index),unix)+option.Days*86400L;
+                    long contractEnd=Math.Max(GuildCN.FacilityContract(g,facilityIndex),unix)+option.Days*86400L;
                     if(contractEnd>unix+90*86400L)return No("契约最长 90 天。",95);
                     if(g.Funds<option.Funds)return No($"续约需要公会资金 {option.Funds}。",183);
                     var contracts=new long[8];
                     for(int i=0;i<8;i++)contracts[i]=GuildCN.FacilityContract(g,i);
-                    contracts[index]=contractEnd;
+                    contracts[facilityIndex]=contractEnd;
                     g=g with {Funds=g.Funds-option.Funds,FacilityContracts=contracts};
                     return Commit($"契约已续 {option.Days} 天，扣除公会资金 {option.Funds}。");
                 }
