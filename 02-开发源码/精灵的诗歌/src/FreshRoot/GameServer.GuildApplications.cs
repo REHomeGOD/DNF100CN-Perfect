@@ -299,6 +299,17 @@ public sealed partial class GameServer
             &&(Packets.GuildPermissions(2)&(1U<<14))!=0
             &&(Packets.GuildPermissions(3)&(1U<<14))!=0
             &&(Packets.GuildPermissions(4)&(1U<<14))!=0,"small-group-create-permission");
+        // Mode0 tail: +25 guild ID, +29 own small-group ID (0 = none);
+        // the guild-name slot at 560.. is untouched here.
+        var scene=new byte[637];scene[160]=14;scene[560]=0x5A;
+        WriteSceneGuildIds(scene,3,0);
+        bool sceneNone=BitConverter.ToUInt32(scene,536)==3&&BitConverter.ToUInt32(scene,540)==0;
+        WriteSceneGuildIds(scene,3,2);
+        Check(sceneNone&&BitConverter.ToUInt32(scene,536)==3&&BitConverter.ToUInt32(scene,540)==2
+            &&scene[560]==0x5A,"small-group-mode0-ids");
+        Check(!GuildSmallGroupSecret(1,0x00,"")&&!GuildSmallGroupSecret(1,0x09,"")
+            &&GuildSmallGroupSecret(1,0x01,"")&&GuildSmallGroupSecret(1,0x09,"pw")
+            &&GuildSmallGroupSecret(6,0x09,"")&&!GuildSmallGroupSecret(6,0x00,""),"small-group-privacy-byte");
         Check(GuildCN.HallContractOption(1,1) is {Days:7,Funds:21000}
             &&GuildCN.HallContractOption(4,2) is {Days:15,Funds:225000}
             &&GuildCN.HallContractOption(1,3)==null,"hall-contract-options");
