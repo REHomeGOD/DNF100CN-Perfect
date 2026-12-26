@@ -100,6 +100,13 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond)
             Check(leaf44[0]==45 && BitConverter.ToUInt16(leaf44,1)==1 &&
                 BitConverter.ToUInt32(leaf44,5)==490025698u &&
                 BitConverter.ToUInt32(leaf44,9)==219u,"world-tree-leaf-container45");
+            // 世界樹果實在材料表36號位：容器45必須連續槽位下發，否則超容量顯示0。
+            var fruit45=Packets.CommonInventory45(new AradMaterials(0,0,0,0,0,
+                Festival:new FestivalMaterials(0,0,0,0,0,0,0,0,0,WorldTreeFruit:7)));
+            Check(fruit45[0]==45 && BitConverter.ToUInt16(fruit45,1)==1 &&
+                BitConverter.ToUInt16(fruit45,3)==0 &&
+                BitConverter.ToUInt32(fruit45,5)==490710872u &&
+                BitConverter.ToUInt32(fruit45,9)==7u,"world-tree-fruit-container45-compact");
             // 哈林強襲/黎明裂縫 N537 次數：新角色黎明2/強襲3，扣次與加次正確，跨日重置。
             var now=DateTimeOffset.UtcNow;
             string day=CharStore.DungeonCountsDay(now);

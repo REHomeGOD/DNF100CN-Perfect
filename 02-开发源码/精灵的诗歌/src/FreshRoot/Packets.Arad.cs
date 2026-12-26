@@ -11,11 +11,13 @@ public static partial class Packets
     internal static byte[] AradInventory(AradMaterials wallet)
     {
         var output = new List<byte> { 44, 0, 0 };
-        for (int slot = 0; slot < AradMaterials.DisplayIds.Length; ++slot)
+        int slot = 0;
+        foreach (int id in AradMaterials.DisplayIds)
         {
-            int id = AradMaterials.DisplayIds[slot], n = wallet.Count(id);
+            int n = wallet.Count(id);
             if (n < 1) continue;
-            output.AddRange(InventoryRow156(slot, id, n)[3..]);
+            // 連續槽位：用表索引當槽位會讓後段材料（果實36號）超容器容量被客戶端丟棄。
+            output.AddRange(InventoryRow156(slot++, id, n)[3..]);
             output[1]++;
         }
         return output.ToArray();
@@ -27,11 +29,14 @@ public static partial class Packets
     internal static byte[] CommonInventory45(AradMaterials wallet)
     {
         var output = new List<byte> { 45, 0, 0 };
-        for (int slot = 0; slot < FestivalMaterials.Ids.Length; ++slot)
+        int slot = 0;
+        // 全部帳號材料（票券/寶石/羅盤碎片/活動材料）都下發45，
+        // 連續槽位避免後段材料超容量顯示0。
+        foreach (int id in AradMaterials.DisplayIds)
         {
-            int id = FestivalMaterials.Ids[slot], n = wallet.Count(id);
+            int n = wallet.Count(id);
             if (n < 1) continue;
-            output.AddRange(InventoryRow156(slot, id, n)[3..]);
+            output.AddRange(InventoryRow156(slot++, id, n)[3..]);
             output[1]++;
         }
         return output.ToArray();
