@@ -15,7 +15,8 @@ internal sealed record GuildMember(int Guild=0, int Left=-1, int Login=-1, int S
 internal sealed record GuildExpiry(int Week,int Count);
 internal sealed record GuildGroup(int Id, string Name, int Leader, int Created, string Notice="",
     int Xp=0, int Funds=0, int Crystals=0, int Tier=1, long Promotion=0, int Wins=0,
-    string Introduction="", byte JoinMode=0, uint Tags=0);
+    string Introduction="", byte JoinMode=0, uint Tags=0,
+    int[]? FacilityLevels=null, long[]? FacilityContracts=null);
 // Guild applications/directory ported from hackno0/dnf100-cn-mysql
 // (100CN snapshot 32f1b58), adapted to the local file store. New save
 // fields are optional with defaults, so existing guilds load unchanged:
@@ -34,9 +35,9 @@ internal sealed record GuildView(int Character,GuildGroup Group, GuildMember Sel
 internal enum GuildAction
 {
     Check,Create,Join,Leave,Disband,Delegate,Expel,Announce,Memo,Login,Speech,
-    Clear,Goal,Claim,Donate,Promote,Visit,Buy,Use,Status,Appoint
+    Clear,Goal,Claim,Donate,Promote,Visit,Buy,Use,Status,Appoint,HallUpgrade,HallContract
 }
-internal sealed record GuildReply(bool Ok,string Message,CharRow Row,int Slot=-1,long Count=0,int Reward=0,int Amount=0);
+internal sealed record GuildReply(bool Ok,string Message,CharRow Row,int Slot=-1,long Count=0,int Reward=0,int Amount=0,int Error=0);
 internal sealed record GuildOffer(int Item,int Currency,int Cost,int Limit=0,int Output=0,int Amount=0);
 internal static partial class GuildCN
 {
@@ -121,6 +122,52 @@ internal static partial class GuildCN
     };
     internal static bool Box(long item)=>item is 490011953 or 490015906 or 490015907 or 490015908 or >=490011722 and <=490011726 or 490011833;
     internal static bool Timed(long item)=>item is 490015906 or 490015907 or 490015908 or 490016162 or 490016163;
+    // Guild hall facilities (dof100service console-v4.2 LocalGuildHall):
+    // eight NPC rows 400001060..67 in N1819. Row 0 guardian stone
+    // levels with the guild tier; rows 1-3 cap at Lv5, contract rows
+    // 4-7 (trainer/alchemist/witch/engineer) cap at Lv4. Upgrade
+    // costs and class/level gates are the dof capture table; on this
+    // private server an upgrade completes immediately instead of
+    // waiting the native multi-day timer, so a maxed guild can raise
+    // every facility by pressing upgrade repeatedly.
+    internal static readonly uint[] FacilityIds=
+        [400001060,400001061,400001062,400001063,400001064,400001065,400001066,400001067];
+    internal static int FacilityIndex(uint npcId)=>Array.IndexOf(FacilityIds,npcId);
+    internal static bool IsContractFacility(int index)=>index is >=4 and <=7;
+    internal static int FacilityMaxLevel(int index)=>IsContractFacility(index)?4:5;
+    internal static int FacilityLevel(GuildGroup g,int index)=>index==0?Math.Clamp(g.Tier,1,5):
+        Math.Clamp(g.FacilityLevels is {} levels&&index<levels.Length?levels[index]:1,1,FacilityMaxLevel(index));
+    internal static long FacilityContract(GuildGroup g,int index)=>
+        g.FacilityContracts is {} ends&&index<ends.Length?Math.Max(0,ends[index]):0;
+    internal sealed record HallUpgradeTier(int RequiredClass,int RequiredLevel,int Funds,int Crystals);
+    internal static HallUpgradeTier? HallUpgrade(uint npcId,int currentLevel)
+    {
+        int index=FacilityIndex(npcId);
+        if(index<0||currentLevel<1||currentLevel>=FacilityMaxLevel(index))return null;
+        if(IsContractFacility(index))
+        {
+            (int funds,int crystals)=currentLevel switch
+            {1=>(200000,15),2=>(300000,30),3=>(500000,50),_=>(0,0)};
+            int reqLevel=npcId switch
+            {400001064=>2,400001065=>1,400001066=>currentLevel==3?9:10,
+             400001067=>currentLevel==3?7:8,_=>1};
+            return new(currentLevel+1,reqLevel,funds,crystals);
+        }
+        (int nFunds,int nCrystals)=currentLevel switch
+        {1=>(100000,1),2=>(200000,15),3=>(300000,30),4=>(500000,50),_=>(0,0)};
+        if(index==0)return new(currentLevel-1,10,nFunds,nCrystals);
+        int requiredLevel=npcId switch
+        {400001061=>1,400001062=>4,400001063=>currentLevel==4?5:6,_=>1};
+        return new(currentLevel,requiredLevel,nFunds,nCrystals);
+    }
+    // Contract renewal choice 0/1/2 = 1/7/15 days, per-day funds by
+    // facility level (dof capture), capped at 90 days total.
+    internal static (int Days,int Funds)? HallContractOption(int level,int choice)
+    {
+        int days=choice switch {0=>1,1=>7,2=>15,_=>0};
+        int perDay=level switch {1=>3000,2=>6000,3=>10000,4=>15000,_=>0};
+        return days==0||perDay==0?null:(days,perDay*days);
+    }
     internal static string Status(GuildView v)
     {
         var m=v.Self;var g=v.Group;

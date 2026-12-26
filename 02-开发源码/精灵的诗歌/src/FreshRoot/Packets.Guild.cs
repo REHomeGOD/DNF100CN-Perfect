@@ -44,7 +44,7 @@ public static partial class Packets
     private static uint GuildPermissions(byte grade)=>grade switch
     {
         1=>(1U<<1)|(1U<<5)|(1U<<17)|(1U<<7)|(1U<<8)|(1U<<10)|(1U<<11)|(1U<<12)|(1U<<15)|(1U<<18),
-        2=>(1U<<1)|(1U<<7)|(1U<<8)|(1U<<10)|(1U<<15),
+        2=>(1U<<1)|(1U<<7)|(1U<<8)|(1U<<10)|(1U<<15)|(1U<<18),
         3 or 4=>1U<<15,
         _=>0
     };
@@ -122,16 +122,27 @@ public static partial class Packets
         w.Write((byte)1);w.Write((byte)0);w.Write(region);GuildText(w,name,49);w.Write(grade);
     });
     // N1819 guild hall snapshot: fixed 128 bytes, eight NPC rows
-    // (id/level/upgrade-ends/contract-ends). Only the guardian stone
-    // (first row) levels with the guild tier; the rest stay Lv1.
+    // (id/level/upgrade-ends/contract-ends). The guardian stone
+    // (first row) levels with the guild tier; the other facilities
+    // carry their saved levels and contract expiry (C1762 hall
+    // actions). Upgrades complete immediately, so upgrade-ends is
+    // only the guardian stone promotion timer.
     internal static byte[] GuildHall(GuildGroup g)=>GuildPayload(w=>{
-        for(uint i=0;i<8;i++)
-        {
-            w.Write(400001060u+i);
-            w.Write(i==0?(uint)Math.Clamp(g.Tier,1,5):1u);
-            w.Write(i==0?(uint)Math.Clamp(g.Promotion,0,int.MaxValue):0u);
-            w.Write(0u);
-        }
+        for(int i=0;i<8;i++)WriteGuildHallRow(w,g,i);
+    });
+    // N1818 single facility row, same 16-byte layout as one N1819 row.
+    internal static byte[] GuildHallRow(GuildGroup g,int index)=>GuildPayload(w=>WriteGuildHallRow(w,g,index));
+    private static void WriteGuildHallRow(BinaryWriter w,GuildGroup g,int i)
+    {
+        w.Write(GuildCN.FacilityIds[i]);
+        w.Write((uint)GuildCN.FacilityLevel(g,i));
+        w.Write(i==0?(uint)Math.Clamp(g.Promotion,0,int.MaxValue):0u);
+        w.Write((uint)Math.Clamp(GuildCN.FacilityContract(g,i),0,uint.MaxValue));
+    }
+    // ACK1762 hall action: U8(1) + U32 action + U32 error
+    // (0 ok, 14 invalid/maxed, 95 contract cap, 183 requirement/funds).
+    internal static byte[] GuildHallAction(uint action,uint error)=>GuildPayload(w=>{
+        w.Write((byte)1);w.Write(action);w.Write(error);
     });
     // ACK1498 joined-guild ranking: U8(1) + 116-byte struct. 95JP
     // GuildRankingPackets.Summary: dispatcher eats the success byte,

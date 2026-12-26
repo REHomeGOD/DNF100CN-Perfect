@@ -206,6 +206,34 @@ public sealed partial class GameServer
         var auto3=CharStore.AutoJoinDefaultGuild(auto2,[12],13,1700000200);
         Check(auto3.Groups[autoGroup.Id].Leader==12&&auto3.People[13].Guild==autoGroup.Id
             &&auto3.Groups.Count==1,"autojoin-member");
+        // Hall facilities: saved levels/contracts project into N1819
+        // rows, upgrade tiers follow the dof cost/gate table, old
+        // saves without facility fields default to Lv1.
+        var hallGroup=entry.Group with {Funds=10000000,Crystals=5000,
+            FacilityLevels=[5,3,1,1,2,1,1,1],FacilityContracts=[0,0,0,0,1893456000,0,0,0]};
+        var hall=Packets.GuildHall(hallGroup);
+        Check(hall.Length==128
+            &&BitConverter.ToUInt32(hall,0)==400001060&&BitConverter.ToUInt32(hall,4)==5
+            &&BitConverter.ToUInt32(hall,16)==400001061&&BitConverter.ToUInt32(hall,20)==3
+            &&BitConverter.ToUInt32(hall,64)==400001064&&BitConverter.ToUInt32(hall,68)==2
+            &&BitConverter.ToUInt32(hall,76)==1893456000,"hall1819-rows");
+        Check(Packets.GuildHall(entry.Group).Length==128
+            &&BitConverter.ToUInt32(Packets.GuildHall(entry.Group),20)==1,"hall1819-default-lv1");
+        var hallRow=Packets.GuildHallRow(hallGroup,1);
+        Check(hallRow.Length==16&&BitConverter.ToUInt32(hallRow,0)==400001061
+            &&BitConverter.ToUInt32(hallRow,4)==3,"hall1818-row");
+        var hallAck=Packets.GuildHallAction(1,0);
+        Check(hallAck.Length==9&&hallAck[0]==1&&BitConverter.ToUInt32(hallAck,1)==1
+            &&BitConverter.ToUInt32(hallAck,5)==0,"hall1762-ack");
+        Check(GuildCN.HallUpgrade(400001061,1) is {RequiredClass:1,RequiredLevel:1,Funds:100000,Crystals:1}
+            &&GuildCN.HallUpgrade(400001061,4) is {Funds:500000,Crystals:50}
+            &&GuildCN.HallUpgrade(400001061,5)==null
+            &&GuildCN.HallUpgrade(400001064,3) is {RequiredClass:4,RequiredLevel:2,Funds:500000}
+            &&GuildCN.HallUpgrade(400001064,4)==null
+            &&GuildCN.HallUpgrade(123,1)==null,"hall-upgrade-tiers");
+        Check(GuildCN.HallContractOption(1,1) is {Days:7,Funds:21000}
+            &&GuildCN.HallContractOption(4,2) is {Days:15,Funds:225000}
+            &&GuildCN.HallContractOption(1,3)==null,"hall-contract-options");
         return "guild-selftest PASS";
     }
 }

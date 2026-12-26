@@ -131,7 +131,7 @@ public sealed partial class CharStore
     internal GuildReply GuildDo(CharRow expected,GuildAction op,DateTimeOffset now,
         string text="",int value=0,int quantity=1,int position=-1,GameSession? run=null,uint experience=0)
     {
-        GuildReply No(string reason)=>new(false,reason,expected);
+        GuildReply No(string reason,int error=0)=>new(false,reason,expected,Error:error);
         lock(_gate)
         {
             if(PostgresUp)return No("单机存储未就绪。");
@@ -357,6 +357,49 @@ public sealed partial class CharStore
                     var opened=GuildTake(row,value,1,position);
                     if(opened==null||GuildGive(opened,reward,received,out slot,out count) is not {} obtained)return No("请整理背包后再开启。");
                     row=obtained;return Commit($"已开启公会礼盒，获得 {received} 件奖励。");
+                case GuildAction.HallUpgrade:
+                case GuildAction.HallContract:
+                {
+                    // C1762 hall actions (dof100service): any member may
+                    // manage facilities on this private server (the
+                    // auto-join guild's alts are grade 4, so a leader/
+                    // vice-only gate would leave the button dead for
+                    // them); costs still come out of guild funds and
+                    // crystals in the same staged save.
+                    uint npcId=unchecked((uint)value);
+                    int index=GuildCN.FacilityIndex(npcId);
+                    if(index<0)return No("未识别的大厅设施。",14);
+                    int level=GuildCN.FacilityLevel(g,index);
+                    if(op==GuildAction.HallUpgrade)
+                    {
+                        if(index==0)return No("守护石随公会品阶升级。",14);
+                        if(GuildCN.HallUpgrade(npcId,level) is not {} tier)
+                            return No("该设施已满级。",14);
+                        int cls=Math.Clamp(g.Tier,1,5)-1;
+                        int classLevel=Math.Clamp(GuildCN.Level(g)-(g.Tier-1)*10,1,10);
+                        if(cls<tier.RequiredClass||cls==tier.RequiredClass&&classLevel<tier.RequiredLevel)
+                            return No("公会品阶/等级未满足升级条件。",183);
+                        if(g.Funds<tier.Funds||g.Crystals<tier.Crystals)
+                            return No($"升级需要公会资金 {tier.Funds}、晶体 {tier.Crystals}。",183);
+                        var levels=new int[8];
+                        for(int i=0;i<8;i++)levels[i]=GuildCN.FacilityLevel(g,i);
+                        levels[index]=level+1;
+                        g=g with {Funds=g.Funds-tier.Funds,Crystals=g.Crystals-tier.Crystals,
+                            FacilityLevels=levels};
+                        return Commit($"大厅设施已升级到 Lv.{level+1}，扣除公会资金 {tier.Funds}、晶体 {tier.Crystals}。");
+                    }
+                    if(!GuildCN.IsContractFacility(index))return No("该设施不需要契约。",14);
+                    if(GuildCN.HallContractOption(level,quantity) is not {} option)
+                        return No("契约选项无效。",14);
+                    long contractEnd=Math.Max(GuildCN.FacilityContract(g,index),unix)+option.Days*86400L;
+                    if(contractEnd>unix+90*86400L)return No("契约最长 90 天。",95);
+                    if(g.Funds<option.Funds)return No($"续约需要公会资金 {option.Funds}。",183);
+                    var contracts=new long[8];
+                    for(int i=0;i<8;i++)contracts[i]=GuildCN.FacilityContract(g,i);
+                    contracts[index]=contractEnd;
+                    g=g with {Funds=g.Funds-option.Funds,FacilityContracts=contracts};
+                    return Commit($"契约已续 {option.Days} 天，扣除公会资金 {option.Funds}。");
+                }
                 default:return No("未识别的公会操作。");
             }
         }

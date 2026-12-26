@@ -371,8 +371,50 @@ public sealed partial class GameServer
         return true;
     }
 
+    // C1762 guild hall action (dof100service console-v4.2): 13B
+    // client context + U32 action + U32 facility NPC + U32 argument,
+    // 69B total. Action 1 upgrades a facility, 2 renews a contract
+    // NPC; benefit purchase/produce/trainer actions (3-6) are not
+    // ported yet and answer error 14 instead of silence, which was
+    // the reported dead upgrade button (unknown opcode, no reply).
+    private async Task<bool> GuildHallActionAsync(Stream stream,GameSession s,byte[] body)
+    {
+        if(body.Length<25||!CurrentPlayer(s)||s.Phase!="Town"||s.Selected is not {} row)
+        {
+            await SendAsync(stream,s,1,1762,Packets.GuildHallAction(0,14),"guild-hall1762-denied");
+            return true;
+        }
+        uint action=BitConverter.ToUInt32(body,13);
+        uint npcId=BitConverter.ToUInt32(body,17);
+        uint arg=BitConverter.ToUInt32(body,21);
+        if(action is not (1 or 2))
+        {
+            await SendAsync(stream,s,1,1762,Packets.GuildHallAction(action,14),"guild-hall1762-unsupported");
+            return true;
+        }
+        var now=DateTimeOffset.UtcNow;
+        var result=_store.GuildDo(row,
+            action==1?GuildAction.HallUpgrade:GuildAction.HallContract,now,
+            value:unchecked((int)npcId),quantity:unchecked((int)arg));
+        await SendAsync(stream,s,1,1762,
+            Packets.GuildHallAction(action,(uint)result.Error),"guild-hall1762");
+        if(result.Ok)
+        {
+            ApplyTicketRow(s,result.Row);
+            if(_store.GuildFor(s.Selected,now) is {} view)
+            {
+                int index=GuildCN.FacilityIndex(npcId);
+                if(index>=0)
+                    await SendAsync(stream,s,0,1818,Packets.GuildHallRow(view.Group,index),"guild-hall1818");
+                await GuildShowAsync(stream,s,view);
+            }
+        }
+        if(result.Message.Length>0)await ActivityFeedbackAsync(stream,s,result.Message);
+        return true;
+    }
     private async Task<bool> TryGuildAsync(Stream stream,GameSession s,ushort op,byte[] body)
     {
+        if(op==1762)return await GuildHallActionAsync(stream,s,body);
         if(op==151){await HandleGuildInviteAsync(stream,s,body);return true;}
         if(op==152){await HandleGuildInviteAnswerAsync(stream,s,body);return true;}
         if(await TryGuildDirectoryAsync(stream,s,op,body))return true;
