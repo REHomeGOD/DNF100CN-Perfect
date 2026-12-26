@@ -16,6 +16,10 @@ internal static partial class FixedSkillLevels
             branch < FirstAwakening[job].Length ? FirstAwakening[job][branch] : 0;
     }
 
+    internal static int Second(int job, byte grow) =>
+        (grow & 15)==5 && (grow >> 4) is 2 or 3 && ModCareers.Available(job,5)
+            ? job switch { 5=>437,14=>313,_=>0 } : 0;
+
     internal static int Rank(int skill, int learned, int awakening, int level, bool contract)
     {
         if (learned <= 0) return 0;

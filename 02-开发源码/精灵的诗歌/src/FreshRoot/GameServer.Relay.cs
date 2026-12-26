@@ -12,6 +12,17 @@ namespace FreshRoot;
 
 public sealed partial class GameServer
 {
+    private readonly record struct RelayActor(int Visit,int Id,string Account,uint Party,int Port,uint Dungeon,long Entered,
+        string Phase,uint Map,int Room);
+    private static bool SameRelayVisit(GameSession session,in RelayActor actor) =>
+        !session.Closing && session.Authed && session.Account==actor.Account && session.GamePort==actor.Port &&
+        session.Selected?.Id==actor.Id && session.PartyId==actor.Party &&
+        session.DungeonId==actor.Dungeon && session.DungeonEnteredAt.UtcTicks==actor.Entered &&
+        session.Phase==actor.Phase && session.MapId==actor.Map && session.Room==actor.Room &&
+        Volatile.Read(ref session.RelayVisit)==actor.Visit;
+    private static RelayActor CaptureRelayActor(GameSession s) =>
+        new(Volatile.Read(ref s.RelayVisit),s.Selected!.Id,s.Account,s.PartyId,s.GamePort,s.DungeonId,
+            s.DungeonEnteredAt.UtcTicks,s.Phase,s.MapId,s.Room);
     // Native client 4B8B136 registers with {U16 kind=0,U16 size=13,
     // U32 source,U32 destination,U8 compressed=0}; both IDs are its login ID.
     // 4B8B775 sends kind=2 keepalives. 4B8B89D..4B8B8A3 explicitly
@@ -146,6 +157,9 @@ public sealed partial class GameServer
                     bool discovery = target == 0;
                     if (discovery)
                     {
+#if CN100_SHORTCUTS
+                        if (owner.PartyId==0 && owner.Selected!=null && ObserveCompanionDiscovery(owner,CaptureRelayActor(owner),frame)) continue;
+#endif
                         var duelMembers = FreeDuelMembersOf(owner);
                         var members = duelMembers.Length >= 2
                             ? duelMembers.Select(m => (m.Account, (uint)m.Selected!.Id)).ToList()

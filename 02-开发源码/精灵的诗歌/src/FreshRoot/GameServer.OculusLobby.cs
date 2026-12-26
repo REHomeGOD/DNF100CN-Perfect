@@ -99,6 +99,10 @@ public sealed partial class GameServer {
     &&(expected==6?mode is 0 or 2 or 3 or 6:expected==7?mode is 0 or 2 or 6:expected==11?mode is 0 or 2 or 5 or 6:mode is 0 or 1 or 2 or 4 or 6);
   }
   if(!valid){await SendAsync(stream,s,1,12,Packets.Fail(20),"special-create-rejected12");return true;}
-  await _partyGate.WaitAsync();try{if(s.PartyId!=0)return true;s.SpecialPartyMode=mode;byte capacity=body[tail];s.PartyId=_parties.Join(0,s.Account,(uint)s.Selected.Id).PartyId;_parties.SetCapacity(s.PartyId,capacity);_log.Write($"DIAG special-party-capacity char={s.Selected?.Id} party={s.PartyId} capacity={capacity} mode={mode}");await SendAsync(stream,s,1,12,new byte[]{1},"special-created12");await SendAsync(stream,s,0,9,NativePartyInfo(s),"special-created9");await SendDungeonCountsAsync(stream,s);}finally{_partyGate.Release();}return true;
+  await _partyGate.WaitAsync();try{if(s.PartyId!=0)return true;
+#if CN100_SHORTCUTS
+  await WithdrawCompanionForTransitionAsync(s);
+#endif
+  s.SpecialPartyMode=mode;byte capacity=body[tail];s.PartyId=_parties.Join(0,s.Account,(uint)s.Selected.Id).PartyId;_parties.SetCapacity(s.PartyId,capacity);_log.Write($"DIAG special-party-capacity char={s.Selected?.Id} party={s.PartyId} capacity={capacity} mode={mode}");await SendAsync(stream,s,1,12,new byte[]{1},"special-created12");await SendAsync(stream,s,0,9,NativePartyInfo(s),"special-created9");await SendDungeonCountsAsync(stream,s);}finally{_partyGate.Release();}return true;
  }
 }

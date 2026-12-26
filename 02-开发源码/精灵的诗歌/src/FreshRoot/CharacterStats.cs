@@ -19,7 +19,8 @@ public static partial class CharacterStats
     private const int BaseBonusMpTenths = 10500;
 
     internal static bool HasBranch(int job, int branch) =>
-        job >= 0 && job < Careers.Length && branch >= 0 && branch < Careers[job].Branches.Length;
+        job >= 0 && job < Careers.Length && branch >= 0 && branch < Careers[job].Branches.Length &&
+        ModCareers.Available(job,branch);
 
 	public struct BaseStats
 	{

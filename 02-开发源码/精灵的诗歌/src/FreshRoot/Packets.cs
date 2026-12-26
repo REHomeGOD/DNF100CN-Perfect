@@ -10942,7 +10942,8 @@ public static partial class Packets
 			PutU8(list, rename);
 			PutU8(list, rename);
 			PutU8(list, (byte)charRow.Job);
-            PutU8(list, CharStore.GetGrowType(charRow));
+            // 停用时仅名单投影为基础职业，保留原序号，C4 拒绝进入，不回写角色。
+            PutU8(list, ModCareers.RosterGrow(charRow));
 			PutU8(list, (byte)charRow.Level);
 			PutZ(list, 2);
 			(byte, uint)[] array = (from e in CharStore.EquipmentForClient(charRow)

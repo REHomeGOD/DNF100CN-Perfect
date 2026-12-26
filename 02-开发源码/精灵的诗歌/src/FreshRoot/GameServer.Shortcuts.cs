@@ -109,9 +109,9 @@ public sealed partial class GameServer
             return new { cid = id };
         }
         if (action is not ("pickup" or "sell" or "disjoint" or "clearroom" or "left" or "right" or "up" or "down"
-                           or "settings" or "disjointsettings"))
+                           or "settings" or "disjointsettings" or "companionlist" or "companionsave" or "companion-link"))
             return new { status = "invalid" };
-        if (!await _testCommandGate.WaitAsync(350)) return new { status = "busy" };
+        if (!await _testCommandGate.WaitAsync(action=="companion-link" ? 0 : 350)) return new { status = "busy" };
         _testCommandContext.Value = true; // Shared serialization with DispatchAsync and the settlement timer.
         try
         {
@@ -125,6 +125,9 @@ public sealed partial class GameServer
                 return new { status = "character" };
             int cid = s.Selected.Id;
             if (payload.GetProperty("cid").GetInt32() != cid) return new { status = "character" };
+            if (action == "companion-link") return CompanionLink(s,payload);
+            if (action is "companionlist" or "companionsave")
+                return await CompanionSettingsAsync(s,payload,action=="companionsave");
             bool clear = action == "clearroom";
             if (clear)
             {

@@ -206,6 +206,9 @@ public sealed partial class GameServer
         bool bindWeekly=BlackCrowRun.IsWeeklyDungeon(dungeonId) && s.PartyId==0;
         if (bindWeekly || bindSolo)
         {
+#if CN100_SHORTCUTS
+            await WithdrawCompanionForTransitionAsync(s);
+#endif
             s.SpecialPartyMode=bindSolo ? (ushort)6 : (ushort)0;
             s.PartyId=_parties.Join(0,s.Account,(uint)s.Selected.Id).PartyId;
             _parties.SetCapacity(s.PartyId,1);

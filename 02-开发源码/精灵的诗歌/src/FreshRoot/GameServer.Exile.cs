@@ -99,6 +99,9 @@ public sealed partial class GameServer
             }
             if (solo)
             {
+#if CN100_SHORTCUTS
+                await WithdrawCompanionForTransitionAsync(s);
+#endif
                 s.PartyId = _parties.Join(0, s.Account, (uint)s.Selected.Id).PartyId;
                 _parties.SetCapacity(s.PartyId, 1);
             }

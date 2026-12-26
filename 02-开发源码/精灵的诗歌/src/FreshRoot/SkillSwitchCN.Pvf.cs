@@ -63,6 +63,8 @@ internal static partial class SkillSwitchCN
         (14,2) => skill is 44,
         (14,3) => skill is 57,
         (14,4) => skill is 82,
+        (14,5) => skill == ATInfighterSkills.Buff && SkillBranches.HasBranch(14,5),
+        (5,5) => skill == ATParamedicSkills.Buff && SkillBranches.HasBranch(5,5),
         (15,1) => skill is 62,
         (15,2) => skill is 46,
         (15,3) => skill is 24,

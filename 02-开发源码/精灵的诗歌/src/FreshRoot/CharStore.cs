@@ -2905,6 +2905,7 @@ public sealed partial class CharStore
 
 	public CharRow? CreateCharacter(string accountId, string name, int job, int slot, byte growType = 0)
 	{
+        if (!ModCareers.Available(job,growType & 15)) return null;
 		//IL_0047: Unknown result type (might be due to invalid IL or missing references)
 		//IL_004d: Expected Obj, but got Unknown
 		//IL_0059: Unknown result type (might be due to invalid IL or missing references)

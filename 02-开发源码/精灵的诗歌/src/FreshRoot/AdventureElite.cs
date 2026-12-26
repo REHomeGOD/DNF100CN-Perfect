@@ -254,6 +254,7 @@ public sealed partial class GameServer
             return;
 #if CN100_SHORTCUTS
         // 临时编组不是 C1718 可写的冒险团预设。图内拒绝编辑且保留当前投影。
+        if (session.CompanionVisit!=null) return;
 #endif
         var party = EliteParty.Read(body);
         bool saved = session.Phase == "Town" && party != null && _store.SaveEliteParty(owner, party);
@@ -287,7 +288,11 @@ public sealed partial class GameServer
     {
         // 错组或残缺请求不能清掉正在出战的阵容，尤其不能让 N1887 与结算名单脱节。
 #if CN100_SHORTCUTS
-
+        if (session.CompanionVisit!=null)
+        {
+            await SendAsync(stream,session,1,1810,Packets.Fail(1),"companion-elite-busy1810");
+            return;
+        }
 #endif
         int group = body.Length == 2 ? BinaryPrimitives.ReadUInt16LittleEndian(body) : 0;
         if (!CurrentPlayer(session) || session.Selected is not { } owner || owner.AccountId != session.Account ||
@@ -318,6 +323,7 @@ public sealed partial class GameServer
         session.LoadedEliteParty = new EliteParty(group, active);
 #if CN100_SHORTCUTS
         // C1718 改编也会走到这里。只有真正载入的原精锐接管，拒绝或空组仍保留城镇队伍。
+        if (session.CompanionGroup!=null) await DismissCompanionGroupAsync(session);
 #endif
     }
 }

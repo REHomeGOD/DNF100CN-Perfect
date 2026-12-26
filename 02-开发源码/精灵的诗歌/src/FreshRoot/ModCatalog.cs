@@ -18,6 +18,36 @@ internal static class ModCatalog
     private static bool _outfitTiers;
     private static bool _collectionEnabled;
     internal static bool CollectionEnabled { get { _=Data; return _collectionEnabled; } }
+#if CN100_SHORTCUTS
+    // 与地图、模板生成器使用同一文件名。旧包或部分合入时，缺一项就保留原房间。
+    private static readonly System.Collections.Generic.HashSet<string> CompanionAssets=
+        new(StringComparer.OrdinalIgnoreCase);
+    internal static bool CompanionRooms { get { _=Data; return CompanionAssets.Count!=0; } }
+    internal static bool HasCompanionMap(uint alias) =>
+        CompanionRooms && alias>=460000000u && CompanionAssets.Contains($"v{alias-460000000u:x4}.map");
+    internal static bool HasCompanionTemplate(uint template) =>
+        CompanionRooms && CompanionAssets.Contains(FormattableString.Invariant($"{template}.aic"));
+    private static bool IndexCompanionAssets(JsonElement pack)
+    {
+        if (!IsCollection(pack,true) && !IsCollection(pack,false)) return false;
+        var paths=pack.GetProperty("Files").EnumerateArray()
+            .Select(item=>item.GetProperty("Path").GetString()?.Replace('\\','/'))
+            .OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (!paths.Contains("merge/list/map.lst") || !paths.Contains("merge/list/aicharacter.lst") ||
+            !paths.Contains("merge/string/aicharacter.chn.str")) return false;
+        var files=paths.Where(p=>
+            (p.StartsWith("pvf/map/",StringComparison.OrdinalIgnoreCase) ||
+             p.StartsWith("pvf/contents/2021/ozma_raid/dungeon/quest/",StringComparison.OrdinalIgnoreCase)) &&
+                p.EndsWith(".map",StringComparison.OrdinalIgnoreCase) ||
+            p.StartsWith("pvf/aicharacter/cn100team/",StringComparison.OrdinalIgnoreCase) &&
+                p.EndsWith(".aic",StringComparison.OrdinalIgnoreCase))
+            .Select(p=>Path.GetFileName(p)).OfType<string>().ToArray();
+        if (!files.Any(p=>p.EndsWith(".map",StringComparison.OrdinalIgnoreCase)) ||
+            !files.Any(p=>p.EndsWith(".aic",StringComparison.OrdinalIgnoreCase))) return false;
+        CompanionAssets.UnionWith(files);
+        return true;
+    }
+#endif
     internal static bool GalleryEnabled { get { _=Data; return _gallery; } }
     internal static bool OutfitTiersEnabled { get { _=Data; return _outfitTiers; } }
     private static bool IsCollection(JsonElement p,bool tiersOnly)=>
@@ -148,10 +178,14 @@ internal static class ModCatalog
         using var pvf=File.OpenRead(Path.Combine(client,"Script.pvf"));
         if(Convert.ToHexString(SHA256.HashData(pvf))!=expected)throw new InvalidDataException(message);
         _beasts=UniqueBeasts.Registered(home,root,result);
+        ModCareers.Register(root);
         _stormWeek=StormWeekly.Included(root);
         var packs=root.GetProperty("Packs").EnumerateArray();
         _outfitTiers=packs.Any(p=>IsCollection(p,true));
         _collectionEnabled=_outfitTiers || packs.Any(p=>IsCollection(p,false));
+#if CN100_SHORTCUTS
+        if (_collectionEnabled) _=packs.Any(IndexCompanionAssets);
+#endif
         if(_collectionEnabled)
         {
             bool Flag(string key,bool fallback=false)=>root.TryGetProperty("CollectionOptions",out var flags)

@@ -28,6 +28,23 @@ public sealed class PartyHub
 		}
 	}
 
+#if CN100_SHORTCUTS
+    private ushort _localCursor;
+    internal ushort LocalPartyNumber()
+    {
+        lock (_gate)
+        {
+            for (int i=0;i<9998;i++)
+            {
+                if (_localCursor<=1) _localCursor=9999;
+                ushort id=--_localCursor;
+                if (!_parties.ContainsKey(id)) return id;
+            }
+            return 0;
+        }
+    }
+#endif
+
 	public int Capacity(uint partyId)
 	{
 		lock (_gate)
