@@ -56,6 +56,121 @@ public sealed partial class CharStore
         }
     }
 
+    // Guild ranking page (ACK1498/C1499), layout and score order from
+    // dof100service console-v4.2 LocalGuildRanking: six scores
+    // (members, weekly active, contribution, guild dungeon,
+    // adventure group, duel grade), caps from the client scale
+    // 100/90/1000/120/9450/7000, monthly settlement on the 1st 06:00
+    // CN service day (GuildCN.Period month). Unlike the reference,
+    // dungeon clears and duel grades have real data here, so all six
+    // are computed: clears counted per month in RankClears, duel is
+    // the sum of member duel grades. Last month's scores persist in
+    // RankLast (the LAST RECORD bars), RankPrev is the rank before
+    // last for the compare line.
+    internal sealed record GuildRankingData(uint Rank,uint[] Scores,uint LastRank,uint[] LastScores,uint PrevRank);
+    internal static readonly uint[] GuildScoreCaps=[100,90,1000,120,9450,7000];
+    private uint[] GuildScores(GuildBook b,GuildGroup g,DateTimeOffset now)
+    {
+        var (today,week,month)=GuildCN.Period(now);
+        int weekStart=new DateOnly(1970,1,1).DayNumber+week*7;
+        var members=_file.Characters
+            .Where(c=>b.People.GetValueOrDefault(c.Id)?.Guild==g.Id)
+            .Select(c=>(Row:c,Member:b.People[c.Id])).ToArray();
+        long[] raw=
+        [
+            members.Length,
+            members.Count(m=>m.Member.Login>=weekStart),
+            members.Where(m=>m.Member.Month==month).Sum(m=>(long)m.Member.Monthly),
+            g.RankMonth==month?g.RankClears:0,
+            members.GroupBy(m=>m.Row.AccountId).Sum(x=>(long)AdventureFor(x.Key).Level),
+            members.Sum(m=>(long)GetDuel(m.Row).Grade),
+        ];
+        return raw.Select((v,i)=>(uint)Math.Clamp(v,0,GuildScoreCaps[i])).ToArray();
+    }
+    // Settle elapsed months in place on the staged book; returns true
+    // when anything changed and must be saved.
+    private bool SettleGuildRanking(GuildBook b,DateTimeOffset now)
+    {
+        int month=GuildCN.Period(now).Month;
+        bool changed=false;
+        var totals=b.Groups.Values.ToDictionary(g=>g.Id,
+            g=>(long)(g.RankLast??[]).Sum());
+        foreach(var g in b.Groups.Values.ToArray())
+        {
+            if(g.RankMonth==0)
+            {
+                b.Groups[g.Id]=g with {RankMonth=month,RankClears=0};
+                changed=true;
+            }
+            else if(g.RankMonth!=month)
+            {
+                var scores=GuildScores(b,g,now);
+                // Contribution/dungeon belong to the elapsed month:
+                // GuildScores already zeroes them after rollover, so
+                // rebuild those two from the stored counters.
+                scores[2]=(uint)Math.Clamp(
+                    _file.Characters.Where(c=>b.People.GetValueOrDefault(c.Id)?.Guild==g.Id)
+                        .Sum(c=>(long)(b.People[c.Id].Month==g.RankMonth?b.People[c.Id].Monthly:0)),
+                    0,GuildScoreCaps[2]);
+                scores[3]=(uint)Math.Clamp(g.RankClears,0,GuildScoreCaps[3]);
+                uint lastRank=totals[g.Id]>0
+                    ?(uint)(1+totals.Values.Count(t=>t>totals[g.Id])):0;
+                b.Groups[g.Id]=g with {RankMonth=month,RankClears=0,
+                    RankLast=scores.Select(v=>(int)v).ToArray(),RankPrev=(int)lastRank};
+                changed=true;
+            }
+        }
+        return changed;
+    }
+    internal GuildRankingData GuildRankingFor(int guildId,DateTimeOffset now)
+    {
+        lock(_gate)
+        {
+            if(_file.Guilds is not {} current||!current.Groups.ContainsKey(guildId))
+                return new(0,new uint[6],0,new uint[6],0);
+            var b=current.Copy();
+            if(SettleGuildRanking(b,now))
+            {
+                var next=_file.Stage();next.Guilds=b;SaveFile(next);
+            }
+            var ranked=b.Groups.Values
+                .Select(g=>(Group:g,Scores:GuildScores(b,g,now)))
+                .OrderByDescending(x=>x.Scores.Sum(v=>(long)v)).ThenBy(x=>x.Group.Id)
+                .ToArray();
+            int at=Array.FindIndex(ranked,x=>x.Group.Id==guildId);
+            var mine=ranked[at];
+            var last=(mine.Group.RankLast??[]).Select(v=>(uint)Math.Max(0,v)).ToArray();
+            if(last.Length<6)last=[..last,..new uint[6-last.Length]];
+            long lastTotal=last.Sum(v=>(long)v);
+            uint lastRank=lastTotal>0?(uint)(1+b.Groups.Values
+                .Count(g=>g.Id!=guildId&&(g.RankLast??[]).Sum()>lastTotal)):0;
+            return new((uint)(at+1),mine.Scores,lastRank,last,
+                (uint)Math.Max(0,mine.Group.RankPrev));
+        }
+    }
+    internal (uint GuildId,uint Rank,uint Score,string Name,string Master,ushort Members,byte Class)[]
+        GuildRankingRows(DateTimeOffset now)
+    {
+        lock(_gate)
+        {
+            if(_file.Guilds is not {} current)return [];
+            var b=current.Copy();
+            if(SettleGuildRanking(b,now))
+            {
+                var next=_file.Stage();next.Guilds=b;SaveFile(next);
+            }
+            return b.Groups.Values
+                .Select(g=>(Group:g,Score:(uint)GuildScores(b,g,now).Sum(v=>(long)v)))
+                .OrderByDescending(x=>x.Score).ThenBy(x=>x.Group.Id)
+                .Select((x,i)=>( (uint)x.Group.Id,(uint)(i+1),x.Score,x.Group.Name,
+                    _file.Characters.FirstOrDefault(c=>c.Id==x.Group.Leader)?.Name??"",
+                    (ushort)Math.Min(ushort.MaxValue,
+                        b.People.Values.Count(m=>m.Guild==x.Group.Id)),
+                    (byte)Math.Clamp(x.Group.Tier-1,0,4)))
+                .ToArray();
+        }
+    }
+
     // 新角色自動入會（用戶設定）：創角即加入滿級「阿拉德公会」。
     // 公會不存在時以滿級建立、首位新角色為會長；清檔保留公會但
     // 會長角色已刪時，下一位新角色自動接任會長（GuildFor 需要
@@ -277,8 +392,14 @@ public sealed partial class CharStore
                     int gain=raid?250:special?50:10+(solo?GuildCN.SoloBonus:0);
                     m=GuildCN.Earn(m with {LastClear=run.DungeonEnteredAt.UtcTicks,SoloGoal=m.SoloGoal&&!solo},gain);
                     int xp=(int)Math.Min(GuildCN.Goals[^1],(long)g.Xp+experience);
-                    g=g with {Xp=xp,Wins=checked(g.Wins+1),Crystals=Math.Min(5000,g.Crystals+1)};
-                    return Commit($"{(solo?"协作目标完成，":"")}公会贡献 +{gain}，本周 {m.Points}，本月 {m.Monthly}。");
+                    g=g with {Xp=xp,Wins=checked(g.Wins+1),Crystals=Math.Min(5000,g.Crystals+1),RankClears=g.RankClears+1};
+                    string fest="";
+                    if(m.FestQuestDay==today)
+                    {
+                        m=m with {FestQuestDay=-1,Due=m.Due+100};
+                        fest="公会庆典地下城任务完成，公会硬币 +100（公会领奖领取）。";
+                    }
+                    return Commit($"{(solo?"协作目标完成，":"")}公会贡献 +{gain}，本周 {m.Points}，本月 {m.Monthly}。{fest}");
                 case GuildAction.Donate:
                     if(value<=0||GetGold(row)<value||value>GuildCN.FundsCap[g.Tier]-g.Funds)
                         return No("请核对捐款金额、金币余额和公会资金上限。");

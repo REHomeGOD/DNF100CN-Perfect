@@ -67,7 +67,7 @@ public sealed partial class GameServer
         await SendAsync(stream,s,1,737,GuildApplicationPackets.Details(
             new GuildDirectoryEntry(view.Group,view.Leader,view.Members.Length),
             _store.GuildRank(view.Group.Id)),"guild-detail737");
-        await SendAsync(stream,s,1,1498,Packets.GuildRanking(_store.GuildRank(view.Group.Id)),"guild-ranking1498");
+        await SendAsync(stream,s,1,1498,Packets.GuildRanking(view.Group.Id,_store.GuildRankingFor(view.Group.Id,DateTimeOffset.UtcNow)),"guild-ranking1498");
     }
     // Actor guild projection, 9f16bbc-proven form. CRASH ROLLBACK
     // 2026-12-25: 86968ce moved this chain -4 (guildId only 536,
@@ -314,6 +314,7 @@ public sealed partial class GameServer
                 await Tell(GuildCN.Solo?"满 10 级，准备 30 万金币，输入“创建公会 会名”，再输入“确认建会 会名”。":"满 100 级、名望 7743，准备 30 万金币找博肯创建。");
                 await Tell("公会加入 会名（本账号分身）｜公会信息｜公会成员｜公会公告 内容｜公会留言 内容｜公会发言 内容");
                 await Tell("公会转让 角色名｜公会移除 角色名｜退出公会｜解散公会 会名｜取消建会");
+                await Tell("公会庆典｜公会庆典跳舞｜公会庆典剪刀布 石头/剪刀/布｜公会庆典地下城（周四周五）");
                 await Tell("公会捐款 金额｜公会晋阶｜公会领奖｜公会商店"+(GuildCN.Solo?"｜公会协作（接取后单人通关推荐图，10 至 24 级可走主线）":""));
                 return true;
             case "创建公会":
@@ -353,6 +354,14 @@ public sealed partial class GameServer
                     await Tell("确认已失效，请重新核对公会名。");
                 else await GuildCommandAsync(stream,s,17,remove?GuildAction.Disband:GuildAction.Leave);
                 return true;
+            case "公会庆典": case "公會慶典":
+                await Tell(_store.GuildFestival(row,"status","",now).Message);return true;
+            case "公会庆典跳舞": case "公會慶典跳舞":
+                await Tell(_store.GuildFestival(row,"dance","",now).Message);return true;
+            case "公会庆典剪刀布": case "公會慶典剪刀布":
+                await Tell(_store.GuildFestival(row,"rps",arg,now).Message);return true;
+            case "公会庆典地下城": case "公會慶典地下城":
+                await Tell(_store.GuildFestival(row,"dungeon","",now).Message);return true;
             case "公会商店":
                 await Tell("前往公会大厅，点击守护精灵的商店，用公会硬币或旧材料兑换。");
                 return true;
@@ -434,7 +443,7 @@ public sealed partial class GameServer
             await GuildUseAsync(stream,s,op,body,slot,(int)code);
             return true;
         }
-        if(op is not (67 or 68 or 74 or 126 or 139 or 140 or 141 or 153 or 154 or 155 or 156 or 158 or 224 or 303 or 339 or 348 or 352 or 365 or 733 or 735 or 736 or 737 or 1294 or 1445 or 1446 or 1447 or 1448 or 1498 or 1761))return false;
+        if(op is not (67 or 68 or 74 or 126 or 139 or 140 or 141 or 153 or 154 or 155 or 156 or 158 or 224 or 303 or 339 or 348 or 352 or 365 or 733 or 735 or 736 or 737 or 1294 or 1445 or 1446 or 1447 or 1448 or 1498 or 1499 or 1761))return false;
         if(!CurrentPlayer(s)||s.Phase!="Town"||s.Selected is not {} row)
         {
             _guildIntents.Remove(s);
@@ -532,7 +541,16 @@ public sealed partial class GameServer
                 // Joined-guild ranking; unanswered, the left panel figures
                 // stay on the 999 placeholder.
                 if(_store.GuildFor(row,now) is not {} ranked){await Send(Packets.Fail(106));return true;}
-                await Send(Packets.GuildRanking(_store.GuildRank(ranked.Group.Id)));
+                await Send(Packets.GuildRanking(ranked.Group.Id,_store.GuildRankingFor(ranked.Group.Id,now)));
+                return true;
+            }
+            case 1499:
+            {
+                // C1499: U8 queryMode, U8 category, U16 page. The
+                // monthly ranking list; category/page are accepted
+                // and the full ordered list is returned on one page.
+                byte queryMode=body.Length>0?body[0]:(byte)1;
+                await Send(Packets.GuildRankingSearch(queryMode,_store.GuildRankingRows(now)));
                 return true;
             }
             case 1294:

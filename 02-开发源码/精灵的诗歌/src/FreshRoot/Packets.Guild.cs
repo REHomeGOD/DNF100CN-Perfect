@@ -144,19 +144,49 @@ public static partial class Packets
     internal static byte[] GuildHallAction(uint action,uint error)=>GuildPayload(w=>{
         w.Write((byte)1);w.Write(action);w.Write(error);
     });
-    // ACK1498 joined-guild ranking: U8(1) + 116-byte struct. 95JP
-    // GuildRankingPackets.Summary: dispatcher eats the success byte,
-    // then current/official/previous rank sit at struct offsets
-    // 4/12/20 (body 5/13/21), each followed by its total factor
-    // float. 86968ce also wrote rank at body 1 (110cn Client110
-    // layout) in the same batch that crashed town entry; rolled
-    // back to the cb02935-proven 5/13/21-only form.
-    internal static byte[] GuildRanking(uint rank)=>GuildPayload(w=>{
-        var body=new byte[117];body[0]=1;
-        foreach(int at in new[]{5,13,21})
-            BitConverter.GetBytes(rank).CopyTo(body,at);
-        w.Write(body);
+    // ACK1498 guild ranking page (dof100service console-v4.2
+    // LocalGuildPackets.GuildRanking, capture layout): U8(1) +
+    // guildId + current/last/previous (rank I32 + total F32), then
+    // current and last score rows. Scores are F32; writing integers
+    // renders as 0, which was the reported empty ranking page (the
+    // old packet carried only the rank). Row order in the packet is
+    // members/weekly/dungeon + 12B, then adventure/duel + 8B +
+    // contribution.
+    internal static byte[] GuildRanking(int guildId,CharStore.GuildRankingData data)=>GuildPayload(w=>{
+        void F(uint v)=>w.Write((float)v);
+        w.Write((byte)1);w.Write((uint)guildId);
+        w.Write(data.Rank);F((uint)data.Scores.Sum(v=>(long)v));
+        w.Write(data.LastRank);F((uint)data.LastScores.Sum(v=>(long)v));
+        w.Write(data.PrevRank);F(0);
+        foreach(var row in new[]{data.Scores,data.LastScores})
+        {F(row[0]);F(row[1]);F(row[3]);w.Write(new byte[12]);}
+        foreach(var row in new[]{data.Scores,data.LastScores})
+        {F(row[4]);F(row[5]);w.Write(new byte[8]);F(row[2]);}
     });
+    private static void FixedGuildText(BinaryWriter w,string value,int length)
+    {
+        var raw=Encoding.GetEncoding(54936).GetBytes(GuildTrim(value,length));
+        var field=new byte[length];
+        raw.AsSpan(0,Math.Min(raw.Length,length)).CopyTo(field);
+        w.Write(field);
+    }
+    // ACK1499 ranking search: U8(1), queryMode, U16 totalPages,
+    // U16 count, 80B rows (guildId, rank, score F32, 1, 0, name23,
+    // master30, 0, members U16, class, 3B).
+    internal static byte[] GuildRankingSearch(byte queryMode,
+        (uint GuildId,uint Rank,uint Score,string Name,string Master,ushort Members,byte Class)[] rows)=>
+        GuildPayload(w=>{
+            w.Write((byte)1);w.Write(queryMode);
+            w.Write((ushort)1);w.Write((ushort)rows.Length);
+            foreach(var row in rows)
+            {
+                w.Write(row.GuildId);w.Write(row.Rank);w.Write((float)row.Score);
+                w.Write(1);w.Write(0);
+                FixedGuildText(w,row.Name,23);FixedGuildText(w,row.Master,30);
+                w.Write((byte)0);w.Write(row.Members);w.Write(row.Class);
+                w.Write(new byte[3]);
+            }
+        });
     // ACK1294 guild hongbao list, empty: 15 bytes (dof100service
     // db26f2a8: U16 member count, issued/taken totals, row count).
     internal static byte[] GuildHongbaoEmpty(int members)=>GuildPayload(w=>{

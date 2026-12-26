@@ -7,6 +7,10 @@ public static class AccountCargoPolicy {
  // 帳號倉庫，與自動拾取無關、物品實例無綁定污染，修白名單即既有
  // 物品可直接存入，免遷移）。
  public static bool Allows(long item,bool unsealed){if(item==GiftCatalog.PureBloodAura||PrivilegeRentals.Contains(item))return false;var attach=Attach.Value.GetValueOrDefault(item) ?? ModCatalog.Data.Binding.GetValueOrDefault(item);return attach is "[free]" or "[trade]" or "[account]" || !unsealed&&attach is "[sealing]" or "[sealing trade]";}
+ // Player trade: [free]/[trade] always, sealed gear while still
+ // sealed; [account]/[character] bound and rentals never. Items
+ // without a binding entry are ordinary tradable equipment/materials.
+ public static bool Tradable(long item,bool unsealed){if(item==GiftCatalog.PureBloodAura||PrivilegeRentals.Contains(item))return false;var attach=Attach.Value.GetValueOrDefault(item) ?? ModCatalog.Data.Binding.GetValueOrDefault(item);return attach is null or "[free]" or "[trade]" || !unsealed&&attach is "[sealing]" or "[sealing trade]";}
  internal static string SelfTest(){
   var checks=new List<(string Name,bool Ok)>();
   void Check(string name,bool ok)=>checks.Add((name,ok));

@@ -164,12 +164,27 @@ public sealed partial class GameServer
             &&BitConverter.ToUInt32(detail,detail.Length-14)==123
             &&BitConverter.ToUInt32(detail,detail.Length-10)==(uint)GuildCN.MemberLimit
             &&detail[^2]==0&&detail[^1]==0,"detail-tail");
-        var ranking=Packets.GuildRanking(7);
+        // ACK1498 ranking: scores are F32 in packet order
+        // members/weekly/dungeon, then adventure/duel/contribution.
+        var ranking=Packets.GuildRanking(3,new CharStore.GuildRankingData(
+            1,[5,4,300,12,900,60],2,[4,3,200,10,800,50],3));
         Check(ranking.Length==117&&ranking[0]==1
-            &&BitConverter.ToUInt32(ranking,5)==7
-            &&BitConverter.ToUInt32(ranking,13)==7
-            &&BitConverter.ToUInt32(ranking,21)==7
-            &&BitConverter.ToUInt32(ranking,1)==0,"ranking-offsets");
+            &&BitConverter.ToUInt32(ranking,1)==3
+            &&BitConverter.ToUInt32(ranking,5)==1
+            &&BitConverter.ToSingle(ranking,9)==1281f
+            &&BitConverter.ToUInt32(ranking,13)==2
+            &&BitConverter.ToSingle(ranking,17)==1067f
+            &&BitConverter.ToUInt32(ranking,21)==3
+            &&BitConverter.ToSingle(ranking,29)==5f
+            &&BitConverter.ToSingle(ranking,33)==4f
+            &&BitConverter.ToSingle(ranking,37)==12f
+            &&BitConverter.ToSingle(ranking,77)==900f
+            &&BitConverter.ToSingle(ranking,81)==60f
+            &&BitConverter.ToSingle(ranking,93)==300f,"ranking-offsets");
+        var rankSearch=Packets.GuildRankingSearch(1,[(3u,1u,1281u,"测试公会","会长",5,(byte)4)]);
+        Check(rankSearch.Length==6+80&&rankSearch[0]==1
+            &&BitConverter.ToUInt32(rankSearch,6)==3
+            &&BitConverter.ToSingle(rankSearch,14)==1281f,"ranking-search");
         // Member row region/key = actor server group (dof100service
         // db26f2a8): parse one online row and check the binding bytes.
         var members=Packets.GuildMembers(view,_=>(byte)10,false,group:1);

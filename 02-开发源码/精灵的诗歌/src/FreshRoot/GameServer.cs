@@ -81,6 +81,7 @@ public sealed partial class GameServer
 	{
         CleanupFreeDuelRoomOnDisconnect(s);
         ClearGuildInvitations(s);
+        CancelTradeOnDisconnect(s);
         if (_clocks03.TryGetValue(s,out var previousClock))
         {
             previousClock.PixelBeforeLogin=null;
@@ -1341,6 +1342,7 @@ public sealed partial class GameServer
 
 	private async Task HandleMoveItemspaceAsync(Stream stream, GameSession s, byte[] body)
 	{
+        if(await HandleTradeMoveAsync(stream,s,body))return;
 		if(s.Selected!=null)ApplyTicketRow(s,_store.NormalizeAvatarOptions(s.Selected)??s.Selected);
         byte srcList = body[0];
 		int off = 1;
@@ -3100,7 +3102,11 @@ public sealed partial class GameServer
             await HandlePastQuestsAsync(stream, s, op, body);
             break;
         case 11:
-            await HandlePartyReplyAsync(stream, s, body);
+            if(!await HandleTradeReplyAsync(stream, s, body))
+                await HandlePartyReplyAsync(stream, s, body);
+            break;
+        case 24:
+            await HandleTradeStateAsync(stream, s, body);
             break;
         case 10:
             await HandlePlayerMenuAsync(stream, s, body);

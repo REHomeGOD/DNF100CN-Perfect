@@ -51,6 +51,7 @@ public static class Program
 			case "party-selftest":
 				Console.WriteLine(GameServer.PartySelfTest());
 				Console.WriteLine(GameServer.CharacterInfoSelfTest());
+				Console.WriteLine(GameServer.TradeSelfTest());
 				return 0;
 			case "party-dungeon-selftest":
 			{

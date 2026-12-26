@@ -77,8 +77,11 @@ public sealed partial class GameServer
         }
         var mode1 = TownUserInfo549For(target);
         var pet = PetInventory.Read(target.Selected).SingleOrDefault(x => x.Slot == 1000);
+        var runeItems = CharStore.GetTalismanItems(target.Selected)
+            .Where(i => i.Slot >= 320 && i.Slot <= 328 && i.Item > 0).ToArray();
+        int runeCount = runeItems.Length == 0 ? 0 : runeItems.Max(i => i.Slot) - 319;
         var mode3 = Mode3FromMode1(mode1, NativeAdventureLevelFor(target), pet?.Level ?? 0,
-            target.Selected.Level > 1);
+            target.Selected.Level > 1, Mode1SkillsFor(target).Count, runeCount);
         if (mode3 == null)
         {
             _log.Write($"DIAG character-info-mode3-failed viewer={session.Selected.Id} target={targetId} mode1={mode1.Length}");
@@ -94,52 +97,66 @@ public sealed partial class GameServer
     // (identical to Mode1 from the actor id on), then the detail
     // suffix without Mode1's extra 3 bytes after the rune block,
     // skill style, both skill trees, and a 36B tail (pet level,
-    // 17B, U32, 8B, U32, U8, U8). Returns null on a malformed Mode1.
-    internal static byte[] Mode3FromMode1(byte[] p, int adventureLevel, byte petLevel, bool tutorialDone)
+    // 17B, U32, 8B, U32, U8, U8).
+    //
+    // The equipment-row region is located from the END of the Mode1
+    // packet, never by walking row lengths: dyed avatar rows carry a
+    // 4-byte colour block, emblem/socket rows vary, and pet/talisman
+    // rows are injected, so the old fixed-length walk (123/119/115)
+    // landed inside the suffix, copied garbage as the skill section
+    // and crashed the viewer's client (2026-12-26 08:17, mode3=2824
+    // then reset). Mode1 always ends with suffix26 + rune U32s +
+    // skill count + 3B/skill + 22B tail, and both counts are known
+    // from the target's own data, so rowsEnd is exact. The suffix
+    // markers (rune count, skill count) are validated; on any
+    // mismatch a minimal no-equipment Mode3 is sent instead of a
+    // malformed packet. Header server group is the launcher-ticket
+    // server number 0 (same-version reference binds Mode3 to the
+    // viewer's ticket), not the channel-directory group.
+    internal static byte[] Mode3FromMode1(byte[] p, int adventureLevel, byte petLevel, bool tutorialDone,
+        int skillCount, int runeCount)
     {
         if (p == null || p.Length < 134 + 26 + 1 + 22 || p[0] != 1) return null;
-        int offset = 134;
-        for (int i = 0; i < p[133]; i++)
-        {
-            if (offset >= p.Length) return null;
-            int actorSlot = p[offset];
-            int rowLen;
-            if (actorSlot <= 11) rowLen = 123;
-            else if (actorSlot == 26 || actorSlot == 33) rowLen = 119;
-            else
-            {
-                if (offset + 38 >= p.Length) return null;
-                int extra = p[offset + 35] * 4;
-                if (offset + 38 + extra >= p.Length) return null;
-                int n = p[offset + 38 + extra];
-                rowLen = 115 + extra + (n > 0 ? 3 * n + 2 : 0);
-            }
-            offset += rowLen;
-        }
-        int rowsEnd = offset;
-        // Detail suffix: clone title U32, rune count U8, rune U32s,
-        // 20B block (name-tag status inside), skill style U8.
-        if (rowsEnd + 5 > p.Length) return null;
-        int runes = p[rowsEnd + 4];
-        int block = rowsEnd + 5 + runes * 4;
-        if (block + 21 > p.Length) return null;
-        int skillsAt = block + 21;
-        int skillCount = p[skillsAt];
-        int tailAt = skillsAt + 1 + skillCount * 3;
-        if (tailAt + 22 > p.Length) return null;
+        int suffix = 26 + runeCount * 4;
+        int rowsEnd = p.Length - suffix - (1 + skillCount * 3) - 22;
+        bool valid = rowsEnd >= 134 && p[rowsEnd + 4] == runeCount &&
+            p[rowsEnd + suffix] == skillCount;
         var b = new List<byte>();
-        b.Add(3); Wire.PutU16(b, 1); b.Add(p[3]); b.Add(p[4]);
+        b.Add(3); Wire.PutU16(b, 1); b.Add(0); b.Add(p[4]);
         Wire.PutU32(b, (uint)Math.Max(1, adventureLevel));
         b.AddRange(new byte[7]);
         b.Add(tutorialDone ? (byte)1 : p[24]);
         b.AddRange(new byte[15]);
-        b.AddRange(p.AsSpan(26, rowsEnd - 26).ToArray());
-        b.AddRange(p.AsSpan(rowsEnd, 5 + runes * 4).ToArray());
-        // Mode3 detail block is 17B: drop Mode1's extra 3 leading bytes.
-        b.AddRange(p.AsSpan(block + 3, 17).ToArray());
-        b.Add(p[block + 20]); // skill style
-        b.AddRange(p.AsSpan(skillsAt, 1 + skillCount * 3).ToArray());
-        b.Add(p[tailAt]); // second skill tree count (0 in our Mode1)
+        if (!valid)
+        {
+            // Minimal inspect: id/exp/stats/mask, zero equipment rows,
+            // zero detail suffix, the known skill section duplicated
+            // as both trees, standard tail. Never crash the viewer.
+            b.AddRange(p.AsSpan(26, 107).ToArray()); // id..mask (26..132)
+            b.Add(0); // equipment row count
+            b.AddRange(new byte[4 + 1 + 17 + 1]); // clone/runes/detail/style
+            int skillsAt = p.Length - 22 - (1 + skillCount * 3);
+            if (skillsAt >= 134 && p[skillsAt] == skillCount)
+            {
+                b.AddRange(p.AsSpan(skillsAt, 1 + skillCount * 3).ToArray());
+                b.AddRange(p.AsSpan(skillsAt, 1 + skillCount * 3).ToArray());
+            }
+            else { b.Add(0); b.Add(0); }
+        }
+        else
+        {
+            b.AddRange(p.AsSpan(26, rowsEnd - 26).ToArray());
+            int block = rowsEnd + 5 + runeCount * 4;
+            b.AddRange(p.AsSpan(rowsEnd, 5 + runeCount * 4).ToArray());
+            // Mode3 detail block is 17B: drop Mode1's extra 3 leading bytes.
+            b.AddRange(p.AsSpan(block + 3, 17).ToArray());
+            b.Add(p[block + 20]); // skill style
+            int skillsAt = rowsEnd + suffix;
+            // Both native skill trees carry the learned set; the
+            // reference duplicates tree0 when no second tree exists.
+            b.AddRange(p.AsSpan(skillsAt, 1 + skillCount * 3).ToArray());
+            b.AddRange(p.AsSpan(skillsAt, 1 + skillCount * 3).ToArray());
+        }
         b.Add(petLevel);
         b.AddRange(new byte[17]); Wire.PutU32(b, 0);
         b.AddRange(new byte[8]); Wire.PutU32(b, 0);
@@ -164,15 +181,20 @@ public sealed partial class GameServer
         p.Add(255);
         p.Add(2); Wire.PutU16(p, 100); p.Add(5); Wire.PutU16(p, 200); p.Add(3);
         p.AddRange(new byte[22]);
-        var m3 = Mode3FromMode1(p.ToArray(), 7, 3, true);
+        var m3 = Mode3FromMode1(p.ToArray(), 7, 3, true, 2, 1);
         int rowsEnd = 134 + 123 + 115;
-        bool ok = m3 != null && m3[0] == 3 && m3[3] == 1 && m3[4] == 10
+        bool ok = m3 != null && m3[0] == 3 && m3[3] == 0 && m3[4] == 10
             && BitConverter.ToUInt32(m3, 5) == 7 && m3[16] == 1
             && BitConverter.ToUInt16(m3, 32) == 42
             && BitConverter.ToUInt64(m3, 34) == 123456
             && BitConverter.ToUInt32(m3, 42) == 92
             && m3[32 + (rowsEnd - 26)] == 0x09 // clone title 777 low byte at suffix
-            && m3.Length == 32 + (rowsEnd - 26) + 9 + 17 + 1 + 7 + 1 + 36;
+            && m3.Length == 32 + (rowsEnd - 26) + 9 + 17 + 1 + 7 + 7 + 36;
+        var tinted = new List<byte>(p);
+        tinted.InsertRange(134 + 34, new byte[] { 4, 0, 0, 0 });
+        var m3t = Mode3FromMode1(tinted.ToArray(), 7, 3, true, 2, 1);
+        ok = ok && m3t != null && m3t.Length == m3.Length + 4 &&
+            BitConverter.ToUInt32(m3t, 32 + (rowsEnd + 4 - 26)) == 777;
         return $"character-info-selftest {(ok ? "PASS" : "FAIL")} len={m3?.Length}";
     }
 }

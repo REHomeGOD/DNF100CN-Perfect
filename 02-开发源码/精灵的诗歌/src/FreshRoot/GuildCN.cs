@@ -11,12 +11,15 @@ internal sealed record GuildMember(int Guild=0, int Left=-1, int Login=-1, int S
     int Week=-1, int Points=0, int Month=0, int Monthly=0, int ClaimedMonth=0,
     int Due=0, long LastClear=0, bool SoloGoal=false, string Memo="",
     Dictionary<int,int>? Bought=null, int ScrollDay=-1, int[]? Scrolls=null,
-    long ElixirUntil=0, long ElixirNext=0, int HallDay=-1, Dictionary<int,GuildExpiry>? Timed=null, long Total=0, int Grade=0);
+    long ElixirUntil=0, long ElixirNext=0, int HallDay=-1, Dictionary<int,GuildExpiry>? Timed=null, long Total=0, int Grade=0,
+    int FestDay=-1, int FestDance=0, int FestWeek=-1, int FestDanceWeek=0,
+    int FestRps=0, int FestRpsWins=0, int FestQuestDay=-1);
 internal sealed record GuildExpiry(int Week,int Count);
 internal sealed record GuildGroup(int Id, string Name, int Leader, int Created, string Notice="",
     int Xp=0, int Funds=0, int Crystals=0, int Tier=1, long Promotion=0, int Wins=0,
     string Introduction="", byte JoinMode=0, uint Tags=0,
-    int[]? FacilityLevels=null, long[]? FacilityContracts=null);
+    int[]? FacilityLevels=null, long[]? FacilityContracts=null,
+    int RankMonth=0, int[]? RankLast=null, int RankPrev=0, int RankClears=0);
 // Guild applications/directory ported from hackno0/dnf100-cn-mysql
 // (100CN snapshot 32f1b58), adapted to the local file store. New save
 // fields are optional with defaults, so existing guilds load unchanged:
