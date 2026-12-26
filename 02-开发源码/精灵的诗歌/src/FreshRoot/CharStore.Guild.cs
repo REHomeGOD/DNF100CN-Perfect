@@ -341,6 +341,7 @@ public sealed partial class CharStore
                         b.Groups.Remove(g.Id);
                         foreach(var key in b.Applications!.Where(p=>p.Value.Guild==g.Id).Select(p=>p.Key).ToArray())b.Applications!.Remove(key);
                     }
+                    else b.Groups[g.Id]=SmallGroupDeparted(g,who);
                     m=Exit(m);
                     return Save(owner?"公会已解散，次日早上 6 点后可以重新建会。":"已退出公会，次日早上 6 点后可重新加入。");
                 case GuildAction.Delegate:
@@ -349,7 +350,11 @@ public sealed partial class CharStore
                     var target=_file.Characters.FirstOrDefault(c=>people.Contains(c.Id)&&c.Id!=who&&c.Name==text);
                     if(target==null)return No("请选择本公会的另一名角色。");
                     if(op==GuildAction.Delegate){g=g with {Leader=target.Id};m=m with {Grade=2};}
-                    else b.People[target.Id]=Exit(GuildCN.Roll(b.People[target.Id],now),false);
+                    else
+                    {
+                        b.People[target.Id]=Exit(GuildCN.Roll(b.People[target.Id],now),false);
+                        g=SmallGroupDeparted(g,target.Id);
+                    }
                     return Commit(op==GuildAction.Delegate?$"已转让给 {text}。":$"已移除 {text}。");
                 case GuildAction.Appoint:
                     // C126 appoint grade 2/3/4 (dof100service main):
@@ -359,6 +364,7 @@ public sealed partial class CharStore
                     var appointee=_file.Characters.FirstOrDefault(c=>people.Contains(c.Id)&&c.Id!=who&&c.Name==text);
                     if(appointee==null)return No("请选择本公会的另一名角色。");
                     b.People[appointee.Id]=GuildCN.Roll(b.People[appointee.Id],now) with {Grade=value};
+                    if(value>2)g=SmallGroupDeparted(g,appointee.Id);
                     return Commit($"已任命 {text}。");
                 case GuildAction.Announce:
                     if(!owner||!GuildCN.Line(text,160))return No("只有会长可以发布公告，最多 80 个汉字。");

@@ -94,6 +94,24 @@ public sealed partial class GameServer
             .ToArray();
         bool Blocked(GameSession v)=>v!=s&&_store.BlocksSpeaker(v.Selected!,row);
 
+        if(kind==73)
+        {
+            // Guild small-group chat (dof100service): N1910 fixed
+            // 313B to online group members; linked variant N1911 is
+            // not captured, so links are refused like the reference.
+            var groupIds=_store.GuildSmallGroupChatMembers(row).ToHashSet();
+            if(links!=null||groupIds.Count==0)
+            {
+                await Ack(false);
+                await ActivityTextAsync(stream,s,"当前尚未加入公会小组，无法发送小组聊天。");
+                return true;
+            }
+            var packet=Packets.GuildSmallGroupChat(row.Id,row.Name,text);
+            await Ack(true);
+            foreach(var v in peers.Where(v=>groupIds.Contains(v.Selected!.Id)&&!Blocked(v)))
+                await SendToSessionAsync(v,0,1910,packet,"chat-small-group");
+            return true;
+        }
         if(kind==6)
         {
             var view=_store.GuildFor(row,DateTimeOffset.UtcNow);

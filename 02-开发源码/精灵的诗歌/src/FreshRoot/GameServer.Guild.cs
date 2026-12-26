@@ -64,6 +64,9 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,1819,Packets.GuildHall(view.Group),"guild-hall1819");
         await SendAsync(stream,s,0,1821,new byte[1080],"guild-benefits1821");
         await SendAsync(stream,s,0,1822,new byte[16],"guild-trainer1822");
+        var (groupRows,groupMembers)=_store.GuildSmallGroupsFor(view.Group.Id);
+        await SendAsync(stream,s,0,1912,Packets.GuildSmallGroupList(groupRows),"guild-groups1912");
+        await SendAsync(stream,s,0,1914,Packets.GuildSmallGroupMembers(groupMembers),"guild-group-members1914");
         await SendAsync(stream,s,1,737,GuildApplicationPackets.Details(
             new GuildDirectoryEntry(view.Group,view.Leader,view.Members.Length),
             _store.GuildRank(view.Group.Id)),"guild-detail737");
@@ -420,8 +423,77 @@ public sealed partial class GameServer
         if(result.Message.Length>0)await ActivityFeedbackAsync(stream,s,result.Message);
         return true;
     }
+    // C1774 guild small group action / C1775 info (dof100service
+    // console-v4.2): C1774 is a fixed 118B body, 13B client stack
+    // head, then id/secret/name30/text51/password5/target, action
+    // last. Replies ACK1774, then N1908/N1909 broadcasts to online
+    // guild members; disband re-sends the full N1912/N1914 lists.
+    private async Task<bool> GuildSmallGroupAsync(Stream stream,GameSession s,ushort op,byte[] body)
+    {
+        if(!CurrentPlayer(s)||s.Phase!="Town"||s.Selected is not {} row)
+        {
+            await SendAsync(stream,s,1,op,op==1774
+                ?Packets.GuildSmallGroupResult(0,1):Packets.GuildSmallGroupInfo(null),"guild-group-denied");
+            return true;
+        }
+        var codec=Encoding.GetEncoding(54936);
+        string Fixed(int at,int length)=>codec.GetString(body,at,length).TrimEnd('\0').Trim();
+        if(op==1775)
+        {
+            int groupId=body.Length>=17?BitConverter.ToInt32(body,13):0;
+            await SendAsync(stream,s,1,1775,
+                Packets.GuildSmallGroupInfo(_store.GuildSmallGroupInfo(row,groupId)),"guild-group-info1775");
+            return true;
+        }
+        if(body.Length<118)
+        {
+            await SendAsync(stream,s,1,1774,Packets.GuildSmallGroupResult(0,1),"guild-group-short1774");
+            return true;
+        }
+        int id=BitConverter.ToInt32(body,13);
+        bool secret=body[18]!=0;
+        string name=Fixed(23,30),text=Fixed(53,51),password=Fixed(104,5);
+        int target=BitConverter.ToInt32(body,109);
+        uint action=BitConverter.ToUInt32(body,114);
+        var result=_store.GuildSmallGroupDo(row,action,id,secret,name,text,password,target);
+        await SendAsync(stream,s,1,1774,Packets.GuildSmallGroupResult(action,result.Error),"guild-group1774");
+        if(result.Error!=0)return true;
+        if(action==11)
+        {
+            await SendAsync(stream,s,0,1912,Packets.GuildSmallGroupList(result.Rows),"guild-groups1912");
+            await SendAsync(stream,s,0,1914,Packets.GuildSmallGroupMembers(result.Members),"guild-group-members1914");
+            return true;
+        }
+        var notices=new List<(ushort,byte[])>();
+        if(action==2)
+        {
+            if(result.Changed!=null)
+                notices.Add((1908,Packets.GuildSmallGroupNotice(action,result.Changed)));
+            notices.Add((1912,Packets.GuildSmallGroupList(result.Rows)));
+            notices.Add((1914,Packets.GuildSmallGroupMembers(result.Members)));
+        }
+        else
+        {
+            if(action is >=1 and <=6&&result.Changed!=null)
+                notices.Add((1908,Packets.GuildSmallGroupNotice(action,result.Changed)));
+            int groupId=result.Changed?.Id??id;
+            if(action is 1 or 7 or 8)
+                notices.Add((1909,Packets.GuildSmallGroupMember(groupId,row.Id,
+                    action==1?7u:action,row.Name)));
+            if(action is 9 or 10)
+                notices.Add((1909,Packets.GuildSmallGroupMember(groupId,target,action,result.TargetName)));
+        }
+        var memberIds=_store.GuildFor(row,DateTimeOffset.UtcNow)?.Members
+            .Select(m=>m.Row.Id).ToHashSet()??[];
+        foreach(var member in _online.Values.Distinct()
+            .Where(v=>CurrentPlayer(v)&&v.Selected!=null&&memberIds.Contains(v.Selected.Id)).ToArray())
+            foreach(var (noticeOp,noticeBody) in notices)
+                await SendToSessionAsync(member,0,noticeOp,noticeBody,"guild-group-notice"+noticeOp);
+        return true;
+    }
     private async Task<bool> TryGuildAsync(Stream stream,GameSession s,ushort op,byte[] body)
     {
+        if(op is 1774 or 1775)return await GuildSmallGroupAsync(stream,s,op,body);
         if(op==1762)return await GuildHallActionAsync(stream,s,body);
         if(op==151){await HandleGuildInviteAsync(stream,s,body);return true;}
         if(op==152){await HandleGuildInviteAnswerAsync(stream,s,body);return true;}

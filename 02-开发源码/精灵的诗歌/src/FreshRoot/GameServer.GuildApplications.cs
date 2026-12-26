@@ -255,6 +255,26 @@ public sealed partial class GameServer
             &&GuildCN.HallUpgrade(400001064,3) is {RequiredClass:4,RequiredLevel:2,Funds:500000}
             &&GuildCN.HallUpgrade(400001064,4)==null
             &&GuildCN.HallUpgrade(123,1)==null,"hall-upgrade-tiers");
+        // Small groups (dof100service console-v4.2): packet lengths
+        // and departed cleanup (leader disbands, member leaves).
+        var groupRow=new CharStore.GuildSmallGroupRow(1,true,"夜班","晚上见","会长",7);
+        Check(Packets.GuildSmallGroupResult(1,0).Length==9
+            &&Packets.GuildSmallGroupInfo(groupRow).Length==96
+            &&Packets.GuildSmallGroupInfo(null).Length==96
+            &&Packets.GuildSmallGroupNotice(1,groupRow).Length==136
+            &&Packets.GuildSmallGroupMember(1,8,7,"申请人").Length==45
+            &&Packets.GuildSmallGroupList([groupRow]).Length==1320
+            &&Packets.GuildSmallGroupMembers([(1,7),(1,8)]).Length==12004
+            &&Packets.GuildSmallGroupChat(7,"会长","集合").Length==313,"small-group-packets");
+        var grouped=entry.Group with {SmallGroups=[
+            new GuildSmallGroup(1,"夜班","","",7,[7,8]),
+            new GuildSmallGroup(2,"白班","","",8,[8,9])],NextSmallGroupId=3};
+        var departed=CharStore.SmallGroupDeparted(grouped,8);
+        Check(departed.SmallGroups!.Length==1
+            &&departed.SmallGroups[0].Members.SequenceEqual(new[]{7}),"small-group-departed");
+        var oldSmall=JsonSerializer.Deserialize<GuildGroup>(
+            "{\"Id\":3,\"Name\":\"测试公会\",\"Leader\":7,\"Created\":123}");
+        Check(oldSmall is {SmallGroups:null,NextSmallGroupId:1},"small-group-old-save");
         Check(GuildCN.HallContractOption(1,1) is {Days:7,Funds:21000}
             &&GuildCN.HallContractOption(4,2) is {Days:15,Funds:225000}
             &&GuildCN.HallContractOption(1,3)==null,"hall-contract-options");

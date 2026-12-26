@@ -19,7 +19,12 @@ internal sealed record GuildGroup(int Id, string Name, int Leader, int Created, 
     int Xp=0, int Funds=0, int Crystals=0, int Tier=1, long Promotion=0, int Wins=0,
     string Introduction="", byte JoinMode=0, uint Tags=0,
     int[]? FacilityLevels=null, long[]? FacilityContracts=null,
-    int RankMonth=0, int[]? RankLast=null, int RankPrev=0, int RankClears=0);
+    int RankMonth=0, int[]? RankLast=null, int RankPrev=0, int RankClears=0,
+    GuildSmallGroup[]? SmallGroups=null, int NextSmallGroupId=1);
+// Guild small group (dof100service console-v4.2 LocalGuildSmallGroup):
+// leader is also in Members; private groups carry a 1-4 char password.
+// Optional save fields, old guilds load with no groups.
+internal sealed record GuildSmallGroup(int Id,string Name,string Text,string Password,int Leader,int[] Members);
 // Guild applications/directory ported from hackno0/dnf100-cn-mysql
 // (100CN snapshot 32f1b58), adapted to the local file store. New save
 // fields are optional with defaults, so existing guilds load unchanged:

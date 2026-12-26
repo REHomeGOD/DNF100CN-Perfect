@@ -307,6 +307,55 @@ public static partial class Packets
         var (cls,level)=GuildReform(g);
         w.Write(cls);w.Write(level);
     });
+    // Guild small groups (dof100service console-v4.2
+    // LocalGuildPackets): ACK1774 U8(1)+U32 action+U32 error;
+    // 132B group row; N1908 action+row, N1909 member event 45B,
+    // N1912 fixed 10 rows, N1914 count + fixed 1000 member rows.
+    // Region bytes are the actor server group 0.
+    internal static byte[] GuildSmallGroupResult(uint action,uint error)=>GuildPayload(w=>{
+        w.Write((byte)1);w.Write(action);w.Write(error);});
+    private static void WriteSmallGroupRow(BinaryWriter w,CharStore.GuildSmallGroupRow row)
+    {
+        w.Write((uint)row.Id);w.Write(0);w.Write((byte)0);w.Write((byte)0);
+        w.Write((byte)Math.Min(255,GuildCN.MemberLimit));
+        w.Write((byte)(row.Private?1:0));
+        FixedGuildText(w,row.Name,30);FixedGuildText(w,row.Text,51);
+        FixedGuildText(w,row.LeaderName,31);
+        w.Write((uint)row.Leader);w.Write((byte)0);w.Write(new byte[3]);
+    }
+    internal static byte[] GuildSmallGroupInfo(CharStore.GuildSmallGroupRow? row)=>GuildPayload(w=>{
+        w.Write((byte)1);
+        if(row==null){w.Write(1);w.Write(new byte[91]);return;}
+        w.Write(0);w.Write((uint)row.Id);w.Write((byte)(row.Private?1:0));
+        FixedGuildText(w,row.Name,30);FixedGuildText(w,row.Text,51);
+        w.Write((uint)row.Leader);w.Write((byte)0);
+    });
+    internal static byte[] GuildSmallGroupNotice(uint action,CharStore.GuildSmallGroupRow row)=>GuildPayload(w=>{
+        w.Write(action);WriteSmallGroupRow(w,row);});
+    internal static byte[] GuildSmallGroupMember(int group,int character,uint action,string name)=>GuildPayload(w=>{
+        w.Write((uint)group);w.Write((ushort)0);w.Write((uint)character);
+        w.Write((byte)0);w.Write(action);FixedGuildText(w,name,30);});
+    internal static byte[] GuildSmallGroupList(CharStore.GuildSmallGroupRow[] rows)=>GuildPayload(w=>{
+        foreach(var row in rows.Take(10))WriteSmallGroupRow(w,row);
+        w.Write(new byte[(10-Math.Min(10,rows.Length))*132]);
+    });
+    internal static byte[] GuildSmallGroupMembers((int Group,int Character)[] rows)=>GuildPayload(w=>{
+        w.Write((uint)rows.Length);
+        foreach(var row in rows.Take(1000))
+        {w.Write((uint)row.Group);w.Write((uint)row.Character);w.Write((byte)0);w.Write(new byte[3]);}
+        w.Write(new byte[(1000-Math.Min(1000,rows.Length))*12]);
+    });
+    // N1910 small-group chat: fixed 313B, actor U16 at 4, region at
+    // 9, name fixed 29 at 10, text fixed 255 at 57 (dof capture).
+    internal static byte[] GuildSmallGroupChat(int actor,string name,string text)
+    {
+        var body=new byte[313];
+        BitConverter.GetBytes((ushort)actor).CopyTo(body,4);
+        var codec=Encoding.GetEncoding(54936);
+        codec.GetBytes(GuildTrim(name,29)).CopyTo(body,10);
+        codec.GetBytes(GuildTrim(text,255)).CopyTo(body,57);
+        return body;
+    }
     // ACK348 application accepted / joined.
     internal static byte[] GuildApplied(GuildDirectoryRow row)=>GuildPayload(w=>{
         w.Write((byte)1);w.Write(row.Group.Id);
