@@ -18,9 +18,13 @@ namespace FreshRoot;
 // [邮件] 交易结果（买到/卖掉/寄售成交/寄售到期退回/挂单过期退回）一律写进玩家邮箱（auction.json 里的 mailbox，按角色 Id 索引），并给在线玩家发 noti 99 邮箱提醒。
 public sealed partial class GameServer
 {
-    // MOD-0005: both services are closed in the standalone server. The shared
-    // mailbox, festival ledger and crash recovery must remain available.
-    internal static bool AuctionServicesEnabled => false;
+    // MOD-0005 opened 2026-12-26: ordinary auction + gold consignment use the
+    // native CN100 layouts cross-checked against dof100service console-v4.2
+    // (Docs/Protocols/Auction.md). The automated bot market stays off: it
+    // neither lists stock nor sweeps player listings; the periodic loop only
+    // settles expired lots.
+    internal static bool AuctionServicesEnabled => true;
+    internal static bool AuctionBotEnabled => false;
 
     private async Task PublishAuctionServicesAsync(Stream stream, GameSession s)
     {
@@ -67,7 +71,8 @@ public sealed partial class GameServer
         public long ItemId { get; set; } // 寄售单为 0
         public long Count { get; set; }
         public uint UnitPrice { get; set; } // 金币/个；寄售单不用
-        public uint TotalPrice { get; set; } // 金币；寄售单不用
+        public uint TotalPrice { get; set; } // 金币；寄售单不用。uint.MaxValue = 无一口价
+        public uint OpeningPrice { get; set; } // 起拍价，0 = 不可竞价
         public int Level { get; set; }
         public int Rarity { get; set; } // 0普通 1高级 2稀有 3神器 4史诗 5传说
         public bool IsConsignment { get; set; }
@@ -7198,18 +7203,28 @@ public sealed partial class GameServer
     // Native cmd186 RVA 0x3001340: result, mode U8, total U32, count U16,
     // followed by count raw 0xd0-byte records. Item structure starts at 0x19;
     // item ID at +2 (0x1b), quantity/durability at +7 (0x20).
-    private static void PutListingRecord(List<byte> w, AuctionListing l, long now)
+    // Row layouts (dof console-v4.2 Auction.md): S186 208B bid12/total16/
+    // unit20/hours24/item25; S188 208B bid8/total12/unit200/hours29/item30;
+    // S189 192B bid8/total12/unit188/hours16/item17. Item template at item+2,
+    // quantity at item+7.
+    private static void PutListingRecord(List<byte> w, AuctionListing l, long now, int kind=0)
     {
-        var record = new byte[208];
+        int size=kind==2?192:208;
+        int bidOff=kind==0?12:8, unitOff=kind==0?20:kind==1?200:188;
+        int hoursOff=kind==0?24:kind==1?29:16, itemOff=kind==0?25:kind==1?30:17;
+        var record = new byte[size];
         BitConverter.GetBytes(l.Id).CopyTo(record, 0);
-        // Native ordinary row +0x48c is bid price; FFFFFFFF disables bidding (RVA438b742/438c12f).
-        // Row +0x490 is the total buyout; native partial purchase divides it by stack quantity (RVA438a183).
-        BitConverter.GetBytes(l.IsBot ? uint.MaxValue : l.TopBidPrice>0 ? l.TopBidPrice : l.TotalPrice).CopyTo(record,12);
-        BitConverter.GetBytes(l.IsConsignment ? (uint)l.CeraAmount : l.TotalPrice).CopyTo(record,16);
-        // Keep the unverified optional item attributes zeroed.
-        BitConverter.GetBytes((uint)l.ItemId).CopyTo(record, 0x1b);
-        BitConverter.GetBytes((uint)Math.Clamp(l.Count, 1L, uint.MaxValue)).CopyTo(record, 0x20);
-        if(JadeInventory.IsJade(l.ItemId))JadeInventory.AuctionFields(record,JadeInventory.Validate(l.ItemId,l.RawItem ??= JadeInventory.Create(l.ItemId)));
+        uint bid=l.TopBidPrice>0 ? l.TopBidPrice : l.OpeningPrice>0 ? l.OpeningPrice : uint.MaxValue;
+        BitConverter.GetBytes(bid).CopyTo(record,bidOff);
+        BitConverter.GetBytes(l.IsConsignment ? (uint)l.CeraAmount : l.TotalPrice).CopyTo(record,bidOff+4);
+        uint unit=l.IsConsignment ? (uint)l.CeraAmount
+            : l.TotalPrice==uint.MaxValue ? uint.MaxValue
+            : (uint)Math.Max(1L,l.TotalPrice/Math.Max(1L,l.Count));
+        BitConverter.GetBytes(unit).CopyTo(record,unitOff);
+        record[hoursOff]=(byte)Math.Clamp((l.ExpiresAt-now+3599)/3600,0,255);
+        BitConverter.GetBytes((uint)l.ItemId).CopyTo(record, itemOff+2);
+        BitConverter.GetBytes((uint)Math.Clamp(l.Count, 1L, uint.MaxValue)).CopyTo(record, itemOff+7);
+        if(JadeInventory.IsJade(l.ItemId))JadeInventory.AuctionFields(record,JadeInventory.Validate(l.ItemId,l.RawItem ??= JadeInventory.Create(l.ItemId)),itemOff);
         w.AddRange(record);
     }
 
@@ -7720,173 +7735,170 @@ public sealed partial class GameServer
         v = ((ulong)hi << 32) | lo; return true;
     }
 
-    // ---- op182 询价：回该物品的市场均价（无挂单则回系统价；都无则失败） ----
+    // Gold consignment denominations (dof console-v4.2 LocalGoldAction):
+    // template IDs are selectors, never inventory items.
+    internal static long AuctionGoldAmount(uint tier)=>tier switch
+    {
+        >=2681725 and <=2681734=>(tier-2681724)*1_000_000L,
+        2681735=>20_000_000,2681736=>30_000_000,
+        2683069=>40_000_000,2683070=>50_000_000,2683071=>100_000_000,
+        _=>0
+    };
+    private static uint AuctionGoldTier(ushort category)=>category switch
+    {
+        >=40101 and <=40112=>2681725u+(uint)(category-40101),
+        >=40113 and <=40115=>2683069u+(uint)(category-40113),
+        _=>0
+    };
+
+    // C182 quote: mode0 body 12/13B, mode1 6B, template U32@1.
+    // S182 58B: [1][mode][U32 current][U32 0][6x U32 daily avg][6x U32 daily qty].
     private async Task HandleAuctionAskPriceAsync(Stream stream, GameSession s, byte[] body)
     {
-        if (!CurrentPlayer(s)) { await SendAsync(stream, s, 1, 182, Packets.Fail(20), "auction-ask-price-unauth"); return; }
-        int off = 0;
-        if (!TryParseU32(body, ref off, out uint itemId) || itemId == 0)
-        { await SendAsync(stream, s, 1, 182, Packets.Fail(20), "auction-ask-price-badbody"); return; }
-        var st = await EnsureAuctionStateAsync();
+        byte mode=body.Length>0&&body[0]==1?(byte)1:(byte)0;
+        if (!CurrentPlayer(s) || body.Length==0 || body[0]>1 ||
+            body.Length!=(mode==0?body.Length:6) || (mode==0&&body.Length is not (12 or 13)))
+        { await SendAsync(stream,s,1,182,new byte[]{0,20,0,mode},"auction-ask-price-badbody"); return; }
+        uint itemId=BitConverter.ToUInt32(body,1);
+        var st=await EnsureAuctionStateAsync(); long now=AuctionNow();
+        uint[] prices=new uint[6],volumes=new uint[6]; uint current=0;
         await _auctionLock.WaitAsync();
-        uint avg;
-        try { avg = AverageUnitPrice(st, itemId); }
-        finally { _auctionLock.Release(); }
-        if (avg == 0)
-        {
-            var pool = AuctionBotPool.FirstOrDefault(p => p.ItemId == itemId);
-            if (pool.ItemId == 0) { await SendAsync(stream, s, 1, 182, Packets.Fail(20), "auction-ask-price-nodata"); return; }
-            avg = SystemPriceForItem(itemId, pool.Level, pool.Rarity);
-        }
-        var w = new List<byte> { 1 };
-        Wire.PutU32(w, avg);
-        await SendAsync(stream, s, 1, 182, w.ToArray(), "auction-ask-price");
-        _log.Write($"DIAG auction-ask-price char={s.Selected!.Id} item={itemId} avg={avg}");
-    }
-
-    // ---- op183 上架：itemId==0 为寄售单（[U32 0][U8 dir][U32 gold][U32 cera]），否则为物品上架 ----
-    private async Task HandleAuctionRegisterAsync(Stream stream, GameSession s, byte[] body)
-    {
-        if (!CurrentPlayer(s)) { await SendAsync(stream, s, 1, 183, Packets.Fail(20), "auction-register-unauth"); return; }
-        int off = 0;
-        if (!TryParseU32(body, ref off, out uint itemId))
-        { await SendAsync(stream, s, 1, 183, Packets.Fail(20), "auction-register-badbody"); return; }
-        var st = await EnsureAuctionStateAsync();
-        if (itemId == 0)
-        {
-            await HandleConsignmentRegisterAsync(stream, s, body, off, st);
-            return;
-        }
-        if (!TryParseU32(body, ref off, out uint count) || !TryParseU32(body, ref off, out uint unitPrice) || count == 0 || unitPrice == 0)
-        { await SendAsync(stream, s, 1, 183, Packets.Fail(20), "auction-register-badbody"); return; }
-        // 可交易性校验（硬性要求）：不可交易直接拒绝，不进挂单列表。
-        if (!IsTradeableItem(itemId, out string reason))
-        {
-            _log.Write($"DIAG auction-list-untradeable char={s.Selected!.Id} item={itemId} reason={reason}");
-            await SendAsync(stream, s, 1, 183, Packets.Fail(20), "auction-register-untradeable");
-            return;
-        }
-        ulong quote=(ulong)unitPrice*count;
-        if (quote > uint.MaxValue) { await SendAsync(stream, s, 1, 183, Packets.Fail(20), "auction-register-overflow"); return; }
-        long total=(long)quote;
-        long fee = total / 100 * AuctionListFeePermille / 10; // 上架费 1%
-        if (fee < 1) fee = 1;
-        int charId = s.Selected!.Id;
-        string account = s.Account!;
-        await _auctionLock.WaitAsync();
-        CharRow? afterRemove = null;
-        AuctionListing? listing = null;
         try
         {
-            var row = _store.FindCharacter(charId);
-            var edit=row?.AccountId==account ? CharStore.PlanListing(row,itemId,count,fee) : null;
-            if(edit==null)
+            long start=(now+28800)/86400*86400-28800-5*86400;
+            foreach(var h in st.History.Where(h=>h.At>=start&&h.At<=now&&h.Count>0&&
+                (mode==1?h.Kind=="consign"&&h.ItemId==itemId:h.Kind=="buy"&&h.ItemId==itemId)))
             {
-                await SendAsync(stream,s,1,183,Packets.Fail(20),"auction-register-item-or-fee");
-                return;
+                int day=(int)((h.At-start)/86400); if(day is <0 or >5)continue;
+                long paid=mode==1?h.Cera:h.Gold;
+                prices[day]=(uint)Math.Min(uint.MaxValue,((long)prices[day]*volumes[day]+paid)/(volumes[day]+h.Count));
+                volumes[day]=(uint)Math.Min(uint.MaxValue,volumes[day]+h.Count);
             }
-            var change=BeginAuctionChange(st);
-            var draft=change.Added;
-            var pool = AuctionBotPool.FirstOrDefault(p => p.ItemId == itemId);
-            long now = AuctionNow();
-            listing = new AuctionListing
+            long paidSum=0,qtySum=0;
+            for(int i=0;i<6;i++){paidSum+=(long)prices[i]*volumes[i];qtySum+=volumes[i];}
+            if(qtySum>0)current=(uint)(paidSum/qtySum);
+            else if(mode==1)
+                current=(uint)st.Listings.Where(l=>l.IsConsignment&&l.ItemId==itemId&&l.ExpiresAt>now)
+                    .Select(l=>l.CeraAmount).DefaultIfEmpty(0).Min();
+            else
             {
-                Id = draft.NextId++,
-                SellerCharId = charId,
-                SellerAccount = account,
-                SellerName = edit.Before.Name,
-                ItemId = itemId,
-                Count = count,
-                UnitPrice = unitPrice,
-                TotalPrice = (uint)total,
-                Level = pool.ItemId == 0 ? 1 : pool.Level,
-                Rarity = pool.ItemId == 0 ? 0 : pool.Rarity,
-                ListedAt = now,
-                ExpiresAt = now + AuctionListHours * 3600L,
-            };
+                var asking=st.Listings.Where(l=>!l.IsConsignment&&l.ItemId==itemId&&l.ExpiresAt>now&&l.TotalPrice!=uint.MaxValue)
+                    .Select(l=>l.TotalPrice/Math.Max(1L,l.Count)).DefaultIfEmpty(0).Min();
+                current=(uint)asking;
+                if(current==0)
+                {
+                    var pool=AuctionBotPool.FirstOrDefault(x=>x.ItemId==itemId);
+                    if(pool.ItemId!=0)current=SystemPriceForItem(itemId,pool.Level,pool.Rarity);
+                }
+            }
+        }
+        finally{_auctionLock.Release();}
+        var w=new byte[58]; w[0]=1; w[1]=mode;
+        BitConverter.GetBytes(current).CopyTo(w,2);
+        for(int i=0;i<6;i++){BitConverter.GetBytes(prices[i]).CopyTo(w,10+4*i);BitConverter.GetBytes(volumes[i]).CopyTo(w,34+4*i);}
+        await SendAsync(stream,s,1,182,w,"auction-ask-price");
+        _log.Write($"DIAG auction-ask-price char={s.Selected!.Id} mode={mode} item={itemId} current={current}");
+    }
+
+    // C183 register: mode0 37B [mode][bag][slot U16@2][template@4][qty@8]
+    // [opening@12, FFFFFFFF=none][total@16][unit@20][hours@24];
+    // mode1 28B gold consignment, template=tier selector, total=cera price.
+    private async Task HandleAuctionRegisterAsync(Stream stream, GameSession s, byte[] body)
+    {
+        byte mode=body.Length>0&&body[0]==1?(byte)1:(byte)0;
+        if (!CurrentPlayer(s) || body.Length==0 || body[0]>1 || body.Length!=(mode==0?37:28))
+        { await SendAsync(stream,s,1,183,AuctionBidResponse(mode,false),"auction-register-badbody"); return; }
+        var st=await EnsureAuctionStateAsync();
+        if(mode==1){await HandleConsignmentRegisterAsync(stream,s,body,st);return;}
+        byte bag=body[1]; ushort slot=BitConverter.ToUInt16(body,2);
+        uint itemId=BitConverter.ToUInt32(body,4),count=BitConverter.ToUInt32(body,8);
+        uint openingRaw=BitConverter.ToUInt32(body,12),total=BitConverter.ToUInt32(body,16);
+        uint hours=BitConverter.ToUInt32(body,24);
+        uint opening=openingRaw==uint.MaxValue?0:openingRaw;
+        if(bag!=0||itemId==0||count==0||hours is not (24 or 48)||
+           total==uint.MaxValue&&opening==0||total!=uint.MaxValue&&(total<count||total>int.MaxValue)||
+           opening>int.MaxValue||opening!=0&&total!=uint.MaxValue&&opening>total)
+        { await SendAsync(stream,s,1,183,AuctionBidResponse(mode,false),"auction-register-invalid"); return; }
+        if(!IsTradeableItem(itemId,out string reason))
+        {
+            _log.Write($"DIAG auction-list-untradeable char={s.Selected!.Id} item={itemId} reason={reason}");
+            await SendAsync(stream,s,1,183,AuctionBidResponse(mode,false),"auction-register-untradeable"); return;
+        }
+        long feeBase=total==uint.MaxValue?opening:total;
+        long fee=Math.Max(1,feeBase/100*AuctionListFeePermille/10);
+        int charId=s.Selected!.Id; string account=s.Account!;
+        await _auctionLock.WaitAsync();
+        CharRow? afterRemove=null; AuctionListing? listing=null;
+        try
+        {
+            if(st.Listings.Count(l=>!l.IsConsignment&&l.SellerCharId==charId&&l.ExpiresAt>AuctionNow())>=60)
+            { await SendAsync(stream,s,1,183,AuctionBidResponse(mode,false),"auction-register-limit"); return; }
+            var row=_store.FindCharacter(charId);
+            // The named slot must actually hold this template and quantity.
+            var held=row?.AccountId==account?CharStore.GetInventory(row).FirstOrDefault(i=>i.Slot==slot):default;
+            var edit=held.ItemId==itemId&&held.Count>=count?CharStore.PlanListing(row!,itemId,count,fee):null;
+            if(edit==null)
+            { await SendAsync(stream,s,1,183,AuctionBidResponse(mode,false),"auction-register-item-or-fee"); return; }
+            var change=BeginAuctionChange(st); var draft=change.Added;
+            var pool=AuctionBotPool.FirstOrDefault(x=>x.ItemId==itemId);
+            long now=AuctionNow();
+            listing=new AuctionListing{
+                Id=draft.NextId++,SellerCharId=charId,SellerAccount=account,SellerName=edit.Before.Name,
+                ItemId=itemId,Count=count,OpeningPrice=opening,TotalPrice=total,
+                UnitPrice=total==uint.MaxValue?(uint)Math.Max(1L,opening/count):(uint)Math.Max(1L,total/count),
+                Level=pool.ItemId==0?1:pool.Level,Rarity=pool.ItemId==0?0:pool.Rarity,
+                ListedAt=now,ExpiresAt=now+hours*3600L};
             draft.Listings.Add(listing);
             AddAuctionHistory(draft,charId,"sell",itemId,count,0,0,$"list fee={fee}");
             if(!CommitAuctionChange(st,change,edit))
-            {
-                await SendAsync(stream,s,1,183,Packets.Fail(20),"auction-register-write-failed");
-                return;
-            }
+            { await SendAsync(stream,s,1,183,AuctionBidResponse(mode,false),"auction-register-write-failed"); return; }
             afterRemove=edit.After;
         }
-        finally { _auctionLock.Release(); }
-        RefreshAuctionSelected(s, afterRemove);
-        var w = new List<byte> { 1 };
-        Wire.PutU32(w, (uint)(listing!.Id & 0xFFFFFFFF)); Wire.PutU32(w, (uint)(listing.Id >> 32));
-        await SendAsync(stream, s, 1, 183, w.ToArray(), "auction-register");
+        finally{_auctionLock.Release();}
+        RefreshAuctionSelected(s,afterRemove);
+        await SendAsync(stream,s,1,183,AuctionBidResponse(mode,true),"auction-register");
         await SendItemMain13Async(stream,s);
-        _log.Write($"DIAG auction-listed char={charId} listing={listing.Id} item={itemId} count={count} unit={unitPrice} total={total} fee={fee}");
+        _log.Write($"DIAG auction-listed char={charId} listing={listing!.Id} item={itemId} count={count} opening={opening} total={total} fee={fee}");
     }
 
-    // ---- op183 寄售分支：dir 0=卖金币换点券（存金币），dir 1=花点券买金币（存点券） ----
-    private async Task HandleConsignmentRegisterAsync(Stream stream, GameSession s, byte[] body, int off, AuctionState st)
+    // Gold consignment: seller escrows a denomination of gold, buyer pays cera.
+    private async Task HandleConsignmentRegisterAsync(Stream stream, GameSession s, byte[] body, AuctionState st)
     {
-        if (off + 9 > body.Length) { await SendAsync(stream, s, 1, 183, Packets.Fail(20), "consign-register-badbody"); return; }
-        byte dir = body[off]; off += 1;
-        if (!TryParseU32(body, ref off, out uint goldAmount) || !TryParseU32(body, ref off, out uint ceraAmount))
-        { await SendAsync(stream, s, 1, 183, Packets.Fail(20), "consign-register-badbody"); return; }
-        if (dir > 1 || goldAmount < AuctionConsignmentRate || ceraAmount < 1 || (long)ceraAmount * AuctionConsignmentRate != goldAmount)
-        {
-            _log.Write($"DIAG consign-register-badrate char={s.Selected!.Id} dir={dir} gold={goldAmount} cera={ceraAmount} rate={AuctionConsignmentRate}");
-            await SendAsync(stream, s, 1, 183, Packets.Fail(20), "consign-register-badrate");
-            return;
-        }
-        int charId = s.Selected!.Id;
-        string account = s.Account!;
-        long fee = dir == 0 ? goldAmount / 100 * AuctionConsignFeePermille / 10 : ceraAmount / 100 * AuctionConsignFeePermille / 10;
-        if (fee < 1) fee = 1;
+        uint tier=BitConverter.ToUInt32(body,4),price=BitConverter.ToUInt32(body,16),hours=BitConverter.ToUInt32(body,24);
+        long goldAmount=AuctionGoldAmount(tier);
+        if(body[1]!=0||BitConverter.ToUInt16(body,2)!=0||BitConverter.ToUInt32(body,8)!=1||
+           BitConverter.ToUInt32(body,12)!=uint.MaxValue||BitConverter.ToUInt32(body,20)!=0||
+           goldAmount==0||price==0||price>int.MaxValue||hours is not (24 or 48))
+        { await SendAsync(stream,s,1,183,AuctionBidResponse(1,false),"consign-register-invalid"); return; }
+        int charId=s.Selected!.Id; string account=s.Account!;
+        long fee=Math.Max(1,goldAmount/100*AuctionConsignFeePermille/10);
         await _auctionLock.WaitAsync();
-        CharRow? after = null;
-        AuctionListing? listing = null;
+        CharRow? after=null; AuctionListing? listing=null;
         try
         {
-            var row = _store.FindCharacter(charId);
-            var edit=row?.AccountId==account ? CharStore.AuctionWallet(row,
-                dir==0 ? -(long)goldAmount-fee : 0,dir==1 ? -(long)ceraAmount-fee : 0) : null;
+            if(st.Listings.Count(l=>l.IsConsignment&&l.SellerCharId==charId&&l.ExpiresAt>AuctionNow())>=60)
+            { await SendAsync(stream,s,1,183,AuctionBidResponse(1,false),"consign-register-limit"); return; }
+            var row=_store.FindCharacter(charId);
+            var edit=row?.AccountId==account?CharStore.AuctionWallet(row,-goldAmount-fee,0):null;
             if(edit==null)
-            {
-                await SendAsync(stream,s,1,183,Packets.Fail(20),"consign-register-funds");
-                return;
-            }
-            var change=BeginAuctionChange(st);
-            var draft=change.Added;
-            long now = AuctionNow();
-            listing = new AuctionListing
-            {
-                Id = draft.NextId++,
-                SellerCharId = charId,
-                SellerAccount = account,
-                SellerName = edit.Before.Name,
-                ItemId = 0,
-                Count = 1,
-                IsConsignment = true,
-                ConsignDir = dir,
-                GoldAmount = goldAmount,
-                CeraAmount = ceraAmount,
-                ListedAt = now,
-                ExpiresAt = now + AuctionListHours * 3600L,
-            };
+            { await SendAsync(stream,s,1,183,AuctionBidResponse(1,false),"consign-register-funds"); return; }
+            var change=BeginAuctionChange(st); var draft=change.Added; long now=AuctionNow();
+            listing=new AuctionListing{
+                Id=draft.NextId++,SellerCharId=charId,SellerAccount=account,SellerName=edit.Before.Name,
+                ItemId=tier,Count=1,IsConsignment=true,ConsignDir=0,
+                GoldAmount=goldAmount,CeraAmount=price,UnitPrice=price,TotalPrice=price,
+                ListedAt=now,ExpiresAt=now+hours*3600L};
             draft.Listings.Add(listing);
-            AddAuctionHistory(draft,charId,"consign",0,1,goldAmount,ceraAmount,$"dir={dir} fee={fee}");
+            AddAuctionHistory(draft,charId,"consign",tier,1,goldAmount,price,$"list fee={fee}");
             if(!CommitAuctionChange(st,change,edit))
-            {
-                await SendAsync(stream,s,1,183,Packets.Fail(20),"consign-register-write-failed");
-                return;
-            }
+            { await SendAsync(stream,s,1,183,AuctionBidResponse(1,false),"consign-register-write-failed"); return; }
             after=edit.After;
         }
-        finally { _auctionLock.Release(); }
-        RefreshAuctionSelected(s, after);
-        var w = new List<byte> { 1 };
-        Wire.PutU32(w, (uint)(listing!.Id & 0xFFFFFFFF)); Wire.PutU32(w, (uint)(listing.Id >> 32));
-        await SendAsync(stream, s, 1, 183, w.ToArray(), "consign-register");
-        if(dir==0)await SendItemMain13Async(stream,s);
-        else await SendAsync(stream,s,0,53,Packets.CeraWallet53(CharStore.GetCera(after)),"consign-escrow53");
-        _log.Write($"DIAG consign-listed char={charId} listing={listing.Id} dir={dir} gold={goldAmount} cera={ceraAmount} fee={fee}");
+        finally{_auctionLock.Release();}
+        RefreshAuctionSelected(s,after);
+        await SendAsync(stream,s,1,183,AuctionBidResponse(1,true),"consign-register");
+        await SendItemMain13Async(stream,s);
+        _log.Write($"DIAG consign-listed char={charId} listing={listing!.Id} tier={tier} gold={goldAmount} cera={price} fee={fee}");
     }
 
     // ---- op184 取消挂单（物品退回背包 / 寄售退回金币或点券，走邮件） ----
@@ -7905,7 +7917,7 @@ public sealed partial class GameServer
         try
         {
             var lot=st.Listings.FirstOrDefault(x=>x.Id==listingId && x.IsConsignment==(mode==1) &&
-                x.SellerCharId==charId && x.SellerAccount==account);
+                x.SellerCharId==charId && x.SellerAccount==account && x.TopBidderCharId==0);
             closed=lot==null ? null : PlanAuctionClose(st,[lot],true,AuctionNow(),_store.FindCharacter);
             if(closed==null || !CommitAuctionChange(st,closed.Change,closed.Returns))
             {
@@ -7933,43 +7945,39 @@ public sealed partial class GameServer
             await HandleAuctionQueryAsync(stream,s,query,s.AuctionSearchOpcode);
     }
 
-    // ---- op185 出价（出价金即时托管；被超价时退回；出价 >= 一口价请走 op334 直接购买） ----
+    // C185 17B: [mode][price U32@1][listing U64@5][template U32@13].
+    // Mode0 bid / whole-stack buyout; mode1 gold consignment purchase (cera).
     private async Task HandleAuctionBidAsync(Stream stream, GameSession s, byte[] body)
     {
-        _log.Write($"DIAG auction-bid-probe len={body.Length} hex={Convert.ToHexString(body)}");
-        byte mode = body.Length > 0 && body[0] <= 1 ? body[0] : (byte)0;
-        if (!CurrentPlayer(s)) { await SendAsync(stream, s, 1, 185, AuctionBidResponse(mode, false), "auction-bid-unauth"); return; }
-        if (body.Length != 17 || body[0] > 1)
+        byte mode=body.Length>0&&body[0]<=1?body[0]:(byte)0;
+        if(!CurrentPlayer(s)||body.Length!=17||body[0]>1)
         { await SendAsync(stream,s,1,185,AuctionBidResponse(mode,false),"auction-bid-badbody"); return; }
-        // op185 体格式（探针 2026-12-01 定论，挂单 #9 逐字节核实）：
-        // [U8@0=0][U32@1=价格][U32@5=挂单 ID][U32@9=0][U32@13=物品 ID]
-        int off = 1;
-        if (!TryParseU32(body, ref off, out uint price) || price == 0)
-        { await SendAsync(stream, s, 1, 185, AuctionBidResponse(mode, false), "auction-bid-badbody"); return; }
-        off = 5;
-        if (!TryParseU32(body, ref off, out uint listingId32) || listingId32 == 0)
-        { await SendAsync(stream, s, 1, 185, AuctionBidResponse(mode, false), "auction-bid-badbody"); return; }
-        off = 13;
-        if (!TryParseU32(body, ref off, out uint itemId) || itemId == 0)
-        { await SendAsync(stream, s, 1, 185, AuctionBidResponse(mode, false), "auction-bid-badbody"); return; }
-        ulong listingId = listingId32;
-        var st=await EnsureAuctionStateAsync();
-        int charId=s.Selected!.Id;
-        AuctionTrade? trade;
+        uint price=BitConverter.ToUInt32(body,1),itemId=BitConverter.ToUInt32(body,13);
+        ulong listingId=BitConverter.ToUInt64(body,5);
+        if(price==0||listingId==0||itemId==0)
+        { await SendAsync(stream,s,1,185,AuctionBidResponse(mode,false),"auction-bid-badbody"); return; }
+        var st=await EnsureAuctionStateAsync(); int charId=s.Selected!.Id;
         await _auctionLock.WaitAsync();
+        AuctionTrade? trade=null;
         try
         {
-            var listing=st.Listings.FirstOrDefault(l=>l.Id==listingId && l.ItemId==itemId);
-            var buyer=_store.FindCharacter(charId);
-            trade=listing!=null && buyer!=null && buyer.AccountId==s.Account
-                ? PlanAuctionTrade(st,listing,buyer,listing.Count,price,true,AuctionNow()) : null;
-            if(trade==null || !CommitAuctionChange(st,trade.Change,trade.Payment))
+            var listing=st.Listings.FirstOrDefault(l=>l.Id==listingId&&l.ItemId==itemId&&l.IsConsignment==(mode==1));
+            if(mode==1)
             {
-                await SendAsync(stream,s,1,185,AuctionBidResponse(mode,false),"auction-bid-rejected");return;
+                if(listing==null||listing.ExpiresAt<=AuctionNow()||price!=listing.CeraAmount||
+                   listing.SellerAccount==s.Account)
+                { await SendAsync(stream,s,1,185,AuctionBidResponse(mode,false),"consign-buy-rejected"); return; }
+                await BuyConsignmentAsync(stream,st,listing,charId,s.Account!,s,185);
+                return;
             }
+            var buyer=_store.FindCharacter(charId);
+            trade=listing!=null&&buyer!=null&&buyer.AccountId==s.Account
+                ?PlanAuctionTrade(st,listing,buyer,listing.Count,price,true,AuctionNow()):null;
+            if(trade==null||!CommitAuctionChange(st,trade.Change,trade.Payment))
+            { await SendAsync(stream,s,1,185,AuctionBidResponse(mode,false),"auction-bid-rejected"); return; }
         }
-        finally { _auctionLock.Release(); }
-        RefreshAuctionSelected(s,trade.Payment.After);
+        finally{_auctionLock.Release();}
+        RefreshAuctionSelected(s,trade!.Payment.After);
         await SendAsync(stream,s,1,185,AuctionBidResponse(mode,true),trade.Bought?"auction-bid-buyout":"auction-bid");
         await SendItemMain13Async(stream,s);
         foreach(var target in trade.Change.Added.Mails.Select(m=>m.ToCharId).Distinct())await AlarmMailboxAsync(target);
@@ -7977,11 +7985,11 @@ public sealed partial class GameServer
         _log.Write($"DIAG auction-bid char={charId} listing={listingId} offer={price} bought={trade.Bought}");
     }
 
-    // Native normal auction search carries mode, row offset, candidate template pairs, filters and a 168-byte option block.
-    // RVA43a6d80 / 43b5d74: the offset advances by 60; the UI displays ten rows per page from that cache.
+    // C186 by-item / C187 all. Branch lengths 183+8n / 185 (mode0),
+    // 10+4n / 12 (mode1); the +4 variants seen in this client are accepted too.
     private sealed record AuctionQuery(byte Mode,uint Offset,HashSet<long> Items);
     private static bool TryAuctionQuery(byte[] body,bool byItem,out AuctionQuery query) {
-        query=null;
+        query=null!;
         if(body.Length<5||body[0]>1)return false;
         byte mode=body[0];uint offset=BitConverter.ToUInt32(body,1);
         if(offset>int.MaxValue)return false;
@@ -7989,11 +7997,23 @@ public sealed partial class GameServer
         if(byItem) {
             if(body.Length<10)return false;
             int count=body[7],width=mode==0?8:4;
-            int expected=mode==0?187+width*count:10+width*count;
-            if(count>20||body.Length!=expected)return false;
+            int expected=mode==0?183+width*count:10+width*count;
+            if(count>40||(body.Length!=expected&&body.Length!=expected+4))return false;
             for(int i=0;i<count;i++)ids.Add(BitConverter.ToUInt32(body,10+width*i));
-        } else if(body.Length!=(mode==0?189:12))return false;
-        // A zero candidate is the native all-items sentinel; an empty selection is also unfiltered.
+            if(mode==1&&body.Length>=10)
+            {
+                uint tier=AuctionGoldTier(BitConverter.ToUInt16(body,8));
+                if(tier!=0)ids=new(){tier};
+            }
+        } else {
+            int expected=mode==0?185:12;
+            if(body.Length!=expected&&body.Length!=expected+4)return false;
+            if(mode==1&&body.Length>=7)
+            {
+                uint tier=AuctionGoldTier(BitConverter.ToUInt16(body,5));
+                if(tier!=0)ids.Add(tier);
+            }
+        }
         if(ids.Contains(0))ids.Clear();
         query=new(mode,offset,ids);return true;
     }
@@ -8002,68 +8022,53 @@ public sealed partial class GameServer
     private async Task HandleAuctionQueryAsync(Stream stream,GameSession s,byte[] body,ushort opcode) {
         if(!CurrentPlayer(s)||!TryAuctionQuery(body,opcode==186,out var query)) {
             byte mode=body.Length>0&&body[0]==1?(byte)1:(byte)0;
-            await SendAsync(stream,s,1,opcode,new byte[]{0,20,0,mode},"auction-search-invalid");return;
+            await SendAsync(stream,s,1,186,new byte[]{0,20,0,mode},"auction-search-invalid");return;
         }
+        await ExpireAuctionListingsAsync();
         var st=await EnsureAuctionStateAsync();long now=AuctionNow();List<AuctionListing> list;
         await _auctionLock.WaitAsync();
-        try {list=st.Listings.Where(l=>l.ExpiresAt>now&&!l.IsConsignment&&(query.Items.Count==0||query.Items.Contains(l.ItemId)))
-            .OrderBy(l=>l.UnitPrice).ThenBy(l=>l.Id).ToList();}
+        try {list=st.Listings.Where(l=>l.ExpiresAt>now&&l.IsConsignment==(query.Mode==1)&&(query.Items.Count==0||query.Items.Contains(l.ItemId)))
+            .OrderBy(l=>l.IsConsignment?l.CeraAmount:l.TotalPrice==uint.MaxValue?l.OpeningPrice/Math.Max(1L,l.Count):l.TotalPrice/Math.Max(1L,l.Count))
+            .ThenBy(l=>l.Id).ToList();}
         finally {_auctionLock.Release();}
         var rows=list.Skip((int)query.Offset).Take(60).ToList();
         s.AuctionSearchRequest=(byte[])body.Clone();s.AuctionSearchOpcode=opcode;
-        await SendAsync(stream,s,1,opcode,AuctionSearchResponse(query.Mode,(uint)list.Count,rows,now),"auction-search-result");
-        _log.Write($"DIAG auction-search char={s.Selected.Id} opcode={opcode} mode={query.Mode} offset={query.Offset} candidates={query.Items.Count} total={list.Count} shown={rows.Count}");
+        await SendAsync(stream,s,1,186,AuctionSearchResponse(query.Mode,(uint)list.Count,rows,now),"auction-search-result");
+        _log.Write($"DIAG auction-search char={s.Selected!.Id} opcode={opcode} mode={query.Mode} offset={query.Offset} candidates={query.Items.Count} total={list.Count} shown={rows.Count}");
     }
 
-    // ---- op188 我的挂单 ----
+    // C188 my listings: [mode]; S188 [1][mode][0][count U8] + 208B rows.
     private async Task HandleAuctionMyListingsAsync(Stream stream, GameSession s, byte[] body)
     {
-        if (!CurrentPlayer(s)) { await SendAsync(stream, s, 1, 188, Packets.Fail(20), "auction-my-unauth"); return; }
-        var st = await EnsureAuctionStateAsync();
-        int charId = s.Selected!.Id;
-        long now = AuctionNow();
-        await _auctionLock.WaitAsync();
-        List<AuctionListing> list;
-        try { list = st.Listings.Where(l => l.SellerCharId == charId && l.ExpiresAt > now).OrderByDescending(l => l.ListedAt).ToList(); }
-        finally { _auctionLock.Release(); }
-        var w = new List<byte> { 1 };
-        Wire.PutU32(w, (uint)list.Count);
-        Wire.PutU16(w, (ushort)list.Count);
-        foreach (var l in list) PutListingRecord(w, l, now);
-        await SendAsync(stream, s, 1, 188, w.ToArray(), "auction-my-listings");
+        byte mode=body.Length>0&&body[0]==1?(byte)1:(byte)0;
+        if(!CurrentPlayer(s)||body.Length!=1||body[0]>1)
+        { await SendAsync(stream,s,1,188,new byte[]{0,20,0,mode},"auction-my-badbody"); return; }
+        await ExpireAuctionListingsAsync();
+        var st=await EnsureAuctionStateAsync(); int charId=s.Selected!.Id; long now=AuctionNow();
+        await _auctionLock.WaitAsync(); List<AuctionListing> list;
+        try{list=st.Listings.Where(l=>l.SellerCharId==charId&&l.SellerAccount==s.Account&&l.IsConsignment==(mode==1)&&l.ExpiresAt>now)
+            .OrderBy(l=>l.Id).Take(60).ToList();}
+        finally{_auctionLock.Release();}
+        var w=new List<byte>{1,mode,0,(byte)list.Count};
+        foreach(var l in list)PutListingRecord(w,l,now,1);
+        await SendAsync(stream,s,1,188,w.ToArray(),"auction-my-listings");
     }
 
-    // ---- op189 我的出价 ----
+    // C189 my bids: [mode]; S189 [1][mode][count U16] + 192B rows (leading only).
     private async Task HandleAuctionMyBidsAsync(Stream stream, GameSession s, byte[] body)
     {
-        if (!CurrentPlayer(s)) { await SendAsync(stream, s, 1, 189, Packets.Fail(20), "auction-my-bids-unauth"); return; }
-        var st = await EnsureAuctionStateAsync();
-        int charId = s.Selected!.Id;
-        long now = AuctionNow();
-        await _auctionLock.WaitAsync();
-        List<(AuctionListing L, AuctionBid B)> list;
-        try
-        {
-            list = (from b in st.Bids
-                    where b.BidderCharId == charId && !b.Refunded
-                    join l in st.Listings on b.ListingId equals l.Id
-                    where l.ExpiresAt > now
-                    orderby b.At descending
-                    select (l, b)).ToList();
-        }
-        finally { _auctionLock.Release(); }
-        var w = new List<byte> { 1 };
-        Wire.PutU16(w, (ushort)list.Count);
-        foreach (var (l, b) in list)
-        {
-            Wire.PutU32(w, (uint)(l.Id & 0xFFFFFFFF)); Wire.PutU32(w, (uint)(l.Id >> 32));
-            Wire.PutU32(w, (uint)l.ItemId);
-            Wire.PutU32(w, l.UnitPrice);
-            Wire.PutU32(w, b.Price);
-            Wire.PutU32(w, l.TopBidPrice);
-            Wire.PutU32(w, (uint)Math.Max(0L, l.ExpiresAt - now));
-        }
-        await SendAsync(stream, s, 1, 189, w.ToArray(), "auction-my-bids");
+        byte mode=body.Length>0&&body[0]==1?(byte)1:(byte)0;
+        if(!CurrentPlayer(s)||body.Length!=1||body[0]>1)
+        { await SendAsync(stream,s,1,189,new byte[]{0,20,0,mode},"auction-my-bids-badbody"); return; }
+        await ExpireAuctionListingsAsync();
+        var st=await EnsureAuctionStateAsync(); int charId=s.Selected!.Id; long now=AuctionNow();
+        await _auctionLock.WaitAsync(); List<AuctionListing> list;
+        try{list=mode==1?new():st.Listings.Where(l=>!l.IsConsignment&&l.TopBidderCharId==charId&&
+            l.TopBidderAccount==s.Account&&l.ExpiresAt>now).OrderBy(l=>l.Id).Take(60).ToList();}
+        finally{_auctionLock.Release();}
+        var w=new List<byte>{1,mode}; Wire.PutU16(w,(ushort)list.Count);
+        foreach(var l in list)PutListingRecord(w,l,now,2);
+        await SendAsync(stream,s,1,189,w.ToArray(),"auction-my-bids");
     }
 
     // ---- op190 我的交易历史 ----
@@ -8114,12 +8119,7 @@ public sealed partial class GameServer
             { await SendAsync(stream, s, 1, 334, Packets.Fail(20), "auction-buy-notfound"); return; }
             if (l.SellerCharId == charId && !l.IsBot) { await SendAsync(stream, s, 1, 334, Packets.Fail(20), "auction-buy-own"); return; }
             if (l.IsConsignment)
-            {
-                if(wantCount!=1 || quotedItem!=0 || quotedTotal!=l.CeraAmount)
-                { await SendAsync(stream,s,1,334,Packets.Fail(20),"consign-stale-quote");return; }
-                await BuyConsignmentAsync(stream, st, l, charId, account, s);
-                return;
-            }
+            { await SendAsync(stream,s,1,334,Packets.Fail(20),"consign-use-185"); return; }
             var buyer=_store.FindCharacter(charId);
             var trade=quotedItem==l.ItemId && buyer!=null && buyer.AccountId==account
                 ? PlanAuctionTrade(st,l,buyer,wantCount,quotedTotal,false,AuctionNow()) : null;
@@ -8140,16 +8140,16 @@ public sealed partial class GameServer
     }
 
     // 寄售单成交（调用方须已持有 _auctionLock；金币/点券互换，整单成交）
-    private async Task BuyConsignmentAsync(Stream stream, AuctionState st, AuctionListing l, int buyerCharId, string buyerAccount, GameSession s)
+    private async Task BuyConsignmentAsync(Stream stream, AuctionState st, AuctionListing l, int buyerCharId, string buyerAccount, GameSession s, ushort opcode=185)
     {
         var buyer=_store.FindCharacter(buyerCharId);
         var seller=_store.FindCharacter(l.SellerCharId);
         var edits=buyer?.AccountId==buyerAccount && seller?.AccountId==l.SellerAccount &&
-            l.Count==1 && l.ItemId==0 && l.GoldAmount==l.CeraAmount*AuctionConsignmentRate && l.ExpiresAt>AuctionNow()
+            l.Count==1 && AuctionGoldAmount((uint)l.ItemId)==l.GoldAmount && l.ExpiresAt>AuctionNow()
             ? CharStore.ConsignmentExchange(buyer,seller,l.ConsignDir,l.GoldAmount,l.CeraAmount) : null;
         if(edits==null)
         {
-            await SendAsync(stream,s,1,334,Packets.Fail(20),"consign-buy-funds-or-cap");return;
+            await SendAsync(stream,s,1,opcode,AuctionBidResponse(1,false),"consign-buy-funds-or-cap");return;
         }
         var change=BeginAuctionChange(st,l.Id);
         var draft=change.Added;
@@ -8160,15 +8160,15 @@ public sealed partial class GameServer
             $"你的寄售单已成交，{(soldGold?points:gold)}已存入钱包。挂单费已在挂单时扣除。",0,0,null).Claimed=true;
         QueueAuctionMail(draft,buyerCharId,buyerAccount,"金币寄售行",soldGold?"你买到了金币":"你卖出了金币",
             $"你支付了{(soldGold?points:gold)}，{(soldGold?gold:points)}已存入钱包。",0,0,null).Claimed=true;
-        AddAuctionHistory(draft,l.SellerCharId,"consign",0,1,l.GoldAmount,l.CeraAmount,soldGold?"sold gold":"bought gold");
-        AddAuctionHistory(draft,buyerCharId,"buy",0,1,l.GoldAmount,l.CeraAmount,soldGold?"bought gold":"sold gold");
+        AddAuctionHistory(draft,l.SellerCharId,"consign",l.ItemId,1,l.GoldAmount,l.CeraAmount,soldGold?"sold gold":"bought gold");
+        AddAuctionHistory(draft,buyerCharId,"buy",l.ItemId,1,l.GoldAmount,l.CeraAmount,soldGold?"bought gold":"sold gold");
         if(!CommitAuctionChange(st,change,edits))
         {
-            await SendAsync(stream,s,1,334,Packets.Fail(20),"consign-buy-write-failed");return;
+            await SendAsync(stream,s,1,opcode,AuctionBidResponse(1,false),"consign-buy-write-failed");return;
         }
         RefreshAuctionSelected(s,edits[0].After);
         RefreshAuctionOnline(l.SellerCharId,edits[1].After);
-        await SendAsync(stream,s,1,334,new byte[]{1},"consign-buy-gold");
+        await SendAsync(stream,s,1,opcode,AuctionBidResponse(1,true),"consign-buy-gold");
         await SendItemMain13Async(stream,s);
         await SendAsync(stream,s,0,53,Packets.CeraWallet53(CharStore.GetCera(edits[0].After)),"consign-balance53");
         await AlarmMailboxLockedAsync(st,l.SellerCharId,AuctionNow());
@@ -8380,6 +8380,57 @@ public sealed partial class GameServer
 
     // ================= 机器人 =================
     // StartAuctionBot 由 Program.RunAsync 在建好 GameServer 后调一次；只启动一次。
+    internal static string AuctionSelfTest()
+    {
+        var checks=new List<string>();
+        void Check(bool ok,string name){if(!ok)checks.Add(name);}
+        Check(AuctionServicesEnabled&&!AuctionBotEnabled,"enabled");
+        Check(AuctionGoldAmount(2681725)==1_000_000&&AuctionGoldAmount(2683071)==100_000_000&&AuctionGoldAmount(1)==0,"gold-tiers");
+        Check(AuctionGoldTier(40101)==2681725&&AuctionGoldTier(40115)==2683071,"gold-category");
+        long now=1_800_000_000;
+        var lot=new AuctionListing{Id=9,ItemId=3037,Count=5,OpeningPrice=80,TotalPrice=103,UnitPrice=20,ExpiresAt=now+25*3600};
+        var search=AuctionSearchResponse(0,1,new(){lot},now);
+        Check(search.Length==8+208&&search[8]==9&&BitConverter.ToUInt32(search,8+12)==80&&
+            BitConverter.ToUInt32(search,8+16)==103&&BitConverter.ToUInt32(search,8+20)==20&&
+            search[8+24]==25&&BitConverter.ToUInt32(search,8+27)==3037&&BitConverter.ToUInt32(search,8+32)==5,"s186-row");
+        var mine=new List<byte>{1,0,0,1}; PutListingRecord(mine,lot,now,1);
+        Check(mine.Count==4+208&&BitConverter.ToUInt32(mine.ToArray(),4+8)==80&&
+            BitConverter.ToUInt32(mine.ToArray(),4+200)==20&&mine[4+29]==25&&
+            BitConverter.ToUInt32(mine.ToArray(),4+32)==3037,"s188-row");
+        lot.TopBidPrice=90;
+        var bids=new List<byte>{1,0,1,0}; PutListingRecord(bids,lot,now,2);
+        Check(bids.Count==4+192&&BitConverter.ToUInt32(bids.ToArray(),4+8)==90&&
+            BitConverter.ToUInt32(bids.ToArray(),4+188)==20&&bids[4+16]==25&&
+            BitConverter.ToUInt32(bids.ToArray(),4+19)==3037,"s189-row");
+        Check(TryAuctionQuery(new byte[183],true,out var q1)&&q1.Mode==0,"c186-len");
+        Check(TryAuctionQuery(new byte[185],false,out _),"c187-len");
+        var gold=new byte[12]; gold[0]=1; BitConverter.GetBytes((ushort)40115).CopyTo(gold,5);
+        Check(TryAuctionQuery(gold,false,out var q2)&&q2.Items.Contains(2683071),"c187-gold");
+        return checks.Count==0?"auction-selftest PASS rows=208/208/192 gold=15tiers"
+            :"auction-selftest FAIL "+string.Join(",",checks);
+    }
+
+    // Settle expired lots on demand (search / my listings / my bids).
+    private async Task ExpireAuctionListingsAsync()
+    {
+        var st=await EnsureAuctionStateAsync(); List<int> alarm=new();
+        await _auctionLock.WaitAsync();
+        try
+        {
+            long now=AuctionNow();
+            var expired=st.Listings.Where(l=>l.Id>0&&l.ExpiresAt<=now&&
+                (!l.IsBot||l.TopBidderCharId!=0)&&(l.IsConsignment||l.ItemId>0&&l.Count>0)).ToArray();
+            if(expired.Length==0)return;
+            var closed=PlanAuctionClose(st,expired,false,now,_store.FindCharacter);
+            if(closed==null||!CommitAuctionChange(st,closed.Change,closed.Returns))
+            {_log.Write("DIAG auction-expiry deferred");return;}
+            foreach(var edit in closed.Returns)RefreshAuctionOnline(edit.After.Id,edit.After);
+            alarm.AddRange(closed.Change.Added.Mails.Select(m=>m.ToCharId));
+        }
+        finally{_auctionLock.Release();}
+        foreach(int t in alarm.Distinct())await AlarmMailboxAsync(t);
+    }
+
     public Task StartAuctionBot(CancellationToken ct)
     {
         if (Interlocked.Exchange(ref _auctionBotStarted, 1) != 0) throw new InvalidOperationException("Auction bot already running");
@@ -8417,6 +8468,12 @@ public sealed partial class GameServer
                 foreach(var edit in closed.Returns)RefreshAuctionOnline(edit.After.Id,edit.After);
                 alarmTargets.AddRange(closed.Change.Added.Mails.Select(m=>m.ToCharId));
             }
+            if(!AuctionBotEnabled)
+            {
+                // Player market only: expiry settlement above, no bot stock/sweep.
+            }
+            else
+            {
             // The automated shop stays separate from the character transactions.
             // Publish the sweep, payment mail, stock replacement and budget together.
             var market=st.StageMarket(true);
@@ -8430,6 +8487,7 @@ public sealed partial class GameServer
             {
                 st.PublishMarket(market);
                 alarmTargets.AddRange(paid);
+            }
             }
         }
         finally { _auctionLock.Release(); }

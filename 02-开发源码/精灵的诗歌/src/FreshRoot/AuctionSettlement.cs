@@ -213,23 +213,33 @@ public sealed partial class GameServer
         CharRow buyer,long count,uint price,bool bidRequest,long now)
     {
         if(listing.Id==0 || listing.IsConsignment || listing.ItemId<=0 || listing.ExpiresAt<=now ||
-           (!listing.IsBot && listing.SellerCharId==buyer.Id) ||
-           count is <=0 or >int.MaxValue || count>listing.Count || listing.UnitPrice==0 || price==0 ||
+           (!listing.IsBot && listing.SellerAccount==buyer.AccountId) ||
+           count is <=0 or >int.MaxValue || count>listing.Count || price==0 ||
            (bidRequest && count!=listing.Count) || (listing.TopBidPrice==0)!=(listing.TopBidderCharId==0) ||
            (listing.TopBidderCharId==buyer.Id && listing.TopBidderAccount!=buyer.AccountId))
             return null;
-        long total=(long)listing.UnitPrice*count;
+        bool hasBuyout=listing.TotalPrice!=uint.MaxValue;
+        long paid;
+        bool purchase;
         if(bidRequest)
         {
-            if(total!=listing.TotalPrice || listing.TopBidPrice>=total)return null;
+            if(listing.OpeningPrice==0 || price<listing.OpeningPrice || price<=listing.TopBidPrice ||
+               hasBuyout && price>listing.TotalPrice)return null;
+            purchase=hasBuyout && price==listing.TotalPrice;
+            paid=price;
         }
-        else if(total!=price || listing.TopBidPrice!=0)return null;
-        bool purchase=!bidRequest || price>=listing.TotalPrice;
-        if(!purchase && (listing.IsBot || (listing.TopBidPrice!=0 &&
-            (long)price < listing.TopBidPrice+ (long)AuctionBotMinBidStep)))return null;
+        else
+        {
+            if(!hasBuyout || listing.TopBidPrice!=0)return null;
+            // Partial purchase settles by remaining total (branch rule):
+            // 5 for 103, buy 2 pays 40, remaining 3 stays 63.
+            long quote=count==listing.Count?listing.TotalPrice:listing.TotalPrice/listing.Count*count;
+            if(price!=quote)return null;
+            purchase=true; paid=quote;
+        }
         long held=listing.TopBidderCharId==buyer.Id ? listing.TopBidPrice : 0;
-        long debit=(purchase?total:price)-held;
-        if(debit<=0 || (purchase?total:price)>int.MaxValue)return null;
+        long debit=paid-held;
+        if(debit<=0 || paid>int.MaxValue)return null;
         var edit=CharStore.AuctionWallet(buyer,-debit,0);
         if(edit==null)return null;
 
@@ -248,7 +258,7 @@ public sealed partial class GameServer
             draft.Listings.Add(updated);
             draft.Bids.Add(new AuctionBid{Id=draft.NextId++,ListingId=listing.Id,
                 BidderCharId=buyer.Id,BidderAccount=buyer.AccountId,Price=price,At=now});
-            AddAuctionHistory(draft,buyer.Id,"bid",listing.ItemId,1,price,0,$"listing={listing.Id}");
+            AddAuctionHistory(draft,buyer.Id,"bid",listing.ItemId,listing.Count,price,0,$"listing={listing.Id}");
             return new(change,edit,false);
         }
 
@@ -259,7 +269,7 @@ public sealed partial class GameServer
             try { raw=JadeInventory.Validate(listing.ItemId,raw??JadeInventory.Create(listing.ItemId)); }
             catch(InvalidDataException){ return null; }
         }
-        long fee=total*AuctionDealFeePermille/1000,proceeds=total-fee;
+        long fee=paid*AuctionDealFeePermille/1000,proceeds=paid-fee;
         if(listing.IsBot)
         {
             if(draft.BotGoldPool>long.MaxValue-proceeds)return null;
@@ -268,19 +278,22 @@ public sealed partial class GameServer
         else
         {
             QueueAuctionMail(draft,listing.SellerCharId,listing.SellerAccount,"拍卖行","你的物品已售出",
-                $"你在拍卖行上架的物品 {listing.ItemId}×{count} 已售出，成交价 {total} 金币，扣除 5% 手续费 {fee} 金币，实得 {proceeds} 金币。",
+                $"你在拍卖行上架的物品 {listing.ItemId}×{count} 已售出，成交价 {paid} 金币，扣除 5% 手续费 {fee} 金币，实得 {proceeds} 金币。",
                 proceeds,0,null);
             AddAuctionHistory(draft,listing.SellerCharId,"sell",listing.ItemId,count,proceeds,0,$"listing={listing.Id} fee={fee}");
         }
         QueueAuctionMail(draft,buyer.Id,buyer.AccountId,"拍卖行","你买到了物品",
-            $"你在拍卖行以 {total} 金币买到了物品 {listing.ItemId}×{count}（单价 {listing.UnitPrice} 金币）。请到邮箱领取。",
+            $"你在拍卖行以 {paid} 金币买到了物品 {listing.ItemId}×{count}。请到邮箱领取。",
             0,0,[(listing.ItemId,count)],raw);
-        AddAuctionHistory(draft,buyer.Id,"buy",listing.ItemId,count,total,0,$"listing={listing.Id}");
+        AddAuctionHistory(draft,buyer.Id,"buy",listing.ItemId,count,paid,0,$"listing={listing.Id}");
         if(count<listing.Count)
         {
             var remainder=listing.Copy();
             remainder.Count-=count;
-            remainder.TotalPrice=(uint)Math.Min(uint.MaxValue,(long)remainder.UnitPrice*remainder.Count);
+            remainder.TotalPrice=(uint)(listing.TotalPrice-paid);
+            remainder.UnitPrice=(uint)Math.Max(1L,remainder.TotalPrice/remainder.Count);
+            if(remainder.OpeningPrice!=0)
+                remainder.OpeningPrice=(uint)Math.Max(1L,listing.OpeningPrice*remainder.Count/listing.Count);
             draft.Listings.Add(remainder);
         }
         return new(change,edit,true);
@@ -314,7 +327,7 @@ public sealed partial class GameServer
                 QueueAuctionMail(draft,lot.SellerCharId,lot.SellerAccount,"金币寄售行","寄售"+description,
                     $"寄售单{description}，{amount}已退回邮箱。挂单费不退。",
                     gold?lot.GoldAmount:0,gold?0:lot.CeraAmount,null);
-                AddAuctionHistory(draft,lot.SellerCharId,kind,0,1,lot.GoldAmount,lot.CeraAmount,$"consign {lot.Id}");
+                AddAuctionHistory(draft,lot.SellerCharId,kind,lot.ItemId,1,lot.GoldAmount,lot.CeraAmount,$"consign {lot.Id}");
                 continue;
             }
             if(lot.ItemId<=0)return null;

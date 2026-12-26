@@ -161,12 +161,12 @@ public static class JadeInventory
         return ms.ToArray();
     }
 
-    public static void AuctionFields(byte[] record, byte[] raw)
+    public static void AuctionFields(byte[] record, byte[] raw, int itemOffset=0x19)
     {
-        // Native 208-byte record item begins+0x19; its odd block is item+0x7a (12 bytes).
-        raw.AsSpan(128, 12).CopyTo(record.AsSpan(0x19 + 0x7a));
-        record[0x19 + 6] = raw[10];
-        raw.AsSpan(11, 2).CopyTo(record.AsSpan(0x19 + 0xb));
+        // Native record item begins at itemOffset; its odd block is item+0x7a (12 bytes).
+        raw.AsSpan(128, 12).CopyTo(record.AsSpan(itemOffset + 0x7a));
+        record[itemOffset + 6] = raw[10];
+        raw.AsSpan(11, 2).CopyTo(record.AsSpan(itemOffset + 0xb));
     }
 }
 

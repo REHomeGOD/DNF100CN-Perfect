@@ -125,6 +125,12 @@ public static class Program
 				Console.WriteLine(epicBookTest);
 				return epicBookTest.Contains(" PASS ") ? 0 : 1;
 			}
+			case "auction-selftest":
+			{
+				string auctionTest = GameServer.AuctionSelfTest();
+				Console.WriteLine(auctionTest);
+				return auctionTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "stack-merge-selftest":
 			{
 				string stackTest = CharStore.StackMergeSelfTest();
@@ -352,7 +358,10 @@ public static class Program
 			workers.AddRange(games.Select(listener => game.RunAsync(listener, cts.Token)));
 			// A completed placeholder would immediately stop the server via Task.WhenAny.
 			if (GameServer.AuctionServicesEnabled)
+			{
 				workers.Add(game.StartAuctionBot(cts.Token));
+				log.Write($"auction-services open items=1 consignment=1 bot={(GameServer.AuctionBotEnabled?1:0)}");
+			}
 			else
 				log.Write("auction-services closed items=0 consignment=0 bot=0");
 			var serviceEnded = Task.WhenAny(workers);
