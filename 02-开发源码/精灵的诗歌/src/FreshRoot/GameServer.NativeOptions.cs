@@ -212,7 +212,20 @@ internal sealed record NativeGameOptions
         byte[] message=new byte[(hasMain ? MainSize : 0)+2*PageSize+16];
         var dst=message.AsSpan();
         BinaryPrimitives.WriteInt32LittleEndian(dst,hasMain ? MainSize : 0);
-        if (hasMain) Main!.CopyTo(dst[4..]);
+        if (hasMain)
+        {
+            Main!.CopyTo(dst[4..]);
+            // Partial 0x7fff "unspecified" words (left by the former
+            // all-0x7fff first-login table) leave the matching client
+            // option controls locked -- observed 2026-12-26: chat-window
+            // channel checkboxes would not toggle and guild lines were
+            // filed by the stale filter. Real profiles carry 0 in those
+            // slots, so normalize on send; the client uploads the result
+            // via C197 and it persists.
+            for (int i=4;i+1<4+MainSize;i+=2)
+                if (BinaryPrimitives.ReadUInt16LittleEndian(dst[i..])==0x7fff)
+                    BinaryPrimitives.WriteUInt16LittleEndian(dst[i..],0);
+        }
         int pos=4+(hasMain ? MainSize : 0);
         foreach(byte[]? bytes in new[]{FirstPage,SecondPage})
         {

@@ -71,6 +71,9 @@ public static class Program
 				Console.WriteLine(duelTest);
 				return duelTest.Contains(" PASS ") ? 0 : 1;
 			}
+			case "chat-selftest":
+				Console.WriteLine(GameServer.ChatSelfTest());
+				return 0;
 			case "guild-selftest":
 				Console.WriteLine(GameServer.GuildSelfTest());
 				return 0;

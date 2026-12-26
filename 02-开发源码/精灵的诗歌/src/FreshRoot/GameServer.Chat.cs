@@ -14,8 +14,12 @@ public sealed partial class GameServer
     //   [+ DSTR targetName + U8 server for whisper kinds]
     //   [+ U8 linkCount + count*206B item links for C416].
     // Kinds: 1/38/42/43/68 whisper, 2/9 party, 3 normal, 5 channel,
-    // 6 guild, 8/48/49 area variants, 11/12/61/62/77 megaphone (horn path).
-    // Echoes: area/party/channel N12, guild/whisper N65, linked N356/N357.
+    // 6 guild (4 legacy), 8/48/49 area variants, 11/12/61/62/77 megaphone.
+    // Echoes: area/party/channel/guild N12, whisper N65, linked N356/N357.
+    // Guild must NOT ride N65: that is MESSAGE_OTHER_CHANNEL, so the
+    // client filed guild lines under the channel tab (2026-12-26 report).
+    // Same-client references (hackno0 native chat, dof main) send guild
+    // as N12 mode6 with actor, group, text, speaker name.
     // Previously plain chat fell into the unknown-opcode default with no
     // reply, so the sender never saw their own message in any tab.
     private static readonly Regex ChatItemLabel=new(@"\x7f\x7f\[[^\p{Cc}]+\]\x7f",RegexOptions.CultureInvariant);
@@ -29,14 +33,17 @@ public sealed partial class GameServer
         return labels==linkCount&&!visible.Any(char.IsControl);
     }
 
-    private static byte[] ChatAreaPacket(byte kind,ushort sender,string text,byte[]? links)
+    private static byte[] ChatAreaPacket(byte kind,ushort sender,byte group,string name,string text,byte[]? links)
     {
+        // N12/N356: mode, actor, group, text, [links], speaker name.
+        // The name tail matters cross-area/cross-channel (guild, channel):
+        // the actor is not in the viewer's scene to resolve it from.
         using var ms=new MemoryStream();
         using var w=new BinaryWriter(ms);
-        w.Write(kind);w.Write(sender);w.Write((byte)1);
-        if(links!=null)w.Write(links);
+        w.Write(kind);w.Write(sender);w.Write(group);
         NativeSocialText.Write(w,text,1024,allowDel:links!=null);
-        NativeSocialText.Write(w,"",16);
+        if(links!=null)w.Write(links);
+        NativeSocialText.Write(w,name,30);
         return ms.ToArray();
     }
 
@@ -48,10 +55,10 @@ public sealed partial class GameServer
         if(kind==6){w.Write((byte)0);w.Write((byte)0);}
         NativeSocialText.Write(w,speaker,30);
         w.Write((byte)1);
-        if(links!=null)w.Write(links);
         if(result==0)
         {
             NativeSocialText.Write(w,text,1024,allowDel:links!=null);
+            if(links!=null)w.Write(links);
             NativeSocialText.Write(w,"",16);
             if(kind==38&&links==null)NativeSocialText.Write(w,peer??speaker,30);
         }
@@ -112,7 +119,7 @@ public sealed partial class GameServer
                 await SendToSessionAsync(v,0,1910,packet,"chat-small-group");
             return true;
         }
-        if(kind==6)
+        if(kind is 6 or 4)
         {
             var view=_store.GuildFor(row,DateTimeOffset.UtcNow);
             if(view==null)
@@ -122,10 +129,15 @@ public sealed partial class GameServer
                 return true;
             }
             var memberIds=view.Members.Select(m=>m.Item1.Id).ToHashSet();
-            var packet=ChatNamedPacket(6,0,row.Name,text,links);
+            var packet=ChatAreaPacket(6,(ushort)row.Id,ChannelOp1For(s)[7],row.Name,text,links);
             await Ack(true);
+            int sent=0;
             foreach(var v in peers.Where(v=>memberIds.Contains(v.Selected!.Id)&&!Blocked(v)))
-                await SendToSessionAsync(v,0,(ushort)(links==null?65:357),packet,"chat-guild");
+            {
+                await SendToSessionAsync(v,0,(ushort)(links==null?12:356),packet,"chat-guild");
+                sent++;
+            }
+            _log.Write($"DIAG chat-guild char={row.Id} recipients={sent} linked={links!=null}");
             return true;
         }
         if(whisper)
@@ -155,7 +167,7 @@ public sealed partial class GameServer
             await ActivityTextAsync(stream,s,"当前尚不支持此聊天频道。");
             return true;
         }
-        var area=ChatAreaPacket(kind,(ushort)row.Id,text,links);
+        var area=ChatAreaPacket(kind,(ushort)row.Id,ChannelOp1For(s)[7],row.Name,text,links);
         await Ack(true);
         foreach(var v in peers)
         {
@@ -169,5 +181,24 @@ public sealed partial class GameServer
             if(inScope)await SendToSessionAsync(v,0,(ushort)(links==null?12:356),area,"chat-area"+kind);
         }
         return true;
+    }
+
+    internal static string ChatSelfTest()
+    {
+        var guild=ChatAreaPacket(6,7,1,"会长","集合",null);
+        bool ok=guild[0]==6&&BitConverter.ToUInt16(guild,1)==7&&guild[3]==1;
+        int at=4;
+        ok&=NativeSocialText.Read(guild,ref at,1024,out string text)&&text=="集合";
+        ok&=NativeSocialText.Read(guild,ref at,30,out string name)&&name=="会长"&&at==guild.Length;
+        var links=new byte[207];links[0]=1;
+        var linked=ChatAreaPacket(6,7,1,"会长","看装备",links);
+        at=4;
+        ok&=NativeSocialText.Read(linked,ref at,1024,out string ltext)&&ltext=="看装备";
+        ok&=linked[at]==1&&at+207+4<linked.Length;
+        at+=207;
+        ok&=NativeSocialText.Read(linked,ref at,30,out string lname)&&lname=="会长"&&at==linked.Length;
+        var named=ChatNamedPacket(1,0,"甲","hi",links);
+        ok&=named[0]==1;
+        return ok?"chat-selftest PASS guild-n12 linked-order":"chat-selftest FAIL";
     }
 }
