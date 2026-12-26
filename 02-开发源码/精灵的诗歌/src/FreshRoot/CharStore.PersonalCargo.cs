@@ -15,6 +15,20 @@ public sealed partial class CharStore {
       (!raidExpired || !RaidWeeklyItem(n![1]!.GetValue<long>()))).Select(n=>(n![0]!.GetValue<int>(),n[1]!.GetValue<long>(),n[2]!.GetValue<long>())).ToList();
  }
  public (CharRow Row,int Slot) MovePersonalCargo(CharRow expected,bool deposit,int sourceSlot,int targetSlot,uint count,long expectedItem){var plan=PlanPersonalCargo(expected,deposit,sourceSlot,targetSlot,count,expectedItem);return(plan.State==null?null:CommitCharacterState(expected,plan.State),plan.Slot);}
+ private static bool CrossedInventoryReset(DateTimeOffset started,DateTimeOffset ended,
+  List<(int Slot,long ItemId,long Count)> bag,List<(int Slot,long ItemId,long Count)> cargo=null){
+  if(FatigueDay(started)==FatigueDay(ended))return false;
+  bool month=CashShopMonth(started)!=CashShopMonth(ended);
+  bool monday=ShopWeek(started)!=ShopWeek(ended);
+  bool thursday=DungeonCountsWeek(started)!=DungeonCountsWeek(ended);
+  bool saturday=RaidTicketWeek(started)!=RaidTicketWeek(ended);
+  bool Affected(long id)=>DailyShopItem(id) || (month && MonthlyCashItem(id)) ||
+   (monday && MondayCashItem(id)) || (thursday && (id==SpiritStone || SpecialWeekly(id))) ||
+   (saturday && RaidWeeklyItem(id));
+  foreach(var entry in bag)if(Affected(entry.ItemId))return true;
+  if(cargo!=null)foreach(var entry in cargo)if(Affected(entry.ItemId))return true;
+  return false;
+ }
  private (string State,int Slot) PlanPersonalCargo(CharRow expected,bool deposit,int sourceSlot,int targetSlot,uint count,long expectedItem,int capacity=-1){
   if(expected==null||count==0||count>StackCapacity(expectedItem))return(null,0);
   var transferStarted=DateTimeOffset.UtcNow;

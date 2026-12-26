@@ -8,6 +8,21 @@ public static class PastQuests
 {
     public sealed record Definition(uint Id,int Level,string Job,int Grow,int Awakening,bool Epic,uint Parent,uint[] Children,uint[][] Required,uint[] Collisions,int[][] Targets,int[][] NonTargets,int[][] Answers);
     private static readonly Lazy<Definition[]> Data=new(()=>{using var s=typeof(PastQuests).Assembly.GetManifestResourceStream("FreshRoot.past-quests.json");return JsonSerializer.Deserialize<Definition[]>(s);});
+    // Preserve the first match for acceptance, even if an imported table repeats an ID.
+    private static readonly Lazy<Dictionary<uint,Definition>> ById = new(() =>
+    {
+        var index = new Dictionary<uint,Definition>(Data.Value.Length);
+        foreach (var q in Data.Value) index.TryAdd(q.Id,q);
+        return index;
+    });
+    private static Dictionary<uint,Definition> UniqueDefinitions()
+    {
+        var index = ById.Value;
+        // Planning and retention require unique IDs. Keep ToDictionary's duplicate-key error.
+        return index.Count == Data.Value.Length ? index : Data.Value.ToDictionary(q=>q.Id);
+    }
+    private static readonly Lazy<Definition[]> AnswerQuests = new(() =>
+        Data.Value.Where(d=>d.Answers?.Length!=0).ToArray());
     private static readonly string[] Jobs={"swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter","at mage","demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"};
     private static bool CharacterMatches(Definition q,CharRow row)
     {
@@ -20,21 +35,20 @@ public static class PastQuests
         QuestCatalog.NorthmyreChoice(q.Id) ? QuestCatalog.CharacterEligible(row,q.Id) : CharacterMatches(q,row);
     public static bool CanAcceptKnownQuest(CharRow row,uint id)
     {
-        var q=Data.Value.FirstOrDefault(q=>q.Id==id);
-        if(q==null)return true;
+        if(!ById.Value.TryGetValue(id,out var q))return true;
         var flags=CharStore.GetCompletedQuests(row).ToHashSet();
         return q.Level<=row.Level&&MatchesForPlay(q,row)&&!q.Collisions.Any(flags.Contains)&&
-            !q.Answers.Any(a=>a.Length==2&&Data.Value.Any(d=>flags.Contains(d.Id)&&d.Answers.Any(b=>b.Length==2&&a[0]==b[0]&&a[1]!=b[1])));
+            !q.Answers.Any(a=>a.Length==2&&AnswerQuests.Value.Any(d=>flags.Contains(d.Id)&&d.Answers.Any(b=>b.Length==2&&a[0]==b[0]&&a[1]!=b[1])));
     }
     public static uint[] RetainedActive(CharRow row,IEnumerable<uint> completed)
     {
-        var flags=completed.ToHashSet();var all=Data.Value.ToDictionary(q=>q.Id);
+        var flags=completed.ToHashSet();var all=UniqueDefinitions();
         return CharStore.GetAcceptedQuests(row).Where(id=>!flags.Contains(id)&&(!all.TryGetValue(id,out var q)||(MatchesForPlay(q,row)&&!q.Collisions.Any(flags.Contains)&&
-            !q.Answers.Any(a=>a.Length==2&&Data.Value.Any(d=>flags.Contains(d.Id)&&d.Answers.Any(b=>b.Length==2&&a[0]==b[0]&&a[1]!=b[1])))))).Distinct().ToArray();
+            !q.Answers.Any(a=>a.Length==2&&AnswerQuests.Value.Any(d=>flags.Contains(d.Id)&&d.Answers.Any(b=>b.Length==2&&a[0]==b[0]&&a[1]!=b[1])))))).Distinct().ToArray();
     }
     public static uint[] Plan(CharRow row)
     {
-        var before=CharStore.GetCompletedQuests(row).ToHashSet();var flags=before.ToHashSet();var active=CharStore.GetAcceptedQuests(row).ToHashSet();var all=Data.Value.ToDictionary(d=>d.Id);
+        var before=CharStore.GetCompletedQuests(row).ToHashSet();var flags=before.ToHashSet();var active=CharStore.GetAcceptedQuests(row).ToHashSet();var all=UniqueDefinitions();
         bool Match(Definition q) => q.Level < row.Level && !LevelStory.ExcludedFromSkip(q.Id)
             && QuestCatalog.Awakening(q.Id) == 0 && MatchesForPlay(q,row)
             && BladeSongRestrictions.CanAcceptQuest(row,q.Id);

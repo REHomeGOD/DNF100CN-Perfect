@@ -36,6 +36,22 @@ public sealed partial class CharStore
         return (count,entry,root[RubyWeeklyKey] is JsonValue v && v.TryGetValue<int>(out int w) && w==week);
     }
 
+    // 同一角色的周记录只解析一次。攻坚无翻牌且活动关闭时也有终局戳，
+    // 它只能阻止稍后 C46 补记，不能作为周任务的通关次数。
+    internal static (int Daily,int Weekly,int Miang,int Raids,long Entry,bool Ruby)
+        WeeklyRecord(CharRow row,int week)
+    {
+        if (!row.StateJson.Contains("weekly_mission_",StringComparison.Ordinal) &&
+            !row.StateJson.Contains(FestivalRaidEntry,StringComparison.Ordinal)) return default;
+        var root=JsonNode.Parse(row.StateJson)!.AsObject();
+        var (daily,weekly)=WeeklyReceipts(root,week);
+        var (raids,entry)=RaidWeekProgress(root,week);
+        if (root[FestivalRaidEntry] is JsonArray {Count:3} last && last[0] is JsonValue id &&
+            id.TryGetValue<long>(out long saved)) entry=Math.Max(entry,saved);
+        bool ruby=root[RubyWeeklyKey] is JsonValue v && v.TryGetValue<int>(out int stamp) && stamp==week;
+        return (daily,weekly,MiangWeeklyTotal(root,week),raids,entry,ruby);
+    }
+
     private bool CreditRaidWeek(GameSession s,CharRow row,JsonObject root,DateTimeOffset now,int week)
     {
         if(PostgresUp || week<=0 || week!=FestivalRules.ThursdayWeek(now) || !ActivitySwitches.Enabled(2615) ||
@@ -133,6 +149,48 @@ public sealed partial class GameServer
             FestivalRules.WeeklyMissions.Where(q=>Counts[q.Id-1]>=q.Goal).Sum(q=>q.Points));
     }
 
+    private static bool MergeWeeklyReceipts(CharRow source,int week,int[] counts,ref WeeklyFacts book,
+        ref bool changed,out long raidEntry)
+    {
+        var (d,k,wins,raidWins,entry,ruby)=CharStore.WeeklyRecord(source,week);
+        raidEntry=entry;
+        var known = book.Receipts.GetValueOrDefault(source.Id) ?? [0,0];
+        if (known.Length != 2 || known[0] < 0 || known[1] < 0) return false;
+        if (d > known[0] || k > known[1])
+        {
+            counts[0] = Math.Min(FestivalRules.WeeklyMissions[0].Goal,counts[0]+Math.Max(0,d-known[0]));
+            counts[1] = Math.Min(FestivalRules.WeeklyMissions[1].Goal,counts[1]+Math.Max(0,k-known[1]));
+            book = book with { Receipts = new(book.Receipts)
+                { [source.Id] = [Math.Max(d,known[0]),Math.Max(k,known[1])] } };
+            changed = true;
+        }
+        // The final Miang kill is durable before C46. Both login and C46
+        // consume only the difference for this character and this week.
+        int seen=book.MiangReceipts?.GetValueOrDefault(source.Id)??0;
+        if (seen>=0 && wins>seen)
+        {
+            counts[5]=Math.Min(FestivalRules.WeeklyMissions[5].Goal,counts[5]+wins-seen);
+            book=book with { MiangReceipts=new Dictionary<int,int>(book.MiangReceipts??new())
+                { [source.Id]=wins } };
+            changed=true;
+        }
+        int raidSeen=book.RaidReceipts?.GetValueOrDefault(source.Id)??0;
+        if(raidSeen>=0 && raidWins>raidSeen)
+        {
+            counts[2]=Math.Min(FestivalRules.WeeklyMissions[2].Goal,counts[2]+raidWins-raidSeen);
+            book=book with {RaidReceipts=new Dictionary<int,int>(book.RaidReceipts??new())
+                { [source.Id]=raidWins }};
+            changed=true;
+        }
+        if(ruby && counts[6]<FestivalRules.WeeklyMissions[6].Goal)
+        {
+            // The native Ruby mission requires a single real floor, regardless of character.
+            counts[6]=1;
+            changed=true;
+        }
+        return true;
+    }
+
     private enum WeekEvent { Login, Clear, Receipt }
 
     private int ActiveMissionWeek() => VisibleTogether(2615)
@@ -165,44 +223,17 @@ public sealed partial class GameServer
             int[] counts = [..book.Counts];
             bool changed = false;
 
-            // Reconcile increasing totals instead of replaying a callback.
-            // Login recovers an award committed just before disconnection.
-            var (d,k) = CharStore.WeeklyReceipts(active,week);
-            var known = book.Receipts.GetValueOrDefault(row.Id) ?? [0,0];
-            if (known.Length != 2 || known[0] < 0 || known[1] < 0) return;
-            if (d > known[0] || k > known[1])
+            // 特殊奖励和通关先存角色。断线后改选同账号另一角色，也应补齐
+            // 本周已实收的差额。未领取的翻牌没有回执，不能由登录产生。
+            if (!MergeWeeklyReceipts(active,week,counts,ref book,ref changed,out long raidEntry)) return;
+            if (action==WeekEvent.Login)
             {
-                counts[0] = Math.Min(FestivalRules.WeeklyMissions[0].Goal,counts[0]+Math.Max(0,d-known[0]));
-                counts[1] = Math.Min(FestivalRules.WeeklyMissions[1].Goal,counts[1]+Math.Max(0,k-known[1]));
-                book = book with { Receipts = new(book.Receipts)
-                    { [row.Id] = [Math.Max(d,known[0]),Math.Max(k,known[1])] } };
-                changed = true;
-            }
-            // The final Miang kill is durable before C46. Both login and C46
-            // consume only the difference for this character and this week.
-            int wins=CharStore.MiangWeeklyTotal(active,week);
-            int seen=book.MiangReceipts?.GetValueOrDefault(row.Id)??0;
-            if (seen>=0 && wins>seen)
-            {
-                counts[5]=Math.Min(FestivalRules.WeeklyMissions[5].Goal,counts[5]+wins-seen);
-                book=book with { MiangReceipts=new Dictionary<int,int>(book.MiangReceipts??new())
-                    { [row.Id]=wins } };
-                changed=true;
-            }
-            var (raidWins,raidEntry,ruby)=CharStore.WeeklyCompletions(active,week);
-            int raidSeen=book.RaidReceipts?.GetValueOrDefault(row.Id)??0;
-            if(raidSeen>=0 && raidWins>raidSeen)
-            {
-                counts[2]=Math.Min(FestivalRules.WeeklyMissions[2].Goal,counts[2]+raidWins-raidSeen);
-                book=book with {RaidReceipts=new Dictionary<int,int>(book.RaidReceipts??new())
-                    { [row.Id]=raidWins }};
-                changed=true;
-            }
-            if(ruby && counts[6]<FestivalRules.WeeklyMissions[6].Goal)
-            {
-                // The native Ruby mission requires a single real floor, regardless of character.
-                counts[6]=1;
-                changed=true;
+                foreach (var source in s.Roster)
+                {
+                    if (source.AccountId!=active.AccountId || source.Id<=0 || source.Id==active.Id ||
+                        !source.StateJson.Contains("weekly_mission_",StringComparison.Ordinal)) continue;
+                    MergeWeeklyReceipts(source,week,counts,ref book,ref changed,out _);
+                }
             }
             bool newLogin = action==WeekEvent.Login && book.LastLogin<day;
             bool newClear = clear && book.LastClear.GetValueOrDefault(row.Id)<entered;
@@ -211,7 +242,7 @@ public sealed partial class GameServer
                 if (counts[q.Id-1] >= q.Goal) continue;
                 bool eligible = q.Id switch
                 {
-                    3 => newClear && raid && raidEntry!=entered && !CharStore.RaidProgressSaved(s),
+                    3 => newClear && raid && raidEntry<entered && !CharStore.RaidProgressSaved(s),
                     4 => newClear && proper,
                     5 => newClear && !recommendedBooked && q.Ids.Contains(s.DungeonId),
                     6 or 7 => false, // reconciled above, including recovery after a disconnect
@@ -230,7 +261,10 @@ public sealed partial class GameServer
                 if (!CommitAuctionChange(state,change))
                     _log.Write($"weekly-mission-save-failed char={row.Id} action={action}");
             }
-            else if (action!=WeekEvent.Login) return;
+            // 推荐图第 4、5 项已由 ApplyRecommendedTasks03 连同游标落盘。
+            // 只有本角色本次入场戳匹配时补发 N2110，不重写进度或重复计分。
+            else if (action!=WeekEvent.Login && !(clear && recommendedBooked &&
+                book.LastClear.GetValueOrDefault(row.Id)==entered)) return;
         }
         finally { _auctionLock.Release(); }
         if (s.Stream is {} stream) await PublishWeeklyAsync(stream,s);

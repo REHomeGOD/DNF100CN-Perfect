@@ -174,11 +174,10 @@ public sealed partial class GameServer
 
     // 调用方持有账号账本锁。邮件、领取次数、去重时间戳在同一次提交中保存。
     private bool DeliverJuiceMaterials03(AuctionState draft,CharRow row,PlayTime prior,long from,
-        DateTimeOffset now,long revision)
+        DateTimeOffset now,ActivityControl.Snapshot settings)
     {
-        var settings=Activities.Read();
-        if (settings.Revision!=revision ||
-            !OnlineWelfare03.MachineAvailable(settings,now) ||
+        // 沿用采样时的开关，调用方提交前逐项核对是否有中断。
+        if (!OnlineWelfare03.MachineAvailable(settings,now) ||
             !draft.Festivals.TryGetValue(row.AccountId,out var progress)) return false;
         long until=now.ToUnixTimeMilliseconds();
         long first=Math.Max(prior.Through,from);

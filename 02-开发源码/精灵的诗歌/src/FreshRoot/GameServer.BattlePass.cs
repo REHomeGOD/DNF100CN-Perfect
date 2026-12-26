@@ -13,7 +13,9 @@ public sealed partial class GameServer
     private bool SaveBattlePass(GameSession s,CharStore.BattlePassState state,IReadOnlyList<(int Item,int Count)> grants=null,int consumeSlot=-1,int ceraCost=0){var saved=_store.SaveBattlePass(s.Selected,state,grants,consumeSlot,ceraCost);if(saved==null)return false;ApplyTicketRow(s,saved);return true;}
 
     private static bool ActivateBattlePass(CharStore.BattlePassState st,bool deluxe){
-        if(deluxe?st.LuxuryPurchased:st.Premium)return false;
+        // CN100 chn_explain_490705043. An existing premium account can
+        // upgrade only below pass level 50. Keep unused contracts intact.
+        if (st.LuxuryPurchased || st.Premium && (!deluxe || st.Level >= 50)) return false;
         st.Premium=true;
         if(deluxe){st.LuxuryPurchased=true;if(st.Level<50){st.Level=50;st.Experience=0;}}
         return true;
@@ -40,6 +42,8 @@ public sealed partial class GameServer
             await SendAsync(stream,s,1,64,Packets.CashShopRejected(20,commodity),"battlepass-purchase-rejected64");
             await SendAsync(stream,s,0,53,Packets.CeraWallet53(s.Selected==null?0:CharStore.GetCera(s.Selected)),"battlepass-wallet53");return true;
         }
+        // 同一笔扣款还计入了消费经验。首个窗口就展示已落盘的等级和剩余经验。
+        st=_store.GetBattlePass(s.Account);
         await SendAsync(stream,s,1,64,Packets.CashShopPurchased(commodity,0,0),"battlepass-purchased64");
         await SendAsync(stream,s,0,53,Packets.CeraWallet53(CharStore.GetCera(s.Selected)),"battlepass-wallet53");
         await SendBattlePassProjectionAsync(stream,s,st);
@@ -81,7 +85,8 @@ public sealed partial class GameServer
     private static byte[] BattlePassRewardsBody(CharStore.BattlePassState st)
         => (byte[])st.Claimed.Clone();
 
-    private async Task SendBattlePassProjectionAsync(Stream stream, GameSession s, CharStore.BattlePassState st)
+    private async Task SendBattlePassProjectionAsync(Stream stream, GameSession s, CharStore.BattlePassState st,
+        bool syncCommunity=false)
     {
         await SendAsync(stream, s, 0, 1850, BattlePassPassBody(st), "battlepass-pass1850");
         await SendAsync(stream, s, 0, 1851, BattlePassMissionsBody(st), "battlepass-missions1851");
@@ -90,10 +95,14 @@ public sealed partial class GameServer
         {
             bool first=s.BattlePassView is not {} shown || shown.Character!=row.Id || shown.Day!=st.Day;
             s.BattlePassView=(row.Id,st.Day,st.Revision);
+            // N1850～1852 不含助力。进城、当日首次投影和社交请求均同步已保存的账号状态。
+            if ((first || syncCommunity) && CurrentPlayer(s) && s.Phase=="Town" && BattlePassOpen() &&
+                st.Day==BattlePassDayNow() && st.CommunityCount is >=0 and <=20 && st.CommunityClaimed<=7)
+                await SendAsync(stream,s,0,1863,BattlePassCommunityBody(st),"battlepass-community1863");
             if (first && CurrentPlayer(s) && s.Phase=="Town" && BattlePassOpen())
             {
                 if (st.Daily.FirstOrDefault(m=>m.Id==14 && !m.Claimed && !m.Ready) is {} contribution)
-                    await ActivityTextAsync(stream,s,$"探险记 · 公会贡献度 {contribution.Count}/150，单人通关推荐地下城每次计 10 点，不需要加入公会。");
+                    await ActivityTextAsync(stream,s,$"探险记 · 公会贡献度 {contribution.Count}/150，获得公会贡献可累计。未入会也可单人通关推荐地下城，每次计 10 点。");
                 if (st.Daily.Any(m=>m.Id==19 && !m.Claimed && !m.Ready))
                     await ActivityTextAsync(stream,s,"探险记 · 进入公会大厅也可单人完成。解锁赫顿玛尔后，从城镇走进月光酒馆即可。");
                 if (!Activities.Enabled(NeoDimensionCN.Event))
@@ -171,6 +180,9 @@ public sealed partial class GameServer
             long di=(day-st.AnchorDay)%cat.Daily.Length;
             if (di<0) di+=cat.Daily.Length;
             st.Daily=BattlePassRows(cat.Daily[(int)di]);
+            st.CommunitySent=false;
+            st.CommunityCount=0;
+            st.CommunityClaimed=0;
             st.Day=day;
             changed=true;
         }
@@ -222,6 +234,14 @@ public sealed partial class GameServer
     // ---- 经验/升级 ----
     // 与 S100 的 GainExperience 相同：经验攒够当前等级所需就升一级并扣掉，
     // 直到不够或到 100 级。Exp 表是“离开该等级所需经验”，100 级为 0。
+    internal static void ApplyCashPassExperience(CharStore.BattlePassState pass,long spent)
+    {
+        BattlePassRefresh(pass);
+        int earned=(int)Math.Min(int.MaxValue,spent*BattlePassCatalog.Value.CeraConsumptionPercent/100);
+        BattlePassGainExperience(pass,earned);
+        if (pass.Experience<0) throw new InvalidDataException("探险记经验超出存储范围。");
+    }
+
     private static void BattlePassGainExperience(CharStore.BattlePassState st, int earned)
     {
         long exp = (long)st.Experience + earned;
@@ -252,7 +272,7 @@ public sealed partial class GameServer
             return;
         }
         if(recovered)await SendItemMain13Async(stream,s);
-        await SendBattlePassProjectionAsync(stream, s, st);
+        await SendBattlePassProjectionAsync(stream, s, st, syncCommunity:true);
         _log.Write($"DIAG battlepass-publish account={s.Account} char={s.Selected.Id} level={st.Level} exp={st.Experience} premium={st.Premium}");
     }
 
@@ -467,42 +487,112 @@ public sealed partial class GameServer
     // ---- C2S 1772 社区请求 ----
     private async Task HandleBattlePassCommunityAsync(Stream stream, GameSession s, byte[] body)
     {
-        if (s.Phase != "Town" || !CurrentPlayer(s)||!BattlePassOpen())
+        if (!CurrentPlayer(s)) return;
+        if (s.Phase!="Town" || !BattlePassOpen())
         {
-            _log.Write($"DIAG battlepass-community-reject phase={s.Phase} account={s.Account ?? "-"} body={body.Length}");
+            await SendAsync(stream,s,1,1772,Packets.Fail(20),"battlepass-community-unavailable");
+            await ActivityFeedbackAsync(stream,s,s.Phase!="Town"
+                ? "探险记 · 请回城后再操作助力。" : "探险记 · 活动未开启。");
             return;
         }
         // 体 15 = 13 字节前缀 + 2 字节。
         if (body.Length != 15)
         {
-            _log.Write($"DIAG battlepass-community-badbody account={s.Account} len={body.Length} hex={Convert.ToHexString(body)}");
+            await SendAsync(stream,s,1,1772,Packets.Fail(20),"battlepass-community-badbody");
             return;
         }
-        byte[] payload = body.AsSpan(13, 2).ToArray();
-        _log.Write($"DIAG battlepass-community1772 account={s.Account} b0={payload[0]} b1={payload[1]}");
-        if (payload[0] != 2 || payload[1] != 0)
+        byte action=body[13], tier=body[14];
+        if (action>2 || (action==1 ? tier>2 : tier!=0))
         {
-            await SendAsync(stream,s,1,1772,Packets.Fail(20),"battlepass-community-unavailable");return;
+            await SendAsync(stream,s,1,1772,Packets.Fail(20),"battlepass-community-bad-index");
+            return;
         }
-        // S100：社区功能未开放，1863 回 8 个 0 字节的 stub；再回 ACK [1]。
-        await SendAsync(stream, s, 0, 1863, new byte[8], "battlepass-community1863");
-        await SendAsync(stream, s, 1, 1772, new byte[] { 1 }, "battlepass-ack1772");
+        var st=_store.GetBattlePass(s.Account);
+        bool changed=BattlePassRefresh(st);
+        if (st.Day!=BattlePassDayNow() || st.CommunityCount is <0 or >20 || st.CommunityClaimed>7)
+        {
+            await SendAsync(stream,s,1,1772,Packets.Fail(20),"battlepass-community-stale");
+            return;
+        }
+        int exp=0;
+        string reason="";
+        // chn_battlepass.etc [community give reward exp] and [community take reward exp info].
+        if (action==0 && !st.CommunitySent)
+        {
+            st.CommunitySent=true;
+            exp=50;
+        }
+        else if (action==0) reason="今天已经发起过助力，每天早上 6 点重置。";
+        else if (action==1)
+        {
+            var (required,reward)=tier switch {0=>(5,100),1=>(10,150),_=>(20,200)};
+            if ((st.CommunityClaimed & (1<<tier))!=0) reason=$"今天已领取 {required} 次助力奖励。";
+            else if (st.CommunityCount<required)
+                reason=$"今日助力 {st.CommunityCount}/{required}，还需通关 {required-st.CommunityCount} 次推荐地下城，单人也能完成。";
+            else
+            {
+                st.CommunityClaimed|=(byte)(1<<tier);
+                exp=reward;
+            }
+        }
+        if (exp>0)
+        {
+            if (st.Experience>int.MaxValue-exp || st.Experience<0 || st.Level is <1 or >100)
+            {
+                await SendAsync(stream,s,1,1772,Packets.Fail(20),"battlepass-community-bad-exp");
+                return;
+            }
+            BattlePassGainExperience(st,exp);
+        }
+        if ((changed || exp>0) && (!BattlePassOpen() || st.Day!=BattlePassDayNow() || !SaveBattlePass(s,st)))
+        {
+            await SendAsync(stream,s,1,1772,Packets.Fail(20),"battlepass-community-retry");
+            return;
+        }
+        if (changed || exp>0) await SendBattlePassProjectionAsync(stream,s,st,syncCommunity:true);
+        else await SendAsync(stream,s,0,1863,BattlePassCommunityBody(st),"battlepass-community1863");
+        bool ok=action==2 || exp>0;
+        await SendAsync(stream,s,1,1772,ok ? new byte[]{1} : Packets.Fail(20),"battlepass-ack1772");
+        if (!ok) await ActivityFeedbackAsync(stream,s,"探险记 · "+reason);
+        else if (action==1)
+            await ActivityFeedbackAsync(stream,s,$"探险记 · 已领取 {exp} 助力经验，当前等级 {st.Level}。");
+        else if (action==0)
+            await ActivityTextAsync(stream,s,"探险记 · 已发起助力，获得 50 经验。单人每通关一次推荐地下城可获得一次助力，5、10、20 次奖励在社交页领取，每日 6 点重置。");
+    }
+
+    // N1863 00DE2079 stores eight bytes. 008043B3, 008043F6 and
+    // 00804498..0080450C read one sent flag, a count and three claim flags.
+    private static byte[] BattlePassCommunityBody(CharStore.BattlePassState st)
+    {
+        var data=new byte[8];
+        data[0]=(byte)(st.CommunitySent ? 1:0);
+        BitConverter.GetBytes(st.CommunityCount).CopyTo(data,1);
+        for(int i=0;i<3;i++) data[i+5]=(byte)((st.CommunityClaimed>>i)&1);
+        return data;
     }
 
     // ---- 进度事实（op39/op46/op34 钩子）----
     // 只更新战令状态并保存；人在城镇时立刻把最新状态发过去，
     // 在本里时不发（回城进 TownBurstAsync 的 Publish 时再发）。
     // type：0 通关，1 杀怪，13 完成任务（v1 只接这三条；其余类型见报告）。
+    private CharStore.BattlePassState SaveBattlePassFact(GameSession s,int type,int count,int param=-1,
+        DateTimeOffset? earnedAt=null)
+    {
+        if (!CurrentPlayer(s) || !BattlePassOpen() || count<=0) return null;
+        var st=_store.GetBattlePass(s.Account);
+        BattlePassRefresh(st);
+        // 本版疲劳任务 7 为每日任务。旧日最后一次实扣不能算进次日任务。
+        if (earnedAt is {} at && st.Day!=BattlePassDay(at.ToUnixTimeSeconds())) return null;
+        if (!BattlePassApplyFact(st,type,count,param) || !SaveBattlePass(s,st)) return null;
+        _log.Write($"DIAG battlepass-fact account={s.Account} type={type} count={count} param={param} level={st.Level} exp={st.Experience}");
+        return st;
+    }
+
     private async Task BattlePassFactAsync(Stream stream, GameSession s, int type, int count, int param = -1)
     {
-        if (!CurrentPlayer(s)||!BattlePassOpen()||count<=0) return;
-        var st = _store.GetBattlePass(s.Account);
-        BattlePassRefresh(st);
-        if (!BattlePassApplyFact(st, type, count, param)) return;
-        if(!SaveBattlePass(s,st))return;
-        _log.Write($"DIAG battlepass-fact account={s.Account} type={type} count={count} param={param} level={st.Level} exp={st.Experience}");
-        if (s.Phase == "Town" && s.Selected != null)
-            await SendBattlePassProjectionAsync(stream, s, st);
+        var st=SaveBattlePassFact(s,type,count,param);
+        if (st!=null && s.Phase=="Town" && s.Selected!=null)
+            await SendBattlePassProjectionAsync(stream,s,st);
     }
     private async Task<bool> HandleBattlePassContractAsync(Stream stream,GameSession s,byte[] body){
         if(body.Length!=19||BitConverter.ToUInt32(body,7)!=44)return false;

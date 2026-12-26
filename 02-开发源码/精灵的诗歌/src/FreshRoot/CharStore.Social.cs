@@ -203,29 +203,71 @@ public sealed partial class CharStore
     // Player mail send spend: gold + bag attachments in one commit.
     // Attachment rows are (slot,item,count); empty list is a plain
     // letter. Returns the updated sender row or null (nothing spent).
-    internal CharRow? SpendForPlayerMail(CharRow row,long gold,
-        IReadOnlyList<(int Slot,long Item,long Count)> attachments)
+    // 1.2 PlayerLettersCN attachment eligibility whitelist & postage calculation
+    // (03B0B2FF, 03B140F0-03B1415E: 100 base + 1000 per attachment row + 5% remittance).
+    // Strictly preserves cross-account sending in GameServer.PlayerMail.cs.
+    internal static long PlayerMailPostage(long gold, int attachmentCount) =>
+        100L + attachmentCount * 1000L + Math.Max(0L, gold) / 20L;
+
+    internal static bool IsPlayerMailAttachmentAllowed(CharRow row, int slot, long item, long qty,
+        List<(int Slot,long ItemId,long Count)> afterRemoval)
     {
+        if (item <= 0 || item > uint.MaxValue || qty is <= 0 or > int.MaxValue) return false;
+        if (!AllowedBagPosition(row, item, slot) || FixedCubeSlot(item) >= 0 || slot is >= 177 and <= 232 ||
+            DailyShopItem(item) || VoucherDays(item) > 0 || SpecialWeekly(item) || MondayCashItem(item) ||
+            MonthlyCashItem(item) || RaidWeeklyItem(item) || SharedStone(item) ||
+            AdventureRules.Product(item) != null || FestivalMaterials.Shared(item) ||
+            PcRoomRental.IsRental(item) || PrivilegeRentals.Contains(item) ||
+            GetCraftState(row).ContainsKey(slot) || GetChangeAbility(row).ContainsKey(slot) ||
+            GetUnsealed(row).ContainsKey(slot)) return false;
+        if (MailPetSlot(item) || AvatarWornSlot(item) >= 0 || MedalDaphne.Dedicated(item) ||
+            IsRune(item) || IsTalisman(item) || JadeInventory.IsJade(item) || JadeInventory.IsCompass(item) ||
+            AdventureRules.Currency(item) != TeamCurrency.None) return false;
+        if (CategoryRange(item).Start == 9 &&
+            (qty != 1 || afterRemoval.Any(i => i.Slot == slot) || EquipmentMetadata.WornSlot(item) < 11 ||
+                GetDurabilityFor(row, (int)item, slot) < RepairCatalog.MaxDurability((int)item))) return false;
+        return true;
+    }
+
+    internal CharRow? SpendForPlayerMail(CharRow row,long gold,
+        IReadOnlyList<(int Slot,long Item,long Count)> attachments,out string? rejectReason)
+    {
+        rejectReason=null;
         lock(_gate)
         {
-            if(gold<0||gold>GetGold(row))return null;
-            if(_file.Characters.All(c=>c.Id!=row.Id||c.AccountId!=row.AccountId))return null;
-            System.Text.Json.Nodes.JsonObject root;
-            var inv=GetInventory(row);
+            if(gold<0||gold>int.MaxValue){rejectReason="金币数量无效";return null;}
+            long postage=PlayerMailPostage(gold,attachments.Count);
+            if(gold+postage>GetGold(row)){rejectReason=$"金币不足（需含邮资 {postage} 金币）";return null;}
+            if(_file.Characters.All(c=>c.Id!=row.Id||c.AccountId!=row.AccountId)){rejectReason="角色状态已失效";return null;}
+            var started=DateTimeOffset.UtcNow;
+            string state=row.StateJson;
             if(attachments.Count>0)
             {
                 var lines=attachments.Select(a=>(0u,a.Slot,a.Item,a.Count)).ToArray();
-                var prepared=PrepareBagRemoval(row,lines,out inv);
-                if(prepared==null)return null;
-                root=prepared;
+                var prepared=PrepareBagRemoval(row,lines,out var inv);
+                if(prepared==null){rejectReason="附件物品不存在或数量不足";return null;}
+                foreach(var a in attachments)
+                {
+                    if(!IsPlayerMailAttachmentAllowed(row,a.Slot,a.Item,a.Count,inv))
+                    {
+                        rejectReason=$"物品 {a.Item} 不可邮寄（绑定/限时/已穿戴/已改造/耐久不满/宠物/时装等）";
+                        return null;
+                    }
+                }
+                if(WriteDebitedInventory(row,prepared,inv,started) is not {} debited)
+                {rejectReason="背包状态发生变化，请重试";return null;}
+                state=DropMissingSwitchItems(row,debited);
             }
-            else
-            {
-                root=System.Text.Json.Nodes.JsonNode.Parse(row.StateJson)!.AsObject();
-            }
-            if(gold>0)root["gold"]=GetGold(row)-(int)gold;
-            var state=WithInventory(root.ToJsonString(),inv);
-            return state==null?null:CommitCharacterState(row,state);
+            long newGold=GetGold(row)-gold-postage;
+            if(newGold<0){rejectReason="金币不足";return null;}
+            state=WithGold(state,(int)newGold);
+            var saved=CommitCharacterState(row,state);
+            if(saved==null)rejectReason="保存失败，请重试";
+            return saved;
         }
     }
+
+    internal CharRow? SpendForPlayerMail(CharRow row,long gold,
+        IReadOnlyList<(int Slot,long Item,long Count)> attachments) =>
+        SpendForPlayerMail(row,gold,attachments,out _);
 }

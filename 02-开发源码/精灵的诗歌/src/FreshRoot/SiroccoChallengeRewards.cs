@@ -8,8 +8,8 @@ using System.Text.Json.Nodes;
 namespace FreshRoot;
 
 // CN100: map/kcontents2/siroco_challenge, list/monster.lst, STK 10319568..73.
-// The online group probabilities were not published. Only the group mix and
-// the chance of a drop use local estimates. Do not override the STK weights.
+// Only ground drops use local estimates. The final reward follows group 194
+// in etc/sequential_dungeon_info.etc and then opens one of its five boosters.
 internal static class SiroccoChallengeRewards
 {
     internal enum Tier { Ordinary, Named, Boss, Final }
@@ -55,23 +55,41 @@ internal static class SiroccoChallengeRewards
 
     private static readonly uint[] Seeds=[21,22,23,24,25,30];
     private static readonly uint[] Products=[100323023,100390605,100301424,100313137,100345549,100353691];
+    // Group 194 only rewards 100000539. These are the first two columns of
+    // [clear reward item] in table order. The last column is not a quantity.
+    private static readonly (int Weight, uint Booster)[] ClearBoosters =
+    [
+        (9722,10319568), (50,10319569), (100,10319570), (5,10319571), (123,10319572)
+    ];
+    private const int ClearWeight=10000;
+
+    internal static uint ClearBooster(int ticket)
+    {
+        if(ticket<0 || ticket>=ClearWeight)throw new ArgumentOutOfRangeException(nameof(ticket));
+        foreach(var (weight,booster) in ClearBoosters)
+        {
+            if(ticket<weight)return booster;
+            ticket-=weight;
+        }
+        throw new InvalidOperationException("Incomplete Sirocco challenge clear table.");
+    }
+
     internal static uint[][] Card(bool privilege)
     {
-        // 10319569..72 add a second row to 21 seeds. 10319571 grants
-        // finished products. Only the last monster drops the six drawings.
-        int ticket=Random.Shared.Next(10000);
-        uint count=ticket<1000 ? 21u : Seeds[Random.Shared.Next(Seeds.Length)];
+        uint booster=ClearBooster(Random.Shared.Next(ClearWeight));
+        uint count=booster==10319568 ? Seeds[Random.Shared.Next(Seeds.Length)] : 21u;
         if(privilege)count+=Random.Shared.Next(10000)<6500 ? 2u : 3u;
-        uint extra=ticket switch
+        uint extra=booster switch
         {
-            <300 => 490019787,
-            <500 => 10319561,
-            <600 => Products[Random.Shared.Next(Products.Length)],
-            <1000 => Random.Shared.Next(100000) switch
+            10319568 => 0,
+            10319569 => 490019787,
+            10319570 => 10319561,
+            10319571 => Products[Random.Shared.Next(Products.Length)],
+            10319572 => Random.Shared.Next(100000) switch
             {
                 <5882 => 10319585, <17647 => 10319586, <41176 => 10319587, _ => 10319588
             },
-            _ => 0
+            _ => throw new InvalidOperationException("Unknown Sirocco challenge clear booster.")
         };
         return extra==0 ? [[10319559,count]] : [[10319559,count],[extra,1]];
     }

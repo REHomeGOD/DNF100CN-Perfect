@@ -17,8 +17,8 @@ public sealed partial class GameServer
     private static bool NativeJewelBonus03(int buff) => buff switch
     {
         1355 or 1358 or 1359 or 1373 or 1396 => HasJewelResources03(),
-        1356 or 1357 or 1361 or 1362 or 1363 or 1367 or 1370 or 1371 or 1372 or
-        1374 or 1375 or 1377 or 1378 or 1379 => true,
+        1367 or 1374 or 1375 or 1378 => HasJewelResources03() && JewelSkillCards03.Installed,
+        1356 or 1357 or 1361 or 1362 or 1363 or 1370 or 1371 or 1372 or 1377 or 1379 => true,
         _ => false
     };
 
@@ -31,56 +31,45 @@ public sealed partial class GameServer
 
     // 每个角色只缓存已发资料对应的场次和搭配。到期撤销重新拿真实装备和已学等级，
     // 绝不对上一次下发的数值相减，避免角色在期间学习、换装或升级后被回滚。
-    private sealed record JewelView03(long Entry,int Set,JewelLayer03? Layer=null,JewelLayer03? Follower=null);
+    private sealed record JewelView03(long Entry,int Set,JewelLayer03? Layer=null,JewelLayer03? Follower=null,int Boosts=0);
 
     private Ring? PrepareJewelBattle03(GameSession s,IReadOnlyList<(int EquipSlot,uint ItemId)> equipment,
-        List<(int Skill,int Level)> skills,Dictionary<int,CharStore.CraftState> craft)
+        List<(int Skill,int Level)>? skills,Dictionary<int,CharStore.CraftState> craft)
     {
         if (s.Selected is not {} row || s.Phase is not ("DungeonSelect" or "Dungeon") ||
             !CurrentPlayer(s) || s.DungeonId==0 || s.DungeonEnteredAt==default) return null;
-        var clock=Clock03(s,row.Id);
+        // 只有完整角色资料才更新场次。单格 N14 同样附上战斗卡，不确认全身已同步。
+        var clock=skills==null ? null : Clock03(s,row.Id);
         var ring=CurrentElfRing(s);
-        // 同场暂关后再开启仍使用原来有效的截止时刻和账号次数，不重置。
-        clock.BattleJewel=null;
+        if (clock!=null) clock.BattleJewel=null;
         if (ring==null || !ReadyJewelRecipe03(ring) ||
             ApplyJewelEnchant03(row,ring,equipment,craft) is not {} layer)
         {
-            if (s.ElfRing is {} bound && s.ElfRingAccount==row.AccountId &&
+            if (clock!=null && s.ElfRing is {} bound && s.ElfRingAccount==row.AccountId &&
                 bound.Set is >=11 and <=45 && bound.Active(DateTimeOffset.UtcNow.ToUnixTimeSeconds()) &&
                 ReadyJewelRecipe03(bound))
                 clock.BattleJewel=new(s.DungeonEnteredAt.UtcTicks,0);
             return null;
         }
 
-        var (low,high,plus)=ring.Set switch
-        {
-            19 => (30,50,3), 35 => (1,25,5), 36 => (55,95,2), 42 => (100,100,1),
-            _ => (0,0,0)
-        };
-        if (plus>0)
-        {
-            byte grow=CharStore.GetGrowType(row);
-            for (int i=0;i<skills.Count;i++)
-            {
-                var (skill,level)=skills[i];
-                if (level<=0 || skill==FixedSkillLevels.BasicAttack) continue;
-                var rule=SkillBranches.Get(row.Job,skill,grow);
-                if (rule==null || rule.UsesTp || rule.RequiredLevel<low || rule.RequiredLevel>high) continue;
-                // 原文包含被动，不要求 Active。读取职业和转职当前分支，不给角色学新技能。
-                skills[i]=(skill,Math.Min(255,level+plus));
-            }
-        }
+        // 本人跳过 N2 的技能列表，其他角色会按此表重建基础等级。
+        // 四组临时技能加级只由战斗附魔的等级区间生效，保留 N2 和 N19 的原始技能页。
 
         // 依据 1184~1191 的原物品名称与 EquipmentCraftCatalog.Books 中的类型。
         // 12 体力，29 精神，41 智力，45 力量。33 仅普通武器强化。
         int amp=ring.Set switch {12=>1,29=>2,41=>4,45=>3,_=>0};
+        int boosts=0;
         if (amp!=0 || ring.Set==33)
         {
+            var life=CharStore.GetDurability(row);
             foreach (var (slot,item) in equipment)
             {
                 if (slot is <11 or 17 or >23 || item==0 || CharStore.WornSlotForEquipment(item)!=slot ||
                     ring.Set==33 && slot!=11) continue;
                 int key=65536+slot;
+                // A broken piece cannot carry a temporary boost, just as for the enchantment and ABG.
+                if (life.TryGetValue(key,out int left) && left<=0 && RepairCatalog.MaxDurability((int)item)>0)
+                    continue;
                 var prior=craft.GetValueOrDefault(key)??new CharStore.CraftState(item);
                 if (prior.Item!=item || prior.GrowthUntil!=0 || prior.Upgrade<0 ||
                     prior.Type is <0 or >4) continue;
@@ -88,9 +77,12 @@ public sealed partial class GameServer
                     craft[key]=prior with {Upgrade=10,Type=amp,Value=0};
                 if (ring.Set==33 && prior.Type==0 && prior.Upgrade<12)
                     craft[key]=prior with {Upgrade=12};
+                if (craft.TryGetValue(key,out var adjusted) && adjusted.Upgrade!=prior.Upgrade)
+                    boosts|=1<<slot;
             }
         }
-        clock.BattleJewel=new(s.DungeonEnteredAt.UtcTicks,ring.Set,layer);
+        if (ring.Set==15) ProjectJewelForge03(s,craft);
+        if (clock!=null) clock.BattleJewel=new(s.DungeonEnteredAt.UtcTicks,ring.Set,layer,Boosts:boosts);
         return ring;
     }
 
@@ -150,7 +142,7 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,2,TownUserInfo549For(s),"jewel-town-speed");
     }
 
-    private async Task RefreshJewelBattle03Async(Stream stream,GameSession s,ActivityClock03 clock)
+    private async Task RefreshJewelBattle03Async(Stream stream,GameSession s,ActivityClock03 clock,int lifeChanges=0)
     {
         if (clock.BattleJewel is not {} previous) return;
         if (s.Selected is not {} row || row.Id!=clock.Character || s.Phase=="Town" ||
@@ -171,12 +163,15 @@ public sealed partial class GameServer
             return;
         }
         if (active!=null && previous.Set==active.Set && previous.Layer==JewelLayerFor03(row) &&
-            previous.Follower==follower) return;
+            previous.Follower==follower &&
+            (lifeChanges==0 || active.Set is not (12 or 29 or 33 or 41 or 45))) return;
         uint party=s.PartyId;
         var dungeon=s.DungeonId;
         var map=s.MapId;
         byte[] body=DungeonUserInfo549For(s);
         await SendAsync(stream,s,0,2,body,"jewel-battle-refresh");
+        // Repairs already included the repaired positions in N14. A C48 break only sent an acknowledgement.
+        await SyncJewelWorn03Async(stream,s,alreadySent:lifeChanges==0 ? 0 : lifeChanges & ~BrokenWearMask03(row));
         if (party==0 || !CurrentPlayer(s) || s.Phase!="Dungeon" || s.Selected?.Id!=row.Id ||
             s.PartyId!=party || s.DungeonId!=dungeon || s.MapId!=map ||
             s.DungeonEnteredAt.UtcTicks!=previous.Entry) return;

@@ -23,11 +23,11 @@ internal static class FestivalSupplies
         490020766 or 490020767 or >=490020769 and <=490020773 or 490020776 => 601,
         _ when AirshipSupply(item) => 2557,
         >=490022046 and <=490022053 or >=490022057 and <=490022060 => 2557,
-        490022563 => 2557,
+        490022040 or 490022557 or 490022558 or 490022563 => 2557,
         // 497 is an unlimited, already earned storybook. Reading it
         // cannot create a chapter or a new reward.
         >=490023498 and <=490023517 => DestinyCN.Event,
-        >=490710295 and <=490710306 or 490710356 => 2520,
+        >=490710295 and <=490710306 or 490710356 or 490710361 => 2520,
         _ when DanjinClassic.Timed(item) => DanjinClassic.Event,
         _ when JourneySupplies.Journey(item) => 389,
         _ when JourneySupplies.Shop(item) => 615,
@@ -36,7 +36,7 @@ internal static class FestivalSupplies
             EquipmentAdjustments.TreeMyth or EquipmentAdjustments.TreeGold => 4182,
         >=490022652 and <=490022662 or 490022559 => 2208,
         >=490025771 and <=490025793 => 2370,
-        490025854 => BladeSongCatalog.ActivityId,
+        490022741 or 490025854 => BladeSongCatalog.ActivityId,
         490026233 or >=490026240 and <=490026250 or Socket or Bamboo or 490026253 => 2637,
         >=490026292 and <=490026302 => 143,
         Remy or SanctuaryRoar => Sanctuary.Event,
@@ -47,7 +47,7 @@ internal static class FestivalSupplies
     // generic "use a consumable" path spend one on the selection window.
     internal static bool QuickPotion(long item) => item is SanctuaryRoar or 490026178 or 490026179 or 490025082 or 490025083;
     internal static bool RequiresAction(long item) =>
-        AirshipSupply(item) ||
+        AirshipSupply(item) || item is 490022557 or 490022558 or 490022741 ||
         WeaponCraftCN.Furnace(item) || QuickPotion(item) || DirectBeads.Active(item) || DanjinClassic.Targeted(item) ||
         item is >=490025094 and <=490025101 || NeoDimensionCN.Gift(item) || NeoDimensionCN.Jar(item) ||
         item is 490023497 or 490023505 or 490023508 or 490023509 or >=490023511 and <=490023513 or 490023515 or ForestFestival.Background ||
@@ -71,8 +71,13 @@ public sealed partial class GameServer
         if (id==OnlineWelfare03.Id)
             return OnlineWelfare03.Period(Activities.Read(),DateTimeOffset.UtcNow,out _,out _) &&
                 SummerFruit.Allows(s,item);
-        bool active=id is 143 or 2637 or 2646 ? TryMayPeriod(id,DateTimeOffset.UtcNow,out _,out _) :
-            VisibleTogether(id);
+        bool active=id switch
+        {
+            // 2107 只用于管理，客户端收到的是 368 和 851。增幅器与追击药水均按实际开关判断。
+            BladeSongCatalog.ActivityId => BladeSongCatalog.IsOpen(Activities.Read()),
+            143 or 2637 or 2646 => TryMayPeriod(id,DateTimeOffset.UtcNow,out _,out _),
+            _ => VisibleTogether(id)
+        };
         if (!active) return false;
         if (item is FestivalSupplies.Remy or FestivalSupplies.Bamboo or 490025103)
             return s.Phase is "Town" or "Dungeon" && !s.PlayerDead;
@@ -80,7 +85,7 @@ public sealed partial class GameServer
             return s.Phase=="Dungeon" && !s.PlayerDead && !s.SettlementStarted && s.DungeonId!=0;
         if (s.Phase!="Town") return false;
         if (FestivalSupplies.AirshipSupply(item)) return s.SpecialRunKind==0 && s.SpecialRunPartyId==0 && !IsAnyRaidChannel(s);
-        if (WeaponCraftCN.Furnace(item) || item is >=490710295 and <=490710306 or >=490025094 and <=490025101 ||
+        if (WeaponCraftCN.Furnace(item) || item is >=490710295 and <=490710306 or 490710361 or >=490025094 and <=490025101 ||
             item is EquipmentAdjustments.TreeMyth or >=490025666 and <=490025668 or MythConversion.TreeTicket or 490025673 or 490025676 ||
             item is 490023505 or 490023507 or 490023508 or 490023509 or >=490023511 and <=490023513 or 490023517 ||
             DanjinClassic.NoAssault(item) || JourneySupplies.NoAssault(item) || item is 490020766 or 490020767 or 490020769 or 490020771 or 490020776

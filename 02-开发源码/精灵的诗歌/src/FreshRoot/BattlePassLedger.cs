@@ -124,6 +124,7 @@ public sealed partial class GameServer
         if (pass.Daily.Count!=6 || pass.Weekly.Count!=6 || pass.Seasonal.Count!=32) return;
         if (refreshed && !SaveBattlePass(s,pass)) return;
         if (s.Phase=="Town" && CurrentPlayer(s) && s.Selected?.Id==row.Id && BattlePassOpen())
-            await SendBattlePassProjectionAsync(stream,s,pass);
+            // C42 回城走这里，不经过选角时的 PublishBattlePassAsync。沿用上面的修订号去重。
+            await SendBattlePassProjectionAsync(stream,s,pass,syncCommunity:true);
     }
 }

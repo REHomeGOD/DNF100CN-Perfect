@@ -8,11 +8,15 @@ public sealed partial class OzmaRun
     internal bool SoloThrone => Admission is {Members.Length:1,Paid:>0,Paths:
         RaidPath.OzmaNormal or RaidPath.OzmaGuide or RaidPath.OzmaSquad};
     internal bool SoloNormal => SoloThrone && Admission.Paths==RaidPath.OzmaNormal;
+    internal DateTimeOffset SoloMainRetry { get; private set; }
     internal DateTimeOffset SoloRetry { get; private set; }
     private uint _soloDungeon,_soloRoom,_savedHp=10000;
     private DateTimeOffset _entry,_recovery;
     private bool _waiting;
-    internal ThroneBattle? Throne { get; private set; }
+    // 同一次入场的王座与内心图往返共享战况。只有身处对应王座时接受战斗上报。
+    private ThroneBattle? _throneBattle,_guideOpening;
+    internal ThroneBattle? Throne => !IsThroneRoom(_soloDungeon,_soloRoom) ? null :
+        _soloRoom==400004368 ? _guideOpening : _throneBattle;
     internal uint SoloThroneHp(DateTimeOffset now)
     {
         RecoverBoss(now);
@@ -36,11 +40,15 @@ public sealed partial class OzmaRun
         if (!SoloThrone) return;
         if (SoloNormal) LeaveSoloKhazan();
         var now=DateTimeOffset.UtcNow;
-        if (SoloNormal && _soloDungeon is >=100000608 and <=100000612 && !Cleared.Contains(_soloDungeon)) {
+        // ozma.etc 的组 1 只包括一阶段三张主图，撤退后可继续打支援图。
+        if (SoloNormal && Phase1Main.AsSpan().Contains(_soloDungeon) && !ClearedThisVisit(_soloDungeon,_entry))
+            SoloMainRetry=now.AddSeconds(150);
+        if (SoloNormal && _soloDungeon is >=100000608 and <=100000612 && !ClearedThisVisit(_soloDungeon,_entry)) {
             // 608..612 共用 RETRY TIME GROUP 2。仅撤退计冷却，正常通关回城不重算。
             SoloRetry=now.AddSeconds(60);
             _waiting=true;
-            if (Throne is {} battle) {
+            // 从内心地图撤退也按同一次普通王座的实际血量恢复。
+            if (_throneBattle is {} battle) {
                 _savedHp=battle.Hp;
                 _recovery=now;
             }
@@ -51,7 +59,7 @@ public sealed partial class OzmaRun
         }
         _soloDungeon=_soloRoom=0;
         _entry=default;
-        Throne=null;
+        _throneBattle=_guideOpening=null;
     }
 
     internal bool RetryReady(DateTimeOffset now)
@@ -65,16 +73,23 @@ public sealed partial class OzmaRun
     internal void EnterSoloRoom(uint id,uint map,DateTimeOffset entry,DateTimeOffset now)
     {
         if (!SoloThrone || (_entry==entry && _soloDungeon==id && _soloRoom==map)) return;
-        if (!SoloNormal && _soloDungeon==id && _soloRoom==400004368 && Throne!=null)
-            _savedHp=Throne.Hp;
+        if (_entry!=entry || _soloDungeon!=id) _throneBattle=_guideOpening=null;
         _entry=entry;
         _soloDungeon=id;
         _soloRoom=map;
-        Throne=null;
         if (!IsThroneRoom(id,map)) return;
+        if (Throne is {} resumed) {
+            resumed.Tick(now);
+            return;
+        }
         RecoverBoss(now);
         _recovery=default;
-        Throne=new ThroneBattle(now,_savedHp,SoloNormal?Cleared.Contains(100000608u):map==400004370,SoloNormal);
+        if (!SoloNormal && map==400004368) {
+            _guideOpening=new ThroneBattle(now,_savedHp,false,false);
+            return;
+        }
+        if (!SoloNormal && _guideOpening!=null) _savedHp=_guideOpening.Hp;
+        _throneBattle=new ThroneBattle(now,_savedHp,SoloNormal?Cleared.Contains(100000608u):map==400004370,SoloNormal);
     }
 
     internal bool OnThrone(uint id,uint map,DateTimeOffset entry) => _entry==entry &&
@@ -91,6 +106,7 @@ public sealed partial class OzmaRun
         internal byte Timer { get; private set; }=21;
         internal DateTimeOffset Due { get; private set; }=now.AddSeconds(60);
         internal uint Pattern { get; private set; }
+        internal bool LastPattern { get; private set; }
         internal uint Result { get; private set; }
         internal uint Count { get; private set; }
         internal uint Emblem { get; private set; }
@@ -99,6 +115,7 @@ public sealed partial class OzmaRun
         private void End(uint result,DateTimeOffset time)
         {
             Result=result;
+            LastPattern=false;
             Pattern=0;
             Timer=21;
             Due=time.AddSeconds(second?90:60);
@@ -114,12 +131,16 @@ public sealed partial class OzmaRun
             (byte timer,uint pattern,int seconds) next=(second,Hp) switch {
                 (false,>8000)=>(22,246,40),
                 (false,>4000)=>(23,247,34),
+                // 普通二段的 LAST PATTERN START。单人沿用 2p_EndGame_Start
+                // 与 Guide_Emblem 指向的同一徽章动作，6000 两支重叠时保留原有 248。
+                (true,>6000) when normal=>(25,249,35),
                 (true,>4000 and <=6000)=>(24,248,45),
                 (true,>2000 and <=4000)=>(25,249,35),
                 (true,>500 and <=2000)=>(26,255,30),
                 _ => default
             };
             if (next.timer==0) return false;
+            LastPattern=normal && second && Hp>6000;
             Timer=next.timer;
             Pattern=next.pattern;
             Due=time.AddSeconds(next.seconds);

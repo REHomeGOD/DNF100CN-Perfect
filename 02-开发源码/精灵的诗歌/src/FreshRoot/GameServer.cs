@@ -4378,6 +4378,7 @@ public sealed partial class GameServer
             RememberPublicTown(s);
 			await SendTownAreaAsync(stream, s);
             if (GuildHall(s)) await GuildVisitAsync(stream,s);
+            if (AtGuildGate(s)) await GuildDungeonInfoAsync(stream,s);
             if (visitPassHall && s.Town==BitConverter.ToUInt32(body,0) && s.Area==body[4])
                 await RecordPassHallVisitAsync(stream,s);
             if (s.Town==AeternaStory.Town) await PublishExpeditionAsync(stream,s);
@@ -4434,6 +4435,16 @@ public sealed partial class GameServer
             {
                 await SendAsync(stream,s,1,15,Packets.Fail(20),"dark-gate-denied15");
                 break;
+            }
+            if (AtGuildGate(s))
+            {
+                if(!CurrentPlayer(s) || s.Selected.Level<50 || _store.GuildFor(s.Selected,DateTimeOffset.UtcNow)==null)
+                {
+                    await SendAsync(stream,s,1,15,Packets.Fail(20),"guild-gate-denied15");
+                    if(CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,"公会地下城需要角色满 50 级并加入公会。");
+                    break;
+                }
+                await GuildDungeonInfoAsync(stream,s);
             }
             await SyncSkyCastleGateAsync(stream,s);
             await SyncStoryGateAsync(stream,s);
@@ -4565,6 +4576,17 @@ public sealed partial class GameServer
             }
             if(await HandleAntonEnterAsync(stream,s,body))break;
             uint trialDungeon = BitConverter.ToUInt32(body, 0);
+            GuildDungeonVisit guildEntry=null;
+            if (GuildDungeonCN.Is(trialDungeon) || AtGuildGate(s))
+            {
+                var guildReason=GuildGateReason(s,trialDungeon,out guildEntry);
+                if(guildEntry==null || op!=16 || body.Length<5)
+                {
+                    await SendAsync(stream,s,1,16,Packets.Fail(20),"guild-denied16");
+                    if(CurrentPlayer(s) && guildReason.Length!=0)await ActivityFeedbackAsync(stream,s,guildReason);
+                    break;
+                }
+            }
             SoulRushCN.Run rushEntry=null;
             if(s.SoulRush!=null || trialDungeon==SoulRushCN.Dungeon)
             {
@@ -4893,6 +4915,7 @@ public sealed partial class GameServer
                 _ when ruby03!=null => (byte)2,
                 GraveTowerCN.Dungeon => (byte)2,
                 LostLandCN.Dungeon => (byte)0,
+                _ when guildEntry!=null => (byte)2,
                 CharStore.HopeDungeon => (byte)2,
                 CharStore.RevelationDungeon or MiangPrologue => (byte)1,
                 SirocoQuestChain.FirstAwakening => (byte)0,
@@ -5027,7 +5050,7 @@ public sealed partial class GameServer
             }
             if(dazzleEntry!=null) s.DungeonId=dazzleEntry.Floor.Dungeon;
             var landEntry=trialDungeon==LostLandCN.Dungeon ? new LostLandCN.Run(s.Selected) : null;
-            var entryRule=rushEntry==null && griefEntry==null && gatheringEntry==null && expeditionEntry==null && landEntry==null && graveEntry==null && dazzleEntry==null && neoEntry==null && pitEntry==null && ruby03==null && destiny==null && darkEntry==null && sanctuary==null && forest == null && growth == null && acceleration == null ? EpicQuests.DungeonEntry(s.DungeonId) : null;
+            var entryRule=guildEntry==null && rushEntry==null && griefEntry==null && gatheringEntry==null && expeditionEntry==null && landEntry==null && graveEntry==null && dazzleEntry==null && neoEntry==null && pitEntry==null && ruby03==null && destiny==null && darkEntry==null && sanctuary==null && forest == null && growth == null && acceleration == null ? EpicQuests.DungeonEntry(s.DungeonId) : null;
             if (altarEntry!=null) entryRule=altarEntry.Entry();
             if (ordinaryPrey) entryRule=OrdinaryPrey.Entry(s.DungeonId);
             if (tournament is { PublicMatch:true }) entryRule=tournament.CompetitionEntry();
@@ -5042,6 +5065,7 @@ public sealed partial class GameServer
                 : landEntry!=null ? _store.EnterLand(entryBefore,landEntry,FestivalDay(DateTimeOffset.UtcNow))
                 : altarEntry!=null ? _store.EnterBloodAltar(entryBefore,trialDungeon,DateTimeOffset.UtcNow)
                 : graveEntry!=null || dazzleEntry!=null ? entryBefore
+                : guildEntry!=null ? _store.EnterGuildDungeon(entryBefore,guildEntry,DateTimeOffset.UtcNow)
                 : darkEntry!=null ? darkEntry.After : hope!=null ? _store.EnterHope(entryBefore,hope.Token,hope.Layout.Maze,DateTimeOffset.UtcNow)
                 : revelation ? _store.EnterRevelation(entryBefore,revelationId,DateTimeOffset.UtcNow)
                 : watcher != null ? _store.EnterWatcher(entryBefore, watcher, s.DungeonDifficulty, FestivalDiscount(s),Activities,ringStone,
@@ -5101,7 +5125,7 @@ public sealed partial class GameServer
             }
             // PrepareQuestDungeon has already charged this entry and saved it.
             // N36 must use the saved balance even when the entry has no items.
-            if (rushEntry!=null || griefEntry!=null || gatheringEntry!=null || expeditionEntry!=null || landEntry!=null || graveEntry!=null || dazzleEntry!=null || neoEntry!=null || ruby03!=null || pitEntry!=null || darkEntry!=null || hope!=null || revelation || sanctuary!=null || acceleration != null || wisdomEntry || watcher != null || entryRule!=null)
+            if (rushEntry!=null || griefEntry!=null || gatheringEntry!=null || expeditionEntry!=null || landEntry!=null || graveEntry!=null || dazzleEntry!=null || neoEntry!=null || ruby03!=null || pitEntry!=null || darkEntry!=null || guildEntry!=null || hope!=null || revelation || sanctuary!=null || acceleration != null || wisdomEntry || watcher != null || entryRule!=null)
             {
                 cargoNewCapacity64 = CharStore.GetFatigue(entryAfter);
                 cargoNewStage64 = CharStore.GetFatigueLimit(entryAfter);
@@ -5155,6 +5179,8 @@ public sealed partial class GameServer
             if (s.Abaddon!=null) sirocoLayout=s.Abaddon.Route;
             if (s.SpecialRunKind == 0 && sirocoLayout == null)
                 sirocoLayout = KurunCN.Find(s.DungeonId) ?? StormLane.Find(s.DungeonId) ?? SelectPalaceOrMine(s);
+            s.GuildVisit=guildEntry;
+            if (guildEntry!=null) sirocoLayout=guildEntry.Route;
             s.Hope=hope;
             if (hope!=null) sirocoLayout=hope.Layout;
             if (revelation) sirocoLayout=Revelation.Layout;
@@ -5525,6 +5551,7 @@ public sealed partial class GameServer
                 s.Grief?.Matches(s)!=true || s.SettlementStarted || s.SettlementPublished ||
                 body.Length<38 || body[37] is not (0 or 1) || QuestObjects.IsObjectReport(body) ||
                 Packets.IsExtendedFriend(s.MapId,sid))) break;
+            if (GuildDungeonCN.Is(s.DungeonId) && (!CurrentPlayer(s) || s.SettlementStarted || s.GuildVisit?.Matches(s)!=true || await HandleGuildDungeonReportAsync(stream,s,body))) break;
             if (AbaddonCN.Is(s.DungeonId) && (!CurrentPlayer(s) || s.Abaddon?.Ready(s)!=true)) break;
             if (NeoDimensionCN.Dungeon(s.DungeonId) && (!NeoUnlocked(s) || s.Neo?.Ready(s)!=true ||
                 s.SettlementStarted || s.Neo.Monster(s,sid)==0)) break;
@@ -5861,6 +5888,7 @@ public sealed partial class GameServer
 			if (!s.SettlementStarted && s.DungeonId != 7115 && (s.MiangRun!=null
                 ? s.MiangRun.Won(s)
                 : RubyFloor03.Managed(s.DungeonId) ? RubyFloor03.Find(s)?.Won(s)==true
+                : GuildDungeonCN.Is(s.DungeonId) ? s.GuildVisit?.Matches(s)==true && GuildDungeonCN.Won(s)
                 : AbaddonCN.Is(s.DungeonId) ? s.Abaddon?.Won(s)==true
                 : s.Expedition!=null ? s.Expedition.Won(s)
                 : NeoDimensionCN.Dungeon(s.DungeonId) ? s.Neo?.Won(s)==true
@@ -5921,6 +5949,8 @@ public sealed partial class GameServer
                         _log.Write($"ruby-save-deferred char={s.Selected?.Id} dungeon={s.DungeonId}");
                     if(s.MiangRun!=null)s.MiangRun.Cleared=true;
                     if(s.SpecialRunKind is 6 or 11)ReserveCompletedStage(s);
+                    if(GuildDungeonCN.Is(s.DungeonId) && !await FinishGuildDungeonAsync(stream,s))
+                        _log.Write($"DIAG guild-retry46 id={s.Selected?.Id}");
                     if(s.DungeonId==CharStore.HopeDungeon && !SaveHopeCard(s))
                         _log.Write($"DIAG hope-save-deferred id={s.Selected?.Id}");
                     if(s.DungeonId==CharStore.RevelationDungeon)
@@ -6202,6 +6232,7 @@ public sealed partial class GameServer
             if (WatcherDungeons.Handles(s.DungeonId) && (!CurrentPlayer(s) || WatcherGuestPending(s) || !WatcherDungeons.Won(s))) break;
             if (RubyFloor03.Managed(s.DungeonId) && !SaveRubyClear03(s)) break;
             if (GriefTowerCN.Handles(s.DungeonId) && !await FinishGriefAsync(stream,s)) break;
+            if (GuildDungeonCN.Is(s.DungeonId) && !await FinishGuildDungeonAsync(stream,s)) break;
             if (AbaddonCN.Is(s.DungeonId) && !await FinishAbaddonAsync(stream,s,true)) break;
             if (NeoDimensionCN.Dungeon(s.DungeonId) && !await FinishNeoAsync(stream,s)) break;
             if (SiroccoChallengeDungeons.IsChallengeDungeon(s.DungeonId) &&
@@ -6704,6 +6735,7 @@ public sealed partial class GameServer
                 s.GroundDrops.Clear();
                 await PublishNeoAsync(stream,s);
             }
+            if(s.GuildVisit!=null){s.GuildVisit=null;s.ActiveDungeonRoute=null;}
             if(s.Hope!=null){s.Hope=null;s.ActiveDungeonRoute=null;}
             s.PotionReadyAt.Clear();
             s.PendingStoryObject=null;

@@ -14,7 +14,7 @@ public sealed partial class GameServer
     partial void UseJoustSupply03(Stream stream,GameSession s,ushort op,byte[] body,ref Task<bool> result);
     partial void BuyActivity03(Stream stream,GameSession s,byte[] body,ref Task<bool> result);
     partial void RecordActivity03Clear(Stream stream,GameSession s,RecommendedClear03? saved,ref Task result);
-    partial void RecordActivity03Fatigue(Stream stream,GameSession s,int used,DateTimeOffset now,ref Task result);
+    partial void RecordActivity03Fatigue(Stream? stream,GameSession s,int used,DateTimeOffset now,ref Task result);
     partial void EnterActivity03(Stream stream,GameSession s,ref Task result);
 
     partial void ClaimActivity03(Stream stream,GameSession s,ushort op,byte[] body,ref Task<bool> result);

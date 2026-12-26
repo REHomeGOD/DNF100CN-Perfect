@@ -36,12 +36,18 @@ public sealed partial class CharStore
             ? new AuctionEdit(row,after) : null;
     }
 
+    internal static bool RaidAuctionExcluded(long item) => RaidWeeklyItem(item) || item is 10316032 or 490021193;
+
     internal static AuctionEdit? PlanListing(CharRow row,long item,long count,long fee)
     {
+        var started=DateTimeOffset.UtcNow;
         if(item<=0 || count is <=0 or >int.MaxValue || fee is <=0 or >int.MaxValue ||
-           GetGold(row)<fee || DailyShopItem(item) || VoucherDays(item)>0 || SpecialWeekly(item) || MondayCashItem(item) || MonthlyCashItem(item) || PcRoomRental.IsRental(item) || PrivilegeRentals.Contains(item))return null;
+           GetGold(row)<fee || RaidAuctionExcluded(item) || DailyShopItem(item) || VoucherDays(item)>0 || SpecialWeekly(item) || MondayCashItem(item) || MonthlyCashItem(item) || PcRoomRental.IsRental(item) || PrivilegeRentals.Contains(item))return null;
         string? state=PrepareListingRemoval(row,item,count,out _);
-        return state==null?null:AuctionWallet(row,-fee,0,state);
+        if(state==null || CrossedBagExpiry(row,started,GetInventory(row with { StateJson=state })))return null;
+        // 上架并移出装备时一并解除原背包登记，避免同格同款误继承。
+        if(CategoryRange(item).Start==9)state=DropMissingSwitchItems(row,state);
+        return AuctionWallet(row,-fee,0,state);
     }
 
     internal static AuctionEdit[]? ConsignmentExchange(CharRow buyer,CharRow seller,
@@ -59,10 +65,11 @@ public sealed partial class CharStore
     {
         if(JadeInventory.IsJade(item) || JadeInventory.IsCompass(item) ||
            MedalDaphne.Dedicated(item) || AdventureRules.Currency(item)!=TeamCurrency.None)return null;
+        var started=DateTimeOffset.UtcNow;
         var inv=GetInventory(row);
         if(!PlaceInBag(row,inv,item,count,out _,quickFirst:CategoryRange(item).Start==65))return null;
         string? state=WriteReceivedItems(row,row.StateJson,inv);
-        return state==null?null:row with {StateJson=state};
+        return state==null || CrossedBagExpiry(row,started,inv) ? null : row with {StateJson=state};
     }
 
     // The auction lock serializes these writes. Keep one receipt in the same flushed
@@ -213,6 +220,7 @@ public sealed partial class GameServer
         CharRow buyer,long count,uint price,bool bidRequest,long now)
     {
         if(listing.Id==0 || listing.IsConsignment || listing.ItemId<=0 || listing.ExpiresAt<=now ||
+           CharStore.RaidAuctionExcluded(listing.ItemId) ||
            (!listing.IsBot && listing.SellerAccount==buyer.AccountId) ||
            count is <=0 or >int.MaxValue || count>listing.Count || price==0 ||
            (bidRequest && count!=listing.Count) || (listing.TopBidPrice==0)!=(listing.TopBidderCharId==0) ||

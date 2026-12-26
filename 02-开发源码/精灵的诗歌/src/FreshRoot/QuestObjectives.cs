@@ -242,6 +242,20 @@ public sealed partial class CharStore
         return CommitCharacterState(row,state);
     }
 
+    // Only stage the quest reset here. The usual packet refresh independently
+    // handles fatigue and other daily benefits, even if it runs a frame later.
+    private static CharRow PrepareDailyQuestHandIn(CharRow row, string today)
+    {
+        var root = JsonNode.Parse(row.StateJson)!.AsObject();
+        string previous = root["quest_daily_day"]?.GetValue<string>();
+        if (string.CompareOrdinal(previous, today) > 0 ||
+            string.CompareOrdinal(root["fatigue_day"]?.GetValue<string>(), today) > 0) return null;
+        if (previous == today) return row;
+        ResetDailyQuests(root, today);
+        root["quest_daily_day"] = today;
+        return row with { StateJson = root.ToJsonString() };
+    }
+
     // For older states, an earlier recorded fatigue day also dates the
     // completed list. Keep undated history until the next known reset.
     private static bool ResetDailyQuests(JsonObject root, string today)

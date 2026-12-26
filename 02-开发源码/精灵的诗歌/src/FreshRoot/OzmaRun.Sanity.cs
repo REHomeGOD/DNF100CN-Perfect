@@ -32,10 +32,11 @@ public sealed partial class OzmaRun
 
     private bool GuideHealing => Admission.Paid==490021190;
 
-    // ozma.etc SANITY GAGE FULL RECOVERY 在二阶段初始化时触发一次。
+    // ozma.etc 的普通团在二阶段初始化时回满。引导和小队在各自的
+    // 卡赞通关、进入休整时已经回满，不等选下一张图，也不在换图时重复触发。
     private bool SyncSanityPhase(DateTimeOffset now)
     {
-        if (_sanityPhase==Phase || Phase!=2) return false;
+        if (_sanityPhase==2 || (Phase!=2 && !(InBreak && FirstExit is 400001552 or 400001557))) return false;
         _sanityPhase=2;
         foreach (var g in _gauges.Values)
         {
@@ -90,11 +91,19 @@ public sealed partial class OzmaRun
                 g.Value=Math.Max(g.Value,50);
     }
 
-    internal void SanitySupport(bool expand,bool heal,DateTimeOffset now)
+    private bool _guideArmis;
+    internal bool SanitySupport(bool expand,bool heal,DateTimeOffset now)
     {
         lock (_gauges)
         {
-            SyncSanityPhase(now);
+            bool changed=SyncSanityPhase(now);
+            // 引导和小队以 AREA1 BUFF、ARMIS BUFF 从 0 变为 1 为触发条件。
+            // 撤退只重开地图，不重新置零这两个标记。普通团的 609 仍能按原表再开。
+            if (GuideHealing)
+            {
+                if (expand && _sanityLimit==SanityExpandMax || heal && _guideArmis) return changed;
+                if (heal) _guideArmis=true;
+            }
             if (expand) _sanityLimit=SanityExpandMax;
             if (expand || heal)
             {
@@ -102,6 +111,7 @@ public sealed partial class OzmaRun
                 _healingUntil=now.AddSeconds(GuideHealing ? 1800 : 300);
                 foreach (var g in _gauges.Values) if (g.Camp) g.Since=now;
             }
+            return changed || expand || heal;
         }
     }
 

@@ -13,6 +13,31 @@ public sealed partial class ActivityControl
     private readonly object _gate = new();
     private readonly string _path;
     private Snapshot _state;
+
+    // 仅服务进程内的在线计时使用。即使一次采样间切了两次开关，也能识别中间停开的时段。
+    internal readonly record struct OnlineChanges(long Journey,long Fruit,long Honey);
+    private OnlineChanges _onlineChanges;
+    internal (Snapshot Settings,OnlineChanges Changes,DateTimeOffset Now,long Tick) ReadOnlineSettings()
+    {
+        lock (_gate) return (_state with {Events=_state.Events.ToArray()},_onlineChanges,
+            DateTimeOffset.UtcNow,Environment.TickCount64);
+    }
+
+    internal OnlineChanges OnlineMarkers()
+    {
+        lock (_gate) return _onlineChanges;
+    }
+
+    private void TrackOnlineChanges(Snapshot next)
+    {
+        static bool Open(Snapshot settings,ushort id) =>
+            settings.MasterEnabled && settings.Events.Any(e=>e.Id==id && e.Enabled) &&
+            // 与 OnlineWelfare03.MachineAvailable 一致，独立 322 启用会停用 2347 的计时。
+            (id!=OnlineWelfare03.Id || !settings.Events.Any(e=>e.Id==322 && e.Enabled));
+        long Mark(ushort id,long previous) => Open(_state,id)==Open(next,id) ? previous : next.Revision;
+        _onlineChanges=new(Mark(389,_onlineChanges.Journey),
+            Mark(OnlineWelfare03.Id,_onlineChanges.Fruit),Mark(HoneyTimeCN.Id,_onlineChanges.Honey));
+    }
     public ActivityControl(string stateDir)
     {
         _path = Path.Combine(stateDir, "activities.json");
@@ -77,6 +102,7 @@ public sealed partial class ActivityControl
             var temp=_path+"."+Guid.NewGuid().ToString("N")+".tmp";
             try {File.WriteAllText(temp,JsonSerializer.Serialize(next,new JsonSerializerOptions{WriteIndented=true}));File.Move(temp,_path,true);}
             finally {if(File.Exists(temp)) File.Delete(temp);}
+            TrackOnlineChanges(next);
             _state=next;
             return Read();
         }
@@ -153,6 +179,9 @@ public sealed partial class ActivityControl
         if (snapshot.Events.Any(e=>e.Id==2107))
             activeEvents=activeEvents.Where(id=>id is not (368 or 851))
                 .SelectMany(id=>id==2107 ? new ushort[]{368,851} : new ushort[]{id});
+        // 购买必须同时开放 2483 和 2484。只关购买入口时，已有合约仍由 2484 提供服务。
+        if (!snapshot.Events.Any(e=>e.Id==2484 && e.Enabled))
+            activeEvents=activeEvents.Where(id=>id!=2483);
         // Native Danjin Journey needs both 312 (ordinary missions) and
         // 389 (challenge and rewards). Never expose 312 independently.
         activeEvents=activeEvents.Where(id=>id!=312)

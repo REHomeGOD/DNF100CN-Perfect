@@ -131,7 +131,7 @@ public sealed partial class GameServer
     {
         if (!ok || s.Selected is not {} after)
         {
-            await SendAsync(stream,s,1,21,new byte[]{0,4,0},source+"-buy-rejected21");
+            await SendAsync(stream,s,1,21,Packets.Fail(Packets.NpcShopExplained),source+"-buy-rejected21");
             return true;
         }
         var ack=new List<byte>{1};

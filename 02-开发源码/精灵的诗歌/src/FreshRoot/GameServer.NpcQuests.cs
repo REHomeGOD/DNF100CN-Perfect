@@ -19,6 +19,9 @@ public sealed partial class GameServer {
   if(WorldTreeStory.Handles(quest))
     return CurrentPlayer(s) && InElfTown(s) && VisibleTogether(WorldTreeStory.PortalEvent);
   if(quest is 13601 or 13609)return LandConversation(s,quest,handIn);
+  // 6404 指定魔界大战频道。首谈在莫妮卡所在区，已对话的角色可在本频道城镇补交。
+  if(quest==6404)return CurrentPlayer(s) && s.Phase=="Town" && IsSpecialChannel(s,111) &&
+    s.Town==67 && (handIn || s.Area==1) && QuestCatalog.RequirementsMet(s.Selected,quest);
   if(quest==12374)
     return CurrentPlayer(s) && s.Phase=="Town" && s.Selected.Level>=100 &&
       QuestCatalog.CharacterEligible(s.Selected,quest) && QuestCatalog.RequirementsMet(s.Selected,quest) &&
@@ -61,12 +64,80 @@ public sealed partial class GameServer {
     if(quest is 3172 or 3180 or 3195)return s.Town==40 && s.Area==0;
     if(quest is 3174 or 3175 or 3193 or 3219 or 3220 or 3253 or 3288)return s.Town==40 && s.Area==2;
     if(quest is 3192 or 3217 or 3225 or 3252 or 3279 or 3280)return s.Town==39 && s.Area==1;
-    if(quest is 3194 or 3196 or 3207 or 3208 or 3216 or 3680)return s.Town==40 && s.Area is 1 or 4 or 6;
+    if(quest is 3194 or 3196 or 3207 or 3208 or 3216 or 3680)
+        return LevelStory.WestCoastContact(s,NpcQuests.Destination(quest));
     if(quest is 3226 or 3234 or 3235 or 3251 or 3254)return s.Town==41 && s.Area==0;
     if(quest is 3227 or 3231 or 3250)return s.Town==41 && s.Area==1;
     if(quest is 3266 or 3268 or 3276)return MinetteMeetPlace(quest,s.Town,s.Area);
+    // 支线与事件任务的首次对话跟随本版地图中的 NPC。已对话的交付沿用下方城镇规则。
+    if(quest is 63 or 8681)return CurrentPlayer(s) && QuestCatalog.RequirementsMet(s.Selected,quest) &&
+        (s.Town,s.Area) is
+        (1 or 2 or 3 or 4 or 5 or 17 or 19 or 20 or 21 or 22 or 30 or 31,0) or
+        (32 or 47 or 57 or 59 or 60 or 65 or 67 or 68 or 70 or 81 or 83 or 85,0) or
+        (93 or 94 or 98 or 117 or 126 or 129 or 138,0) or
+        (18 or 38 or 123,1) or (14,3);
+    if(quest is 7339 or 7981)return s.Town==40 && s.Area==2;
+    if(quest is 7971 or 7973)return s.Town==46 && s.Area==3;
+    if(quest==7983)return s.Town==40 && s.Area==0;
+    if(quest is 7985 or 7987)return s.Town==39 && s.Area==3;
+    if(quest is 5759 or 5760)return s.Town==11 && s.Area==0;
+    if(quest is 12746 or 12791 or 7922)return s.Town==22 && s.Area==3;
+    if(quest==7913)return s.Town==43 && s.Area==0;
+    if(quest==7916)return s.Town==42 && s.Area==2;
+    if(quest is 3568 or 3569 or 6370 or 6924 or 7932)return s.Town==6 && s.Area==0;
+    if(quest is 6392 or 6393 or 6395 or 6397 or 7920 or 7934)return s.Town==14 && s.Area==1;
+    if(quest==6379)return s.Town==20 && s.Area==1;
+    if(quest is 7950 or 7957 or 7959 or 7961 or 7963)return s.Town==31 && s.Area==1;
+    if(quest is 7988 or 7991 or 7992 or 7994 or 7997 or 7999 or 8000)
+        return s.Town==54 && s.Area is 0 or 1;
+    if(quest is 6353 or 6354 or 6355)return s.Town==68 && s.Area==1;
+    if(quest==6357)return s.Town==54 && s.Area==1;
+    if(quest==6358)return s.Town==63 && s.Area==0;
+    if(quest==8682)return s.Town==38 && s.Area==0;
+    if(quest==7938)return LevelStory.WestCoastContact(s,13);
+    if(quest==10022)return s.Town==39 && s.Area==0;
+    if(quest==10111)return s.Town==38 && s.Area==0;
+    if(quest is 4849 or 2888 or 10109)return s.Town==31 && s.Area==1;
+    if(quest is 6880 or 5783 or 4391 or 10104 or 4539 or 10106 or 2002 or 10108 or 2900 or 10110 or 6080)
+        return s.Town==89 && s.Area==0;
+    if(quest==5782)return s.Town==9 && s.Area==1;
+    if(quest==10105)return s.Town==14 && s.Area==1;
+    if(quest is 10107 or 2903)return s.Town==22 && s.Area==3;
+    if(quest is 6116 or 10112)return s.Town==35 && s.Area==0;
+    if(quest is 6398 or 6408)return s.Town==20 && s.Area==1;
+    if(quest==12180)return s.Town==6 && s.Area==2;
+    if(quest==12185)return s.Town==80 && s.Area==0;
+    if(quest is 12375 or 12380)return s.Town==92 && s.Area==0;
+    if(quest is 12408 or 12403 or 12407)return s.Town==42 && s.Area==0;
+    if(quest==12211)return s.Town==39 && s.Area==1;
+    if(quest==8722)return s.Town==76 && s.Area==0;
+    if(quest is 6050 or 6081 or 6082 or 6083 or 6119 or 6146)return s.Town==54 && s.Area is 0 or 1;
+    if(quest==12169)return CharStore.GetCompletedQuests(s.Selected).Contains(12361u)
+        ? s.Town==92 && s.Area==0 : (s.Town,s.Area) is (39,2) or (45,0);
+    if(quest==12175)return s.Town==40 && s.Area==2;
+    if(quest is 6066 or 6067 or 6068 or 2904)return s.Town==22 && s.Area==4;
+    if(quest is 6225 or 6238)return s.Town==40 && s.Area==3;
+    if(quest==12373)return s.Town==92 && s.Area==0;
+    if(quest==6170)return s.Town==54 && s.Area is 0 or 1;
+    if(quest==8717)return (s.Town,s.Area) is (38,1) or (126,0);
+    if(quest is 8718 or 8721)return s.Town==125 && s.Area==0;
+    if(quest==8719)return s.Town==125 && s.Area==1;
+    if(quest==3152)return CurrentPlayer(s) && s.Selected.Level>=15 &&
+        QuestCatalog.RequirementsMet(s.Selected,quest) && (s.Town,s.Area) is
+        (1 or 2 or 3 or 4 or 5 or 17 or 19 or 20 or 21 or 22 or 30 or 31,0) or
+        (32 or 47 or 57 or 59 or 60 or 65 or 67 or 68 or 70 or 81 or 83 or 85,0) or
+        (93 or 94 or 98 or 117 or 126 or 129 or 138,0) or
+        (18 or 38 or 123,1) or (14,3);
+    if(quest is 4873 or 4875 or 3153 or 3155)return s.Town==38 && s.Area==0;
+    if(quest is 10100 or 20743)return s.Town==39 && s.Area==0;
+    if(quest is 10020 or 11007 or 11013 or 11016)return s.Town==40 && s.Area==0;
+    if(quest is >=8930 and <=8933)return s.Town==117 && s.Area==2;
+    if(quest is 8702 or 8703)return s.Town==121 && s.Area==0;
+    if(quest is >=8704 and <=8706)return s.Town==122 && s.Area==0;
+    if(quest is 3161 or 3165 or 3167 or 3173 or 3176)return LevelStory.WestCoastContact(s,29);
+    if(quest==3287)return s.Town==89 && s.Area==0;
     if(quest is 3609 or 3610 or 3255 or 3267 or 3277)return s.Town==42 && s.Area==2;
-    if(quest is 3269 or 3345)return s.Town==40 && s.Area is 1 or 3;
+    if(quest is 3269 or 3345 or 3633)return LevelStory.WestCoastContact(s,13);
     if(quest is 3282 or 3290 or 3613 or 3614 or 3294 or 3298 or 3324 or 3328)return s.Town==43 && s.Area==0;
     if(quest==3331)return s.Town==40 && s.Area is 1 or 6;
     if(quest is 3427 or 3428 or 3509)return (s.Town,s.Area) is (39,2) or (45,0);

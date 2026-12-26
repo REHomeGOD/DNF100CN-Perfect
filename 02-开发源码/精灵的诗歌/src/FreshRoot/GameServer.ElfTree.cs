@@ -119,10 +119,10 @@ public sealed partial class GameServer
     }
 
     // 参数只标识客户端点击的任务或积分档，门槛、物品、积分和领奖位全部取本版表。
-    private Task<bool> ClaimTreeAsync(Stream stream,GameSession s,string group,int index,int shownDay) =>
+    private Task<bool> ClaimTreeAsync(Stream stream,GameSession s,string group,int index,int shownDay,Action<string>? reason=null) =>
         FestivalOperationAsync(stream,s,4182,(_,current,day)=>
         {
-            if (shownDay != day || current.Tree.Day > day || index is <0 or >=32) return null;
+            if (shownDay != day || current.Tree.Day > day || index is <0 or >=32) { reason?.Invoke("任务时间或编号已变化，请重新打开世界树。"); return null; }
             uint bit=1u<<index;
             var p=current.Tree.At(day);
             long item;

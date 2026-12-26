@@ -25,8 +25,8 @@ public static class SpecialDungeons {
  // wired); conquest dungeons do not go through Entry (op16 gate).
  // 黑鸦之境 (kind 11): 没有固定入口图, 由队长 op16 直接选 521/522-525/663.
  // Entry 返回 0 表示"无固定入口", 不走 StartSpecialDungeonAsync.
- public static uint Entry(byte kind,ushort mode)=>kind==11?0u:kind==10?SiroccoDungeons.Entry(kind,mode):kind==9?0u:kind==8?100000592u:kind==6?mode switch{0=>100000007u,2=>400000389u,3=>100000213u,6=>100002669u,_=>0u}:mode switch{0=>5416u,1=>5422u,2=>5436u,6=>100002670u,_=>0u};
- public static bool Allows(byte kind,ushort mode,uint id)=>kind==7?ExileRun.IsExileDungeon(id):kind==11?BlackCrowRun.IsBlackCrowDungeon(id):kind==12?CosmoFiendWarRun.IsCosmoFiendDungeon(id):kind==10?SiroccoDungeons.Allows(kind,mode,id):kind==9?PreyRun.IsPreyDungeon(id):kind==8?OzmaRun.IsOzmaDungeon(id):kind==6?id==Entry(kind,mode):kind==5&&mode switch{0=>id is >=5416 and <=5421,1=>id is >=5422 and <=5427,2=>id is >=5436 and <=5441,6=>id is >=100002670 and <=100002675,_=>false};
+ public static uint Entry(byte kind,ushort mode)=>kind==11?0u:kind==10?SiroccoDungeons.Entry(kind,mode):kind==9?0u:kind==8?100000592u:kind==6?mode switch{0=>100000007u,2=>400000389u,3=>100000213u,6=>100002669u,_=>0u}:mode switch{0=>5416u,1=>5422u,2=>5436u,4=>100000225u,6=>100002670u,_=>0u};
+ public static bool Allows(byte kind,ushort mode,uint id)=>kind==7?ExileRun.IsExileDungeon(id):kind==11?BlackCrowRun.IsBlackCrowDungeon(id):kind==12?CosmoFiendWarRun.IsCosmoFiendDungeon(id):kind==10?SiroccoDungeons.Allows(kind,mode,id):kind==9?PreyRun.IsPreyDungeon(id):kind==8?OzmaRun.IsOzmaDungeon(id):kind==6?id==Entry(kind,mode):kind==5&&mode switch{0=>id is >=5416 and <=5421,1=>id is >=5422 and <=5427,2=>id is >=5436 and <=5441,4=>id is >=100000225 and <=100000230,6=>id is >=100002670 and <=100002675,_=>false};
  public static void ApplyInfo(byte[] p,uint id){var l=Find(id);if(l==null)return;var b=l.Rooms.Single(r=>r.Id==l.Boss);p[8]=b.X;p[9]=b.Y;}
 }
 public static partial class Packets {

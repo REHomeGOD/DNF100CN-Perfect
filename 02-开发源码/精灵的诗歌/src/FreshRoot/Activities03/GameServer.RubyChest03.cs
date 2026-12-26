@@ -18,7 +18,11 @@ public sealed partial class GameServer
     private async Task TakeRubyByGrade03Async(Stream stream,GameSession s,byte[] body)
     {
         uint grade=BitConverter.ToUInt32(body,0), qty=BitConverter.ToUInt32(body,4);
-        Task Reject() => SendActivitySale03Async(stream,s,false,grade,-1,0,"ruby-chest");
+        async Task Reject()
+        {
+            await SendActivitySale03Async(stream,s,false,grade,-1,0,"ruby-chest");
+            await ActivityFeedbackAsync(stream,s,"红玉的诅咒 · 请在对应城镇检查本周已获得的宝箱、剩余领取次数和消耗品栏空位。");
+        }
         if (BitConverter.ToUInt32(body,12)!=385 || s.Town!=42 || s.Area!=0 ||
             s.SpecialRunKind!=0 || s.Selected is not {} row || row.AccountId!=s.Account ||
             grade is not (>=10312271 and <=10312274 or 10319994 or 10319996) || qty is <1 or >5 ||
@@ -37,6 +41,7 @@ public sealed partial class GameServer
         {
             bool unchanged=before.Contains((last.Slot,(long)grade,last.Count));
             await SendActivitySale03Async(stream,s,unchanged,grade,last.Slot,last.Count,"ruby-repeat");
+            if (!unchanged) await ActivityFeedbackAsync(stream,s,"宝箱已领取，背包内容已变化，本次未重复领取。");
             return;
         }
         // Identical grades are fungible. Resolve against this week's server

@@ -43,6 +43,7 @@ public sealed partial class GameServer
             s.Phase!="Dungeon" || s.SettlementStarted || run.Admission.Paid==0 ||
             !run.Admission.Allows(s.DungeonId) || !OzmaRun.IsOzmaDungeon(s.DungeonId)) return;
         // 首帧 proc.act 只执行一次。N30 允许动作开始前先交付本房状态。
+        await PublishOzmaAreaAsync(s,DateTimeOffset.UtcNow,refresh:true);
         if (run.SoloThrone && SoloRaidMember(s,run.Admission) && s.MapId!=0)
             await LoadSoloOzmaAsync(s,DateTimeOffset.UtcNow);
         run.LoadSanity(s.Selected!.Id,s.DungeonEnteredAt,DateTimeOffset.UtcNow);
@@ -51,6 +52,7 @@ public sealed partial class GameServer
 
     private async Task CampSanityAsync(GameSession s,bool arriving=false)
     {
+        if (!arriving && s.Phase=="Dungeon") await PublishOzmaAreaAsync(s,DateTimeOffset.UtcNow);
         if (!arriving && s.Phase=="Dungeon" && s.Ozma is {SoloThrone:true} battle)
             await TickSoloOzmaAsync(s,battle,DateTimeOffset.UtcNow);
         if (s.Ozma is not {Finished:false,Failed:false} run || !OzmaMember(s,run) ||
@@ -69,15 +71,30 @@ public sealed partial class GameServer
         if (arriving || changed) await PublishSanityAsync(run);
     }
 
+    // 引导、小队的支援首领位于中途房。原表 ON KILL BOSS 在击杀当时生效，
+    // 不等卡赞或奥兹玛结算，也不把支援首领算作整张地下城通关。
+    private async Task OzmaGuideRecoveryKillAsync(GameSession s,uint actor)
+    {
+        if (s.Ozma is not {Finished:false,Failed:false,InBreak:false} run ||
+            run.Admission.Paid!=490021190 || !OzmaMember(s,run) || !SoloScriptRoom(s,run.Admission) ||
+            actor>ushort.MaxValue || !s.KilledByMap.TryGetValue(s.MapId,out var dead) || !dead.Contains(actor) ||
+            !Packets.TryGetRoomMonster(s.MapId,(ushort)actor,out var code,out _,out _)) return;
+        bool expand=(run.Phase,s.DungeonId,s.MapId,code) is
+            (1,400001551 or 400001556,400004344,109012551) or
+            (1,400001553 or 400001558,400004358,109012559) or
+            (1,100000593,100002219,109012551) or (1,100000605,100002893,109012559);
+        bool heal=(run.Phase,s.DungeonId,s.MapId,code) is
+            (2,400001555 or 400001560,400004367,109012570);
+        var now=DateTimeOffset.UtcNow;
+        if ((expand || heal) && run.Remaining(now)>0 && run.SanitySupport(expand,heal,now))
+            await PublishSanityAsync(run);
+    }
+
     private async Task OzmaRecoveryClearAsync(GameSession s,OzmaRun run,DateTimeOffset now)
     {
-        // 普通团用实际通关地图。引导、小队按原表 ON KILL BOSS 确认，不按退场猜测。
-        bool killed(uint type) => s.KilledByMap.Any(entry=>entry.Value.Any(actor=>
-            actor<=ushort.MaxValue && Packets.TryGetRoomMonster(entry.Key,(ushort)actor,out var code,out _,out _) &&
-            code==type));
-        bool expand=run.Admission.Paid==OzmaRun.EntryCostItem ? s.DungeonId==100000593 : killed(109012551);
-        bool heal=run.Admission.Paid==OzmaRun.EntryCostItem ? s.DungeonId==100000609 : killed(109012570);
-        run.SanitySupport(expand,heal,now);
-        if (expand || heal || run.Phase==2) await PublishSanityAsync(run);
+        // 普通团按实际通关地图计时。引导和小队已在真实击杀时处理，只同步阶段。
+        bool expand=run.Admission.Paid==OzmaRun.EntryCostItem && s.DungeonId==100000593;
+        bool heal=run.Admission.Paid==OzmaRun.EntryCostItem && s.DungeonId==100000609;
+        if (run.SanitySupport(expand,heal,now) || run.Phase==2) await PublishSanityAsync(run);
     }
 }

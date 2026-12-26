@@ -111,6 +111,9 @@ public sealed partial class GameServer
 
     private async Task HandleOzmaPatternsAsync(Stream stream,GameSession s,byte[] body)
     {
+        // 009BDD0B sends a 25-byte block inside the outer frame. The three
+        // u16 slots start at +13. The store still accepts exactly 12 bytes.
+        if(body.Length==25)body=body[13..];
         var before=s.Selected;
         ushort slot=0;uint item=0;
         var saved=before!=null && StandardEquipmentTown(s)

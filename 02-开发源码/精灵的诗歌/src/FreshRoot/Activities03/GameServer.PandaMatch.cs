@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -16,7 +17,21 @@ public sealed partial class GameServer
     }
 
     // 只允许开始时的连接和角色完成这一局。下线不恢复机会。
-    private sealed class PandaOwner03 { public readonly Guid Token=Guid.NewGuid(); }
+    private sealed class PandaOwner03
+    {
+        public readonly Guid Token=Guid.NewGuid();
+        // 机会和牌面先入账。原窗收到开始应答才播放翻牌，等待存盘不能挤占玩家的时间。
+        private sealed record RoundClock(long Began,long Stamp);
+        private volatile RoundClock? _clock;
+        public void Start(PandaRound03 round) => _clock=new(round.Began,Stopwatch.GetTimestamp());
+        public long Elapsed(PandaRound03? round,long received)
+        {
+            var clock=_clock;
+            if (clock==null || round==null || clock.Began!=round.Began || round.Token!=Token ||
+                received<clock.Stamp) return -1;
+            return (long)Stopwatch.GetElapsedTime(clock.Stamp,received).TotalMilliseconds;
+        }
+    }
     private readonly ConditionalWeakTable<GameSession,PandaOwner03> _pandaOwners03=new();
 
     private sealed record PandaProgress03
@@ -79,15 +94,17 @@ public sealed partial class GameServer
         }
 
         public bool Owns(CharRow row,Guid token) => Owner==row.Id && Token==token;
-        public bool InTime(long now) => now>=Began && now-Began<=Reveal+Duration+Bonus;
+        // 同版 001AE26F 和 001AE28E 只在倒计时结束或六对全中时发动作 3。
+        public bool TimedOut(long elapsed) => elapsed>=Reveal+Duration+Bonus;
+        public bool InTime(long elapsed) => elapsed>=0 && !TimedOut(elapsed);
         public int Pairs => BitOperations.PopCount((uint)Matched)/2;
 
-        public PandaRound03? Match(byte[] body,long now)
+        public PandaRound03? Match(byte[] body,long elapsed)
         {
             // C681 的顺序是图案、位置、图案、位置。连锁翻中的对子也逐对上报。
             int a=BitConverter.ToInt32(body,12), b=BitConverter.ToInt32(body,20);
             if (a is <0 or >=12 || b is <0 or >=12 || a==b || Faces.Length!=12 || Abilities.Length!=12 ||
-                !InTime(now) ||
+                elapsed<Reveal || !InTime(elapsed) ||
                 Faces[a]!=Faces[b] || Faces[a]!=BitConverter.ToInt32(body,8) ||
                 Faces[b]!=BitConverter.ToInt32(body,16)) return null;
             int pair=(1<<a)|(1<<b);
@@ -111,6 +128,9 @@ public sealed partial class GameServer
     private async Task<bool> TryHandleActivity03Async(Stream stream,GameSession s,uint eventId,byte[] body)
     {
         if (eventId!=PandaEvent03) return false;
+        // 以这条操作进入处理器的时刻为准，之后排队等待账号账本锁不应让最后一对超时。
+        long received=Stopwatch.GetTimestamp();
+        var owner=_pandaOwners03.GetValue(s,_=>new PandaOwner03());
         int action=body.Length>=8 ? BitConverter.ToInt32(body,4) : 0;
         bool valid=action is >=1 and <=5 && body.Length==(action==2?28:12) &&
             BitConverter.ToInt32(body,body.Length-4)==action;
@@ -121,10 +141,11 @@ public sealed partial class GameServer
             if (row.Level<1 || day<old.Panda03.Day || !TryMayPeriod(PandaEvent03,instant,out _,out _))
                 return null;
             long now=instant.ToUnixTimeMilliseconds();
-            var token=_pandaOwners03.GetValue(s,_=>new PandaOwner03()).Token;
+            var token=owner.Token;
+            long elapsed=owner.Elapsed(old.Panda03.Round,received);
             // 早六点只重置下一局。原角色可完成跨日的一局，配对仍受开局时刻和加时限制。
             bool continuing=old.Panda03.Day<day && old.Panda03.Round is {} last &&
-                last.Owns(row,token) && (action is 2 or 3 or 5 || last.InTime(now));
+                last.Owns(row,token) && (action is 2 or 3 or 5 || last.InTime(elapsed));
             var p=continuing ? old.Panda03 : old.Panda03.At(day);
             var round=p.Round;
             var letters=new List<Letter>();
@@ -134,7 +155,7 @@ public sealed partial class GameServer
                     updated=p with {Spent=true,Score=0,Round=PandaRound03.Deal(row.Id,token,now)};
                     break;
                 case 2 when round!=null && round.Owns(row,token):
-                    var next=round.Match(body,now);
+                    var next=round.Match(body,elapsed);
                     if (next==null || round.CompletedPaid) return null;
                     if (next.Pairs==6)
                     {
@@ -147,7 +168,7 @@ public sealed partial class GameServer
                 case 3 when round!=null && round.Owns(row,token):
                     // 原窗在六对全中或计时结束后主动结束，提前关闭走动作 5。
                     int pairs=round.Pairs;
-                    if (pairs<6 && now-round.Began<PandaRound03.Duration+round.Bonus) return null;
+                    if (pairs<6 && !round.TimedOut(elapsed)) return null;
                     if (pairs is <0 or >6) return null;
                     if (!round.CompletedPaid) AddPandaPrizes03(letters,pairs);
                     updated=p with {Round=null,Score=pairs};
@@ -177,6 +198,7 @@ public sealed partial class GameServer
         int offset=ok?1:3;
         BitConverter.GetBytes(eventId).CopyTo(reply,offset);
         if (valid) Buffer.BlockCopy(body,4,reply,offset+4,body.Length-8);
+        if (ok && action==1 && updated?.Round is {} opened) owner.Start(opened);
         await SendAsync(stream,s,1,681,reply,ok?"panda-action681":"panda-rejected681");
         if (!ok && valid && CurrentPlayer(s) && s.Phase=="Town" && VisibleTogether(PandaEvent03))
             await ActivityFeedbackAsync(stream,s,action switch

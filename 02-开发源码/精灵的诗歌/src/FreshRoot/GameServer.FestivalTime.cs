@@ -29,7 +29,10 @@ public sealed partial class GameServer
     }
 
     internal sealed record FestivalSample(string Account,int Character,long Tick,long At,long Revision,
-        bool Explore,bool Fruit,bool Honey);
+        bool Explore,bool Fruit,bool Honey)
+    {
+        internal ActivityControl.OnlineChanges Changes { get; init; }
+    }
 
     private async Task RecordFestivalTimeAsync(GameSession s,bool leaving=false,bool flush=false)
     {
@@ -40,23 +43,30 @@ public sealed partial class GameServer
             s.FestivalSample=null;
             return;
         }
-        var settings=Activities.Read();
+        var (settings,changes,now,tick)=Activities.ReadOnlineSettings();
         var ids=ActivityControl.VisibleEventIds(settings);
         bool explore=ids.Contains((ushort)389), fruit=ids.Contains((ushort)322);
         bool honey=ids.Contains(HoneyTimeCN.Id);
         if (!explore && !fruit && !honey) { s.FestivalSample=null; return; }
-        var now=DateTimeOffset.UtcNow;
-        long tick=Environment.TickCount64;
         var next=new FestivalSample(row.AccountId,row.Id,tick,now.ToUnixTimeMilliseconds(),
-            settings.Revision,explore,fruit,honey);
+            settings.Revision,explore,fruit,honey) { Changes=changes };
         if (prior==null || prior.Account!=next.Account || prior.Character!=next.Character ||
-            prior.Revision!=next.Revision || prior.Explore!=explore || prior.Fruit!=fruit ||
-            prior.Honey!=honey || tick<prior.Tick || next.At<prior.At)
+            tick<prior.Tick || next.At<prior.At)
         {
             s.FestivalSample=leaving ? null : next;
             return;
         }
-        if (tick==prior.Tick || next.At==prior.At || !leaving && !flush && tick-prior.Tick<60_000)
+        // 只结算全程开启的项目。修改其他活动不截断本项目，关后重开不补停开时间。
+        bool addJourney=explore && prior.Explore && prior.Changes.Journey==changes.Journey;
+        bool addFruit=fruit && prior.Fruit && prior.Changes.Fruit==changes.Fruit;
+        bool addHoney=honey && prior.Honey && prior.Changes.Honey==changes.Honey;
+        if (!addJourney && !addFruit && !addHoney)
+        {
+            s.FestivalSample=leaving ? null : next;
+            return;
+        }
+        if (tick==prior.Tick || next.At==prior.At ||
+            !leaving && !flush && tick-prior.Tick<60_000 && prior.Revision==next.Revision)
         {
             if (leaving) s.FestivalSample=null;
             return;
@@ -67,33 +77,45 @@ public sealed partial class GameServer
         await _auctionLock.WaitAsync();
         try
         {
-            if (!CurrentPlayer(s) || s.Selected?.Id!=row.Id || s.FestivalSample!=prior ||
-                next.Revision!=Activities.Read().Revision) return;
+            if (!CurrentPlayer(s) || s.Selected?.Id!=row.Id || s.FestivalSample!=prior) return;
             var old=ReadFestival(state,row.AccountId);
-            var change=BeginAuctionChange(state);
-            change.Added.Festivals[row.AccountId]=old with
+            // 等锁和拟信期间如有一项被关闭，只撤下该项。每次重算至少去掉一项，未提交的信件不会发布。
+            var current=Activities.OnlineMarkers();
+            while (true)
             {
-                ExploreTime=explore ? old.ExploreTime.Add(from,now) : old.ExploreTime,
-                WelfareTime=fruit ? old.WelfareTime.Add(from,now) : old.WelfareTime,
-                HoneyTime=honey ? old.HoneyTime.Credit(from,now) : old.HoneyTime
-            };
-            bool sent=fruit && DeliverJuiceMaterials03(change.Added,row,old.WelfareTime,from,now,next.Revision);
-            // Only refresh the live challenge when a new time milestone is reached.
-            // 探险挑战和原生泡点各自结算，果汁发信与累计时间一起提交。
-            bool journeyDue=false;
-            if (explore && old.Journey.Taken is {Length:12} taken && taken[6] is >=0 and <9)
-            {
-                int goal=DanjinJourneyTable.Tasks[6].Goals[taken[6]];
-                journeyDue=JourneyValue(old,6)<goal && JourneyValue(change.Added.Festivals[row.AccountId],6)>=goal;
-            }
-            if (next.Revision!=Activities.Read().Revision) return;
-            if (CommitAuctionChange(state,change))
-            {
+                addJourney &= current.Journey==changes.Journey;
+                addFruit &= current.Fruit==changes.Fruit;
+                addHoney &= current.Honey==changes.Honey;
+                if (!addJourney && !addFruit && !addHoney)
+                {
+                    s.FestivalSample=leaving ? null : next;
+                    return;
+                }
+                var change=BeginAuctionChange(state);
+                var updated=old with
+                {
+                    ExploreTime=addJourney ? old.ExploreTime.Add(from,now) : old.ExploreTime,
+                    WelfareTime=addFruit ? old.WelfareTime.Add(from,now) : old.WelfareTime,
+                    HoneyTime=addHoney ? old.HoneyTime.Credit(from,now) : old.HoneyTime
+                };
+                change.Added.Festivals[row.AccountId]=updated;
+                bool sent=addFruit && DeliverJuiceMaterials03(change.Added,row,old.WelfareTime,from,now,settings);
+                current=Activities.OnlineMarkers();
+                if (addJourney && current.Journey!=changes.Journey ||
+                    addFruit && current.Fruit!=changes.Fruit ||
+                    addHoney && current.Honey!=changes.Honey) continue;
+                if (!CommitAuctionChange(state,change)) return;
                 s.FestivalSample=leaving ? null : next;
-                if (journeyDue && !leaving) MarkJourneyChange(s,row.Id);
-                if (sent && !leaving)
+                if (leaving) return;
+                if (addJourney && old.Journey.Taken is {Length:12} taken && taken[6] is >=0 and <9)
+                {
+                    int goal=DanjinJourneyTable.Tasks[6].Goals[taken[6]];
+                    if (JourneyValue(old,6)<goal && JourneyValue(updated,6)>=goal) MarkJourneyChange(s,row.Id);
+                }
+                if (sent)
                     delivered=change.Added.Mails.Where(m=>m.ToCharId==row.Id).SelectMany(m=>m.Items)
                         .Select(i=>Array.IndexOf(OnlineWelfare03.Boxes,(int)i.ItemId)).Where(n=>n>=0).ToArray();
+                break;
             }
         }
         finally { _auctionLock.Release(); }

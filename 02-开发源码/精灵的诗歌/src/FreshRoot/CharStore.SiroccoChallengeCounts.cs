@@ -25,6 +25,15 @@ public sealed partial class CharStore
     private static string NormalizeSiroccoChallengeState(string state, DateTimeOffset now, out SiroccoChallengeState counts)
     {
         var root = JsonNode.Parse(state)!.AsObject();
+        counts = ReadSiroccoChallengeState(root, now, out bool changed, normalize: true);
+        return changed ? root.ToJsonString() : state;
+    }
+
+    // Only the weekly display may skip normalization on its shared local tree.
+    // Admission checks must retain the full normalization and serialization path.
+    private static SiroccoChallengeState ReadSiroccoChallengeState(JsonObject root, DateTimeOffset now,
+        out bool changed, bool normalize)
+    {
         string day = DungeonCountsDay(now);
         string week = DungeonCountsWeek(now);
         string prevDay = root["sirocochallenge_day"]?.GetValue<string>();
@@ -32,7 +41,7 @@ public sealed partial class CharStore
         int daily = ReadCount(root, "sirocochallenge_daily");
         int weekly = ReadCount(root, "sirocochallenge_weekly");
         uint[] cleared = ReadCleared(root);
-        bool changed = false;
+        changed = false;
         if (!string.Equals(prevDay, day, StringComparison.Ordinal))
         {
             daily = 0; cleared = Array.Empty<uint>(); changed = true;
@@ -43,15 +52,15 @@ public sealed partial class CharStore
         }
         bool open = !changed && daily>0 && weekly>0 &&
             (cleared.Length>0 || root["sirocochallenge_open"]?.GetValue<bool>()==true);
-        counts = new SiroccoChallengeState(daily, weekly, cleared,open);
-        if (!changed) return state;
+        var counts = new SiroccoChallengeState(daily, weekly, cleared,open);
+        if (!changed || !normalize) return counts;
         root.Remove("sirocochallenge_open");
         root["sirocochallenge_day"] = day;
         root["sirocochallenge_week"] = week;
         root["sirocochallenge_daily"] = daily;
         root["sirocochallenge_weekly"] = weekly;
         root["sirocochallenge_cleared"] = new JsonArray(cleared.Select(c => (JsonNode)c).ToArray());
-        return root.ToJsonString();
+        return counts;
     }
 
     public static SiroccoChallengeState GetSiroccoChallengeState(CharRow row, DateTimeOffset now)

@@ -15,7 +15,11 @@ public static class SiroccoDungeons
     public const int EntryCostCount = 1;
     public const int DailyEntryCap = 1;
     public const int WeeklyClearCap = 2;
-    public const int CoinLimit = 4; // .dgn [coin limit] 4
+    public const int CoinLimit = 4;
+    // 按 dungeon.lst 映射，普通对应 siroco_raid_hard，困难才是 hard_chn。
+    // 普通两阶段共 30 图为 6，其余 93 图为 4。
+    internal static int CoinLimitFor(uint id) =>
+        id is >=100000231 and <=100000246 or >=100000261 and <=100000274 ? 6 : CoinLimit;
     public const int Phase1Seconds = 2400; // 40 min
     public const int Phase2Seconds = 2400; // 40 min
     public const int BreakSeconds = 300; // 5 min standby between phases

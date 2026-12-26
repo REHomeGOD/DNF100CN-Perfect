@@ -22,6 +22,17 @@ public sealed partial class OzmaRun
         if (copy.InBreak) copy.Unlocked=new(Unlocked);
         return copy.CanEnter(id,now);
     }
+
+    // 只用于已通过二阶段地图预览的请求。真正入场才会同步阶段、写入回满的理智。
+    internal bool PreviewThroneSanity(uint id,int character)
+    {
+        if (!Phase2Throne.Contains(id)) return true;
+        lock (_gauges)
+        {
+            return _gauges.TryGetValue(character,out var gauge) &&
+                (_sanityPhase==2 ? gauge.Value : _sanityLimit)>=ThroneEnterSanity;
+        }
+    }
 }
 
 public sealed partial class PreyRun
@@ -60,7 +71,7 @@ public sealed partial class GameServer
             var (minimum,day,dayCap,week,weekCap)=kind switch
             {
                 12=>(CosmoFiendWarRun.MinLevel,c.CosmoFiendDaily,CosmoFiendWarRun.DailyEntryCap,c.CosmoFiendWeekly,CosmoFiendWarRun.WeeklyClearCap),
-                9=>(PreyRun.MinLevel,c.PreyDaily,PreyRun.DailyEntryCap,c.PreyWeekly,PreyRun.WeeklyEntryCap),
+                9=>(PreyRun.MinLevel,c.PreyDaily,PreyRun.DailyEntryCap,c.PreyWeekly,PreyRun.WeeklyClearCap),
                 10=>(SiroccoDungeons.MinLevel,c.SiroccoRaidDaily,SiroccoDungeons.DailyEntryCap,c.SiroccoRaidWeekly,SiroccoDungeons.WeeklyClearCap),
                 _=>(OzmaRun.MinLevel,c.OzmaDaily,OzmaRun.DailyEntryCap,c.OzmaWeekly,OzmaRun.WeeklyClearCap)
             };
@@ -74,7 +85,7 @@ public sealed partial class GameServer
             : "请检查攻坚模式、可用门票和该模式的剩余次数。";
     }
 
-    private static uint[] RaidSelection(GameSession s, RaidAdmission ticket, DateTimeOffset now)
+    private static IEnumerable<uint> RaidMapIds(GameSession s)
     {
         byte kind=s.SpecialRunKind;
         var layouts=kind switch
@@ -84,16 +95,20 @@ public sealed partial class GameServer
             10 => SiroccoDungeons.Layouts.Value,
             _ => Array.Empty<SpecialDungeons.Layout>()
         };
-        bool Open(uint id) => kind switch
+        return layouts.Select(l=>l.Id).Distinct().Where(id=>SpecialDungeons.Allows(kind,s.SpecialPartyMode,id));
+    }
+
+    private static uint[] RaidSelection(GameSession s, RaidAdmission ticket, DateTimeOffset now)
+    {
+        bool Open(uint id) => s.SpecialRunKind switch
         {
-            8 => s.Ozma.PreviewEntry(id,now),
+            8 => s.Ozma.PreviewEntry(id,now) && s.Ozma.PreviewThroneSanity(id,s.Selected.Id),
             9 => s.Prey.PreviewEntry(id,now),
             10 => s.Sirocco.PreviewEntry(id,now),
             12 => s.CosmoFiend.PreviewEntry(id,now),
             _ => false
         };
-        return layouts.Select(l=>l.Id).Distinct().Where(id=>SpecialDungeons.Allows(kind,s.SpecialPartyMode,id)
-            && ticket.Allows(id) && Open(id)).Order().ToArray();
+        return RaidMapIds(s).Where(id=>ticket.Allows(id) && Open(id)).Order().ToArray();
     }
 
     // C656 共用攻坚队资料，C658 后由各团自己的进度决定 N5，不再读安徒恩的 DungeonStates。
@@ -106,7 +121,11 @@ public sealed partial class GameServer
         {
             if (s.Phase=="Town" && CurrentPlayer(s) && s.PartyId!=0 && s.PartyId==s.SpecialRunPartyId &&
                 ActiveAdmission(s) is {} ticket && ticket.Members.Contains((s.Selected.Id,s.Account)))
-                open=RaidSelection(s,ticket,DateTimeOffset.UtcNow);
+            {
+                var now=DateTimeOffset.UtcNow;
+                await PublishRaidBoardAsync(s,now,changesOnly:true);
+                open=RaidSelection(s,ticket,now);
+            }
         }
         finally { _partyGate.Release(); }
         if (open==null)

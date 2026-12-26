@@ -50,8 +50,8 @@ public sealed partial class GameServer
             await SendAsync(stream,s,1,op,ms.ToArray(),"player-mail-recipient324");
             return;
         }
-        // C94 / C315 send.
-        if(recipient==null||recipient.Id==sender.Id||at+4>body.Length)
+        // C94 / C315 send (cross-account recipient lookup preserved).
+        if(recipient==null||recipient.Id==sender.Id||at+4>body.Length||GoodsReplay(s,sender.Id,op,body))
         {await SendAsync(stream,s,1,op,Packets.Fail(20),"player-mail-send-denied");return;}
         uint gold=BitConverter.ToUInt32(body,at);at+=4;
         if(gold>int.MaxValue)
@@ -69,19 +69,18 @@ public sealed partial class GameServer
             uint item=BitConverter.ToUInt32(body,at+3);
             uint amount=BitConverter.ToUInt32(body,at+7);at+=11;
             if(op==94&&space==0&&slot==0&&item==0&&amount==0)continue;
-            if(item==0||amount==0||amount>int.MaxValue)
+            if(space!=0||item==0||amount==0||amount>int.MaxValue)
             {await SendAsync(stream,s,1,op,Packets.Fail(20),"player-mail-attach");return;}
             attachments.Add((slot,item,amount));
         }
         if(!ReadMailText(body,ref at,510,out string text))
         {await SendAsync(stream,s,1,op,Packets.Fail(20),"player-mail-body");return;}
-        // Spend first (gold + attachments, one commit); on any later
-        // failure the letter is still queued before replying.
-        var spent=_store.SpendForPlayerMail(sender,gold,attachments);
+        // Spend first (gold + postage + validated attachments, one commit).
+        var spent=_store.SpendForPlayerMail(sender,gold,attachments,out var rejectReason);
         if(spent==null)
         {
             await SendAsync(stream,s,1,op,Packets.Fail(20),"player-mail-spend-failed");
-            await ActivityFeedbackAsync(stream,s,"邮件 · 金币或附件不足，发送失败，未扣除任何物品。");
+            await ActivityFeedbackAsync(stream,s,$"邮件 · {rejectReason??"金币或附件不足"}，发送失败，未扣除任何物品。");
             return;
         }
         ApplyTicketRow(s,spent);
@@ -89,11 +88,18 @@ public sealed partial class GameServer
         await _auctionLock.WaitAsync();
         try
         {
-            AppendAuctionMail(st,recipient.Id,recipient.AccountId,sender.Name,
+            var mail=AppendAuctionMail(st,recipient.Id,recipient.AccountId,sender.Name,
                 text.Length>0?text[..Math.Min(30,text.Length)]:"玩家邮件",text,
-                gold,0,attachments.Select(a=>(a.Item,a.Count)).ToList());
+                gold,0,attachments.Select(a=>(a.Item,a.Count)).ToList(),deferSave:true);
+            mail.SenderId=(uint)sender.Id;
+            if(!SaveAuctionState(st))
+            {
+                st.Mails.Remove(mail);
+                throw new ImmediateMailSaveException();
+            }
         }
         finally{_auctionLock.Release();}
+        GoodsReplay(s,sender.Id,op,body,true);
         await SendAsync(stream,s,1,op,new byte[]{1},"player-mail-sent");
         if(CharStore.GetGold(spent)!=CharStore.GetGold(sender))
             await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(spent)),"player-mail-gold14");

@@ -147,17 +147,22 @@ public sealed partial class CharStore
 		_filePath = Path.Combine(root, "state", "store.json");
         GmPanelRates.Initialize(root,log);
 		Directory.CreateDirectory(Path.Combine(root, "state"));
-		if (File.Exists(_filePath))
-		{
-			// A broken save must never become a fresh account database on the next write.
-			_file = JsonSerializer.Deserialize<FileDb>(File.ReadAllText(_filePath))
-				?? throw new InvalidDataException("存档为空，请从备份恢复。" + _filePath);
-			if (_file.Accounts == null || _file.Characters == null)
-				throw new InvalidDataException("存档内容不完整。" + _filePath);
-            PrepareAccountCera(_file);
-            PrepareAccountFixed(_file);
-		}
 		AppDomain.CurrentDomain.ProcessExit += (_, _) => FlushPendingSave();
+		// File.Exists also returns false on access errors. Only an absent main
+		// file with no player-owned auction state can start a new database.
+		try { _ = File.GetAttributes(_filePath); }
+		catch (FileNotFoundException)
+		{
+			GameServer.EnsureNoOrphanedAuction(StateDir);
+			return;
+		}
+		// A broken save must never become a fresh account database on the next write.
+		_file = JsonSerializer.Deserialize<FileDb>(File.ReadAllText(_filePath))
+			?? throw new InvalidDataException("存档为空，请从备份恢复。" + _filePath);
+		if (_file.Accounts == null || _file.Characters == null)
+			throw new InvalidDataException("存档内容不完整。" + _filePath);
+		PrepareAccountCera(_file);
+		PrepareAccountFixed(_file);
 	}
 
     // Local CN100 uses a single wallet per account. Keep the character view

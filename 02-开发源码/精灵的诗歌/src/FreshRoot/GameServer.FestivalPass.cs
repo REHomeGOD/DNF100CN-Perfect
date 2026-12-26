@@ -26,16 +26,29 @@ public sealed partial class GameServer
         await activity;
     }
 
-    private async Task EventFatigueAsync(Stream stream,GameSession s,CharRow before,DateTimeOffset now)
+    private async Task<int> EventFatigueAsync(Stream? stream,GameSession s,CharRow before,DateTimeOffset began,
+        bool credit=true)
     {
-        if (!CurrentPlayer(s) || before==null || s.Selected.Id!=before.Id || before.AccountId!=s.Account) return;
-        int used=CharStore.GetFatigueAt(before,now)-CharStore.GetFatigueAt(s.Selected,now);
-        if (used<=0) return;
+        if (before==null || s.Selected is not {} after || after.Id!=before.Id ||
+            before.AccountId!=s.Account || after.AccountId!=s.Account) return 0;
+        // 回包跨早 6 点时不能把两份余额一起补满。以实扣后写入角色的日期判定是哪天扣的。
+        var at=began;
+        var now=DateTimeOffset.UtcNow;
+        if (FestivalDay(began)!=FestivalDay(now))
+        {
+            using var state=System.Text.Json.JsonDocument.Parse(after.StateJson);
+            if (state.RootElement.TryGetProperty("fatigue_day",out var day) &&
+                day.GetString()==CharStore.FatigueDay(now)) at=now;
+        }
+        int used=Math.Max(0,CharStore.GetFatigueAt(before,at)-CharStore.GetFatigueAt(after,at));
+        if (used<=0) return 0;
+        if (!credit) return used;
         await BattlePassFactAsync(stream,s,3,used);
         await UpdateJourneyAsync(s,JourneyFact.Fatigue,used);
         Task activity=Task.CompletedTask;
-        RecordActivity03Fatigue(stream,s,used,now,ref activity);
+        RecordActivity03Fatigue(stream,s,used,at,ref activity);
         await activity;
+        return used;
     }
 
     // 本版 battlepass-catalog.json 的 Type 是计数类型，Param 还要分别匹配。仅在已保存的结算处调用。

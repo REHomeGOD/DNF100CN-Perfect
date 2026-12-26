@@ -9,8 +9,8 @@ namespace FreshRoot;
 
 public sealed partial class GameServer
 {
-    // ABG / 1365。跟随本版小铁柱已穿武器的 N14 更新，避免向 115 字节的角色资料
-    // 写入背包字段。此处不提交锻造操作，不改真实武器和材料，不给角色换武器。
+    // ABG / 1365。角色行和穿戴行都从战斗副本读取锻造值，各自按本版布局写入。
+    // 不提交锻造操作，不改真实武器和材料，不给角色换武器。
     private const int JewelWeaponKey03=65536+11;
     private sealed record JewelForge03(long Entry,uint Weapon,uint Enchant,byte Stage,byte Original);
 
@@ -45,7 +45,7 @@ public sealed partial class GameServer
         s.Phase is ("DungeonSelect" or "Dungeon") && s.DungeonId!=0 && s.DungeonEnteredAt!=default &&
         CurrentElfRing(s) is { Set:15,Effect.Buff:1365 };
 
-    // ProjectCraftPacket 的 states 来自本次反序列化。只对穿戴栏 3 的本件武器生效。
+    // N2 和 N14 都使用本次反序列化的战斗副本，只更改当前武器。
     // 真实 N13 背包、仓库和装备交易均不走这个分支。
     private void ProjectJewelForge03(GameSession s,Dictionary<int,CharStore.CraftState> states)
     {
@@ -53,13 +53,10 @@ public sealed partial class GameServer
         uint weapon=EquippedWeapon03(row);
         if (!CanForgeJewel03(row,weapon,states)) return;
         var original=states.GetValueOrDefault(JewelWeaponKey03)??new CharStore.CraftState(weapon);
-        // 若钻石效果也在武器上，重发锻造时一并保留本次战斗的原附魔及钻石效果。
-        if (JewelLayerFor03(row) is { Key:JewelWeaponKey03 } layer)
-        {
-            if (layer.Item!=weapon || original.EnchantCard!=layer.Original ||
-                original.EnchantStage!=layer.Stage) return;
-            original=original with { EnchantCard=JewelOverlayId03(layer,1) };
-        }
+        // 已由 ApplyJewelEnchant03 叠入钻石效果，禁止拿替换后的卡号再查一次原卡。
+        if (JewelLayerFor03(row) is { Key:JewelWeaponKey03 } layer &&
+            (layer.Item!=weapon || original.EnchantCard!=JewelOverlayId03(layer,1) ||
+             original.EnchantStage!=layer.Stage)) return;
         states[JewelWeaponKey03]=original with {Forge=8};
     }
 

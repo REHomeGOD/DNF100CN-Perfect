@@ -11685,6 +11685,32 @@ public static partial class Packets
         result.AddRange(petRows.AsSpan(3).ToArray());return result.ToArray();
     }
 
+    public const byte NpcShopExplained = 19;
+
+    internal static byte[] WornPositions14(CharRow row, ReadOnlySpan<int> actors)
+    {
+        var equipment = CharStore.EquipmentForClient(row);
+        var seals = CharStore.GetUnsealed(row);
+        var wear = CharStore.GetDurability(row);
+        Span<uint> first = stackalloc uint[33];
+        first.Clear();
+        for (int i = equipment.Count - 1; i >= 0; i--)
+        {
+            var entry = equipment[i];
+            if ((uint)entry.EquipSlot < (uint)first.Length) first[entry.EquipSlot] = entry.ItemId;
+        }
+        var result = new List<byte>(3 + actors.Length * 153) { 3 };
+        Wire.PutU16(result, checked((ushort)actors.Length));
+        foreach (int actor in actors)
+        {
+            int part = actor == 32 ? 32 : CharStore.InternalSlotForActorSlot(actor);
+            uint item = (uint)part < (uint)first.Length ? first[part] : 0;
+            var delta = WornUpdate14(actor, part, item, seals, wear);
+            result.AddRange(delta.AsSpan(3).ToArray());
+        }
+        return result.ToArray();
+    }
+
 	public static byte[] WornUpdate14(int actorSlot, int equipSlot, long itemId, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, (int Period, long PurchasedAt, int Ability)? avatar = null)
 	{
 		List<byte> list = new List<byte> { 3 };
