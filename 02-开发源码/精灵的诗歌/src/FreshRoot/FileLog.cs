@@ -95,6 +95,9 @@ public sealed class FileLog
 	}
 
 	internal void UseDungeon(DungeonLogBuffer? buffer) => _dungeon.Value = buffer;
+	// 切房載入期 Phase=DungeonSelect 仍在副本內，緩衝不可 flush。
+	internal static bool IsDungeonLogPhase(string phase) =>
+		phase is "Dungeon" or "DungeonSelect";
 
 	// 整批入列落檔；keep=true 時緩衝繼續（Boss 結算後仍在副本）。
 	internal void FlushDungeon(DungeonLogBuffer? buffer, string reason, bool keep = true)
@@ -234,7 +237,9 @@ public sealed class FileLog
 		bool bossTown = final.Contains("reason=boss") && final.Contains("boss-held") &&
 			final.Contains("reason=town") && final.Contains("town-held") &&
 			final.Contains("after-end-direct");
-		bool ok = held && immediate && cap && bossTown;
-		return $"dungeon-log-selftest {(ok ? "PASS" : "FAIL")} held={held} error-immediate={immediate} cap-flush={cap} boss-town-flush={bossTown}";
+		bool phase = IsDungeonLogPhase("Dungeon") && IsDungeonLogPhase("DungeonSelect") &&
+			!IsDungeonLogPhase("Town") && !IsDungeonLogPhase("CharacterList");
+		bool ok = held && immediate && cap && bossTown && phase;
+		return $"dungeon-log-selftest {(ok ? "PASS" : "FAIL")} held={held} error-immediate={immediate} cap-flush={cap} boss-town-flush={bossTown} room-change-held={phase}";
 	}
 }

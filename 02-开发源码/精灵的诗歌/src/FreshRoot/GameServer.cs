@@ -124,10 +124,12 @@ public sealed partial class GameServer
 	}
 
 	// 副本日誌緩衝同步：進副本啟用，Boss結算 flush 後繼續，
-	// 回城/離開副本 flush 並停用。錯誤行在 FileLog 內即時寫。
+	// 真正回城（Phase=Town）才 flush 並停用。切房時 Phase 短暫
+	// 變 DungeonSelect（載入下一房）不是回城，不可誤判 flush；
+	// 其他過渡 Phase 保留緩衝不落檔。錯誤行在 FileLog 內即時寫。
 	private void SyncDungeonLog(GameSession s, bool entering = false)
 	{
-		if (s.Phase == "Dungeon" || entering)
+		if (FileLog.IsDungeonLogPhase(s.Phase) || entering)
 		{
 			if (s.DungeonLog == null) s.DungeonLogSettlementFlushed = false;
 			s.DungeonLog = _log.BeginDungeon(s.DungeonLog);
@@ -137,13 +139,13 @@ public sealed partial class GameServer
 				_log.FlushDungeon(s.DungeonLog, "boss-settlement");
 			}
 		}
-		else if (s.DungeonLog != null)
+		else if (s.Phase == "Town" && s.DungeonLog != null)
 		{
 			_log.EndDungeon(s.DungeonLog, "town");
 			s.DungeonLog = null;
 			s.DungeonLogSettlementFlushed = false;
 		}
-		else _log.UseDungeon(null);
+		else _log.UseDungeon(s.DungeonLog);
 	}
 
 	public GameServer(AppConfig cfg, CharStore store, FileLog log, AuthPending? pending = null, ChannelTable? table = null, ChannelHandoff? handoff = null)
