@@ -121,7 +121,7 @@ public sealed class FileLog
 
 	private void EnqueueRaw(string text, bool console)
 	{
-		if (!_queue.TryAdd((text, console)) && console)
+		if (!_queue.TryAdd((text, console, null)) && console)
 		{
 			// 佇列被 op 行塞滿時，重要行直接寫主控台，至少 journal 有跡。
 			try { Console.WriteLine(text); } catch { }
