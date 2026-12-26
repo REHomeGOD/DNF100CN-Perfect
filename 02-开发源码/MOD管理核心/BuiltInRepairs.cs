@@ -18,8 +18,32 @@ internal sealed partial class ModManager
         "9A2D338D5A0834A3CD62D1CAD2AE2403A6B115F35AAA0C688851A3D2189018A3"
     };
 
-    private static string RepairDigest(IEnumerable<string> lines) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n",lines.Order(StringComparer.Ordinal)))));
+    private static string RepairDigest(IEnumerable<string> lines)
+    {
+        var rows = lines.ToArray();
+        for (int i = 1; i < rows.Length; i++)
+        {
+            if (string.CompareOrdinal(rows[i - 1], rows[i]) <= 0) continue;
+            Array.Sort(rows, StringComparer.Ordinal);
+            break;
+        }
+        if (rows.Length < 128)
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", rows))));
+        int length = rows.Length - 1;
+        foreach (string line in rows) length = checked(length + Encoding.UTF8.GetByteCount(line));
+        byte[] buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(length);
+        try
+        {
+            int used = 0;
+            for (int i = 0; i < rows.Length; i++)
+            {
+                if (i != 0) buffer[used++] = 10;
+                used += Encoding.UTF8.GetBytes(rows[i].AsSpan(), buffer.AsSpan(used));
+            }
+            return Convert.ToHexString(SHA256.HashData(buffer.AsSpan(0, used)));
+        }
+        finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
+    }
     private static string ContentDigest(ModPack p) =>
         RepairDigest(p.Files.Select(f=>f.Path.ToLowerInvariant()+"\t"+f.Hash));
     private static bool LegacyRepair(ModPack p) => p.RepairKey==null &&
@@ -27,9 +51,12 @@ internal sealed partial class ModManager
     private static bool Expansion(ModPack p) => p.RepairKey==null && !LegacyRepair(p);
     private static string RepairId(string key,string digest) =>
         RepairDigest([key,digest])[..32].ToLowerInvariant();
-    private sealed record Repair(string Key,string Digest,Dictionary<string,byte[]> Files)
+    private sealed class Repair(string key,string digest,Dictionary<string,byte[]> files)
     {
-        public string Id => RepairId(Key,Digest);
+        public string Key { get; } = key;
+        public string Digest { get; } = digest;
+        public Dictionary<string,byte[]> Files { get; } = files;
+        public string Id { get; } = RepairId(key, digest);
     }
     private static bool ValidRepairKey(string key) => key.Length is >0 and <=64 &&
         key.All(c=>char.IsAsciiLetterOrDigit(c)||c=='-');

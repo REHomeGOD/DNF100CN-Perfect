@@ -226,6 +226,18 @@ public sealed partial class CharStore
         IReadOnlyList<(uint Reason,int Slot,long TemplateId,long Count)> lines)
         => RemoveBagItems(row,lines,null,null);
 
+    private static int FindUniqueBagSlot(Bag items, int slot)
+    {
+        int found = -1;
+        for (int i = 0; i < items.Count; ++i)
+        {
+            if (items[i].Slot != slot) continue;
+            if (found >= 0) return -1;
+            found = i;
+        }
+        return found;
+    }
+
     private static JsonObject? PrepareBagRemoval(CharRow row,
         IReadOnlyList<(uint Reason,int Slot,long TemplateId,long Count)> lines,out Bag inv)
     {

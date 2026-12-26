@@ -35,11 +35,19 @@ internal sealed partial class ModManager
         "collectbox-item-text-v1" => "收集箱物品文字",
         "create-class-video-v1" => "创角职业演示视频",
         "elf-jewel-enchant-v1" => "精灵宝戒附魔属性",
+        "elf-jewel-skill-v1" => "精灵宝戒技能等级",
         "elf-resolve" => "精灵活动道具",
         "elf-town-return-v1" => "精灵村回城",
+        "elf-town-guide-v1" => "世界树任务指引",
+        "elf-room-guide-v1" => "世界树房间入口",
+        "fixed-package-v1" => "固定礼包装扮",
+        "level-road-v1" => "成长加速通行指引",
+        "miang-gift-odd-v1" => "未央礼盒玉荣",
+        "portable-amp-v1" => "一次性增幅器适用条件",
         "event-item-text-v1" => "活动道具文字",
         "gathering-solo-v1" => "魔界集结地单人入场",
         "inventory-preset-v1" => "装扮预设窗口",
+        "outlaw-short-sword-v1" => "真·无法者短剑属性说明",
         "jewel-crow-effect-v1" => "黑鸦之境追随者效果",
         "jewel-crow-monster-v1" => "黑鸦之境追随者怪物",
         "quest-text-v1" => "任务文字",
@@ -49,6 +57,8 @@ internal sealed partial class ModManager
         "skin-reference-v1" => "皮肤资源引用",
         "palace-story-3188-v1" => "城主宫殿剧情入口",
         "special-party-solo-v1" => "特殊地下城单人入场",
+        "evildom-challenge-v1" => "魔界大战挑战地图",
+        "jumping-capsules-v1" => "黄金成长胶囊旧期限",
         "wide-seria-v1" => "赛丽亚房间宽屏",
         "anniv-seal" => "周年庆印章",
         "danjin-coin" => "土罐硬币",
@@ -95,6 +105,10 @@ internal sealed partial class ModManager
         if(string.IsNullOrWhiteSpace(pack.Name) || pack.Name.Length>255 ||
            (pack.RepairKey!=null && !ValidRepairKey(pack.RepairKey)))return false;
         string title=TitleFor(pack);
+        // 兼容本项曾按默认名称生成的目录，重名编号仍沿用原校验。
+        const string previous="内置修复-miang-gift-odd-v1";
+        if(pack.RepairKey=="miang-gift-odd-v1" && (name==previous || name.StartsWith(previous+"（",StringComparison.Ordinal)))
+            title=previous;
         if(name==title)return true;
         return name.Length>title.Length+2 && name.StartsWith(title+"（",StringComparison.Ordinal) && name.EndsWith('）') &&
             int.TryParse(name.AsSpan(title.Length+1,name.Length-title.Length-2),NumberStyles.None,CultureInfo.InvariantCulture,out int n) &&

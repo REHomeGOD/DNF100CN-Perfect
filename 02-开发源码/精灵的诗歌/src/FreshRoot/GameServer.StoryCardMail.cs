@@ -101,22 +101,24 @@ public sealed partial class GameServer
                 string unique=$"{row.AccountId}/{row.Id}/{key}";
                 if (auction.StoryCardDeliveries.Add(unique))
                 {
-                    var contents=new List<(long,long)>{(item,count)};
-                    if (hope && value?["privilege"] is JsonValue flag && flag.TryGetValue<bool>(out var extra) && extra)
-                        contents.Add((10307438,10));
-                    var mail=AppendAuctionMail(auction,row.Id,row.AccountId,"赛丽亚","地下城通关奖励",
-                        contents.Count==2 ? "代号希望的翻牌奖励和优享礼遇额外奖励黑暗之眼灵能碎片 10 个已一起寄到邮箱。" :
-                        hope ? "背包空间不足，代号希望的明亮的黑暗之眼碎片已寄到邮箱。请腾出空间后领取。" :
-                        luke ? "背包空间不足，卢克讨伐战的通关礼盒已寄到邮箱。请腾出空间后领取。" :
-                        stacked ? "背包空间不足，黎明裂缝的翻牌奖励已寄到邮箱。请腾出空间后领取。" :
-                        "装备栏已满，通关翻牌获得的装备已寄到邮箱。请腾出空间后领取。",
-                        0,0,contents,deferSave:true);
-                    if (!SaveAuctionState(auction))
+                    var previous=(auction.Mails.Count,auction.NextId);
+                    bool written=false;
+                    try
                     {
-                        auction.Mails.Remove(mail);
-                        auction.StoryCardDeliveries.Remove(unique);
-                        break;
+                        var contents=new List<(long,long)>{(item,count)};
+                        if (hope && value?["privilege"] is JsonValue flag && flag.TryGetValue<bool>(out var extra) && extra)
+                            contents.Add((10307438,10));
+                        AppendAuctionMail(auction,row.Id,row.AccountId,"赛丽亚","地下城通关奖励",
+                            contents.Count==2 ? "代号希望的翻牌奖励和优享礼遇额外奖励黑暗之眼灵能碎片 10 个已一起寄到邮箱。" :
+                            hope ? "背包空间不足，代号希望的明亮的黑暗之眼碎片已寄到邮箱。请腾出空间后领取。" :
+                            luke ? "背包空间不足，卢克讨伐战的通关礼盒已寄到邮箱。请腾出空间后领取。" :
+                            stacked ? "背包空间不足，黎明裂缝的翻牌奖励已寄到邮箱。请腾出空间后领取。" :
+                            "装备栏已满，通关翻牌获得的装备已寄到邮箱。请腾出空间后领取。",
+                            0,0,contents,deferSave:true);
+                        written=SaveAuctionState(auction);
                     }
+                    finally { if (!written) RestoreQueuedMail(auction,previous,unique); }
+                    if (!written) break;
                     sent=true;
                 }
                 confirmed[key]=unique;

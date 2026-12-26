@@ -10938,7 +10938,9 @@ public static partial class Packets
 			(byte sceneFlags, bool auraVisible) = appearance?.Invoke(charRow) ?? ((byte)4, true);
 			Wire.PutU16(list, (ushort)i);
 			PutStr32Gbk(list, charRow.Name);
-			PutZ(list, 2);
+			byte rename = CharStore.PendingCharacterRename(charRow) ? (byte)1 : (byte)0;
+			PutU8(list, rename);
+			PutU8(list, rename);
 			PutU8(list, (byte)charRow.Job);
             PutU8(list, CharStore.GetGrowType(charRow));
 			PutU8(list, (byte)charRow.Level);
@@ -11626,7 +11628,8 @@ public static partial class Packets
 		return list.ToArray();
 	}
 
-	public static byte[] CashShopRejected(ushort error, uint commodity, int total = 0, int completed = 0)
+	public const byte CashShopExplained = 14;
+    public static byte[] CashShopRejected(ushort error, uint commodity, int total = 0, int completed = 0)
 	{
 		List<byte> list = new List<byte> { 0 };
 		Wire.PutU16(list, error);

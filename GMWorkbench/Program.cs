@@ -647,6 +647,57 @@ namespace GMWorkbench
             }
         }
 
+        private static readonly Lazy<char[]> HanInitials = new(() =>
+        {
+            const string first = "啊芭擦搭蛾发噶哈击喀垃妈拿哦啪期然撒塌挖昔压匝";
+            const string letters = "ABCDEFGHJKLMNOPQRSTWXYZ";
+            var gbk = System.Text.CodePagesEncodingProvider.Instance.GetEncoding(936);
+            if (gbk == null) return Array.Empty<char>();
+            var bytes = new byte[3755 * 2];
+            for (int i = 0; i < bytes.Length / 2; i++)
+            {
+                bytes[2 * i] = (byte)(0xB0 + i / 94);
+                bytes[2 * i + 1] = (byte)(0xA1 + i % 94);
+            }
+            var map = new char[0xA000 - 0x4E00];
+            int group = -1;
+            foreach (char c in gbk.GetString(bytes))
+            {
+                if (group + 1 < first.Length && c == first[group + 1]) group++;
+                if (group < 0 || c < '一' || c > '鿿') return Array.Empty<char>();
+                map[c - 0x4E00] = letters[group];
+            }
+            return group == letters.Length - 1 ? map : Array.Empty<char>();
+        });
+
+        private static bool MatchesInitials(string name, string query, char[] map)
+        {
+            int matched = 0, start = 0;
+            for (int i = 0; i < name.Length; i++)
+            {
+                char c = name[i], initial;
+                if (char.IsAsciiLetter(c))
+                {
+                    if (i > 0 && char.IsAsciiLetter(name[i - 1]) &&
+                        !(char.IsAsciiLetterLower(name[i - 1]) && char.IsAsciiLetterUpper(c))) continue;
+                    initial = char.ToUpperInvariant(c);
+                }
+                else if (char.IsWhiteSpace(c) || char.IsPunctuation(c)) continue;
+                else initial = (uint)(c - 0x4E00) < (uint)map.Length ? map[c - 0x4E00] : ' ';
+                if (initial == query[matched])
+                {
+                    if (matched == 0) start = i;
+                    if (++matched == query.Length) return true;
+                }
+                else if (matched != 0)
+                {
+                    i = start;
+                    matched = 0;
+                }
+            }
+            return false;
+        }
+
         private static void ItemSearch(HttpListenerContext ctx)
         {
             System.Collections.Specialized.NameValueCollection q = ctx.Request.QueryString;
@@ -692,12 +743,15 @@ namespace GMWorkbench
             {
                 string[] terms = NormalizeSearch(query)
                     .Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                string initials = query.Length >= 2 && query.All(char.IsAsciiLetter) ? query.ToUpperInvariant() : null;
+                char[] initMap = initials == null ? Array.Empty<char>() : HanInitials.Value;
                 foreach (CatalogEntry e in catalog)
                 {
                     if (normKind.Length > 0 && NormalizeSearch(e.Kind) != normKind) continue;
                     bool ok = true;
                     foreach (string t in terms)
                         if (!e.NormName.Contains(t)) { ok = false; break; }
+                    if (!ok && initials != null && MatchesInitials(e.Name ?? "", initials, initMap)) ok = true;
                     if (!ok) continue;
                     totalMatches++;
                     if (results.Count < limit) results.Add(e);

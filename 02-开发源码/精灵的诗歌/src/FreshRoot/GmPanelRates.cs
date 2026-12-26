@@ -113,7 +113,8 @@ internal static partial class GmPanelRates
             var saved=Load();
             var r=saved.rules;
             return new {r.enabled,r.equipment,r.world,r.epic,r.mythic,r.fatigue,r.freeTickets,r.unlimitedEntries,
-                token=CharStore.GmToken(saved)};
+                // 编辑框显示保存值。另带当前生效规则，停用自定义时两者可以不同。
+                active=effective,token=CharStore.GmToken(saved)};
         }
     }
 
@@ -141,7 +142,7 @@ internal static partial class GmPanelRates
                 if (Load()!=next) throw new IOException("副本设置回读不一致。");
                 effective=input.enabled ? input : Baseline;
                 return new {message=input.enabled ? "副本设置已保存。已结算的掉落、疲劳和奖励次数保持不变。" :
-                    "已恢复默认副本规则，保留上次配置。"};
+                    "已恢复默认副本规则，本次填写的自定义参数已保存，暂不生效。"};
             }
             finally { if (created) File.Delete(temp); }
         }

@@ -5,6 +5,7 @@ public static class AvatarOptionRules {
  private static readonly Lazy<Dictionary<long,Rule>> Rules=new(()=>{
   using var f=typeof(AvatarOptionRules).Assembly.GetManifestResourceStream("FreshRoot.avatar-option-rules.json")!;
   var rules=JsonSerializer.Deserialize<Dictionary<long,Rule>>(f)!;
+  FixedPackageAvatars.AddLegacyAccessories(rules);
   foreach(var (id,jobs) in MayRewardsCN.PandaJobs)rules.TryAdd(id,new Rule(jobs,Array.Empty<int>()));
   foreach(var outfit in AeternaCN.Outfits)
    foreach(int id in outfit.Items) rules.TryAdd(id,new Rule(outfit.Jobs,Array.Empty<int>()));
@@ -100,7 +101,7 @@ public static class AvatarOptionRules {
   // The original index lacked these rare sets. Do not normalize an older unselected
   // coat into a different skill on login. Newly opened sets always resolve a valid option.
   bool extra=!Rules.Value.TryGetValue(item,out var r);
-  if(extra && !ExtraOption(item,out r))return true;
+  if(extra && !ExtraOption(item,out r) && !FixedPackageAvatars.TryRule(item,out r))return true;
   bool job=r.Jobs.Length==0||r.Jobs.Contains("all")||
            row.Job>=0&&row.Job<Jobs.Length&&r.Jobs.Contains(Jobs[row.Job]);
   return job&&(r.Options.Length==0||r.Options.Contains(option)||extra&&option==0);
@@ -111,6 +112,8 @@ public sealed partial class CharStore {
   if(expected==null)return null;bool changed=false;var bag=GetAvatarInventory(expected);var worn=GetWornAvatars(expected);
   for(int i=0;i<bag.Count;i++){var a=bag[i];int option=AvatarOptionRules.Repair(a.ItemId,a.Ability);if(option!=a.Ability){changed=true;bag[i]=(a.Slot,a.ItemId,a.Period,a.PurchasedAt,a.Count,option);}}
   for(int i=0;i<worn.Count;i++){var a=worn[i];int option=AvatarOptionRules.Repair(a.ItemId,a.Ability);if(option!=a.Ability){changed=true;worn[i]=(a.Slot,a.ItemId,a.Period,a.PurchasedAt,option);}}
+  if(changed && (!AvatarRowsIntact(expected,"avatar_inventory",bag.Count,6) ||
+                 !AvatarRowsIntact(expected,"worn_avatars",worn.Count,5)))return expected;
   return changed?CommitCharacterState(expected,WithWornAvatars(WithAvatarInventory(expected.StateJson,bag),worn)):expected;
  }
 }

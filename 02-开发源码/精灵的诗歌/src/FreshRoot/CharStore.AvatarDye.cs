@@ -19,7 +19,7 @@ public sealed partial class CharStore
     internal const int WornTint = 65536;
     internal static Dictionary<int,AvatarTint> AvatarTints(CharRow row)
     {
-        using var json = JsonDocument.Parse(row.StateJson);
+        var json = ReadState(row.StateJson);
         if (!json.RootElement.TryGetProperty("avatar_dyes", out var data)) return new();
         return data.Deserialize<Dictionary<int,AvatarTint>>() ?? new();
     }
@@ -49,8 +49,9 @@ public sealed partial class CharStore
     internal DyeResult? DyeAvatar(CharRow row,ushort source,ushort target)
     {
         var bag = GetInventory(row);
-        if (bag.Count(i => i.Slot == source) != 1) return null;
-        var material = bag.First(i => i.Slot == source);
+        int index = FindUniqueBagSlot(bag,source);
+        if (index < 0) return null;
+        var material = bag[index];
         if (!AvatarDyes.IsMaterial(material.ItemId) || material.Count <= 0 ||
             !AllowedBagPosition(row,material.ItemId,source)) return null;
         var avatars = GetAvatarInventory(row);
@@ -66,7 +67,10 @@ public sealed partial class CharStore
         if (tints.TryGetValue(target,out var old) &&
             (old == null || old.Item != item.ItemId || old.Period != item.Period || old.Started != item.PurchasedAt))
             return null;
-        int color = AvatarDyes.Color(material.ItemId,item.ItemId,old?.Color ?? 0,row.Job);
+        // 缺专用色图的六件头发使用款式底色。它不是已染色记录，不允许为洗掉底色收费。
+        ushort basic=FixedPackageAvatars.HairColor(item.ItemId);
+        ushort current=old?.Color ?? (material.ItemId==490704668 ? (ushort)0 : basic);
+        int color = AvatarDyes.Color(material.ItemId,item.ItemId,current,row.Job);
         if (color < 0 || !ConsumeCraft(bag,source,material.ItemId,1)) return null;
         if (material.Count == 1 && !ClearBagPosition(root,row,source,false)) return null;
         if (color == 0) tints.Remove(target);
@@ -74,7 +78,7 @@ public sealed partial class CharStore
         var next = WriteReceivedItems(row,root.ToJsonString(),bag);
         if (next == null) return null;
         var saved = CommitCharacterState(row,WriteTints(next,tints));
-        return saved == null ? null : new(saved,material.ItemId,material.Count-1,(ushort)color);
+        return saved == null ? null : new(saved,material.ItemId,material.Count-1,color==0 ? basic : (ushort)color);
     }
 }
 
@@ -98,11 +102,22 @@ internal static class AvatarTintRows
     // blob and the trailing field. Our original socket length is zero.
     internal static byte[] Bag(byte[] bytes,Dictionary<int,CharStore.AvatarTint> tints)
     {
-        if (tints.Count == 0 || bytes.Length != 168 || bytes[0] != 1 ||
-            !tints.TryGetValue(BitConverter.ToUInt16(bytes,3),out var tint) ||
-            tint == null || BitConverter.ToUInt32(bytes,5) != tint.Item ||
-            BitConverter.ToUInt32(bytes,156) != 0) return bytes;
-        return AddColor(bytes,160,tint.Color);
+        if (bytes.Length!=168 || bytes[0]!=1 || BitConverter.ToUInt32(bytes,156)!=0) return bytes;
+        return AddColor(bytes,160,Visible(tints,BitConverter.ToUInt16(bytes,3),BitConverter.ToUInt32(bytes,5)));
+    }
+
+    private static ushort Visible(Dictionary<int,CharStore.AvatarTint> tints,int key,long item)
+    {
+        if (tints.TryGetValue(key,out var tint) && tint!=null && tint.Item==item)return tint.Color;
+        return FixedPackageAvatars.HairColor(item);
+    }
+
+    internal static byte[] Worn(byte[] bytes,CharRow owner,int part)
+    {
+        if (part is <0 or >7 || bytes.Length!=168 || bytes[0]!=3 || BitConverter.ToUInt32(bytes,156)!=0)
+            return bytes;
+        return AddColor(bytes,160,Visible(CharStore.AvatarTints(owner),CharStore.WornTint+part,
+            BitConverter.ToUInt32(bytes,5)));
     }
 
     // Apply after normal pet/aura and stat-row processing so their offsets
@@ -110,15 +125,14 @@ internal static class AvatarTintRows
     internal static byte[] Scene(byte[] packet,CharRow row)
     {
         var tints = CharStore.AvatarTints(row);
-        if (tints.Count == 0 || packet.Length < 511 || packet[0] != 0) return packet;
+        if (packet.Length < 511 || packet[0] != 0) return packet;
         int rows = 151 + BitConverter.ToInt32(packet,147) + 6;
         if (rows < 157 || rows+14*25 > packet.Length || packet[rows-1] != 14) return packet;
         for (int part = 7; part >= 0; part--)
         {
             int at = rows+part*25;
-            if (packet[at] == part && tints.TryGetValue(CharStore.WornTint+part,out var tint) &&
-                tint != null && BitConverter.ToUInt32(packet,at+1) == tint.Item)
-                packet = AddColor(packet,at+5,tint.Color);
+            if (packet[at] == part)
+                packet = AddColor(packet,at+5,Visible(tints,CharStore.WornTint+part,BitConverter.ToUInt32(packet,at+1)));
         }
         return packet;
     }
@@ -126,7 +140,7 @@ internal static class AvatarTintRows
     internal static byte[] Actor(byte[] packet,CharRow row)
     {
         var tints = CharStore.AvatarTints(row);
-        if (tints.Count == 0 || packet.Length < 134 || packet[0] != 1) return packet;
+        if (packet.Length < 134 || packet[0] != 1) return packet;
         // Mode1WithEquipment writes the eight dyeable parts first in
         // ascending order. Stop before any non-avatar or companion.
         int n = 0;
@@ -135,9 +149,8 @@ internal static class AvatarTintRows
         for (int i = n-1; i >= 0; i--)
         {
             int at = 134+i*123;
-            if (tints.TryGetValue(CharStore.WornTint+packet[at],out var tint) && tint != null &&
-                BitConverter.ToUInt32(packet,at+1) == tint.Item && BitConverter.ToUInt32(packet,at+30) == 0)
-                packet = AddColor(packet,at+34,tint.Color);
+            if (BitConverter.ToUInt32(packet,at+30) == 0)
+                packet = AddColor(packet,at+34,Visible(tints,CharStore.WornTint+packet[at],BitConverter.ToUInt32(packet,at+1)));
         }
         return packet;
     }

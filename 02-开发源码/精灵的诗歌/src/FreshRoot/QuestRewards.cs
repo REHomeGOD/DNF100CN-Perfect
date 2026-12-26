@@ -23,6 +23,12 @@ public static class QuestRewards
             data.Quests.TryAdd(id.ToString(),level100 with {
                 Gold=id==8893 ? -1 : 100, Fix=id==8893 ? [[NeoDimensionCN.BeginnerJar,1,-1,-1]] : [], Sel=[]
             });
+        // CN100 深渊 G 与现行 6880 同表，按角色等级结算。乔安 O / S 均为 +10‰。
+        foreach (var (id,level) in new[] { ("2603",47), ("2610",50), ("2613",57) })
+            data.Quests.TryAdd(id,new(level,(uint)(data.ExpTable[level-1]*1030/1000),30,0,1,-1,[],[]));
+        var joannExp=(uint)(data.ExpTable[39]*1010/1000);
+        data.Quests.TryAdd("11001",new(40,joannExp,10,1,0,0,[[10001558,1,-1,-1]],[]));
+        data.Quests.TryAdd("11002",new(40,joannExp,10,1,0,0,[[10000912,1,-1,-1]],[]));
         return data;
     });
 
@@ -44,6 +50,7 @@ public static class QuestRewards
 
     public static (int Start, int End)? CategoryRange(long itemId)
     {
+        if (itemId==10002765) return (121,176); // chn_stk_watering_pot.stk, [material]
         if (itemId==4473) return (121,176); // invitation_drapyus2.stk, [material]
         if (!ItemCatMap.Value.TryGetValue(itemId, out int cat)) return null;
         return cat switch

@@ -20,7 +20,7 @@ internal sealed record ModPack(string Id, string Name, string Author, string Ver
 // 仅在外层为本次导入分配的空目录中创建资源文件。失败时由调用方回收整个暂存目录。
 internal static class ModImport
 {
-    private const int MaxEntries = 12000;
+    internal const int MaxEntries = 40_960;
     // 典藏装扮与多职业图包合为一个 ZIP。保留每个图包和文本的原有上限。
     private const long MaxTotal = 4L * 1024 * 1024 * 1024;
     private const int MaxText = 64 * 1024 * 1024;
@@ -91,12 +91,34 @@ internal static class ModImport
         throw new InvalidDataException("未读到有效的 NPK 索引或作品压缩包。");
     }
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint="GetFileAttributesW",
+        CharSet=System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+    private static extern uint LocalPathAttributes(string path);
+
+    // 只在 Windows 已规范化的盘符短路径使用。仅文件或上级目录明确缺失时返回 true。
+    // 访问被拒、共享冲突、非常规路径等情况均回到原来的文件访问，不缓存结果。
+    internal static bool MissingLocalFile(string path) =>
+        OperatingSystem.IsWindows() && path.Length is >= 3 and < 260 && char.IsAsciiLetter(path[0]) &&
+        path[1]==':' && path[2]=='\\' && path==Path.GetFullPath(path) &&
+        LocalPathAttributes(path)==uint.MaxValue &&
+        System.Runtime.InteropServices.Marshal.GetLastPInvokeError() is 2 or 3;
+
+    // 新导入的目标通常不存在。目标已查过且确实缺失时，从父目录继续查到根，避免每件两次异常。
+    // 建目录前后各重新查一次，最终仍以 CreateNew 排斥抢先创建的目标。
+    private static void CheckImportDestination(string file) =>
+        CheckParents(MissingLocalFile(file) ? Path.GetDirectoryName(file)! : file);
+
     internal static void CheckParents(string path)
     {
-        for (string? node = path; node != null; node = Path.GetDirectoryName(node))
+        // 每次仍从目标查到根。正常节点直接取属性，避免为区分文件和目录反复访问同一节点。
+        // 只有明确不存在的节点可留给后续创建。无权限、共享冲突等错误不能当作缺失。
+        for (string? node = path; !string.IsNullOrEmpty(node); node = Path.GetDirectoryName(node))
         {
-            if (!File.Exists(node) && !Directory.Exists(node)) continue;
-            if ((File.GetAttributes(node) & FileAttributes.ReparsePoint) != 0)
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(node); }
+            catch (FileNotFoundException) { continue; }
+            catch (DirectoryNotFoundException) { continue; }
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
                 throw new InvalidDataException($"导入路径不能经过链接或目录联接「{node}」。");
         }
     }
@@ -168,14 +190,20 @@ internal static class ModImport
 
     private static void VerifyRelative(string path)
     {
-        if (string.IsNullOrWhiteSpace(path) || path.Length > 480 || path.Contains('\\') ||
-            path.Split('/').Length > 32 || path.Any(c => char.IsControl(c) || c is '<' or '>' or ':' or '"' or '|' or '?' or '*' or '\uFFFD'))
-            throw new InvalidDataException("作品包含非法或过长的文件路径。");
-        foreach (string part in path.Split('/'))
+        const string error="作品包含非法或过长的文件路径。";
+        if (string.IsNullOrWhiteSpace(path) || path.Length > 480 || path.Contains('\\'))
+            throw new InvalidDataException(error);
+        var parts=path.Split('/');
+        if (parts.Length > 32)throw new InvalidDataException(error);
+        foreach (char c in path)
+            if (char.IsControl(c) || c is '<' or '>' or ':' or '"' or '|' or '?' or '*' or '\uFFFD')
+                throw new InvalidDataException(error);
+        foreach (string part in parts)
         {
             if (part.Length is 0 or > 255 || part is "." or ".." || part.EndsWith('.') || part.EndsWith(' '))
                 throw new InvalidDataException($"作品路径无效「{path}」。");
-            string stem = part.Split('.')[0].TrimEnd().ToUpperInvariant();
+            int dot=part.IndexOf('.');
+            string stem = (dot<0 ? part : part[..dot]).TrimEnd().ToUpperInvariant();
             if (stem is "CON" or "NUL" or "PRN" or "AUX" or "CONIN$" or "CONOUT$" ||
                 (stem.Length == 4 && (stem.StartsWith("COM") || stem.StartsWith("LPT")) &&
                  "0123456789¹²³".Contains(stem[3])))
@@ -325,9 +353,9 @@ internal static class ModImport
             string dest = Path.GetFullPath(Path.Combine(target, relative));
             if (!dest.StartsWith(target + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("作品路径超出导入目录。");
-            CheckParents(dest);
+            CheckImportDestination(dest);
             Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-            CheckParents(dest);
+            CheckImportDestination(dest);
             using (var output = new FileStream(dest, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 CopyBounded(item, output);
             if (npk)

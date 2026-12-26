@@ -123,22 +123,55 @@ public sealed partial class CharStore
             var rows = _file.Characters.Where(c => c.AccountId == account).ToArray();
             var state = AdventureData(account);
             var members = AdventureRules.Members(rows);
-            var collection = members.GroupBy(AdventureRules.Key).OrderBy(group => group.Key)
-                .Select(group => group.FirstOrDefault(c => c.Id == state.Display?.GetValueOrDefault(group.Key))
-                    ?? group.First()).ToArray();
+            // Members already has the display priority order. Keep the first
+            // eligible member unless the first matching selection replaces it.
+            var portraits = new Dictionary<int,CharRow>();
+            foreach (var member in members)
+            {
+                int key = AdventureRules.Key(member);
+                if (portraits.TryAdd(key, member) || state.Display == null) continue;
+                int selected = state.Display.GetValueOrDefault(key);
+                if (member.Id == selected && portraits[key].Id != selected)
+                    portraits[key] = member;
+            }
+            var collection = portraits.OrderBy(pair => pair.Key).Select(pair => pair.Value).ToArray();
             int since = state.CreatedDate;
             if (since == 0)
             {
                 long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                long firstRecord = rows.Select(GetCreated).Append(_file.Accounts.FirstOrDefault(a => a.Id == account)?.Created ?? 0)
-                    .Where(v => v > 0 && v <= now).DefaultIfEmpty(now).Min();
+                long firstRecord = now;
+                foreach (var owner in _file.Accounts)
+                {
+                    if (owner.Id != account) continue;
+                    if (owner.Created > 0 && owner.Created < firstRecord) firstRecord = owner.Created;
+                    break;
+                }
+                foreach (var row in rows)
+                {
+                    long created = GetCreated(row);
+                    if (created > 0 && created < firstRecord) firstRecord = created;
+                }
                 since = AdventureDate(DateTimeOffset.FromUnixTimeSeconds(firstRecord));
+            }
+            // The info tab includes every Lv100 advanced character eligible for
+            // mastery. A collection portrait separately needs the second awakening.
+            var eligible = rows.Where(AdventureMastery.Eligible).ToArray();
+            var levels = new Dictionary<int,uint>(eligible.Length);
+            CharRow? best = null;
+            uint bestLevel = 0;
+            foreach (var member in eligible)
+            {
+                uint level = AdventureMastery.Level(state.MasteryByCharacter?.GetValueOrDefault(member.Id) ?? 0);
+                levels.Add(member.Id, level);
+                if (best == null || level > bestLevel || (level == bestLevel && member.Id < best.Id))
+                {
+                    best = member;
+                    bestLevel = level;
+                }
             }
             return new AdventureProfile(_file.AdventureGroups.GetValueOrDefault(account) ?? "",
                 since, TeamProgress(state, rows), members, collection, rows.Length,
-                state.LoginDay, state.LoginDays, state.Purchases ?? new Dictionary<int,int>(), state.Record,
-                rows.Where(AdventureMastery.Eligible).ToDictionary(c => c.Id, c => AdventureMastery.Level(
-                    state.MasteryByCharacter?.GetValueOrDefault(c.Id) ?? 0)));
+                state.LoginDay, state.LoginDays, state.Purchases ?? new Dictionary<int,int>(), state.Record, levels);
         }
     }
 

@@ -102,20 +102,24 @@ public static class Wire
 		return (Cls: frame[0], Op: num, Seq: BinaryPrimitives.ReadUInt16LittleEndian(frame.AsSpan(11)), Body: subArray);
 	}
 
-	public static async Task<byte[]> ReadClientFrameAsync(Stream stream, CancellationToken ct)
+	internal const int ClientFrameHeaderSize = 13;
+
+	public static Task<byte[]> ReadClientFrameAsync(Stream stream, CancellationToken ct)
+		=> ReadClientFrameBufferedAsync(stream, new byte[ClientFrameHeaderSize], ct);
+
+	internal static async Task<byte[]> ReadClientFrameBufferedAsync(Stream stream, byte[] head, CancellationToken ct)
 	{
-		byte[] head = new byte[13];
-		await stream.ReadExactlyAsync(head, ct);
+		await stream.ReadExactlyAsync(head.AsMemory(0, ClientFrameHeaderSize), ct);
 		int num = BinaryPrimitives.ReadInt32LittleEndian(head.AsSpan(3));
-		if (num < 13 || num > 1048576)
+		if (num < ClientFrameHeaderSize || num > 1048576)
 		{
 			throw new InvalidDataException("invalid incoming packet size");
 		}
 		byte[] frame = new byte[num];
-		head.CopyTo(frame, 0);
-		if (num > 13)
+		head.AsSpan(0, ClientFrameHeaderSize).CopyTo(frame);
+		if (num > ClientFrameHeaderSize)
 		{
-			await stream.ReadExactlyAsync(frame.AsMemory(13), ct);
+			await stream.ReadExactlyAsync(frame.AsMemory(ClientFrameHeaderSize), ct);
 		}
 		return frame;
 	}
@@ -158,12 +162,16 @@ public static class Wire
 
 	public static void PutU16(List<byte> w, ushort v)
 	{
-		w.AddRange(BinaryPrimitivesToBytesU16(v));
+		Span<byte> bytes = stackalloc byte[sizeof(ushort)];
+		BinaryPrimitives.WriteUInt16LittleEndian(bytes, v);
+		w.AddRange(bytes);
 	}
 
 	public static void PutU32(List<byte> w, uint v)
 	{
-		w.AddRange(BinaryPrimitivesToBytesU32(v));
+		Span<byte> bytes = stackalloc byte[sizeof(uint)];
+		BinaryPrimitives.WriteUInt32LittleEndian(bytes, v);
+		w.AddRange(bytes);
 	}
 
 	public static void PutI32(List<byte> w, int v)
@@ -186,7 +194,7 @@ public static class Wire
 		}
 		byte[] bytes = enc.GetBytes(s ?? "");
 		int num = Math.Min(bytes.Length, size);
-		w.AddRange(bytes.AsSpan(0, num).ToArray());
+		w.AddRange(bytes.AsSpan(0, num));
 		for (int i = num; i < size; i++)
 		{
 			w.Add(0);

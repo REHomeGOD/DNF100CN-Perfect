@@ -252,6 +252,9 @@ public sealed partial class GameServer
     {
         if (!CurrentPlayer(session) || session.Selected is not { } owner || owner.AccountId != session.Account)
             return;
+#if CN100_SHORTCUTS
+        // 临时编组不是 C1718 可写的冒险团预设。图内拒绝编辑且保留当前投影。
+#endif
         var party = EliteParty.Read(body);
         bool saved = session.Phase == "Town" && party != null && _store.SaveEliteParty(owner, party);
         if (saved && session.LoadedEliteParty?.Group == party!.Group)
@@ -262,27 +265,33 @@ public sealed partial class GameServer
         // list on a refused edit, so local changes cannot survive on screen.
         await SendAsync(stream, session, 0, 1762, packet, saved ? "adventure-elite-save1762" : "adventure-elite-reset1762");
         if (!saved) return;
-        // 已在小队频道内变更编组时同步可用支援，不能沿用进城时的空阵容。
-        if (party!.Group == 2 && LoginChannelType(session) is 68 or 78)
-            await LoadElitePartyAsync(stream,session,new byte[]{2,0});
+        // C1718 已将当前编组替换。和 C1810 共用频道判断，原地改编后直接同步，
+        // 包括冥域、启示之夜及其他原有精锐频道。非当前组只更新列表。
+        if (party!.Group == EliteChannelGroup(session))
+            await LoadElitePartyAsync(stream,session,new byte[]{(byte)party.Group,0});
         foreach (var peer in OtherAdventureMembers(session))
             if (peer.Phase == "Town")
                 await SendToSessionAsync(peer, 0, 1762, packet, "adventure-elite-shared1762");
     }
 
-    private async Task LoadElitePartyAsync(Stream stream, GameSession session, byte[] body)
-    {
-        session.LoadedEliteParty = null;
-        int group = body.Length == 2 ? BinaryPrimitives.ReadUInt16LittleEndian(body) : 0;
-        int channelGroup = LoginChannelType(session) switch
+    private int EliteChannelGroup(GameSession session) =>
+        LoginChannelType(session) switch
         {
             71 when DarkShip(session) => 1,
             74 => 1,
             68 or 73 or 78 => 2,
             _ => 0
         };
+
+    private async Task LoadElitePartyAsync(Stream stream, GameSession session, byte[] body)
+    {
+        // 错组或残缺请求不能清掉正在出战的阵容，尤其不能让 N1887 与结算名单脱节。
+#if CN100_SHORTCUTS
+
+#endif
+        int group = body.Length == 2 ? BinaryPrimitives.ReadUInt16LittleEndian(body) : 0;
         if (!CurrentPlayer(session) || session.Selected is not { } owner || owner.AccountId != session.Account ||
-            group == 0 || group != channelGroup || owner.Id is <= 0 or > ushort.MaxValue)
+            group == 0 || group != EliteChannelGroup(session) || owner.Id is <= 0 or > ushort.MaxValue)
         {
             await SendAsync(stream, session, 1, 1810, Packets.Fail(1), "adventure-elite-invalid");
             return;
@@ -299,9 +308,16 @@ public sealed partial class GameServer
         await SendAsync(stream, session, 0, 1382, details, "adventure-elite-details1382");
         await SendAsync(stream, session, 0, 1887, body, "adventure-elite-actors1887");
         session.EliteOwner = owner.Id;
-        if (actors.Length == 0) return;
+        if (actors.Length == 0)
+        {
+            session.LoadedEliteParty = null;
+            return;
+        }
         var active = new EliteMember?[3];
         foreach (var actor in actors) active[actor.Slot] = party.Members[actor.Slot];
         session.LoadedEliteParty = new EliteParty(group, active);
+#if CN100_SHORTCUTS
+        // C1718 改编也会走到这里。只有真正载入的原精锐接管，拒绝或空组仍保留城镇队伍。
+#endif
     }
 }
