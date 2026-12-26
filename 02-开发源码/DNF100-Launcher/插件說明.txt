@@ -1,0 +1,12 @@
+DNF100 登入器（插件版 v2）
+
+1. 把 DNF100-Launcher.exe 放到 DNF.exe 旁邊，取代原本的登入器。DnfDebug\DnfIme.dll 已內嵌在登入器裡，
+   啟動遊戲時會自動釋放／更新到客戶端的 DnfDebug 資料夾，不必手動複製。
+2. 登入並啟動遊戲後，狀態列會分別顯示每個插件的結果，例如：
+   DnfIme：已安裝，輸入法修復生效
+   DnfIme：已載入但不支援此 DNF.exe 版本，未生效
+   DnfIme：LoadLibrary 失敗 ...
+   其他插件（例如連發 DnfRapid）的結果也會一起列出，不會蓋掉輸入法的結果。
+3. 詳細過程寫在客戶端 DnfDebug\launcher-plugin.log，輸入法插件自己的日誌是 DnfDebug\dnfime-<PID>.log。
+   若輸入法仍無效，請把這兩個檔案提供出來。
+4. 若遊戲要求系統管理員權限，請對登入器按右鍵「以系統管理員身分執行」。

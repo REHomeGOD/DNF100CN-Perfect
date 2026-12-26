@@ -16,4 +16,9 @@
     <DebugType>none</DebugType>
     <SatelliteResourceLanguages>zh-Hant</SatelliteResourceLanguages>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="DnfIme.dll" LogicalName="DnfIme.dll" />
+    <EmbeddedResource Include="DnfRapid.dll" LogicalName="DnfRapid.dll" />
+    <EmbeddedResource Include="RapidInputHelper.exe" LogicalName="RapidInputHelper.exe" />
+  </ItemGroup>
 </Project>
