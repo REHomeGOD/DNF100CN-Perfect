@@ -232,9 +232,10 @@ public sealed partial class GameServer
                     session.LoginClient = SoloLogin.GameClient(client.Client);
                     bool retryLoginOwner = session.IsLoopback && session.LoginClient == null;
 					await SendAsync(stream, session, 1, 1, Packets.LoginBody(peerId, _cfg.PublicAddress, _cfg.RelayPort, LoginChannelType(session)), "login54-connect");
+					byte[] clientFrameHeader = new byte[Wire.ClientFrameHeaderSize];
 					while (!ct.IsCancellationRequested)
 					{
-						                        var pendingFrame=Wire.ReadClientFrameAsync(stream,ct);
+						                        var pendingFrame=Wire.ReadClientFrameBufferedAsync(stream,clientFrameHeader,ct);
                         while(!pendingFrame.IsCompleted){await Task.WhenAny(pendingFrame,Task.Delay(500,ct));ct.ThrowIfCancellationRequested();
                             if(!pendingFrame.IsCompleted) await CheckLoginWaitAsync(stream, session);
                             if(!pendingFrame.IsCompleted)await MaybeAutomaticCardAsync(stream,session,DateTimeOffset.UtcNow);if(!pendingFrame.IsCompleted)await MaybePublishOculusAsync(session,DateTimeOffset.UtcNow);if(!pendingFrame.IsCompleted)await MaybePublishExileAsync(session,DateTimeOffset.UtcNow);}
@@ -256,12 +257,11 @@ public sealed partial class GameServer
                         if(session.EpicMachineOpens.Count>0)++session.EpicMachineFrame;
                         if(op is 780 or 1409 or 1411 or 1412)session.EpicMachineSeq=tuple.Item3;
                         if (op == 33) session.TrialSequence = tuple.Item3;
+                        session.GoodsSequence = tuple.Item3;
+                        session.GoodsFrame++;
 						SyncDungeonLog(session, entering: op == 16);
 						_log.LogOp("C2S", "game", op, body.Length, "from=" + remote + " account=" + (session.Account ?? "-"));
-						await RefreshDailyFatigueAsync(stream,session);
-                        TracePlayerInteraction(session, op, body);
-                        await ReconcileTicketProjectionAsync(stream, session, op);
-                        await DispatchAsync(stream, session, remote, op, body);
+                        await DispatchClientFrameAsync(stream, session, remote, op, body);
                         SyncDungeonLog(session);
                         await CheckLoginWaitAsync(stream, session);
                     await SyncTownPresenceAsync(session, op, body);
@@ -312,6 +312,18 @@ public sealed partial class GameServer
 
     private async Task SendAsync(Stream stream, GameSession s, byte cls, ushort op, byte[] body, string what, bool compressed = false)
     {
+        if (cls == 1 && op == 64 && body is [1, ..] && s.PendingCashOrder is { } order)
+        {
+            s.PendingCashOrder = null;
+            GoodsReplay(s, order.Owner, op, order.Body, true);
+        }
+        if (cls == 0 && op == 261 && body is [1] && s.Selected is { } fatigueActor)
+        {
+            if (GmPanelRates.FreeFatigue || CharStore.GetFatigue(fatigueActor) > 0 || s.FatigueNoticeSent)
+                body = [6];
+            else
+                s.FatigueNoticeSent = true;
+        }
         // N2 mode1 重建本角色會清掉客戶端 Buff 強化登記（技能選擇保留、部位丟失）；
         // 標記後在本次請求尾部完整恢復，覆蓋進城後 ticket-state 等二次重建。
         if (cls == 0 && op == 2 && !compressed && body.Length > 27 && body[0] == 1 &&
@@ -1419,7 +1431,10 @@ public sealed partial class GameServer
 		if(srcList==12||dstList==12){await HandleAccountCargoMoveAsync(stream,s,srcList,srcSlot,dstList,num3,num2,num);return;}
         if(srcList==2||dstList==2){await HandlePersonalCargoMoveAsync(stream,s,srcList,srcSlot,dstList,num3,num2,num);return;}
         MoveOutcome outcome;
-        if(srcList==38||dstList==38){outcome=MoveMedalItemspace(s,srcList,srcSlot,dstList,num3,num2,num);}
+        bool trackEquipment = srcList == 0 && dstList == 0 && s.Selected != null && (CharStore.CategoryRange(num).Start == 9 || CharStore.WornSlotForEquipment(num) >= 0);
+        if (trackEquipment && GoodsReplay(s, s.Selected!.Id, 19, body))
+            outcome = MoveFail("equipment move replay");
+        else if(srcList==38||dstList==38){outcome=MoveMedalItemspace(s,srcList,srcSlot,dstList,num3,num2,num);}
         else if(srcList==47||dstList==47||srcList==48||dstList==48){outcome=MoveMiangItemspace(s,srcList,srcSlot,dstList,num3,num2,num,value,value2);}
         else if(srcList==7 || dstList==7)
         {
@@ -1453,6 +1468,7 @@ public sealed partial class GameServer
 		{
 			outcome = ((srcList != 0 || dstList != 0 || srcSlot == num3) ? MoveFail($"unsupported route {srcList}->{dstList}") : MoveRearrangeItemspace(s, srcSlot, num, num3, value, num2));
 		}
+        if (trackEquipment && outcome.Ok) GoodsReplay(s, s.Selected!.Id, 19, body, true);
 		if (!outcome.Ok)
 		{
 			_log.Write($"DIAG op19-move-reject id={s.Selected?.Id} src={srcList}:{srcSlot} dst={dstList}:{num3} reason={outcome.Error}");
@@ -1735,6 +1751,16 @@ public sealed partial class GameServer
         if (AeternaCN.UsableSupply(item.ItemId))
         {
             await UseExpeditionSupplyAsync(stream,s,slot,instance,item.ItemId);
+            return;
+        }
+        if (item.ItemId == 821)
+        {
+            await RedeemSecondStyleAsync(stream, s, slot, instance);
+            return;
+        }
+        if (item.ItemId == JoannGoldJar.Item)
+        {
+            await OpenJoannGoldJarAsync(stream, s, slot, body);
             return;
         }
         if (item.ItemId==AttendanceStoneCN.Item)
@@ -2139,7 +2165,7 @@ public sealed partial class GameServer
 		long remaining = item.Count - (adjustment ? 0 : 1);
 		// Selection windows do their own consumption when the player confirms.
 		// Never consume an equipment row or a crafting book on an opening click.
-        var saved = adjustment ? s.Selected : _store.UseBagConsumable(s.Selected,slot,item.ItemId,s.PotionReadyAt);
+        var saved = adjustment ? s.Selected : GoodsReplay(s, s.Selected.Id, 44, body) ? null : _store.UseBagConsumable(s.Selected, slot, item.ItemId, s.PotionReadyAt);
 		if (saved == null)
 		{
 			await SendAsync(stream, s, 1, 44, Packets.Fail(20), "use-stackable-savefail44");
@@ -2151,6 +2177,7 @@ public sealed partial class GameServer
                 await ActivityFeedbackAsync(stream,s,"成长秘药未使用，请检查道具锁和所在栏位。");
 			return;
 		}
+        if (!adjustment) GoodsReplay(s, saved.Id, 44, body, true);
 		ApplyTicketRow(s, saved);
         if (item.ItemId==490711012) s.DanjinTownSpeedUntil=Environment.TickCount64+300_000;
         if (item.ItemId == AssaultPotion)
@@ -2455,6 +2482,7 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 120, S100LogBytes.TownOp120Noti.ToArray(), "town-noti120");
         await EpicMachineInfoAsync(stream,s);
         await SendEpicPieceListAsync(stream,s);
+        await SendEpicWishesAsync(stream, s);
 		await SendSwitchInventoryAsync(stream,s,"town-1361");
 		await SendAsync(stream, s, 0, 172, S100LogBytes.Town172.ToArray(), "town-172");
 		await SendAsync(stream, s, 0, 174, S100LogBytes.Town174.ToArray(), "town-174");
@@ -3024,9 +3052,8 @@ public sealed partial class GameServer
         case 306:
             await UpgradeAccountCargoAsync(stream,s,body);break;
         case 307:
-            await HandleAccountCargoGoldAsync(stream,s,true,body);break;
         case 308:
-            await HandleAccountCargoGoldAsync(stream,s,false,body);break;
+            await AccountGoldTransferAsync(stream,s,op,body);break;
         case 549:
             await UseAttendanceStoneAsync(stream,s,body);break;
         case 462:
@@ -3269,6 +3296,9 @@ public sealed partial class GameServer
 			await SendRosterAsync(stream, s, createdRoster);
 			break;
 		}
+        case 295:
+            await MoveRosterAsync(stream, s, body);
+            break;
 		case 6:
 			if (s.Authed)
 			{
@@ -3719,6 +3749,11 @@ public sealed partial class GameServer
 				await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(lvl475), "buy-cerashop64-noti53");
 				break;
 			}
+            if (!isAvatar64 && offer64.Item == 821)
+            {
+                await BuySecondStyleAsync(stream, s, num45, num44, offer64);
+                break;
+            }
 			var purchase64 = CurrentPlayer(s) ? _store.PurchaseItem(s.Selected,offer64,num44,num52,num53,
 				isAvatar64,period64,ability64,DateTimeOffset.UtcNow.ToUnixTimeSeconds()) : null;
 			if (purchase64 == null)
@@ -3900,6 +3935,9 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 0, 19, SkillPacketFor(s), "skill19-on-485");
 			break;
 		}
+        case 260:
+            await ChangeSkillStyleAsync(stream, s, body);
+            break;
 		case 28:
 			await HandleChangeSkillSlotAsync(stream, s, body);
 			break;
@@ -6815,6 +6853,9 @@ public sealed partial class GameServer
 		case 1436:
 			await AdventureNameRequestAsync(stream, s, op, body);
 			break;
+        case 135:
+            await CharacterRenameAsync(stream, s, body);
+            break;
 		case 684:
 			await CharacterNameRequestAsync(stream, s, body);
 			break;
@@ -7010,6 +7051,9 @@ public sealed partial class GameServer
 			break;
         case 1898:
             await UpdateOzmaSanityAsync(s,body);
+            break;
+        case 1346:
+            await SaveEpicWishesAsync(stream, s, body);
             break;
 		case 1353:
 			await SendRaidInfoAsync(stream, s, body);

@@ -70,6 +70,10 @@ public sealed partial class CharStore
         [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public Dictionary<string,bool>? NewCharCeraGranted {get;set;}
         public Dictionary<string,int> AccountCargoCapacity {get;set;} = new();
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string,RosterOrder>? RosterOrders {get;set;}
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string,long>? FormerCharacterNames {get;set;}
 
 		public Dictionary<string, string> AdventureGroups { get; set; } = new Dictionary<string, string>();
         public Dictionary<string, AdventureAccount> AdventureAccounts { get; set; } = new();
@@ -802,7 +806,7 @@ public sealed partial class CharStore
 			}
 		}
 		lock (_gate)
-			return _file.Characters.Where(c => c.AccountId == accountId).OrderBy(c => c.Slot).ToList();
+			return DisplayRoster(accountId);
 	}
 
 	public static (int Level, int Job) ParseState(string stateJson)
@@ -2855,7 +2859,7 @@ public sealed partial class CharStore
     // Only inspect the roster here. C5 must recheck inside the same lock as
     // insertion, since another creation may have claimed the name after C684.
     private bool FileCharacterNameTaken(string name) =>
-        _file.Characters.Any(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
+        _file.Characters.Any(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)) || FormerCharacterNameHeld(name, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
 
     internal bool IsCharacterNameAvailable(string name)
     {

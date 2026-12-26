@@ -70,7 +70,7 @@ public sealed partial class CharStore
         if (extractor >= 0 && LockedForCraft(root,extractor))
         { reason="提取器所在格已锁定，请先解除锁定。"; return (null,null); }
         if (extractor >= 0 && (slots.Any(slot => slot == extractor) ||
-            inv.Count(i => i.Slot == extractor) != 1 ||
+            FindUniqueBagSlot(inv, extractor) < 0 ||
             !inv.Any(i => i.Slot == extractor && i.Count == 1 && ExpertJobs.CanExtract(expected,i.ItemId))))
         { reason="提取器已变化或与所选装备冲突，请重新选择。"; return (null,null); }
 

@@ -41,7 +41,12 @@ internal sealed partial class ModManager
 
     private static string NewId() => Guid.NewGuid().ToString("N");
     private static bool ValidId(string? id) => Guid.TryParseExact(id,"N",out var guid) && guid.ToString("N")==id;
-    private static bool ValidHash(string? hash) => hash is { Length: 64 } && hash.All(char.IsAsciiHexDigitUpper);
+    private static bool ValidHash(string? hash)
+    {
+        if(hash is not { Length: 64 })return false;
+        foreach(char ch in hash)if(!char.IsAsciiHexDigitUpper(ch))return false;
+        return true;
+    }
     private static bool IsScript(ModFile file) => file.Kind is "pvf" or "merge";
     private static bool HasScript(ModPack p) => p.Files.Any(IsScript);
     private static bool Selected(ModPack p) => !p.RemoveOnPlay && (p.RequestedEnabled??p.Enabled);
@@ -60,7 +65,10 @@ internal sealed partial class ModManager
     private static string Hash(string path)
     {
         ModImport.CheckParents(path);
-        using var file = File.OpenRead(path);
+        // 对大型合包做顺序读取。路径检查、共享模式和完整 SHA256 核验不变。
+        using var file = path.EndsWith(".pvf",StringComparison.OrdinalIgnoreCase)
+            ? new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,64*1024,FileOptions.SequentialScan)
+            : File.OpenRead(path);
         return Convert.ToHexString(SHA256.HashData(file));
     }
 
@@ -113,8 +121,8 @@ internal sealed partial class ModManager
             if(pack==null || !ValidId(pack.Id) || !ids.Add(pack.Id) || string.IsNullOrWhiteSpace(pack.Name)
                 || !ValidCopyName(pack) || !folders.Add((pack.RepairKey==null?"作品/":"修复/")+CopyName(pack))
                 || (pack.RemoveOnPlay&&!pack.Enabled) || pack.RequestedEnabled==pack.Enabled
-                || pack.Files is not { Length: >0 and <=12000 })throw new InvalidDataException(error);
-            var paths = new HashSet<string>(Names);
+                || pack.Files is not { Length: >0 and <=ModImport.MaxEntries })throw new InvalidDataException(error);
+            var paths = new HashSet<string>(pack.Files.Length,Names);
             foreach(var file in pack.Files)
             {
                 if(file==null || !ValidHash(file.Hash) || file.Size<=0 || !paths.Add(file.Path))
@@ -123,7 +131,7 @@ internal sealed partial class ModManager
                 if(file.ItemSpriteFolder is { } folder && (!IsIconPack(file)||!IconFolder.IsMatch(folder)))
                     throw new InvalidDataException(error);
             }
-            if(pack.RepairKey is { } key && (!ValidRepairKey(key) || !pack.Enabled || pack.RemoveOnPlay ||
+            if(pack.RepairKey is { } key && (pack.Files.Length>12000 || !ValidRepairKey(key) || !pack.Enabled || pack.RemoveOnPlay ||
                 pack.RequestedEnabled!=null || pack.Priority!=int.MinValue ||
                 pack.Id!=RepairId(key,ContentDigest(pack))))throw new InvalidDataException(error);
         }
@@ -281,7 +289,7 @@ internal sealed partial class ModManager
         string revision=before.Revision,note="";
         if(plan.Count!=0||plan.NeedsPvf||NeedsResourceRefresh(before))
         {
-            // ApplyForLaunch 在后台执行。无变动的启动无需打断预读。
+            // 写入前等预读退出，归还所有只读句柄。无变动时只暂停，保留进度。
             PauseCatalogAsync().GetAwaiter().GetResult();
             // 旧修复副本只在成功提交后退出清单，保留源文件。旧排名仍用于恢复图包。
             var removed=before.Packs.Where(p=>Expansion(p)&&p.RemoveOnPlay).ToArray();
@@ -298,9 +306,11 @@ internal sealed partial class ModManager
         else
         {
             // 已实装资源无需写入。启动检查优先读资源，后台保留已核对的进度。
-            catalogMayRead.Reset();
+            // 开始游戏时外层已在规划前暂停预读。单独调用时由这里暂停和恢复。
+            bool resume=catalogMayRead.IsSet;
+            if(resume)catalogMayRead.Reset();
             try { CheckDeployed(before); }
-            finally { catalogMayRead.Set(); }
+            finally { if(resume)catalogMayRead.Set(); }
         }
         return (revision,note);
     }
@@ -422,7 +432,7 @@ internal sealed partial class ModManager
     // 正常移除仅清理本程序登记且未被改动的副本，用户放进来的其他文件原样保留。
     private string RemoveCopy(ModPack pack)
     {
-        if(pack.RepairKey!=null||!ValidId(pack.Id)||!ValidCopyName(pack)||pack.Files is not { Length: >0 and <=12000 })
+        if(pack.RepairKey!=null||!ValidId(pack.Id)||!ValidCopyName(pack)||pack.Files is not { Length: >0 and <=ModImport.MaxEntries })
             throw new InvalidDataException("没有可清理的有效副本。");
         foreach(var f in pack.Files)
         {

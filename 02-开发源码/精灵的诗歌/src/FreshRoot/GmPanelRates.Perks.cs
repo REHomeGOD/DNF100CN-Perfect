@@ -48,8 +48,9 @@ public sealed partial class CharStore
                 throw new InvalidDataException("网吧设置或当日领取记录已变动，请刷新后再试。");
             var next=_file.Stage();
             next.RoomControl=new(_file.RoomControl??new()) { [account]=new(amount,Guid.NewGuid()) };
-            if (login) receipt=receipt with {Login=false};
-            if (rental && receipt.Rented(row.Id))
+            bool resetLogin=login&&receipt.Login, resetRental=rental&&receipt.Rented(row.Id);
+            if (resetLogin) receipt=receipt with {Login=false};
+            if (resetRental)
             {
                 // A single legacy Box flag blocked every character. Preserve the
                 // other characters' rights when opening just the selected slot.
@@ -57,10 +58,11 @@ public sealed partial class CharStore
                     : receipt.RentalCharacters??[];
                 receipt=receipt with {Box=false,RentalCharacters=others.Where(id=>id!=row.Id).Distinct().ToArray()};
             }
-            if (login || rental) next.PcRoomClaims=new(_file.PcRoomClaims){[account]=receipt};
+            if (resetLogin || resetRental) next.PcRoomClaims=new(_file.PcRoomClaims){[account]=receipt};
             SaveFile(next);
             return new {message="已保存账号网吧设置。开启网吧时同步城镇角色的疲劳额度。"+
-                (login?"已重置账号当日登录礼盒。":"")+(rental?"已重置此角色当日史诗租赁礼盒。":"")};
+                (resetLogin?"已重置账号当日登录礼盒。":login?"今日尚未领取登录礼盒，无需重置。":"")+
+                (resetRental?"已重置此角色当日史诗租赁礼盒。":rental?"此角色今日尚未领取租赁礼盒，无需重置。":"")};
         }
     }
 

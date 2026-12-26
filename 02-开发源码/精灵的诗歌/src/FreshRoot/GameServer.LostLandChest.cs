@@ -35,14 +35,16 @@ public sealed partial class GameServer
                 string unique=$"{row.AccountId}/{row.Id}/{key}";
                 if(auction.StoryCardDeliveries.Add(unique))
                 {
-                    var mail=AppendAuctionMail(auction,row.Id,row.AccountId,"乔安·费雷诺","遗忘之地宝箱",
-                        "开箱时背包空间不足，宝箱内的物品已随信寄出。请腾出空间再领取。",0,0,contents,deferSave:true);
-                    if(!SaveAuctionState(auction))
+                    var previous=(auction.Mails.Count,auction.NextId);
+                    bool written=false;
+                    try
                     {
-                        auction.Mails.Remove(mail);
-                        auction.StoryCardDeliveries.Remove(unique);
-                        break;
+                        AppendAuctionMail(auction,row.Id,row.AccountId,"乔安·费雷诺","遗忘之地宝箱",
+                            "开箱时背包空间不足，宝箱内的物品已随信寄出。请腾出空间再领取。",0,0,contents,deferSave:true);
+                        written=SaveAuctionState(auction);
                     }
+                    finally { if(!written) RestoreQueuedMail(auction,previous,unique); }
+                    if(!written) break;
                     sent=true;
                 }
                 confirmed.Add(key);

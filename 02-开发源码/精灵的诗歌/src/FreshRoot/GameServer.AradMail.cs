@@ -82,18 +82,20 @@ public sealed partial class GameServer
                 string unique=$"{(section ? "title" : weekly ? "weekly" : "arad")}/{row.AccountId}/{row.Id}/{key}";
                 if (!auction.StoryCardDeliveries.Contains(unique))
                 {
-                    bool hidden=!section && !weekly && items.ContainsKey(AradCampaign.SoryunReward);
-                    var mail=AppendAuctionMail(auction,row.Id,row.AccountId,page?.Sender ?? "冒险团",
-                        page?.Subject ?? (weekly ? "地下城特殊奖励" : hidden ? "疯魔索伦讨伐奖励" : "阿拉德冒险讨伐奖励"),
-                        page?.Body ?? (weekly ? "背包内没有足够的空间，请查收本次通关的特殊奖励。" : "讨伐成功！请领取本次讨伐获得的奖励。"),0,0,
-                        items.Select(p=>((long)p.Key,(long)p.Value)).ToList(),deferSave:true);
-                    auction.StoryCardDeliveries.Add(unique);
-                    if (!SaveAuctionState(auction))
+                    var previous=(auction.Mails.Count,auction.NextId);
+                    bool written=false;
+                    try
                     {
-                        auction.Mails.Remove(mail);
-                        auction.StoryCardDeliveries.Remove(unique);
-                        break;
+                        bool hidden=!section && !weekly && items.ContainsKey(AradCampaign.SoryunReward);
+                        AppendAuctionMail(auction,row.Id,row.AccountId,page?.Sender ?? "冒险团",
+                            page?.Subject ?? (weekly ? "地下城特殊奖励" : hidden ? "疯魔索伦讨伐奖励" : "阿拉德冒险讨伐奖励"),
+                            page?.Body ?? (weekly ? "背包内没有足够的空间，请查收本次通关的特殊奖励。" : "讨伐成功！请领取本次讨伐获得的奖励。"),0,0,
+                            items.Select(p=>((long)p.Key,(long)p.Value)).ToList(),deferSave:true);
+                        auction.StoryCardDeliveries.Add(unique);
+                        written=SaveAuctionState(auction);
                     }
+                    finally { if (!written) RestoreQueuedMail(auction,previous,unique); }
+                    if (!written) break;
                     sent=true;
                 }
                 confirmed[key]=unique;

@@ -8,10 +8,38 @@ using System.Threading.Tasks;
 
 namespace FreshRoot;
 
+public sealed partial class CharStore
+{
+    internal static HashSet<string>? LiveMailReceiptKeys(CharRow row, long now)
+    {
+        if (!ReadState(row.StateJson).RootElement.TryGetProperty("mail_receipts", out var receipts) ||
+            receipts.ValueKind != JsonValueKind.Object) return null;
+        HashSet<string>? keys = null;
+        foreach (var entry in receipts.EnumerateObject())
+            if (entry.Value.ValueKind == JsonValueKind.Number &&
+                entry.Value.TryGetInt64(out long until) && until > now)
+                (keys ??= new HashSet<string>(StringComparer.Ordinal)).Add(entry.Name);
+        return keys;
+    }
+}
+
 public sealed partial class GameServer
 {
     // All mutations and the N97 snapshot below are under _auctionLock.
     private readonly HashSet<(int Id,string Account)> pendingMailHeaders=new();
+
+    private sealed class ImmediateMailSaveException : IOException
+    {
+        internal ImmediateMailSaveException() : base("邮件未能保存，本次未寄出。") { }
+    }
+
+    private static void RestoreQueuedMail(AuctionState state, (int Count, ulong NextId) previous, string? receipt = null)
+    {
+        if (state.Mails.Count > previous.Count)
+            state.Mails.RemoveRange(previous.Count, state.Mails.Count - previous.Count);
+        state.NextId = previous.NextId;
+        if (receipt != null) state.StoryCardDeliveries.Remove(receipt);
+    }
 
     private static bool MailHasValue(AuctionMail m) => !m.Claimed &&
         ((!m.GoldClaimed && (m.Gold>0 || m.Cera>0)) || m.Items.Any(i=>!i.Claimed));
@@ -23,12 +51,7 @@ public sealed partial class GameServer
     {
         int repaired=AlignOnlineLetters(st,row,now);
         if (!row.StateJson.Contains("\"mail_receipts\"",StringComparison.Ordinal)) return repaired;
-        using var doc=JsonDocument.Parse(row.StateJson);
-        if (!doc.RootElement.TryGetProperty("mail_receipts",out var receipts) ||
-            receipts.ValueKind!=JsonValueKind.Object) return repaired;
-        var keys=receipts.EnumerateObject().Where(p=>p.Value.ValueKind==JsonValueKind.Number &&
-            p.Value.TryGetInt64(out long until) && until>now).Select(p=>p.Name).ToHashSet(StringComparer.Ordinal);
-        if (keys.Count==0) return repaired;
+        if (CharStore.LiveMailReceiptKeys(row, now) is not {} keys) return repaired;
         foreach (var m in st.Mails)
         {
             if (!IsRecipient(m,row.Id,row.AccountId,now) || m.Claimed) continue;
@@ -119,7 +142,9 @@ public sealed partial class GameServer
         {
             // An unreadable inbox cannot replace a real mailbox or block character selection.
             _log.Write($"DIAG select-mailbox unavailable char={selected.Id} {ex.Message}");
-            await ActivityTextAsync(stream,s,"邮箱 · 暂时无法读取收件记录，请稍后再打开邮箱。");
+            await ActivityTextAsync(stream,s,ex is InvalidDataException { InnerException: FileNotFoundException }
+                ? "邮箱 · 主档已有记录，缺少对应的拍卖和邮件附档。请核对同批的 store.json 和 auction.json。"
+                : "邮箱 · 暂时无法读取收件记录，请稍后再打开邮箱。");
             return;
         }
         if (s.Selected?.Id!=selected.Id || s.Account!=selected.AccountId) return;

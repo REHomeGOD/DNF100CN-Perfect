@@ -190,7 +190,7 @@ public sealed class FileLog
     // 进入单机房间时一次追加整批通知。保留原来的逐包记录格式。
     internal void LogDungeonProfile(System.Collections.Generic.List<(ushort Op, int Size, string Tag, ushort Seq)> entries)
     {
-        var lines = new System.Text.StringBuilder();
+        var lines = new System.Text.StringBuilder(Math.Min(entries.Count, 40) * 64);
         string time = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
         foreach (var row in entries)
         {

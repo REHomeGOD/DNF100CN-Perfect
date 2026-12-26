@@ -22,7 +22,7 @@ public sealed partial class CharStore
     private const string PcBagDay="pc_room_inventory_day", PcCargoDay="pc_room_cargo_day";
 
     internal static bool PcDailyItem(long item) =>
-        item is 490007905 or 490007906 or >=490007908 and <=490007911 or >=490018656 and <=490018660;
+        item is 490007905 or 490007906 or >=490007908 and <=490007912 or >=490018656 and <=490018660;
 
     private static bool OldPcDay(string? stamp) => stamp is {Length:8} &&
         DateTime.TryParseExact(stamp,"yyyyMMdd",System.Globalization.CultureInfo.InvariantCulture,

@@ -78,6 +78,7 @@ public sealed partial class GameServer {
       protection>=0 && (method>1 || !SupplySlotAvailable(s,protection)))
        throw new InvalidDataException();
    var before=s.Selected;
+   if(GoodsReplay(s,before.Id,80,body))throw new InvalidDataException();
    long source=CharStore.GetInventory(before).FirstOrDefault(i=>i.Slot==material).ItemId;
    if(!SupplyAvailable(s,source)) throw new InvalidDataException();
    // C80 的公会勋章分支使用栏号 38，目标格与材料格不在同一个背包。
@@ -136,6 +137,7 @@ public sealed partial class GameServer {
       }
       throw new InvalidDataException();
    }
+   GoodsReplay(s,before.Id,80,body,true);
    ApplyTicketRow(s,result.Row);
    if(medal && source==490026250)s.PotionReadyAt[-490026250]=Environment.TickCount64+1000;
    if(source is 490710149 or 490710152 or 490710161 or 490710162 or 490710298 or 490710299 or 490710876 or 490710877 or 490711026)

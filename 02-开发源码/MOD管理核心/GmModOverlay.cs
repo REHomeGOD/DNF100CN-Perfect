@@ -96,7 +96,8 @@ internal sealed partial class ModManager
         }
 
         var strings = new Dictionary<string, Dictionary<string, ItemValue>>(Names);
-        ItemValue Translate(string key)
+        int missingNames = 0;
+        ItemValue? Translate(string key)
         {
             int sep = key.IndexOf("::", StringComparison.Ordinal);
             if (sep < 1 || !int.TryParse(key.AsSpan(0, sep), out int id) || !tables.Entries.TryGetValue(id, out var table))
@@ -119,12 +120,11 @@ internal sealed partial class ModManager
                 }
                 if (contents.TryGetValue(token, out var change) && !string.IsNullOrWhiteSpace(change.Text))
                     return change with { Text = change.Text.Trim() };
-                if (contents.ContainsKey(token))
-                    throw new InvalidDataException($"作品替换了 {path}，但缺少物品名称 {token}。");
+                if (contents.ContainsKey(token) || parts.Any(p=>p.File.Kind=="pvf")) return null;
             }
             if (oldTables.TryGetValue(path, out int oldId) && baseNames.TryGetValue($"{oldId}::{token}", out var name))
                 return new(name, table.Owner);
-            throw new InvalidDataException($"无法从已核实的原版和作品中还原物品名称 {key}。");
+            return null;
         }
 
         var scripts = new Dictionary<string, (ItemValue Caption,string Icon,int Frame)>(Names);
@@ -167,8 +167,16 @@ internal sealed partial class ModManager
             if (key.Length != 0)
             {
                 var translation = Translate(key);
-                name = translation.Text;
-                if (owner.Length == 0) owner = translation.Owner;
+                if (translation == null || translation.Text == key[(key.IndexOf("::", StringComparison.Ordinal)+2)..])
+                {
+                    name = $"未命名{kind}（编号 {id}）";
+                    if (++missingNames <= 12) log($"GM 目录按编号显示 {kind} {id}，缺少可用名称 {key}。");
+                }
+                else
+                {
+                    name = translation.Text;
+                    if (owner.Length == 0) owner = translation.Owner;
+                }
             }
             return new CatalogItem(id, name, kind, path, key, owner,icon,frame);
         }
@@ -214,6 +222,7 @@ internal sealed partial class ModManager
                 throw new InvalidDataException($"「{part.Owner}」的 {part.File.Path} 与应用时不一致。");
         }
         RequireIdle();
+        if (missingNames != 0) log($"GM 目录有 {missingNames} 项未提供可用名称，已按编号显示。");
         return result;
     }
 

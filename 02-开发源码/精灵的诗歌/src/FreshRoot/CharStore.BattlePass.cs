@@ -22,6 +22,7 @@ public sealed partial class CharStore
 
     public sealed class BattlePassState
     {
+        public int LastClearGuildCredit { get; set; }
         public string AccountId { get; set; } = "";
         public long Revision {get;set;}
         public int Level { get; set; } = 1;

@@ -178,9 +178,13 @@ public static partial class ModArchiveAdapter
             if(headings.Count is <1 or >127 || headings.Count*columns!=colors.Count)
                 throw new InvalidDataException($"商城预览 {item} 行列不完整。");
             string name=Field(box,"name"), displayName=labels.ContainsKey($"m05_w{item}")?Link($"m05_w{item}"):name;
+            string roles=Field(box,"usable job");
+            if(roles.Length==0 && !box.Contains("[usable job]"))roles="`[all]`";
+            if(!System.Text.RegularExpressions.Regex.IsMatch(roles,@"\A(?:`\[[a-z]+(?: [a-z]+)*\]`\s*)+\z"))
+                throw new InvalidDataException($"商城礼盒 {item} 的可用职业格式有误。");
             string Header(string title,int rarity,bool outer)=>
                 $"#PVF_File\n[name]\n{title}\n[explain]\n{Field(box,"explain")}\n[grade]\n1\n[rarity]\n{rarity}\n"+
-                "[usable job]\n`[all]`\n[/usable job]\n"+(outer?"[attach type]\n`[account]`\n":"")+
+                $"[usable job]\n{roles}\n[/usable job]\n"+(outer?"[attach type]\n`[account]`\n":"")+
                 $"[minimum level]\n1\n[icon]\n{Field(box,"icon")}\n";
             string preview=Header(name,2,false)+$"[icon mark]\n{Field(box,"icon mark")}\n"+
                 "[stackable type]\n`[booster selection]`\n0\n[move wav]\n`BONE_TOUCH`\n"+

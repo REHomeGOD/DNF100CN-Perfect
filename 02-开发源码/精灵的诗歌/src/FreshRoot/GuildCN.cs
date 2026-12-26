@@ -13,7 +13,7 @@ internal sealed record GuildMember(int Guild=0, int Left=-1, int Login=-1, int S
     Dictionary<int,int>? Bought=null, int ScrollDay=-1, int[]? Scrolls=null,
     long ElixirUntil=0, long ElixirNext=0, int HallDay=-1, Dictionary<int,GuildExpiry>? Timed=null, long Total=0, int Grade=0,
     int FestDay=-1, int FestDance=0, int FestWeek=-1, int FestDanceWeek=0,
-    int FestRps=0, int FestRpsWins=0, int FestQuestDay=-1);
+    int FestRps=0, int FestRpsWins=0, int FestQuestDay=-1, GuildEntryLedger? Entries=null, Dictionary<int,long>? ItemReadyAt=null);
 internal sealed record GuildExpiry(int Week,int Count);
 internal sealed record GuildGroup(int Id, string Name, int Leader, int Created, string Notice="",
     int Xp=0, int Funds=0, int Crystals=0, int Tier=1, long Promotion=0, int Wins=0,
@@ -21,7 +21,7 @@ internal sealed record GuildGroup(int Id, string Name, int Leader, int Created, 
     int[]? FacilityLevels=null, long[]? FacilityContracts=null,
     int RankMonth=0, int[]? RankLast=null, int RankPrev=0, int RankClears=0,
     GuildSmallGroup[]? SmallGroups=null, int NextSmallGroupId=1,
-    GuildHongbao[]? Hongbaos=null, int NextHongbaoId=1);
+    GuildHongbao[]? Hongbaos=null, int NextHongbaoId=1, GuildPurification? Purity=null);
 // Guild small group (dof100service console-v4.2 LocalGuildSmallGroup):
 // leader is also in Members; private groups carry a 1-4 char password.
 // Optional save fields, old guilds load with no groups.

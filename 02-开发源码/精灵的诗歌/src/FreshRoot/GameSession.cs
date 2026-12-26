@@ -328,6 +328,13 @@ public sealed class GameSession
 
 	internal readonly Dictionary<ushort, int> InteractionTraceCounts = new();
 
+	internal ushort? GoodsSequence;
+	internal (int Owner, byte[] Body)? PendingCashOrder;
+	internal long GoodsFrame;
+	internal bool FatigueNoticeSent;
+	internal bool PendingEpicWishes;
+	internal GuildDungeonVisit GuildVisit;
+	internal readonly Queue<(int Owner, ushort Op, ushort Seq, long Frame, byte[] Data)> GoodsReceipts = new();
 	public ushort Seq;
 }
 

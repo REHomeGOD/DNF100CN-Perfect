@@ -199,17 +199,19 @@ public sealed partial class GameServer
                     string receipt=$"{row.AccountId}/{row.Id}/miang:{key}";
                     if(!state.StoryCardDeliveries.Contains(receipt))
                     {
-                        var mail=QueueAuctionMail(state,row.Id,row.AccountId,"未央幻境",label+"补偿",
-                            $"未央幻境 {replacement.Floor} 阶挑战中断，随信退回该阶{label}。",0,0,[(item,1)]);
-                        // Generic auction mail saves raw jade instances only.
-                        mail.Items[0].RawItem=raw;
-                        state.StoryCardDeliveries.Add(receipt);
-                        if(!SaveAuctionState(state))
+                        var previous=(state.Mails.Count,state.NextId);
+                        bool written=false;
+                        try
                         {
-                            state.Mails.Remove(mail);
-                            state.StoryCardDeliveries.Remove(receipt);
-                            break;
+                            var mail=QueueAuctionMail(state,row.Id,row.AccountId,"未央幻境",label+"补偿",
+                                $"未央幻境 {replacement.Floor} 阶挑战中断，随信退回该阶{label}。",0,0,[(item,1)]);
+                            // Generic auction mail saves raw jade instances only.
+                            mail.Items[0].RawItem=raw;
+                            state.StoryCardDeliveries.Add(receipt);
+                            written=SaveAuctionState(state);
                         }
+                        finally { if(!written) RestoreQueuedMail(state,previous,receipt); }
+                        if(!written) break;
                         sent=true;
                     }
                     confirmed.Add(key,receipt);

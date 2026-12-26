@@ -6955,8 +6955,18 @@ public sealed partial class GameServer
     // op96 读取时从这里读；op95 领取金币/点券/附件。
     private AuctionMail AppendAuctionMail(AuctionState st, int toCharId, string toAccount, string sender, string title, string body, long gold, long cera, List<(long, long)>? items, byte[]? rawItem = null, bool deferSave = false)
     {
-        var mail=QueueAuctionMail(st,toCharId,toAccount,sender,title,body,gold,cera,items,rawItem);
-        if (!deferSave) SaveAuctionState(st);
+        var previous = (st.Mails.Count, st.NextId);
+        AuctionMail mail;
+        try
+        {
+            mail = QueueAuctionMail(st, toCharId, toAccount, sender, title, body, gold, cera, items, rawItem);
+            if (!deferSave && !SaveAuctionState(st)) throw new ImmediateMailSaveException();
+        }
+        catch
+        {
+            if (!deferSave) RestoreQueuedMail(st, previous);
+            throw;
+        }
         _log.Write($"DIAG auction-mail to={toCharId} mailId={mail.Id} sender={sender} gold={gold} cera={cera} items={mail.Items.Count} title={title}");
         return mail;
     }

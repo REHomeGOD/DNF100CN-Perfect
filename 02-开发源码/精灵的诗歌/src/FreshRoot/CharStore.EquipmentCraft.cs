@@ -20,7 +20,9 @@ public sealed partial class CharStore {
      [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
      bool BoundByWear=false,
      [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-     FusionPart? Fusion=null);
+     FusionPart? Fusion=null,
+     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+     uint TitleEnchant=0);
 
  public sealed record FusionPart(uint Item, CraftState? Source, int? Durability, string? Unsealed, string Options);
  public static Dictionary<int,CraftState> GetCraftState(CharRow row){if(row==null)return new();return JsonNode.Parse(row.StateJson)?["equipment_craft"]?.Deserialize<Dictionary<int,CraftState>>()??new();}
@@ -32,9 +34,9 @@ public sealed partial class CharStore {
 
  private static bool CraftBagRow(CharRow row, JsonObject root, CraftBag inv, int slot, long item)
  {
-  if (slot < 3 || item <= 0 || LockedForCraft(root,slot) ||
-      inv.Count(i => i.Slot == slot) != 1 || !inv.Any(i => i.Slot == slot && i.ItemId == item && i.Count > 0))
-   return false;
+  if (slot < 3 || item <= 0 || LockedForCraft(root,slot)) return false;
+  int index = FindUniqueBagSlot(inv,slot);
+  if (index < 0 || inv[index].ItemId != item || inv[index].Count <= 0) return false;
   if (AllowedBagPosition(row,item,slot)) return true;
   // An older save may still have a crystal in its original consumables tab.
   return item == 3242 && (slot is >= 3 and <= 8 || slot >= 65 && slot <= 96+GetExpansionExtraSlots(row));
@@ -99,7 +101,8 @@ public sealed partial class CharStore {
   return CommitWithPassFact(row,passType,1,()=>CommitCharacterState(row,state));
  }
 
- internal static bool GoldAmplificationBook(long item) => item is 490020776 or 490022048 or 490025095 or 490026186 or 490710306;
+ private static bool LegacyGoldBook(long item) => item is 490020776 or 490022048 or 490025095 or 490026186 or 490710306;
+ internal static bool GoldAmplificationBook(long item) => LegacyGoldBook(item) || item is 10319311 or 490020111 or 490710361;
 
  public CraftOutcome UseAmplifyBook(CharRow expected,byte action,int targetSlot,uint targetItem,int bookSlot,uint bookItem,byte choice)
  {

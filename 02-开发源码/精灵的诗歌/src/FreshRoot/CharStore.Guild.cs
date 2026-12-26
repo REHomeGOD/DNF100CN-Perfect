@@ -260,6 +260,7 @@ public sealed partial class CharStore
             var (today,week,month)=GuildCN.Period(now);
             long unix=now.ToUnixTimeSeconds();
             var m=GuildCN.Roll(b.People.GetValueOrDefault(who)??new(),now);
+            int pointsBefore=m.Points;
             if(m.Week>week||m.Month>month||m.Login>today||m.Speech>today)return No("请检查本机日期。");
             var row=expected;
             int slot=-1,reward=0,received=0; long count=0;
@@ -268,6 +269,7 @@ public sealed partial class CharStore
                 b.People[who]=m;
                 var next=_file.StageRoster();
                 next.Guilds=b; next.Characters[index]=row;
+                StageGuildContribution(next,row,now,m.Points-pointsBefore,op==GuildAction.Clear?run!.DungeonEnteredAt.UtcTicks:0);
                 try {SaveFile(next);}
                 catch(Exception e) when(e is IOException or UnauthorizedAccessException)
                 {return No("存档写入失败，未扣费或发放奖励，请稍后重试。");}

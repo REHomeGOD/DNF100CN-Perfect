@@ -20,6 +20,26 @@ internal sealed partial class ModManager
         if (!catalogMayRead.IsSet) catalogMayRead.Wait(stop);
     }
 
+    private async Task<string> HashWarmPvfAsync(FileStream file, CancellationToken stop)
+    {
+        const int chunk = 128 * 1024;
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] bytes = System.Buffers.ArrayPool<byte>.Shared.Rent(chunk);
+        try
+        {
+            while (true)
+            {
+                YieldToLaunch(stop);
+                int size = await file.ReadAsync(bytes.AsMemory(0, chunk), stop).ConfigureAwait(false);
+                if (size == 0) break;
+                hash.AppendData(bytes, 0, size);
+            }
+            YieldToLaunch(stop);
+            return Convert.ToHexString(hash.GetHashAndReset());
+        }
+        finally { System.Buffers.ArrayPool<byte>.Shared.Return(bytes, clearArray: true); }
+    }
+
     private Task warmTask = Task.CompletedTask;
 
     // 两个 GM 入口和启动预读共用一次构建。只发布完整、已校验且过滤过的同版结果。
@@ -54,8 +74,8 @@ internal sealed partial class ModManager
                     if (stop.IsCancellationRequested || HasPending) return;
                     YieldToLaunch(stop);
                     using var file = OpenCatalogPvf();
-                    var bytes = await SHA256.HashDataAsync(file, stop).ConfigureAwait(false);
-                    IndexFor(Convert.ToHexString(bytes), stop);
+                    var digest = await HashWarmPvfAsync(file, stop).ConfigureAwait(false);
+                    IndexFor(digest, stop);
                 }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
                 catch (Exception ex)
@@ -167,17 +187,70 @@ internal sealed partial class ModManager
         catch {file.Dispose();throw;}
     }
 
+    private static readonly Lazy<char[]> CatalogHanInitials = new(() =>
+    {
+        const string first = "啊芭擦搭蛾发噶哈击喀垃妈拿哦啪期然撒塌挖昔压匝";
+        const string letters = "ABCDEFGHJKLMNOPQRSTWXYZ";
+        var gbk = CodePagesEncodingProvider.Instance.GetEncoding(936);
+        if (gbk == null) return Array.Empty<char>();
+        var bytes = new byte[3755 * 2];
+        for (int i = 0; i < bytes.Length / 2; i++)
+        {
+            bytes[2 * i] = (byte)(0xB0 + i / 94);
+            bytes[2 * i + 1] = (byte)(0xA1 + i % 94);
+        }
+        var map = new char[0xA000 - 0x4E00];
+        int group = -1;
+        foreach (char c in gbk.GetString(bytes))
+        {
+            if (group + 1 < first.Length && c == first[group + 1]) group++;
+            if (group < 0 || c is < '一' or > '鿿') return Array.Empty<char>();
+            map[c - 0x4E00] = letters[group];
+        }
+        return group == letters.Length - 1 ? map : Array.Empty<char>();
+    });
+
+    private static int RankCatalogInitials(string name, string query, char[] map)
+    {
+        int matched = 0, start = 0;
+        for (int i = 0; i < name.Length; i++)
+        {
+            char c = name[i], initial;
+            if (char.IsAsciiLetter(c))
+            {
+                if (i > 0 && char.IsAsciiLetter(name[i - 1]) &&
+                    !(char.IsAsciiLetterLower(name[i - 1]) && char.IsAsciiLetterUpper(c))) continue;
+                initial = char.ToUpperInvariant(c);
+            }
+            else if (char.IsWhiteSpace(c) || char.IsPunctuation(c)) continue;
+            else initial = (uint)(c - 0x4E00) < (uint)map.Length ? map[c - 0x4E00] : ' ';
+            if (initial == query[matched])
+            {
+                if (matched == 0) start = i;
+                if (++matched == query.Length) return start == 0 ? 5 : 6;
+            }
+            else if (matched != 0)
+            {
+                i = start;
+                matched = 0;
+            }
+        }
+        return -1;
+    }
+
     internal object FindGmItems(string query,string category,int offset)
     {
         string text=query.Trim().Normalize(NormalizationForm.FormKC);
         if(text.Length is <1 or >60 || category is not ("" or "装备" or "道具" or "宠物" or "皮肤") || offset<0)
-            throw new InvalidDataException("请填写 1 至 60 字的物品名称或编号。");
+            throw new InvalidDataException("请填写 1 至 60 字的物品名称、首字母或编号。");
         var (file,digest)=LockPvf();
         using var lease=file;
         var index=IndexFor(digest);
         string[] words=text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
         string digits=text.TrimStart('#');
         bool number=digits.Length>0&&digits.All(char.IsAsciiDigit);
+        string? initials=text.Length>=2 && text.All(char.IsAsciiLetter) ? text.ToUpperInvariant() : null;
+        var map=initials==null ? Array.Empty<char>() : CatalogHanInitials.Value;
         int Score(CatalogItem x)
         {
             if(number)
@@ -190,7 +263,8 @@ internal sealed partial class ModManager
             if(Names.Equals(name,text))return 2;
             if(name.StartsWith(text,StringComparison.OrdinalIgnoreCase))return 3;
             foreach(string word in words)
-                if(!name.Contains(word,StringComparison.OrdinalIgnoreCase))return -1;
+                if(!name.Contains(word,StringComparison.OrdinalIgnoreCase))
+                    return initials==null ? -1 : RankCatalogInitials(name,initials,map);
             return 4;
         }
         // 邮件接口的物品号必须为正数，0 号金币由“随信金币”单独填写。
