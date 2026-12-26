@@ -46,8 +46,8 @@ public static partial class Packets {
  public static bool IsRoomBossActor(uint map,ushort actor)=>StartMapRooms.TryGetValue(map,out var room)&&room.Item3.Any(m=>m.Item1==actor&&m.Item4==3);
 }
 public sealed partial class GameServer {
- private async Task<bool> SendEvildomBossDropsAsync(Stream stream,GameSession s,ushort actor,bool modEnemy){
-  if(s.SpecialRunKind!=5||s.Evildom==null||DateTimeOffset.UtcNow>=s.Evildom.ExpiresAt||!s.Evildom.Roles.TryGetValue(s.DungeonId,out byte role)||role!=4||SpecialDungeons.Find(s.DungeonId)?.Boss!=s.MapId||!Packets.IsRoomBossActor(s.MapId,actor))return false;
+ private async Task<bool> SendEvildomBossDropsAsync(Stream stream,GameSession s,ushort actor,bool modEnemy,DateTimeOffset hitAt){
+  if(s.SpecialRunKind!=5||s.Evildom==null||hitAt>=s.Evildom.ExpiresAt||!s.Evildom.Roles.TryGetValue(s.DungeonId,out byte role)||role!=4||SpecialDungeons.Find(s.DungeonId)?.Boss!=s.MapId||!Packets.IsRoomBossActor(s.MapId,actor))return false;
   if(!CurrentPlayer(s)||!s.Evildom.SealsCleared||!CharStore.EvildomPaid(s.Selected,s.Evildom))return false;
   var rewards=new List<(long Item,long Count)>{(EvildomBossRewards.Material,1)};var drops=new List<DungeonGroundDrop>();
   ushort scene=(ushort)(1000+s.GroundDrops.Count);

@@ -20,9 +20,13 @@ internal static class DirectBeads
         _ => 0
     };
     internal static bool TargetAllowed(long id,long gear) =>
-        id is >=490015891 and <=490015894
+        // These New Year cards exclude chronicle (code 5). Epic is 4,
+        // legendary is 6, mythology is 7, so a numeric floor is insufficient.
+        id is 490710442 or 490710443 or 490710444 or 490710446 or 490710447 or 490708033 or 490708037
+            ? EquipmentMetadata.Rarity(gear) is 4 or 6 or 7
+        : id is >=490015891 and <=490015894
             ? gear is >0 and <=uint.MaxValue && LevelShops.PalaceProduct(100000304,(uint)gear) is { Gear:true }
-            : ForestCard(id)==0 || gear is 400330435 or 400330436;
+            : (ForestCard(id)==0 && TitleBeadsCN.Table(id)==0) || TitleBeadsCN.Target(gear);
 
     // CN100 Lindsay / Dorothy boxes 490023400..405. Each bead's STK names
     // its card. All twelve have a 10 second cooldown and no rarity floor.
@@ -37,7 +41,8 @@ internal static class DirectBeads
 
     internal static bool Active(long id) => id is >=490015891 and <=490015894 ||
         PalaceCard(id)!=0 || JourneySupplies.Beads.ContainsKey(id) ||
-        ForestCard(id)!=0 || NeoDimensionCN.Beads.ContainsKey(id) || ModCatalog.Data.Beads.ContainsKey(id);
+        ForestCard(id)!=0 || TitleBeadsCN.Table(id)!=0 || DirectBeadsCN.Fixed.ContainsKey(id) ||
+        GiftBeadsCN.Fixed.ContainsKey(id) || NeoDimensionCN.Beads.ContainsKey(id) || ModCatalog.Data.Beads.ContainsKey(id);
 
     internal static CN100.Mods.ModRules.Bead? Find(long id)
     {
@@ -50,6 +55,10 @@ internal static class DirectBeads
         if (palace==490023374) return new(palace,1<<11,0,10000);
         if (palace!=0 && EnchantCards.Items.TryGetValue(palace,out var fromShop))
             return new(palace,fromShop.Slots,0,10000);
+        if (DirectBeadsCN.Fixed.TryGetValue(id,out var fixedBead)) return fixedBead;
+        if (GiftBeadsCN.Fixed.TryGetValue(id,out var giftBead)) return giftBead;
+        // Random title beads select a table and sequence, never a card ID.
+        if (TitleBeadsCN.Table(id)!=0) return new(0,1<<17,0,0);
         uint card=ForestCard(id);
         if (card!=0) return new(card,1<<17,0,0);
         if (NeoDimensionCN.Beads.TryGetValue(id,out uint key) &&
@@ -95,24 +104,32 @@ public sealed partial class CharStore
             equipment=gear.ItemId;
             part=EquipmentMetadata.WornSlot(equipment);
         }
-        if (!DirectBeads.TargetAllowed(item,equipment) || part is <11 or >23 || (bead.Parts & (1<<part))==0 ||
+        if (!DirectBeads.TargetAllowed(item,equipment) || !EnchantCards.AllowedRarity(bead.Card,equipment) ||
+            part is <11 or >23 || (bead.Parts & (1<<part))==0 ||
             (bead.MinRarity>0 && EquipmentMetadata.Rarity(equipment)<bead.MinRarity)) return null;
         var prev=GetCraftState(row).GetValueOrDefault(key)??new CraftState(equipment);
+        int table=TitleBeadsCN.Table(item);
         if (!WeaponCraftCN.AllowEnchant(equipment) || prev.Item!=equipment || prev.GrowthUntil!=0 || prev.Type>=128 ||
-            prev.EnchantCard==bead.Card || !ConsumeCraft(bag,source,item,1)) return null;
+            table==0 && prev.EnchantCard==bead.Card || !ConsumeCraft(bag,source,item,1)) return null;
         if (!bag.Any(x=>x.Slot==source) && !ClearBagPosition(root,row,source,false)) return null;
         if ((root["equipment_craft"]??=new JsonObject()) is not JsonObject records) return null;
+        // Repeated draws remain possible and use the full original weight table.
+        // The two native enchantment formats replace one another atomically.
+        uint title=table==0?0u:TitleBeadsCN.Roll(table);
         if (records[key.ToString()] is JsonObject old)
         {
             old[nameof(CraftState.EnchantCard)]=bead.Card;
             old[nameof(CraftState.EnchantStage)]=0;
+            if (title!=0) old[nameof(CraftState.TitleEnchant)]=title;
+            else old.Remove(nameof(CraftState.TitleEnchant));
         }
-        else records[key.ToString()]=JsonSerializer.SerializeToNode(prev with {EnchantCard=bead.Card,EnchantStage=0});
+        else records[key.ToString()]=JsonSerializer.SerializeToNode(prev with {EnchantCard=bead.Card,EnchantStage=0,TitleEnchant=title});
         string? state=WriteReceivedItems(row,root.ToJsonString(),bag);
         if (state==null) return null;
         var next=row with {StateJson=state};
         var planned=GetCraftState(next).GetValueOrDefault(key);
-        if (planned==null || planned.Item!=equipment || planned.EnchantCard!=bead.Card || planned.EnchantStage!=0)
+        if (planned==null || planned.Item!=equipment || planned.EnchantCard!=bead.Card || planned.EnchantStage!=0 ||
+            planned.TitleEnchant!=title || (title!=0 && !TitleBeadsCN.Valid(equipment,title)))
             return null;
         return CommitCharacterState(row,state);
     }
@@ -126,16 +143,21 @@ public sealed partial class GameServer
         ushort source=BitConverter.ToUInt16(body,1),target=BitConverter.ToUInt16(body,4);
         long item=CharStore.GetInventory(row).FirstOrDefault(x=>x.Slot==source).ItemId;
         if (DirectBeads.Find(item) is not {} bead) return false;
+        // Random title beads permit multiple rolls from one stack. Match only
+        // a committed frame, never two intentional clicks with different sequences.
+        bool randomTitle=TitleBeadsCN.Table(item)!=0;
         int timer=checked(-(int)item);
         long tick=Environment.TickCount64;
         if (!CurrentPlayer(s) || s.Phase!="Town" ||
             BitConverter.ToUInt32(body,6)!=0 || !SupplySlotAvailable(s,source) ||
             (s.PotionReadyAt.TryGetValue(timer,out long ready) && ready>tick) ||
+            (randomTitle && GoodsReplay(s,row.Id,272,body)) ||
             _store.ApplyJourneyBead(row,source,item,body[3],target) is not {} saved)
         {
             await SendAsync(stream,s,1,272,Packets.Fail(20),"journey-bead-denied272");
             return true;
         }
+        if (randomTitle) GoodsReplay(s,row.Id,272,body,true);
         s.PotionReadyAt[timer]=tick+bead.CoolTime;
         ApplyTicketRow(s,saved);
         await SendCraftChangesAsync(stream,s,row);

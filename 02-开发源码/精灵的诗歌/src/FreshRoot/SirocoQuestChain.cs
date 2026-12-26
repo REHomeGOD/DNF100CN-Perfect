@@ -55,11 +55,26 @@ public static class SirocoQuestChain {
  internal static void PrepareIndexes() { _ = ByDungeon.Value; _ = ByQuest.Value; }
  public static bool Handles(uint quest)=>IsRangeQuest(quest)||ByQuest.Value.Contains(quest);
  public static Layout ForQuest(uint quest)=>ByQuest.Value[quest].SingleOrDefault();
+ // QST [clear map] marks a story step. These three [boss map] cells
+ // are farther along the same walkable maze, not alternate scene layers.
+ internal static bool HasLaterBoss(Layout layout) =>
+  (layout.Quest,layout.Dungeon,layout.Target,layout.Boss) is
+    (3560,82,92247,92251) or (3649,74,91935,91937) or (3753,104,76648,76649);
+
+ // MOB die cinematics 425 / 2447 switch to the same boss in a final
+ // layer. CMT 426 / 2448 destroy that actor with [IS REWARD] 1.
+ internal static bool FinalBossLayer(Layout layout,uint map) =>
+  (layout.Quest,layout.Dungeon,layout.Boss,map) is
+    (3275,239,70168,70171) or (3581,91,70077,70078);
+
  public static bool IsEndRoom(Layout layout,uint map)=>
-  (layout.Target!=0?layout.Target:layout.Boss)==map ||
+  (layout.Target!=0 && !HasLaterBoss(layout)?layout.Target:layout.Boss)==map ||
+  FinalBossLayer(layout,map) ||
   (StoryScene.For(layout.Quest) is {} scene && scene.Dungeon==layout.Dungeon && scene.InScene(map));
  public static Layout ForDungeon(uint dungeon,IEnumerable<uint> accepted,CharRow row){
-  if(row==null || !ByDungeon.Value.TryGetValue(dungeon,out var candidates))return null;
+  if(row==null)return null;
+  if(dungeon==44)return HeavenTrialRoutes.For(dungeon,accepted,row);
+  if(!ByDungeon.Value.TryGetValue(dungeon,out var candidates))return null;
   var active=accepted.ToHashSet();
   var completed=CharStore.GetCompletedQuests(row).ToHashSet();
   // Some story mazes are linked to a [sub] objective in the DGN. A side
@@ -68,6 +83,8 @@ public static class SirocoQuestChain {
       EpicQuests.CanUseStep(l.Quest,active,completed) &&
       (active.Contains(l.Quest) || EpicQuests.ParentOf(l.Quest) is > 0 and var parent && active.Contains(parent)) &&
       QuestCatalog.CharacterEligible(row,l.Quest));
+  if(chosen==null && dungeon==140 && HeavenTrialRoutes.For(dungeon,active,row) is {} hunt)
+      return hunt;
   // aganzo.dgn: the unbound first maze and quest 3330 use the same two
   // rooms. Keep its original maze index and never credit 3330 on a normal visit.
   if (chosen == null && dungeon == 140 &&

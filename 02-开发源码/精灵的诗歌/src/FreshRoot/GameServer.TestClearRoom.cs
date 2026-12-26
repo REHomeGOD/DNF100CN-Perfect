@@ -14,17 +14,24 @@ public sealed partial class GameServer
     public async Task<object> TestClearRoomNowAsync(int charId)
     {
         if (!_online.TryGetValue(charId, out var s)) throw new InvalidDataException("角色未在线。");
-        await _testCommandGate.WaitAsync();
+        static bool Ready(GameSession player) => player.Stream != null && player.Phase == "Dungeon" &&
+            player.PendingRoom == null && player.DungeonId != 0 && player.MapId != 0 &&
+            !player.SettlementStarted && !player.SettlementPublished && !player.Op31Sent;
+        if (!Ready(s)) throw new InvalidDataException("请先进入副本房间，等待加载完成。");
+        var requested = (s.Peer, s.PartyId, s.DungeonId, s.DungeonEnteredAt.UtcTicks, s.MapId, s.Room);
+        if (!await _testCommandGate.WaitAsync(3000))
+            throw new InvalidDataException("角色正在处理操作，请在目标房间重新确认。");
         _testCommandContext.Value=true;
         try
         {
-            if(s.Selected?.Id!=charId || s.Stream==null || s.Phase!="Dungeon")
+            if (!CurrentPlayer(s) || s.Selected?.Id != charId || !Ready(s) ||
+                requested != (s.Peer, s.PartyId, s.DungeonId, s.DungeonEnteredAt.UtcTicks, s.MapId, s.Room))
                 throw new InvalidDataException("请先进入副本房间，等待加载完成。");
             var party = s.PartyId==0 ? new[]{s} : SpecialMembers(s);
             if(party.Length==0 || (s.SpecialRunMembers>0 && party.Length!=s.SpecialRunMembers))
                 throw new InvalidDataException("队员未全部在线，请等队伍就绪后重试。");
             if(IsIndependentThrone(s))party=party.Where(p=>p.DungeonId==s.DungeonId&&p.MapId==s.MapId).ToArray();
-            if(party.Any(p=>p.Phase!="Dungeon" || p.DungeonId!=s.DungeonId || p.MapId!=s.MapId))
+            if(party.Any(p=>!CurrentPlayer(p) || !Ready(p) || p.DungeonId!=s.DungeonId || p.MapId!=s.MapId))
                 throw new InvalidDataException("请等全体队员进入同一房间并加载完成。");
             bool routed = s.SpecialRunPartyId!=0 && s.SpecialRunPartyId==s.PartyId;
             uint map=s.MapId;

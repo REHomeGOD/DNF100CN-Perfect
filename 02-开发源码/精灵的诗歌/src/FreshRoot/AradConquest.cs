@@ -8,7 +8,7 @@ namespace FreshRoot;
 public sealed partial class CharStore
 {
     private static bool AradBattle(ushort op, byte[] body, DateTimeOffset now, AradAccount state,
-        out AradSettlement? result, bool pcRoom)
+        out AradSettlement? result, bool pcRoom, Action<string>? decline)
     {
         result = null;
         var runs = state.Campaign;
@@ -37,7 +37,7 @@ public sealed partial class CharStore
             for (int i = 0; i < seats.Length; ++i)
                 seats[i] = Packets.ReadAradSeat(body.AsSpan(8 + i * 12));
             if (seats.Skip(raid.PartySize).Any(s => !s.Empty)) return false;
-            return AradCampaign.Start(runs, state.Roster, dungeon, seats[..raid.PartySize], now) != null;
+            return AradCampaign.Start(runs, state.Roster, dungeon, seats[..raid.PartySize], now, pcRoom, decline) != null;
         }
         if (op == 1834) return AradCampaign.Cancel(runs, dungeon, now);
         if (op != 1835) return false;

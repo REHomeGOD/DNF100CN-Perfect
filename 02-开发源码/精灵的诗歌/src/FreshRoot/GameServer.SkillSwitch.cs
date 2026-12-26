@@ -57,6 +57,7 @@ public sealed partial class GameServer
 
     // 15D3A65 / 15D3CCC. The UI toggles its selection locally and sends
     // the resulting value. A second click may therefore send skill zero.
+    internal static bool PlanSwitchGrowth(CharStore.BladeSongState state,CharRow row) => RefreshBladeSongProgress(state,row,actionMission:15);
     private async Task SetSwitchAsync(Stream stream,GameSession s,byte[] body)
     {
         string error="请在城镇打开 Buff 强化窗口重新选择。";

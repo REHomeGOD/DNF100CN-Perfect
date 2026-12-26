@@ -17,9 +17,33 @@ public sealed partial class CharStore {
  private CharRow ChangeAccountCargo(CharRow expected,int before,int after,long goldCost,long ceraCost,long materialCount=0){
   if(expected==null||expected.Level<60||GetGold(expected)<goldCost||GetCera(expected)<ceraCost)return null;
   var inventory=GetInventory(expected);
-  if(materialCount>0){if(inventory.Where(i=>i.ItemId==3037).Sum(i=>i.Count)<materialCount)return null;long remaining=materialCount;foreach(var item in inventory.Where(i=>i.ItemId==3037).OrderBy(i=>i.Slot).ToArray()){long debit=Math.Min(remaining,item.Count);inventory.Remove(item);if(item.Count>debit)inventory.Add((item.Slot,item.ItemId,item.Count-debit));remaining-=debit;if(remaining==0)break;}}
+  if(materialCount>0)
+  {
+   int wallet=GetGold(expected);
+   if(materialCount>int.MaxValue || !ConsumeQuestItems(expected,inventory,[3037,(int)materialCount],ref wallet))return null;
+  }
   var next=expected with{StateJson=WithCera(WithGold(WithInventory(expected.StateJson,inventory),checked((int)(GetGold(expected)-goldCost))),checked((int)(GetCera(expected)-ceraCost)))};
-  if(!PostgresUp){lock(_gate){if(_file.AccountCargoCapacity.GetValueOrDefault(expected.AccountId)!=before)return null;_file.AccountCargoCapacity[expected.AccountId]=after;var saved=CommitCharacterState(expected,next.StateJson);if(saved==null)_file.AccountCargoCapacity[expected.AccountId]=before;return saved;}}
+  if(!PostgresUp)
+  {
+   lock(_gate)
+   {
+    string owner=expected.AccountId;
+    bool existed=_file.AccountCargoCapacity.TryGetValue(owner,out var old);
+    if(old!=before || GetGold(next)!=GetGold(expected)-goldCost || GetCera(next)!=GetCera(expected)-ceraCost ||
+       !GetInventory(next).OrderBy(i=>i.Slot).SequenceEqual(inventory.OrderBy(i=>i.Slot))) return null;
+    _file.AccountCargoCapacity[owner]=after;
+    CharRow saved=null;
+    try { saved=CommitCharacterState(expected,next.StateJson);return saved; }
+    finally
+    {
+     if(saved==null)
+     {
+      if(existed)_file.AccountCargoCapacity[owner]=before;
+      else _file.AccountCargoCapacity.Remove(owner);
+     }
+    }
+   }
+  }
   try{byte[] cargoBody=null;using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var tx=c.BeginTransaction();
    using(var guard=new NpgsqlCommand("SELECT id FROM accounts WHERE id=@a FOR UPDATE",c,tx)){guard.Parameters.AddWithValue("a",expected.AccountId);if(guard.ExecuteScalar()==null){tx.Rollback();return null;}}
    using(var read=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10002",c,tx)){read.Parameters.AddWithValue("a",expected.AccountId);var bytes=read.ExecuteScalar() as byte[];cargoBody=bytes;if((bytes==null?0:JsonDocument.Parse(bytes).RootElement.GetProperty("Capacity").GetInt32())!=before){tx.Rollback();return null;}}

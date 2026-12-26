@@ -26,16 +26,16 @@ public sealed partial class GameServer
             return;
 
         ushort id = BinaryPrimitives.ReadUInt16LittleEndian(body);
-        if (!CharStore.IsBasicMood(id))
+        if (!CharStore.CanSelectMood(selected,id))
         {
-            _log.Write($"DIAG mood-selection op=254 char={selected.Id} id={id} skipped=unverified-entitlement");
+            await SendAsync(stream,s,1,254,Packets.Fail(1),$"mood-locked char={selected.Id} id={id}");
             return;
         }
 
         var updated = _store.SaveBasicMood(selected, id);
         if (updated == null)
         {
-            _log.Write($"DIAG mood-selection op=254 char={selected.Id} id={id} skipped=state-not-committed");
+            await SendAsync(stream,s,1,254,Packets.Fail(3),$"mood-failed char={selected.Id} id={id}");
             return;
         }
         ApplyTicketRow(s, updated);

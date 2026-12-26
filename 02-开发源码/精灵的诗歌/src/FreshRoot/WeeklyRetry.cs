@@ -14,6 +14,18 @@ public sealed partial class CharStore
         5=>10310974, 6=>10313050, 7=>10318001, 11=>10319668, _=>0
     };
 
+    // A sector result screen is still part of the unfinished campaign.
+    // The paid, nonterminal run and its expiry are checked below as usual.
+    internal static bool IntermediateWeeklyClear(GameSession s) =>
+        s.Phase=="Dungeon" && s.DungeonEnteredAt!=default && (s.SpecialRunKind switch
+        {
+            5 => s.Evildom is { Completed:false } war && s.DungeonEnteredAt>=war.StartedAt &&
+                !EvildomRun.Final(s.DungeonId) && war.Cleared.Contains(s.DungeonId) && EvildomRun.Defeated(s),
+            7 => s.Exile is { IsTerminal:false } exile && s.DungeonEnteredAt>=exile.StartsAt &&
+                s.DungeonId!=exile.ExtinctionDungeonId && exile.IsCleared(s.DungeonId) && ExileRun.BossDefeated(s),
+            _ => false
+        });
+
     // The four CN100 semiraid tables specify a 300 s disconnect wait.
     // Only an actual lost session with an unfinished, paid solo run can
     // create a receipt. Never issue a reward ticket or touch reward counts.
@@ -21,7 +33,7 @@ public sealed partial class CharStore
     {
         if (s.Selected is not {} row || s.Stream!=null || s.Account!=row.AccountId ||
             s.PartyId==0 || s.PartyId!=s.SpecialRunPartyId || s.SpecialRunMembers!=1 ||
-            s.SettlementStarted || RetryItem(s.SpecialRunKind)==0) return null;
+            (s.SettlementStarted && !IntermediateWeeklyClear(s)) || RetryItem(s.SpecialRunKind)==0) return null;
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
         int kind=s.SpecialRunKind;
         if (kind==6 && root["oculus_entry_unlimited"]!=null ||
@@ -108,7 +120,9 @@ public sealed partial class CharStore
             }
             queue.Remove(pair.Key);
             if (queue.Count==0) root.Remove(WeeklyRetries);
-            if (WriteReceivedItems(row,root.ToJsonString(),bag) is not {} state) return null;
+            // The queue and the Thursday ticket must refer to the same week.
+            if (WriteReceivedItems(row,root.ToJsonString(),bag) is not {} state ||
+                CrossedBagExpiry(row,now,bag)) return null;
             item=ticket;slot=grant.Slot;
             return CommitCharacterState(row,state);
         }

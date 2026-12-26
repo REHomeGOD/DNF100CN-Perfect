@@ -50,7 +50,7 @@ internal static partial class AvatarServices
     internal static bool CanDye(int job,long id,bool rare)
     {
         int grade=Find(job,id,out _,out bool dye);
-        return dye && (rare ? grade==3 : grade is 1 or 2);
+        return dye && (rare ? grade==3 : grade is 1 or 2) || FixedPackageAvatars.CanDye(job,id,rare);
     }
 
     internal static int Adjustment(int job,long id,int option,out bool allowed)

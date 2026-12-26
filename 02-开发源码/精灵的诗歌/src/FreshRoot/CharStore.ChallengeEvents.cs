@@ -175,7 +175,10 @@ public sealed partial class CharStore
             AddClear(old.Prey, s.SpecialRunKind==9 && s.DungeonId is 5003 or 291100397 &&
                 s.Prey is { Finished:true, Failed:false, RaidComplete:true } bird &&
                 bird.Credited(s.DungeonId,(uint)row.Id)),
-            AddClear(old.Sirocco, raid.Raid == 6), AddClear(old.Ozma, raid.Raid == 7));
+            AddClear(old.Sirocco, raid.Raid == 6),
+            // The profile counts the completed guide and squad routes as well.
+            // Keep the separate chaos and quest checks restricted to 100000612.
+            AddClear(old.Ozma, s.SpecialRunKind==8 && s.Ozma?.CompletedAt(s.DungeonId)==true));
         var ledger = ChallengeLedger.Read(data.ChallengeState);
         var trace=s.DarkRun;
         bool flawless=s.DungeonId==DarkDimensionCN.Trace && trace!=null && trace.FlawlessTrace(s);

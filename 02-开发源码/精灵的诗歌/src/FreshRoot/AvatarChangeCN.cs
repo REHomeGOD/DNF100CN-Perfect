@@ -69,6 +69,11 @@ internal static partial class AvatarChangeCN
             // Additional native entries carry only their own confirmed ability selections.
             if (ModCatalog.Data.Avatars.ContainsKey(avatar))return false;
             tier=AvatarServices.Adjustment(row.Job,avatar,option,out available);
+            if (tier==0 && FixedPackageAvatars.RestoredAdjustment(row.Job,avatar,option))
+            {
+                tier=2;
+                available=true;
+            }
             if (tier==0)return false;
         }
         int kind=Tool(ticket);
@@ -81,7 +86,8 @@ internal static partial class AvatarChangeCN
         };
         if (kind!=tier && !(kind==2 && tier==1)) return false;
         reason="请选择本职业装扮可用的属性。";
-        return available && AvatarOptionRules.CanWear(row,avatar,option);
+        return available && AvatarOptionRules.CanWear(row,avatar,option) &&
+            FixedPackageAvatars.SkillFits(row.Job,avatar,option);
     }
 }
 

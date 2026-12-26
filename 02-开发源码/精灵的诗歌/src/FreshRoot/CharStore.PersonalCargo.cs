@@ -1,6 +1,25 @@
 ﻿using System;using System.Linq;using System.Collections.Generic;using System.Text.Json.Nodes;
 namespace FreshRoot;
 public sealed partial class CharStore {
+ private static List<(int Slot,long ItemId,long Count)> ReadPersonalCargo(JsonObject root){
+  var rows=root["personal_cargo_items"] as JsonArray;
+  bool expired=OldSpiritCargo(root), raidExpired=OldRaidCargo(root), pcExpired=OldPcCargo(root), specialExpired=OldSpecialCargo(root);
+  bool mondayExpired=OldMondayCargo(root);
+  bool monthlyExpired=OldMonthlyCargo(root);
+  if(rows==null)return new();
+  var result=new List<(int Slot,long ItemId,long Count)>(rows.Count);
+  foreach(var n in rows){
+   long item=n![1]!.GetValue<long>();
+   if(expired && item==SpiritStone)continue;
+   if((VoucherDays(item)!=0 || SharedStone(item)) &&
+      VoucherExpired(root,131072+n[0]!.GetValue<int>(),item,DateTimeOffset.UtcNow.ToUnixTimeSeconds()))continue;
+   if((pcExpired && DailyShopItem(item)) || (specialExpired && SpecialWeekly(item)) ||
+      (mondayExpired && MondayCashItem(item)) || (monthlyExpired && MonthlyCashItem(item)) ||
+      (raidExpired && RaidWeeklyItem(item)))continue;
+   result.Add((n[0]!.GetValue<int>(),item,n[2]!.GetValue<long>()));
+  }
+  return result;
+ }
  public static List<(int Slot,long ItemId,long Count)> GetPersonalCargo(CharRow row){
   var root=JsonNode.Parse(row.StateJson)!.AsObject();var rows=root["personal_cargo_items"] as JsonArray;
   bool expired=OldSpiritCargo(root), raidExpired=OldRaidCargo(root), pcExpired=OldPcCargo(root), specialExpired=OldSpecialCargo(root);
@@ -29,9 +48,9 @@ public sealed partial class CharStore {
   if(cargo!=null)foreach(var entry in cargo)if(Affected(entry.ItemId))return true;
   return false;
  }
- private (string State,int Slot) PlanPersonalCargo(CharRow expected,bool deposit,int sourceSlot,int targetSlot,uint count,long expectedItem,int capacity=-1){
+ private (string State,int Slot) PlanPersonalCargo(CharRow expected,bool deposit,int sourceSlot,int targetSlot,uint count,long expectedItem,int capacity=-1,DateTimeOffset? beganAt=null){
   if(expected==null||count==0||count>StackCapacity(expectedItem))return(null,0);
-  var transferStarted=DateTimeOffset.UtcNow;
+  var transferStarted=beganAt ?? DateTimeOffset.UtcNow;
   var bag=GetInventory(expected);
   var cargo=GetPersonalCargo(expected);
   var source=deposit?bag:cargo;

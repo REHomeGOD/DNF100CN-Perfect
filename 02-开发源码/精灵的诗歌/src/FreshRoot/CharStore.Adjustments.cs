@@ -8,6 +8,7 @@ namespace FreshRoot;
 
 public static class EquipmentAdjustments {
  public const long TreeMyth=490025681, TreeGold=490025682, SingleMyth=490710880;
+ public const long AdventureMaster=10319312, DanjinSilver=490711025;
  public static bool MythBox(long item) => item is TreeMyth or SingleMyth;
  public sealed record QualityRule(int MinimumPercent,int MaximumPercent,int MinimumLevel,string[] Jobs,string[] Parts,int[] ExcludedRarities,int MinimumItemLevel,int MaximumItemLevel,int Kind,int RequiredRarity);
  public sealed record Catalog(Dictionary<long,QualityRule> Quality,Dictionary<long,byte[][]> Myth,Dictionary<long,long[]> Texture,Dictionary<int,Dictionary<long,int>> TextureCosts);
@@ -17,6 +18,11 @@ public static class EquipmentAdjustments {
   data.Quality[FestivalSupplies.SilverKaleido]=new(80,99,1,["[all]"],
     ["[weapon]","[coat]","[pants]","[shoulder]","[waist]","[shoes]","[amulet]","[ring]","[wrist]","[support]","[magic stone]","[earring]"],
     [7],1,100,2,-1);
+  // Both scripts exclude mythology. The adventure chest gives a fixed 100,
+  // while the dated Danjin chest has the same part list and range as the silver one.
+  data.Quality[DanjinSilver]=data.Quality[FestivalSupplies.SilverKaleido];
+  data.Quality[AdventureMaster]=data.Quality[FestivalSupplies.SilverKaleido] with
+    {MinimumPercent=100,MaximumPercent=100,MinimumItemLevel=0,MaximumItemLevel=int.MaxValue};
   // 世界树黄金品级调整箱 [fixed probability kaleido] 100 100，原表没有银箱的品级排除。
   data.Quality[TreeGold]=new(100,100,1,["[all]"],
     ["[weapon]","[coat]","[pants]","[shoulder]","[waist]","[shoes]","[amulet]","[ring]","[wrist]","[support]","[magic stone]","[earring]"],
@@ -25,7 +31,11 @@ public static class EquipmentAdjustments {
  public static string Part(long item) => CharStore.WornSlotForEquipment(item) switch {11=>"[weapon]",12=>"[shoulder]",13=>"[coat]",14=>"[waist]",15=>"[pants]",16=>"[shoes]",18=>"[support]",19=>"[magic stone]",20=>"[earring]",21=>"[amulet]",22=>"[wrist]",23=>"[ring]",_=>""};
  public static bool Allowed(CharRow row,long source,long target) {
   if(!Data.Value.Quality.TryGetValue(source,out var r))return false;
-  int level=EquipmentMetadata.Level(target),rarity=EquipmentMetadata.Rarity(target);
+  // Resolve only the two fields inherited by the 226 imported weapons.
+  // Locks, equipment identity and forbidden actions belong to the child.
+  long basis=ImportedWeaponsCN.Rows.TryGetValue(target,out var imported) ? imported.Source : target;
+  int level=EquipmentMetadata.Level(basis),rarity=EquipmentMetadata.Rarity(basis);
+  if(source is AdventureMaster or DanjinSilver && rarity is <0 or >6)return false;
   return row.Level>=r.MinimumLevel && r.Jobs.Contains("[all]") && level>=r.MinimumItemLevel && level<=r.MaximumItemLevel && !r.ExcludedRarities.Contains(rarity) && (r.RequiredRarity<0||r.RequiredRarity==rarity) && (r.Parts.Length==0||r.Parts.Contains(Part(target)));
  }
 }
@@ -34,6 +44,7 @@ public sealed partial class CharStore {
  public sealed record AdjustmentResult(CharRow Row,int Slot,int MaterialSlot,long Remaining);
  // Both equipment state and consumed materials are committed together.
  public AdjustmentResult? AdjustEquipment(CharRow expected,ushort op,ushort slot,uint requested,ushort materialSlot,byte option=0) {
+  var started=DateTimeOffset.UtcNow;
   var inv=GetInventory(expected);var target=inv.FirstOrDefault(i=>i.Slot==slot);var material=inv.FirstOrDefault(i=>i.Slot==materialSlot);
   if(slot==materialSlot||target.ItemId<=0||material.ItemId<=0||target.Count!=1||material.Count<=0||!IsKnownEquipment(target.ItemId)||(requested!=0&&requested!=target.ItemId)||!EquipmentAdjustments.Allowed(expected,material.ItemId,target.ItemId))return null;
   var rule=EquipmentAdjustments.Data.Value.Quality[material.ItemId];var states=GetCraftState(expected);var current=states.GetValueOrDefault(slot)??new CraftState(target.ItemId);
@@ -41,7 +52,9 @@ public sealed partial class CharStore {
   // Never overwrite a different item's craft record in a reused slot.
   if(current.Item!=target.ItemId || current.GrowthUntil!=0 ||
      !AllowedBagPosition(expected,material.ItemId,materialSlot) ||
-     (material.ItemId is FestivalSupplies.SilverKaleido or EquipmentAdjustments.TreeGold && op!=81))return null;
+     (material.ItemId==EquipmentAdjustments.AdventureMaster && !MonthlyMachineCurrent(expected)) ||
+     (material.ItemId is FestivalSupplies.SilverKaleido or EquipmentAdjustments.TreeGold or
+       EquipmentAdjustments.AdventureMaster or EquipmentAdjustments.DanjinSilver && op!=81))return null;
   var root=PrepareBagRemoval(expected,[(0u,materialSlot,material.ItemId,1L)],out var remaining);
   if(root==null || !CraftBagRow(expected,root,inv,slot,target.ItemId))return null;
   if(op==81) {
@@ -70,12 +83,13 @@ public sealed partial class CharStore {
   else if(records.ContainsKey(key))return null;
   else records[key]=JsonSerializer.SerializeToNode(current);
   var state=WriteReceivedItems(expected,root.ToJsonString(),remaining);
-  if(state==null)return null;
+  if(state==null || CrossedBagExpiry(expected,started,inv))return null;
   var saved=CommitCharacterState(expected,state);
   return saved==null?null:new(saved,slot,materialSlot,material.Count-1);
  }
  public AdjustmentResult? ChangeTexture(CharRow expected,ushort slot,byte texture,uint ticket,out string reason)
  {
+  var started=DateTimeOffset.UtcNow;
   reason="请确认防具未锁定，且支持转换为所选材质。";
   var inv=GetInventory(expected);
   var root=System.Text.Json.Nodes.JsonNode.Parse(expected.StateJson)!.AsObject();
@@ -141,7 +155,10 @@ public sealed partial class CharStore {
   reason="防具或登记记录已变化，请重新打开材质转换窗口。";
   inv[inv.FindIndex(i=>i.Slot==slot)]=(slot,output,1);
   if(current!=null) root["equipment_craft"]![slot.ToString()]![nameof(CraftState.Item)]=output;
-  string state=WithGold(WithInventory(root.ToJsonString(),inv),gold);
+  // A failed bag rewrite must not transfer craft metadata or debit gold by itself.
+  var written=WriteDebitedInventory(expected,root,inv,started);
+  if(written==null)return null;
+  string state=WithGold(written,gold);
   if(ability!=null)state=WithChangeAbility(state,slot,(uint)output,ability.Packed);
   if(SkillSwitchCN.Has(expected))
   {

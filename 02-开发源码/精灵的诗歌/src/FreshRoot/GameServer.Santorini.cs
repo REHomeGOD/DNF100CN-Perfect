@@ -98,7 +98,11 @@ public sealed partial class GameServer
             });
         if (!ok || s.Selected is not {} after)
         {
-            await SendAsync(stream,s,1,21,new byte[]{0,4,0},"santorini-rejected21");
+            await SendAsync(stream,s,1,21,Packets.Fail(Packets.NpcShopExplained),"santorini-rejected21");
+            if (CurrentPlayer(s) && before?.Id==s.Selected?.Id)
+                await ActivityFeedbackAsync(stream,s,!Activities.Enabled(2552) ? "冥域时空当前未开启。" :
+                    before is { Level:<100 } ? "达到 100 级后再找冥域时空商人兑换。" :
+                    "请在冥域时空商人身边核对任务进度、未锁定的材料和背包空位。本次未扣材料。");
             return;
         }
         var ack=new List<byte>{1};

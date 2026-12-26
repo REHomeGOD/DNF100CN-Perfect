@@ -33,7 +33,7 @@ public sealed partial class CharStore
             LockedInBag(row,gear)) return default;
         item=at[0].ItemId;
         reason="这件装备不在 Lv100 史诗跨界石的适用范围内。";
-        if (!AttendanceStoneCN.Includes(item) || CategoryRange(item).Start!=9 ||
+        if (GiftCatalog.ChoiceNoTransportStone(item) || !AttendanceStoneCN.Includes(item) || CategoryRange(item).Start!=9 ||
             EquipmentMetadata.Level(item)!=100 || EquipmentMetadata.Rarity(item)!=4) return default;
         reason="限时、租赁、继承或禁止跨界的装备不能使用这颗跨界石。";
         if (PrivilegeRentals.Contains(item) || PcRoomRental.IsRental(item)) return default;
@@ -50,12 +50,14 @@ public sealed partial class CharStore
         // Build both changes in memory. The final store compares the original
         // character and the original account cargo, then publishes both once.
         reason="背包状态有变化，请重新选择。";
+        // Paying the stone stages the first whole-bag write, before cargo planning.
+        var transferStarted=DateTimeOffset.UtcNow;
         var paid=PrepareBagRemoval(row,[(0u,stone,AttendanceStoneCN.Item,1L)],out var bag);
         if (paid==null || paid[AdventureExpiry] is JsonObject timers && timers.ContainsKey(gear.ToString()) ||
             WriteReceivedItems(row,paid.ToJsonString(),bag) is not {} state) return default;
         var staging=AccountCargoVirtual(row with {StateJson=state},snapshot);
         reason="请确认账号金库有空位，装备状态正常。";
-        var plan=PlanPersonalCargo(staging,true,gear,ushort.MaxValue,1,item,capacity);
+        var plan=PlanPersonalCargo(staging,true,gear,ushort.MaxValue,1,item,capacity,transferStarted);
         if (plan.State==null || plan.Slot<0 || plan.Slot>=capacity) return default;
         reason="账号金库或角色状态有变化，请重新打开窗口。";
         if (!ActivitySwitches.Enabled(2208)) return default;
@@ -92,7 +94,11 @@ public sealed partial class GameServer
         // C549, standard account-cargo branch only. Other lists name a
         // different target and must never move a bag slot by accident.
         string? reason=StoneLocation(s);
-        if (body.Length!=9 || body[4]!=0 || BitConverter.ToUInt32(body,5)!=0)
+        // Window 0x75A sends a character selector with no stone slot.
+        // It must not transfer to account cargo or consume another item.
+        if (body.Length==9 && body[4]==2 && BitConverter.ToUInt16(body,0)==0)
+            reason="该窗口未指定跨界石。请从背包使用 Lv100 史诗跨界石转入账号金库。";
+        else if (body.Length!=9 || body[4]!=0 || BitConverter.ToUInt32(body,5)!=0)
             reason="请使用 Lv100 史诗跨界石并选择背包中的装备。";
         ushort stone=0, gear=0;
         long item=0;

@@ -30,6 +30,7 @@ public sealed partial class CharStore
     {
         reason="请放入两件同部位的100级神器以上装备，武器要同类型。限期、改造和特殊装备暂不支持。";
         if (PostgresUp || from==to || !EquipmentInheritance.SamePart(material,receiver)) return null;
+        var started=DateTimeOffset.UtcNow;
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
         var bag=GetInventory(row);
         reason="装备位置已变化或被锁定，请重新选择。";
@@ -93,7 +94,7 @@ public sealed partial class CharStore
         target[nameof(CraftState.Inherited)]=true;
         // A repeated command cannot consume again. Its source is already
         // empty, or the stored character no longer matches this snapshot.
-        var next=WithInventory(root.ToJsonString(),bag);
-        return CommitCharacterState(row,next);
+        var next=WriteDebitedInventory(row,root,bag,started);
+        return next==null ? null : CommitCharacterState(row,next);
     }
 }

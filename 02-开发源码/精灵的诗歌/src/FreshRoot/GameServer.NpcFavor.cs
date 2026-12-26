@@ -60,6 +60,14 @@ public sealed partial class GameServer
         }
         if(body.Length!=8 || !((body[0]==0 && body[5]==36) || (body[0]==2 && body[5]==0)))
         { await Reject("赠礼栏位不正确。"); return; }
+        // The window can submit several identical gifts intentionally. Only the
+        // exact committed frame is a duplicate, never a later click on that slot.
+        if(GoodsReplay(s,row.Id,806,body))
+        {
+            await Reject("该次赠礼已处理。");
+            await SendNpcFavorAsync(stream,s);
+            return;
+        }
         int npc=BitConverter.ToInt32(body,1);
         var result=_store.GiveNpcGift(row,s.Town,s.Area,npc,body[5],BitConverter.ToUInt16(body,6),out var reason,out byte giftError);
         if(result==null)
@@ -68,6 +76,7 @@ public sealed partial class GameServer
             await SendNpcFavorAsync(stream,s);
             return;
         }
+        GoodsReplay(s,row.Id,806,body,true);
         ApplyTicketRow(s,result.Row);
         var relation=result.Relation;
         var response=new List<byte>{1,body[0]};

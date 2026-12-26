@@ -237,7 +237,8 @@ internal static partial class TitleBook
                     needed -= (int)Math.Min(needed, part.Count);
             foreach (var part in CharStore.GetWornAvatars(row))
                 if (needed > 0 && Valid(part.ItemId, part.Period, part.PurchasedAt) &&
-                    part.Slot == CharStore.AvatarWornSlot(part.ItemId)) needed--;
+                    (part.Slot == CharStore.AvatarWornSlot(part.ItemId) ||
+                     part.Slot == 24 && CharStore.AvatarWornSlot(part.ItemId) == 9)) needed--;
             return (uint)needed;
         }
         if (goal.Pets > 0)

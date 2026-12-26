@@ -21,10 +21,28 @@ internal static class RuneBook
     private sealed record Choice(int Family,int Mode,int Own,int[] Weights);
     internal sealed record CompoundRule(int Family,int Mode,int Rarity,int Count,int Price,int Upgrade,int Own);
     private sealed record Catalog(int[][] Items,Choice[] Choices,Dictionary<long,Chest> Boxes,CompoundRule[] Compound);
+    // 只索引本组原表中已有的职业和转职。每个下标只存一次，不为各职业复制外职业物品。
+    private sealed class Pool
+    {
+        internal readonly Entry[] All;
+        private readonly Lazy<Dictionary<(int Job,int Grow),int[]>> byRole;
+
+        internal Pool(Entry[] all)
+        {
+            All=all;
+            byRole=new(()=>Enumerable.Range(0,all.Length)
+                .GroupBy(i=>(all[i].Job,all[i].Grow))
+                .ToDictionary(g=>g.Key,g=>g.ToArray()));
+        }
+
+        internal int[] Positions(int job,int grow) =>
+            byRole.Value.GetValueOrDefault((job,grow)) ?? Array.Empty<int>();
+    }
+
     private sealed class Index
     {
         internal readonly Dictionary<long,Entry> Entries;
-        internal readonly Dictionary<(int,int),Entry[]> Pools;
+        internal readonly Dictionary<(int,int),Pool> Pools;
         internal readonly Dictionary<(int,int),Choice> Choices;
         internal readonly Dictionary<(int,int,int),CompoundRule> Compound;
         internal readonly Dictionary<long,Chest> Boxes;
@@ -36,7 +54,7 @@ internal static class RuneBook
             var data=JsonSerializer.Deserialize<Catalog>(input)??throw new InvalidDataException("符文护石表为空。");
             Entries=data.Items.Select(v=>new Entry((uint)v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7]))
                 .ToDictionary(v=>(long)v.Item);
-            Pools=Entries.Values.GroupBy(v=>(v.Family,v.Rarity)).ToDictionary(g=>g.Key,g=>g.ToArray());
+            Pools=Entries.Values.GroupBy(v=>(v.Family,v.Rarity)).ToDictionary(g=>g.Key,g=>new Pool(g.ToArray()));
             Choices=data.Choices.ToDictionary(v=>(v.Family,v.Mode));
             Compound=data.Compound.ToDictionary(v=>(v.Family,v.Mode,v.Rarity));
             Boxes=data.Boxes;
@@ -48,6 +66,8 @@ internal static class RuneBook
     // 10317434 is the actual group-5 award. Both scripts have
     // [rune random box] 2 0, minimum level 1, all jobs, no cooldown.
     internal static Chest? Box(long item) =>
+        // 魔界大战挑战的符文原石 [rune random box] 1 6，使用本版已登记的家族和权重。
+        item==10315231 ? new Chest(1,6,65535,1,0,false,-1,true) :
         Data.Value.Boxes.GetValueOrDefault(item switch
         {
             10317434 => 10317420,
@@ -64,10 +84,10 @@ internal static class RuneBook
         if (!(source is {Family:1,Rarity:3} or {Family:0,Rarity:2}) ||
             !Data.Value.Pools.TryGetValue((family,3),out var targets))return null;
         Entry? result=null;
-        foreach(var item in targets)
+        foreach(int position in targets.Positions(source.Job,source.Grow))
         {
-            if(item.Job!=source.Job || item.Grow!=source.Grow || item.Skill!=source.Skill ||
-               item.Camp!=source.Camp)continue;
+            var item=targets.All[position];
+            if(item.Skill!=source.Skill || item.Camp!=source.Camp)continue;
             if(result!=null)return null;
             result=item;
         }
@@ -75,12 +95,24 @@ internal static class RuneBook
     }
     internal static Entry? Draw(int family,int rarity,int job,int grow,int own,bool allowAny,Random random)
     {
-        if(!Data.Value.Pools.TryGetValue((family,rarity),out var all))return null;
+        if(!Data.Value.Pools.TryGetValue((family,rarity),out var pool))return null;
+        var all=pool.All;
         bool assigned=grow>0 || job is 9 or 10;
         if(!assigned)return !allowAny && own==10000 ? null : all[random.Next(all.Length)];
         bool local=random.Next(10000)<own;
-        var pool=all.Where(p=>(p.Job==job && p.Grow==grow)==local).ToArray();
-        return pool.Length==0 ? null : pool[random.Next(pool.Length)];
+        var positions=pool.Positions(job,grow);
+        int count=local ? positions.Length : all.Length-positions.Length;
+        if(count==0)return null;
+        int index=random.Next(count);
+        if(local)return all[positions[index]];
+
+        // 外职业抽取取得原顺序中的第 index 项。遇到要排除的下标就向后顺移一位。
+        foreach(int excluded in positions)
+        {
+            if(excluded>index)break;
+            index++;
+        }
+        return all[index];
     }
 
     internal static Entry? DrawBox(CharRow row,Chest box,Random random)

@@ -35,6 +35,7 @@ public sealed partial class CharStore
         int group=AmalgamationCN.Group(material);
         if (PostgresUp || slot==other || slot is <9 or >64 || ozma!=(group==4) ||
             !AmalgamationCN.Match(item,material)) return null;
+        var started=DateTimeOffset.UtcNow;
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
         var bag=GetInventory(row);
         var craft=GetCraftState(row);
@@ -69,7 +70,8 @@ public sealed partial class CharStore
             PrepareBagRemoval(row,lines,out bag) is not {} plan) return null;
         craft.Remove(other);
         craft[slot]=host with { Fusion=link };
-        string state=WithCraftState(WithInventory(plan.ToJsonString(),bag),craft);
+        if (WriteDebitedInventory(row,plan,bag,started) is not {} debited) return null;
+        string state=WithCraftState(debited,craft);
         var check=row with { StateJson=state };
         if (GetCraftState(check).GetValueOrDefault(slot)?.Fusion?.Item!=material ||
             !GetInventory(check).OrderBy(i=>i.Slot).SequenceEqual(bag.OrderBy(i=>i.Slot))) return null;
@@ -80,6 +82,7 @@ public sealed partial class CharStore
     internal FusionResult? SplitEquipment(CharRow row,ushort slot,uint item,bool ozma,out string reason)
     {
         reason="请确认装备已融合，位置未变且未锁定，并选择对应的融合分离窗口。";
+        var started=DateTimeOffset.UtcNow;
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
         var bag=GetInventory(row);
         var craft=GetCraftState(row);
@@ -93,7 +96,8 @@ public sealed partial class CharStore
         reason=gear?"请先在装备栏预留一个未锁定的空格。":"请检查材料栏剩余空间和道具锁。";
         if (!PlaceInBag(row,bag,link.Item,1,out var place,gear:gear) || LockedForCraft(root,place.Slot) ||
             gear && (!place.IsNew || place.Slot is <9 or >64 || craft.ContainsKey(place.Slot)) ||
-            WriteReceivedItems(row,row.StateJson,bag) is not {} state) return null;
+            WriteReceivedItems(row,row.StateJson,bag) is not {} state ||
+            CrossedBagExpiry(row,started,bag)) return null;
         craft[slot]=host with { Fusion=null };
         if (gear)
         {
@@ -118,6 +122,7 @@ public sealed partial class CharStore
     {
         reason="请确认残香武器和选中的材料格。每次需要8个紫英花瓣或1个装备品级调整箱。";
         if (PostgresUp || slot is <9 or >64 || useBox>1 || pay==slot) return null;
+        var started=DateTimeOffset.UtcNow;
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
         var bag=GetInventory(row);
         var craft=GetCraftState(row);
@@ -131,7 +136,8 @@ public sealed partial class CharStore
         if (group is not (1 or 3) || PrepareBagRemoval(row,[(0u,pay,payment.ItemId,useBox==1?1L:8L)],out bag) is not {} plan)
             return null;
         craft[slot]=host with { Fusion=link with { Options=AmalgamationCN.Roll(group) } };
-        string state=WithCraftState(WithInventory(plan.ToJsonString(),bag),craft);
+        if (WriteDebitedInventory(row,plan,bag,started) is not {} debited) return null;
+        string state=WithCraftState(debited,craft);
         var saved=CommitCharacterState(row,state);
         return saved==null ? null : new(saved,slot,(uint)host.Item,pay,link.Item,group);
     }

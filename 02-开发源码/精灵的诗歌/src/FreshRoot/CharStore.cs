@@ -1180,6 +1180,18 @@ public sealed partial class CharStore
 		return _file.Characters.FirstOrDefault((CharRow c) => c.Id == charId);
 	}
 
+	// Caller holds _gate. Keep first-match order even for duplicate row IDs.
+	private int IndexOfRosterRowLocked(int charId, string accountId)
+	{
+		var rows = _file.Characters;
+		for (int i = 0; i < rows.Count; i++)
+		{
+			var row = rows[i];
+			if (row.Id == charId && row.AccountId == accountId) return i;
+		}
+		return -1;
+	}
+
 	public (int Accounts, int Characters) Counts()
 	{
 		//IL_0013: Unknown result type (might be due to invalid IL or missing references)
@@ -2000,6 +2012,8 @@ public sealed partial class CharStore
             itemId>0 && itemId<uint.MaxValue && FestivalTradeGoods.Prices.ContainsKey((uint)itemId))
             return (Start:65,End:120);
         if (itemId==490016968 || HarlemPass(itemId)) return (Start:121,End:176);
+        if (TimeRiftMaterials(itemId)) return (Start:121,End:176);
+        if (TimeRiftQuestItems(itemId)) return (Start:177,End:232);
         if (DarkDimensionCN.Weekly(itemId) || itemId==10315717) return (Start:65,End:120);
         if (itemId is SewingThread or 490708134 or 490711014 or 490711037 or 490711038) return (Start:121,End:176);
         if (ElfRewards.SetJar(itemId) || itemId is SewingMachine or 490708133 or 490708135 or 490711012 or

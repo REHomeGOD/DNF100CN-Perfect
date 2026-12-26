@@ -7,11 +7,17 @@ public sealed class EvildomRun {
  public readonly DateTimeOffset StartedAt;
  public readonly ushort Mode;
  public DateTimeOffset ExpiresAt;
- internal static bool Final(uint dungeon)=>dungeon is 5416 or 5422 or 5436 or 100002670;
- internal static bool Defeated(GameSession s){
+ // CN100 [coin limit] 4 in normal_p, hard, challenge and normal_1p.
+ // Guide scripts have no limit. A room transfer is not a new dungeon.
+ internal int CoinsUsed;
+ internal int? CoinLimit=>Mode is 0 or 1 or 4 or 6 ? 4 : null;
+ internal static bool Final(uint dungeon)=>dungeon is 5416 or 5422 or 5436 or 100000225 or 100002670;
+ internal static bool Defeated(GameSession s)=>
+  SpecialDungeons.Find(s.DungeonId)?.Boss==s.MapId && BossDefeatRecorded(s);
+ internal static bool BossDefeatRecorded(GameSession s){
   if(s.SpecialRunKind!=5 || s.Evildom==null || !s.Evildom.Roles.ContainsKey(s.DungeonId) ||
-     SpecialDungeons.Find(s.DungeonId)?.Boss!=s.MapId || !s.KilledByMap.TryGetValue(s.MapId,out var kills))return false;
-  var foes=Packets.BaseRoomMonsters(s.MapId);
+     SpecialDungeons.Find(s.DungeonId) is not {} layout || !s.KilledByMap.TryGetValue(layout.Boss,out var kills))return false;
+  var foes=Packets.BaseRoomMonsters(layout.Boss);
   return foes.Any(m=>m.Item4==3) && foes.All(m=>kills.Contains(m.Item1));
  }
  public readonly Dictionary<uint,byte> Roles;
@@ -27,9 +33,9 @@ public sealed class EvildomRun {
  public bool Completed=>Roles.Any(p=>p.Value==4&&Cleared.Contains(p.Key));
  // Native N1659 roles: 0 key, 1 magic circle, 2 sword, 3 shield, 4 throne.
  // The client applies attack bonuses from cleared sword/shield rows; never scale base STR/INT.
- public int DamageBuffPercent=>Math.Min(30,15*Roles.Count(p=>p.Value is 2 or 3&&Cleared.Contains(p.Key)));
+ public int DamageBuffPercent=>(Mode==4?30:15)*Roles.Count(p=>p.Value is 2 or 3&&Cleared.Contains(p.Key));
  public bool SealsCleared=>Roles.Where(p=>p.Value is 0 or 1).All(p=>Cleared.Contains(p.Key));
  public byte Status(uint id)=>Cleared.Contains(id)?(byte)2:Roles[id]==4&&!SealsCleared?(byte)1:(byte)0;
- public bool CanEnter(uint id,DateTimeOffset now)=>Remaining(now)>0&&!Completed&&Roles.ContainsKey(id)&&Status(id)==0;
+ public bool CanEnter(uint id,DateTimeOffset now)=>now>=StartedAt&&now<ExpiresAt&&!Completed&&Roles.ContainsKey(id)&&Status(id)==0;
  public byte[] Packet(DateTimeOffset now){var p=new List<byte>{Remaining(now)==0||Completed?(byte)3:(byte)2,Completed?(byte)1:(byte)0};Wire.PutU32(p,Remaining(now));Wire.PutU32(p,(uint)Roles.Count);foreach(var r in Roles.OrderBy(p=>p.Key)){Wire.PutU32(p,r.Key);p.Add(0);p.Add(r.Value);p.Add(Status(r.Key));}return p.ToArray();}
 }

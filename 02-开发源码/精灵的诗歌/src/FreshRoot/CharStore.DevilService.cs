@@ -20,6 +20,7 @@ public sealed partial class CharStore
         public Dictionary<long,int>? WeeklyBags { get; init; }
         public string WeeklyBagWeek { get; init; } = "";
         public Dictionary<long,string>? MonthlyCashPurchases { get; init; }
+        public bool BoughtPandaDiscount { get; init; }
         public long QuestHelperUntil { get; init; }
         public long SevenBuffsUntil { get; init; }
         public int SevenBuffsUsed { get; init; }
@@ -210,7 +211,8 @@ public sealed partial class GameServer
             body.Length<4+15*body[2]) return false;
         var products=Enumerable.Range(0,body[2]).Select(i=>BitConverter.ToUInt32(body,7+15*i)).ToArray();
         if (!products.Any(CharStore.ServiceProduct)) return false;
-        var saved=CurrentPlayer(s) && s.Phase=="Town" && s.Selected!=null && s.Selected.AccountId==s.Account
+        var saved=body.Length==4+15*products.Length &&
+            CurrentPlayer(s) && s.Phase=="Town" && s.Selected!=null && s.Selected.AccountId==s.Account
             ? _store.BuyDevilServices(s.Selected,products,DateTimeOffset.UtcNow) : null;
         int total=products.Length>1 ? products.Length : 0;
         if (saved==null)
@@ -239,7 +241,7 @@ public sealed partial class GameServer
         return true;
     }
 
-    private async Task RepairOnBreakAsync(Stream stream,GameSession s,bool requested)
+    private async Task RepairOnBreakAsync(Stream stream,GameSession s,byte[]? request=null)
     {
         if (s.Selected==null || s.Selected.AccountId!=s.Account) return;
         var before=s.Selected;
@@ -247,11 +249,13 @@ public sealed partial class GameServer
         if (saved==null)
         {
             // A durability tick can already have repaired the broken gear before C23.
-            if (requested) await DenyRepairAsync(stream,s);
+            if (request!=null) await DenyRepairAsync(stream,s);
             return;
         }
+        // Only C23 has a request to remember. Entry and wear can repair on their own.
+        if (request!=null) GoodsReplay(s,saved.Id,23,request,true);
         ApplyTicketRow(s,saved);
-        if (requested)
+        if (request!=null)
             await SendAsync(stream,s,1,23,Packets.RepairSuccess((uint)CharStore.GetGold(saved),0,ushort.MaxValue),"auto-repair23");
         await SendDevilStatusAsync(stream,s);
         var old=CharStore.GetDurability(before);

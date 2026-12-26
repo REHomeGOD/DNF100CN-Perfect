@@ -162,7 +162,7 @@ public sealed partial class CharStore
                 case 1795 when body.Length is 6 or 8:
                 {
                     uint skill = BitConverter.ToUInt32(body);
-                    if (skill == 4 && BitConverter.ToUInt16(body, 4) == 0)
+                    if (skill == 4 && body.AsSpan(4).IndexOfAnyExcept((byte)0) < 0)
                         Array.Clear(state.Skills);
                     else
                     {
@@ -233,7 +233,7 @@ public sealed partial class CharStore
                 case 1834:
                 case 1835:
                     if (op == 1794 && state.ActivePlayer != row.Id) return null;
-                    if (!AradBattle(op, body, now, state, out result, pcRoom)) return null;
+                    if (!AradBattle(op, body, now, state, out result, pcRoom, declined)) return null;
                     if (op == 1793) state.ActivePlayer = row.Id;
                     if (op == 1794) state.ActivePlayer = 0;
                     if (result is { Won: true })

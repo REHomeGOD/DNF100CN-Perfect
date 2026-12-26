@@ -40,7 +40,13 @@ internal sealed partial class ChallengeLedger
         return new(rule.Id, Counts.GetValueOrDefault(rule.Id), rule.Goal, done, claimed, date);
     }
 
-    private bool Enabled(ChallengeRule rule) => !Finished.ContainsKey(rule.Id) && rule.Requires.All(Finished.ContainsKey);
+    private bool Enabled(ChallengeRule rule)
+    {
+        if (Finished.ContainsKey(rule.Id)) return false;
+        foreach (int prerequisite in rule.Requires)
+            if (!Finished.ContainsKey(prerequisite)) return false;
+        return true;
+    }
 
     internal void Observe(ChallengeRule rule, int value)
     {
@@ -133,6 +139,11 @@ public sealed partial class CharStore
         var arad = string.IsNullOrEmpty(data.AradState) ? null : ReadArad(data);
         var recruits = arad?.Roster.Mercenaries;
         if (arad != null) ObserveAradRecords(state,arad.Campaign);
+        // Tiers can share a roster count. Keep only the last inputs of each kind
+        // in this snapshot, and still observe every rule in catalog order.
+        int? lastStory = null;
+        ChallengeRule? lastTitle = null;
+        int storyCount = 0, titleCount = 0;
         foreach (var rule in ChallengeCatalog.Rules)
         {
             if (state.Finished.ContainsKey(rule.Id)) continue;
@@ -150,7 +161,12 @@ public sealed partial class CharStore
                     ObserveRecruits(state,rule,recruits);
                     break;
                 case "quest clear":
-                    state.Observe(rule, roster.Count(c => StoryReceipt(c, rule.Sub)));
+                    if (lastStory != rule.Sub)
+                    {
+                        storyCount = roster.Count(c => StoryReceipt(c, rule.Sub));
+                        lastStory = rule.Sub;
+                    }
+                    state.Observe(rule, storyCount);
                     break;
                 case "create character":
                     state.Observe(rule, capped.Length);
@@ -166,8 +182,14 @@ public sealed partial class CharStore
                     state.Observe(rule, mastery.Count(m => m.Level >= rule.Main));
                     break;
                 case "get title":
-                    state.Observe(rule, roster.Count(c => (rule.Category != 2001 || c.Level == 100) &&
-                        rule.Conditions.All(id => done[c.Id].Contains((uint)id))));
+                    if (lastTitle == null || lastTitle.Category != rule.Category ||
+                        !lastTitle.Conditions.AsSpan().SequenceEqual(rule.Conditions))
+                    {
+                        titleCount = roster.Count(c => (rule.Category != 2001 || c.Level == 100) &&
+                            rule.Conditions.All(id => done[c.Id].Contains((uint)id)));
+                        lastTitle = rule;
+                    }
+                    state.Observe(rule, titleCount);
                     break;
                 case "expert job master":
                     foreach (var row in roster)

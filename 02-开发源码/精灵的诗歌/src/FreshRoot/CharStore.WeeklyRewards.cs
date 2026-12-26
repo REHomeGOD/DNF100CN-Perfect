@@ -68,10 +68,10 @@ public sealed partial class CharStore
         return true;
     }
 
-    private static int[] WeeklyDailyCounts(CharRow row, int day)
+    private static int[] WeeklyDailyCounts(CharRow row, int day, JsonObject? displayRoot = null)
     {
         if (!row.StateJson.Contains(WeeklySpecialKey, StringComparison.Ordinal)) return new int[29];
-        var saved = JsonNode.Parse(row.StateJson)?[WeeklySpecialKey] as JsonObject;
+        var saved = (displayRoot ?? JsonNode.Parse(row.StateJson))?[WeeklySpecialKey] as JsonObject;
         if (saved?["day"]?.GetValue<int>() != day) return new int[29];
         var values = saved["counts"]?.Deserialize<int[]>();
         return values is { Length: 29 } ? values : new int[29];
@@ -96,10 +96,12 @@ public sealed partial class CharStore
         if (privilege!=null) rewards.Add(new(privilege.Item,privilege.Count,"etc"));
         if (rewards.Any(r => r.Item is <=0 or >int.MaxValue || r.Count is <=0 or >int.MaxValue ||
             r.Kind is not ("equipment" or "etc" or "stackable"))) return null;
+        var started = DateTimeOffset.UtcNow;
         var inventory = GetInventory(row);
         bool fits = rewards.All(r => PlaceInBag(row,inventory,r.Item,r.Count,out var receipt,
             gear:r.Kind == "equipment") && !LockedInBag(row,receipt.Slot));
         string? player = fits ? WriteReceivedItems(row,row.StateJson,inventory) : null;
+        if (player!=null && CrossedBagExpiry(row,started,inventory)) player=null;
         // Keep each settlement whole if even one line has no room.
         var root = JsonNode.Parse(player ?? row.StateJson)!.AsObject();
         if (player == null)

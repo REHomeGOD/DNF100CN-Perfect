@@ -101,7 +101,7 @@ public sealed partial class GameServer
         if (BladeSongOpen())
             await SendBladeSongInfoAsync(stream, s, _store.GetBladeSong(s.Account, s.Selected.Id));
         await SendAsync(stream, s, 0, 36, FatiguePacketFor(s), "growth-fatigue36");
-        await SendAsync(stream, s, 0, 261, new byte[] { 1 }, "growth-return261");
+        await SendAsync(stream, s, 0, 261, [6], "growth-return261");
     }
 
     private static void LeaveGrowthDungeon(GameSession s)

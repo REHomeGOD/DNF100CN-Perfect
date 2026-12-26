@@ -17,6 +17,39 @@ public sealed partial class GameServer
         _ => $"物品 {item}"
     };
 
+    // 这些 [add skin storage] 均已在当前客户端皮肤选择表。C507 成功会在本地
+    // 再扣一件，所以回不消耗原券的结果，再同步真实可用菜单，不代替玩家切换边框。
+    private async Task NotifyChallengeFrameAsync(Stream stream, GameSession s, ushort slot,
+        uint action, bool standardFields)
+    {
+        await SendTicket507FailAsync(stream,s,slot,action);
+        if (!standardFields || action!=203 || !CurrentPlayer(s) || s.Phase!="Town" ||
+            s.SpecialRunKind!=0 || s.Selected is not {} row || row.AccountId!=s.Account) return;
+        var held=CharStore.GetInventory(row).Where(i=>i.Slot==slot).ToArray();
+        if (held.Length!=1 || held[0].Count<=0 || !CharStore.AllowedBagPosition(row,held[0].ItemId,slot) ||
+            CharStore.LockedInBag(row,slot)) return;
+        var (id,name)=held[0].ItemId switch
+        {
+            10313644 => (50002,"迈向更高处II"),
+            10313645 => (50003,"神之境界"),
+            10314806 => (50004,"无尽的挑战"),
+            10315160 => (50005,"圣殿之主"),
+            10319282 => (50006,"偶然的相遇"),
+            10315778 => (20026,"冥域时空的象征"),
+            10320167 => (20028,"窥神者"),
+            _ => (0,"")
+        };
+        if (id==0 || !SkinUnlocks.Allowed(row,0,id)) return;
+        if (id==20026 && s.Town==38 && s.Area==1)
+        {
+            await ActivityFeedbackAsync(stream,s,"「冥域时空的象征」限城镇使用，请离开赛丽亚房间。道具已保留。");
+            return;
+        }
+        string tab=SkinUnlocks.RequestFrame(id) ? "组队申请边框" : "队伍边框";
+        await PublishSkinsAsync(stream,s,0);
+        await ActivityFeedbackAsync(stream,s,$"「{name}」已可用，请在皮肤仓库的{tab}中选择。道具已保留。");
+    }
+
     // Reading another player's team is never a reason to choose a recipient.
     // Only award on the account's own active character, in town. The normal
     // login inventory already includes the award if N13 has not been sent.

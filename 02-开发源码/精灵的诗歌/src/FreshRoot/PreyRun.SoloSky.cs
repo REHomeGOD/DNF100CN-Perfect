@@ -28,8 +28,9 @@ public sealed partial class PreyRun
             _ => false
         };
         return id switch {
-            5003 => now>=_nextNest,
-            291100397 => Cleared.Contains(291100394),
+            // MarkCleared 会再查 CanEnter。击杀处理跨过 211 截止时，不能再记通关。
+            5003 => now>=_nextNest && !TowerRetreatDue(now),
+            291100397 => now>=_nextNest && Cleared.Contains(291100394),
             _ => true
         };
     }
@@ -50,6 +51,15 @@ public sealed partial class PreyRun
     private void FinishNestVisit(bool cleared)
     {
         if (cleared) _isysHp=0;
+        else if (!_savedAfterTower) {
+            // C72 可先于心跳到达。到期已触发回写，普通提前撤退不保存本次伤害。
+            // prey.etc MEMBER RETRY TIME：5003 为 90 秒，291100397 为 30 秒。
+            var now=DateTimeOffset.UtcNow;
+            if (TowerRetreatDue(now) && !Failed && !Finished && now<ExpiresAt)
+                SaveExpiredNest(now);
+            else
+                _nextNest=now.AddSeconds(Path==Route.Guide ? 30 : 90);
+        }
         _inRoomHp=_isysHp;
         _skyFighting=false;
         _savedAfterTower=false;
@@ -76,7 +86,8 @@ public sealed partial class PreyRun
             // 01410DC5 按万分比上报，0 也不是击杀凭据。虚弱时间不能消耗在加载和登场。
             case 212 when value<=10000:
                 _inRoomHp=value;
-                if (!_skyFighting && value>0 && value<10000) {
+                // 带血重进时，载入回报上轮已存体力也不是新伤害。
+                if (!_skyFighting && value>0 && value<_isysHp) {
                     _skyFighting=true;
                     if (_towerReady) {
                         _towerReady=false;
@@ -98,12 +109,15 @@ public sealed partial class PreyRun
             Admission.Members[0].Id!=character || _towerEnd==default || now<_towerEnd ||
             Failed || Finished || now>=ExpiresAt) return false;
         // 原表 211 到期回写巢穴体力并撤出。仅真实领主击杀回报才可清零、结算。
-        if (!_savedAfterTower) {
-            _isysHp=Math.Min(_isysHp,Math.Max(1u,_inRoomHp));
-            _savedAfterTower=true;
-            _nextNest=now.AddSeconds(90);
-        }
+        if (!_savedAfterTower) SaveExpiredNest(now);
         return true;
+    }
+
+    private void SaveExpiredNest(DateTimeOffset now)
+    {
+        _isysHp=Math.Min(_isysHp,Math.Max(1u,_inRoomHp));
+        _savedAfterTower=true;
+        _nextNest=now.AddSeconds(90);
     }
 
     internal readonly record struct SkyView(byte Tower,byte Field,byte Garden,byte Nest,

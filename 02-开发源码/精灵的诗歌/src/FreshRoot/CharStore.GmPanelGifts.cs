@@ -8,6 +8,12 @@ using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 namespace FreshRoot;
 
+public static partial class GiftCatalog
+{
+    // 与现有礼盒和装扮识别共享本版 equipment-kinds，包含已登记的作品装备。
+    internal static bool PanelEquipment(long id)=>Kinds.Value.ContainsKey(id);
+}
+
 public sealed partial class CharStore
 {
     internal sealed record PanelGift(long Id,int Count=1,CraftState? Gear=null,byte[]? Raw=null);
@@ -80,26 +86,39 @@ public sealed partial class CharStore
         foreach(var entry in items.EnumerateArray())
         {
             long id=entry.Number("itemId",1,int.MaxValue);
-            if(id is >=490840000 and <=490851474||JadeInventory.IsJade(id)||JadeInventory.IsCompass(id)||
+            if(id is >=490840000 and <=JewelSkillCards03.Last||JadeInventory.IsJade(id)||JadeInventory.IsCompass(id)||
                 PcRoomRental.IsRental(id)||PrivilegeRentals.Contains(id))
                 throw new InvalidDataException("租赁、临时和未央专用物品请走对应入口。");
             int part=AvatarWornSlot(id);
             if(part>=0&&!AvatarOptionRules.CanWear(row,id,AvatarOptionRules.Default(id)))
                 throw new InvalidDataException("所选装扮与角色不符，请重新选择。");
             if(panel=="closet"&&(part<0||!parts.Add(part)))throw new InvalidDataException("请选择可识别且部位不重复的装扮。");
-            int amount=entry.Number("count",1,1000000);
+            int amount=entry.Number("count",1,panel=="closet"?1:1000000);
             int level=entry.Number("level",0,31),type=entry.Number("attribute",0,4),forge=entry.Number("forge",0,8);
-            bool gear=EditableGear(id);
+            // 分封与能否打造分开判断。称号、勋章和护石也要逐件寄，独立栏物品不能带普通装备打造。
+            bool gear=part<0&&!MailPetSlot(id)&&!MedalDaphne.Dedicated(id)&&!IsTalisman(id)&&!IsRune(id)&&EditableGear(id);
+            bool separate=gear||part>=0||GiftCatalog.PanelEquipment(id)||GiftCatalog.IsCreatureArtifact(id)||
+                MedalDaphne.Data.Value.Flags.ContainsKey(id)||IsTalisman(id)||CategoryRange(id).Start==9;
+            // 旧调用没有 kind。新调用仅用此字段核对预览，不能改变实际分封或打造资格。
+            if(entry.TryGetProperty("kind",out var kind))
+            {
+                var declared=kind.ValueKind==JsonValueKind.String?kind.GetString():null;
+                if(declared is not ("装备" or "道具" or "宠物" or "皮肤")||
+                   amount>1&&(declared is "宠物" or "皮肤"||(declared=="装备")!=separate))
+                    throw new InvalidDataException("物品类别或件数与发放清单不符，请逐件核对。");
+            }
             if((level!=0||type!=0||forge!=0)&&(!gear||forge>0&&WornSlotForEquipment(id)!=11||
                RemodelCN.CanRemodel(id)&&(type!=0||forge!=0)))throw new InvalidDataException("该装备不支持所选强化、增幅或锻造。");
-            if(gear||part>=0)
+            if(separate)
             {
-                if(amount+gifts.Count>9)throw new InvalidDataException("每批最多 9 封邮件。");
+                if(amount>9-gifts.Count)throw new InvalidDataException("每批最多 9 封邮件。");
                 for(int i=0;i<amount;i++)gifts.Add(new(id,1,gear&&(level!=0||type!=0||forge!=0)?new CraftState(id,Type:type,Upgrade:level,Forge:(byte)forge):null));
             }
             else gifts.Add(new(id,amount));
         }
         if(gifts.Count>9)throw new InvalidDataException("每批最多 9 封邮件。");
+        // 按实际封装后的附件逐件核对，避免将可分封的多件装备按单封误拒。
+        foreach(var gift in gifts)CheckGmAttachment(gift.Id,gift.Count);
         return gifts;
     }
 

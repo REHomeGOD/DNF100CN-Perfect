@@ -12,6 +12,46 @@ public sealed partial class GameServer {
   _ => false
  };
 
+ // C4 ends in Town before either C120 bootstrap or the client's own C16.
+ // A client may request the ordinary class introduction. The two special
+ // introductions belong only to the corresponding low-nibble career.
+ private bool AcceptTutorialSelection(GameSession s, uint dungeon)
+ {
+  bool preview = s.Phase is "Selected" or "TutorialPreview";
+  if (!preview && s.Phase != "Town") return true;
+  if (!preview && !TutorialCatalog.IsTutorial(dungeon)) return true;
+  if (s.Selected == null) return false;
+  if (CharStore.IsTutorialFinished(s.Selected)) return true; // existing town redirect
+  if (!CurrentPlayer(s)) return false;
+  var row = s.Selected;
+  if (!TutorialCatalog.Routes.Any(r => r.Job == row.Job && r.Dungeon == dungeon &&
+         (!r.EventOnly || r.Grow == (CharStore.GetGrowType(row) & 15)))) return false;
+  if (preview) s.Phase = "Town";
+  return true;
+ }
+
+ // Use map cells, never the table order. The lancer route turns upwards,
+ // while several other routes list the last room before their second room.
+ // Story-controlled doors need no extra all-monsters-dead requirement.
+ private bool CanMoveTutorialRoom(GameSession s, TutorialCatalog.Layout layout, byte x, byte y)
+ {
+  if (s.Phase != "Dungeon" || !CurrentPlayer(s) || s.Op31Sent) return false;
+  var from = Array.Find(layout.Rooms, cell => cell.Id == s.MapId);
+  return from != null && Math.Abs(from.X - x) + Math.Abs(from.Y - y) == 1 &&
+     Array.Exists(layout.Rooms, cell => cell.X == x && cell.Y == y);
+ }
+
+ // Keep the native N115 response. A check for a different actor or a
+ // delayed check outside the final room cannot add a tutorial kill.
+ private bool TutorialBossReport(GameSession s, ushort actor)
+ {
+  if (s.DungeonId == 7115 || actor == 0 || s.Op31Sent || s.Phase != "Dungeon" ||
+      TutorialCatalog.Find(s.DungeonId) is not {} layout || !CurrentPlayer(s)) return false;
+  return Array.Exists(layout.Rooms, cell => cell.Id == s.MapId &&
+     cell.X == layout.BossX && cell.Y == layout.BossY) &&
+     TutorialCatalog.Map(s.MapId) is {} room && Array.IndexOf(room.Enemies, (int)actor) >= 0;
+ }
+
  private async Task<bool> HandleTutorialPotionAsync(Stream stream,GameSession s,byte[] body){
   if(s.Phase!="Dungeon" || !CurrentPlayer(s) || !TutorialCatalog.IsTutorial(s.DungeonId) ||
      (s.DungeonId==7115 && s.Room!=2) || body.Length!=6 || body[0]!=0 || body[5]!=1 ||
@@ -76,7 +116,7 @@ public sealed partial class GameServer {
   await DispatchAsync(stream,s,"tutorial-bootstrap",16,request);
  }
  private async Task CompleteNativeTutorialRoomAsync(Stream stream,GameSession s){
-  if(s.Selected==null||s.DungeonId==7115||!TutorialCatalog.IsTutorial(s.DungeonId)||!TutorialCatalog.IsBoss(s.MapId)||s.Op31Sent)return;
+  if(s.Phase!="Dungeon"||s.DungeonId==7115||!TutorialCatalog.IsTutorial(s.DungeonId)||!CurrentPlayer(s)||!TutorialCatalog.IsBoss(s.MapId)||s.Op31Sent)return;
   var room=TutorialCatalog.Map(s.MapId);if(room==null)return;
   bool allEnemiesDead=room.Enemies.All(a=>s.RoomKills.Contains((uint)a));
   var bossActors=room.Monsters.Where(m=>m.Length>3&&(m[3]==3||m[3]==8)).Select(m=>(uint)m[0]).ToArray();

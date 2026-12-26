@@ -13,15 +13,16 @@ public sealed partial class GameServer
     // 有奖品的马战爆竹沿用活动事务。未还原的奖励表不能按无奖烟火扣掉。
     private static int TownEffectCooldown(long item) => item switch
     {
-        2680401 or 2680415 => 10_000,
+        2680401 or 2680415 or 2680800 or 2749053 or 2749364 => 10_000,
         7576 => 5_000,
         10000113 or 10000114 => 1_000,
-        10002625 => 100,
+        // The double-happiness firework has one image row, key 0, item 0.
+        10002625 or 10002626 => 100,
         _ => 0
     };
 
     private static bool ReservedTownEffect(long item) => TownEffectCooldown(item)>0 ||
-        item is 2749112 or 2749113 or 10002626 or 10002627 or 10002628 or 2682576 or
+        item is 2749112 or 2749113 or 10002627 or 10002628 or 2682576 or
             2683301 or 2683404 or 10007680 or 10008554 or 2749713 or 2749714 or 2749939 or
             10002251 or 10002252 or 10002869 or 10003669 or 10003865 or 10005486 or 490000680 or
             2682766 or 2682972 or 2683700 or 2683928 or 10008398 or 10008399;
@@ -38,6 +39,12 @@ public sealed partial class GameServer
         if (item==490009180)
         {
             await UseJoustItem03Async(stream,s,row,slot,item,body,townRequest:true);
+            return;
+        }
+        bool wedding=item is 10002625 or 10002626;
+        if (wedding && GoodsReplay(s,row.Id,251,body))
+        {
+            await SendAsync(stream,s,1,251,Packets.Fail(22),"wedding-effect-duplicate251");
             return;
         }
         int cooldown=TownEffectCooldown(item);
@@ -57,6 +64,7 @@ public sealed partial class GameServer
                     : "请在城镇使用，检查道具位置和锁定状态，未扣除道具。");
             return;
         }
+        if (wedding) GoodsReplay(s,row.Id,251,body,true);
         ApplyTicketRow(s,after);
         s.PotionReadyAt[(int)item]=now+cooldown;
         await TownEffectReceiptAsync(stream,s,row,slot,item,0);

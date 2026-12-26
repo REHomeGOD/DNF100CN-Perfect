@@ -125,6 +125,9 @@ public sealed partial class GameServer
                 "gabriel-closed" => "加百列的这件商品已不可购买，请重新查看商店。",
                 "coins" => "冒险硬币不足。",
                 "gabriel-space" => "商品未能放入背包，未扣除冒险硬币。",
+                "dispatch-busy" => "队员正在出战或整备中。整备期间可以参加普通冒险，整备结束后才能再次讨伐。",
+                "dispatch-size" => "讨伐需要编满队伍。普通区域需要 4 名队员，最终首领需要 8 名队员。",
+                "dispatch-power" => "队伍战斗力不足，请按该地下城的最低战斗力要求调整队员。",
                 "level-reward" => "请检查是否还有未领的队员等级奖励，并确认冒险硬币余额有足够空间。",
                 "changed-character" or "save-conflict" => "角色信息已变化，请重新打开冒险团后重试。",
                 _ => ""

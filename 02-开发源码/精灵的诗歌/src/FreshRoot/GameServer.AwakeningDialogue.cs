@@ -39,8 +39,7 @@ public sealed partial class GameServer {
    await SendAsync(stream,s,0,2,UserInfo637For(s,2),"third-awakening-summary2");
    await SendAsync(stream,s,0,2,TownUserInfo549For(s),"third-awakening-details2");
    await SendAsync(stream,s,0,19,SkillPacketFor(s),"third-awakening-skills19");
-   ack.Add(0);ack.Add(2);ack.Add(3);var skills=SkillList(s);
-   for(int preset=0;preset<2;preset++){ack.Add(checked((byte)skills.Count));foreach(var skill in skills){ack.Add((byte)skill.Slot);Wire.PutU16(ack,(ushort)skill.Skill);ack.Add((byte)skill.Level);}}
+   AppendAwakeningState(ack,s,3);
   }else ack.AddRange(new byte[3]);
   await SendAsync(stream,s,1,34,ack.ToArray(),"roy-finish34");
   await SendQuestSnapshotAsync(stream, s, result.Row, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(result.Row,s.AcceptedQuests),result.Row),

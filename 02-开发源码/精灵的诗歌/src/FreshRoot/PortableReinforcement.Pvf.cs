@@ -49,7 +49,7 @@ internal static class PortableReinforcement
     ];
 
     internal static bool Machine(long id) => LostLandCN.Machine(id) ||
-        id is 490021325 or 490023511 or 490025666 or 490025775 or 490026227 or 490026297 or 490710149 or 490710161 or 490710298 or 490710876 or 490711026;
+        id is 490014378 or 490021325 or 490022557 or 490023511 or 490025666 or 490025775 or 490026227 or 490026297 or 490710149 or 490710161 or 490710298 or 490710876 or 490711026;
     internal const long Protection=490711037;
     internal const int Correction=1000;
 }
@@ -81,6 +81,7 @@ public sealed partial class CharStore
         if (list is not (0 or 3) || guardSlot < -1 ||
             (toolSlot<3 && !(paid && toolSlot==-1)) || !WeaponCraftCN.AllowUpgrade(row,item)) return null;
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
+        var started=DateTimeOffset.UtcNow;
         var bag=GetInventory(row);
         var machine=bag.FirstOrDefault(x=>x.Slot==toolSlot);
         if (!paid)
@@ -111,6 +112,7 @@ public sealed partial class CharStore
         if (old.Item!=item || old.GrowthUntil!=0 || old.Type!=0 ||
             (uint)old.Upgrade>=PortableReinforcement.Steps.Length ||
             old.Reinforce11 is <0 or >100000 || old.Reinforce12 is <0 or >100000) return null;
+        if (!paid && machine.ItemId==490014378 && old.Upgrade>9) return null;
         if (!paid && LostLandCN.Machine(machine.ItemId) &&
             !LostLandCN.CanUpgrade(machine.ItemId,row.Level,EquipmentMetadata.Level(item),old.Upgrade)) return null;
         var step=PortableReinforcement.Steps[old.Upgrade];
@@ -194,7 +196,7 @@ public sealed partial class CharStore
         // titlebook_1_specific100: actual destruction during ordinary reinforcement.
         else if (result==3 && EquipmentMetadata.Rarity(item) is 2 or 3 or 4 or 6 or 7)
             TitleBook.Advance(row,root,6589);
-        var saved=SaveUpgrade(row,root,bag,key,next,destroyed:result==3,cost:gold,passType:16);
+        var saved=SaveUpgrade(row,root,bag,started,key,next,destroyed:result==3,cost:gold,passType:16);
         return saved==null ? null : new(saved,toolSlot,remaining,targetSlot,next,
             checked((byte)old.Upgrade),result,returns);
     }

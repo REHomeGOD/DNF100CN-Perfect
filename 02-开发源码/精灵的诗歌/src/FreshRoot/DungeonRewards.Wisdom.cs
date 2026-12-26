@@ -30,7 +30,11 @@ public static partial class DungeonRewards
 
     // These are the workspace's configured compatibility rates, not recovered official rates.
     // Freeze this complete plan at admission; rendering, death and settlement reuse it.
-    public static WisdomPlan PrepareWisdom(byte difficulty, Func<long, long>? draw = null, bool jewelBonus = false, int epicFactor = 1)
+    public static WisdomPlan PrepareWisdom(byte difficulty, Func<long, long>? draw = null, bool jewelBonus = false, int epicFactor = 1) =>
+        PrepareTeamWisdom(difficulty, 0, draw, jewelBonus, epicFactor);
+
+    internal static WisdomPlan PrepareTeamWisdom(byte difficulty, int teamLevel, Func<long, long>? draw = null,
+        bool jewelBonus = false, int epicFactor = 1)
     {
         var cfg = WisdomRules.Value.RootElement;
         int scale = cfg.GetProperty("scale").GetInt32();
@@ -111,7 +115,11 @@ public static partial class DungeonRewards
             if (Next(scale) >= material.GetProperty("weight").GetInt32()) continue;
             var range = material.GetProperty("quantities")[difficulty == 0 ? 0 : 1];
             int minimum = range.GetProperty("minimum").GetInt32(), maximum = range.GetProperty("maximum").GetInt32();
-            rewards.Add((material.GetProperty("itemId").GetInt64(), minimum + Next(maximum - minimum + 1)));
+            long item = material.GetProperty("itemId").GetInt64();
+            // adventurersystem2018.etc: Lv35–40 wisdom piece drop +1.
+            // Amend the one admission roll, never the death/pickup replay.
+            long extra = item == 10313459 && teamLevel is >= 35 and <= AdventureRules.MaximumLevel ? 1 : 0;
+            rewards.Add((item, minimum + Next(maximum - minimum + 1) + extra));
         }
         return new WisdomPlan(rainbow ? (byte)6 : epicHit ? (byte)3 : (byte)0, pillar, rewards);
     }

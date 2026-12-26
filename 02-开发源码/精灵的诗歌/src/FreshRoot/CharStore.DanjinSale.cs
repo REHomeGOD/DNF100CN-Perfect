@@ -72,17 +72,14 @@ public sealed partial class GameServer
             ? _store.PurchaseDanjin(before,products,out reason) : null;
         if (next==null || before==null)
         {
-            await SendAsync(stream,s,1,64,Packets.CashShopRejected(20,products[0]),"danjin-sale-denied64");
+            int total=products.Length>1 ? products.Length : 0;
+            await SendAsync(stream,s,1,64,Packets.CashShopRejected(20,products[0],total,total),"danjin-sale-denied64");
             if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,$"土罐商城 · 未扣款。{reason}。");
         }
         else
         {
             ApplyTicketRow(s,next);
-            foreach (var group in products.GroupBy(x=>x))
-            {
-                int multiple=products.Length>1 ? group.Count() : 0;
-                await SendAsync(stream,s,1,64,Packets.CashShopPurchased(group.Key,multiple,multiple),"danjin-sale64");
-            }
+            await SendPurchaseRowsAsync(stream,s,products);
             await SendQuestInventoryChangesAsync(stream,s,before,next);
             int gold=CharStore.GetGold(before)-CharStore.GetGold(next);
             int cera=CharStore.GetCera(before)-CharStore.GetCera(next);

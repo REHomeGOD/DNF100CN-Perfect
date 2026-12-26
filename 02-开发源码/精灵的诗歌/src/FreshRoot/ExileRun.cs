@@ -15,6 +15,9 @@ public sealed class ExileRun
     public const ushort ModeNormal = 0;
     public const ushort ModeGuide = 2;
     public const ushort ModeSolo = 6;
+    // All five dungeons of each mode specify the same per-entry coin limit.
+    internal int CoinsUsed;
+    internal int CoinLimit => Mode == ModeGuide ? 6 : 4;
     public const int DailyCap = 1;
     public const int WeeklyCap = 2;
     public const int WeeklyBossRewardCap = 1;
@@ -83,6 +86,30 @@ public sealed class ExileRun
     public ExileMap[] Maps { get; private set; }
     public uint ActiveDungeon { get; set; }
     public Guid ActiveBattle { get; set; }
+
+    // Per-dungeon [limit time] is independent of the 3600 s operation.
+    // Do not count the initial load or restart this clock on room changes.
+    private long _battleStartTicks;
+    internal bool BattleTimeoutShown { get; set; }
+    internal void BeginBattle(uint dungeon)
+    {
+        ActiveDungeon=dungeon;
+        ActiveBattle=Guid.NewGuid();
+        _battleStartTicks=0;
+        BattleTimeoutShown=false;
+    }
+    internal void NoteBattleLoaded(uint dungeon,uint map,DateTimeOffset now)
+    {
+        if (Phase==PhaseActive && ActiveDungeon==dungeon && ActiveBattle!=Guid.Empty &&
+            _battleStartTicks==0 && SpecialDungeons.Find(dungeon)?.First==map)
+            _battleStartTicks=now.UtcTicks;
+    }
+    internal bool BattleInTime(DateTimeOffset at)
+    {
+        long elapsed=at.UtcTicks-_battleStartTicks;
+        return _battleStartTicks!=0 && elapsed>=0 && at<ExpiresAt &&
+            elapsed<(Mode==ModeGuide ? 720L : 600L)*TimeSpan.TicksPerSecond;
+    }
     public uint NemesisDungeonId { get; }
     public uint ExtinctionDungeonId { get; }
 

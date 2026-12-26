@@ -24,7 +24,7 @@ public sealed partial class CharStore
         int NeoQuests = 0, AeternaProgress? Expedition = null, InstantEmotes? Emotes = null,
         Dictionary<int,FestivalRaidTally>? FestivalRaidWins = null,
         RecommendedWin03[]? RecommendedWins = null,long JourneyDismantled = 0,
-        Dictionary<uint,long>? EpicPieces = null);
+        Dictionary<uint,long>? EpicPieces = null, BastetLedger? Bastet = null, int RetiredWeeklyIntros = 0);
 
     // PVF capsule update date 2018-02-22 06:00, a Thursday. Use the
     // CN service day independently of the clock zone of the host PC.

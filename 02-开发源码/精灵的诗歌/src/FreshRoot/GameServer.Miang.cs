@@ -199,11 +199,13 @@ public sealed partial class GameServer
     }
 
     private MoveOutcome MoveMiangItemspace(GameSession s, byte srcList, ushort srcSlot, byte dstList, ushort dstSlot, uint count,
-        uint sourceItem, uint targetItem, uint targetCount)
+        uint sourceItem, uint targetItem, uint targetCount, byte[] body)
     {
         if (s.Selected == null || count > 1) return MoveFail("miang invalid count");
         if (srcList == 47 && dstList == 47)
         {
+            // 同号不同词条也能互换。只拦已成功的原帧，新序号允许主动换回。
+            if (GoodsReplay(s, s.Selected.Id, 19, body)) return MoveFail("odd move replay");
             // 本版解封确认 C19 (02E1BB0E) 按交换两端发，先发空装备格。
             // 原请求的两格保持不变，仅把实际有物品的一端交给 MoveOddItem。
             bool exchange = targetItem != 0 && count == 0 && targetCount == 0
@@ -217,9 +219,24 @@ public sealed partial class GameServer
                     !items.Any(i => i.Slot == dstSlot && i.ItemId == targetItem))
                     return MoveFail("odd exchange selection changed");
             }
+            else
+            {
+                // 普通换玉也可能发来换装前的旧请求。只比较明确的玉石编号，
+                // 保留旧入口的空编号或占位值，不用自动格去查目标物。
+                bool checkSource = JadeInventory.IsJade(sourceItem);
+                bool checkTarget = dstSlot != ushort.MaxValue && JadeInventory.IsJade(targetItem);
+                if (checkSource || checkTarget)
+                {
+                    var items = JadeInventory.Read(s.Selected);
+                    if (checkSource && !items.Any(i => i.Slot == srcSlot && i.ItemId == sourceItem) ||
+                        checkTarget && !items.Any(i => i.Slot == dstSlot && i.ItemId == targetItem))
+                        return MoveFail("odd move selection changed");
+                }
+            }
             var res = reverse ? _store.MoveOddItem(s.Selected, dstSlot, srcSlot)
                               : _store.MoveOddItem(s.Selected, srcSlot, dstSlot);
             if (res.Row == null) return MoveFail("odd move rejected");
+            GoodsReplay(s, res.Row.Id, 19, body, true);
             ApplyTicketRow(s, res.Row);
             return new MoveOutcome(true, "", res.ItemId, 1, reverse ? dstSlot : res.DstSlot, false, srcSlot >= 200 || dstSlot is >= 200 and <= 208 || res.DstSlot >= 200, new());
         }
@@ -313,10 +330,7 @@ public sealed partial class GameServer
         {
             if (s.Phase=="Town" && (op is 1782 or 1891))
             {
-                s.MiangPlacedSlot=-1;
-                s.MiangPreview=null;
-                s.MiangPlacedOwner=0;
-                s.MiangFundingPrice=0;
+                ClearMiangPreview(s);
                 await SendAsync(stream,s,0,1927,MiangEnterableCompass1927(null),"miang-closed-1927");
             }
             var reply=op switch
@@ -358,10 +372,7 @@ public sealed partial class GameServer
                 }
                 if (action == 1) // Remove
                 {
-                    s.MiangPlacedSlot = -1;
-                    s.MiangPreview=null;
-                    s.MiangPlacedOwner=0;
-                    s.MiangFundingPrice = 0;
+                    ClearMiangPreview(s);
                     await SendAsync(stream, s, 0, 1927, MiangEnterableCompass1927(null), "miang-remove-1927");
                     await SendAsync(stream, s, 1, 1782, MiangDungeonAck(0, action, slot), "miang-remove-ok1782");
                     return;
@@ -546,10 +557,7 @@ public sealed partial class GameServer
             m.EntryPetSerial = PetProgress.Equipped(committedRows[i])?.Serial ?? 0;
             m.PetFatiguePaid = m.EntryPetSerial == 0 ? 0 : Math.Max(0,
                 CharStore.GetFatigueAt(beforeEntry[i], now) - CharStore.GetFatigueAt(committedRows[i], now));
-            m.MiangPlacedSlot = -1;
-            m.MiangPreview=null;
-            m.MiangPlacedOwner=0;
-            m.MiangFundingPrice = 0;
+            ClearMiangPreview(m);
             m.MiangRun=instances[i];
             m.ActiveDungeonRoute=null;
             m.PreDungeonTown = m.Town;
@@ -609,6 +617,7 @@ public sealed partial class GameServer
             // Refresh only worn talismans after list 46, as on normal dungeon entry.
             foreach (var stone in CharStore.GetWornTalismans(m.Selected!))
                 await SendAsync(ms, m, 0, 14, TalismanWorn14(stone), "miang-talisman-worn14");
+            await SyncJewelWorn03Async(ms,m);
             await SendCompassesAsync(ms, m);
 
             byte[] info28 = Packets.DungeonInfo(m.DungeonId, m.DungeonDifficulty);
@@ -628,7 +637,7 @@ public sealed partial class GameServer
     private async Task<bool> HandleMiangRoomMoveAsync(Stream stream, GameSession s, byte[] body)
     {
         if(s.MiangRun==null)return false;
-        if(body.Length<2 || !CurrentPlayer(s) || !s.MiangRun.Move(s,body[0],body[1]))
+        if(body.Length<2 || !CurrentPlayer(s) || s.PlayerDead || !s.MiangRun.Move(s,body[0],body[1]))
         {
             await SendAsync(stream,s,1,45,Packets.Fail(20),"miang-move-rejected45");
             return true;

@@ -100,7 +100,7 @@ public sealed partial class GameServer
     // One possible extra follower per maze. The first original bonus is 3%.
     // This changes the outgoing combat profile, never the saved enchantment.
     private void ApplyCrowFollowerBonus(GameSession s,Ring? ring,
-        IReadOnlyList<(int EquipSlot,uint ItemId)> equipment,Dictionary<int,CharStore.CraftState> craft)
+        IReadOnlyList<(int EquipSlot,uint ItemId)> equipment,Dictionary<int,CharStore.CraftState> craft,bool remember=true)
     {
         if (CrowFollowerLayer(s,ring) is not {} layer || s.Selected is not {} row ||
             !equipment.Any(e=>65536+e.EquipSlot==layer.Key && e.ItemId==layer.Item)) return;
@@ -110,6 +110,7 @@ public sealed partial class GameServer
             old.EnchantCard!=(crit ? JewelOverlayId03(layer,4) : layer.Original)) return;
         uint card=checked((uint)(490850125+2*layer.Group+(crit?1:0)));
         craft[layer.Key]=old with {EnchantCard=card};
+        if (!remember) return;
         var clock=Clock03(s,row.Id);
         var view=clock.BattleJewel??new JewelView03(s.DungeonEnteredAt.UtcTicks,0);
         clock.BattleJewel=view with {Follower=layer};
@@ -141,6 +142,7 @@ public sealed partial class GameServer
                 var profile=DungeonUserInfo549For(owner);
                 foreach (var viewer in members)
                     await SendToSessionAsync(viewer,0,2,profile,"blackcrow-follower-bonus2");
+                await SyncJewelWorn03Async(owner.Stream!,owner);
             }
         }
         _log.Write($"blackcrow-defeat map={s.MapId} actor={actor} monster={code} stage={run.RewardStage} followers={run.FollowerBuffs}");

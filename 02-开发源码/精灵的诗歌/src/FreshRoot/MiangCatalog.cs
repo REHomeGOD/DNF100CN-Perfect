@@ -96,8 +96,19 @@ public sealed class MiangCatalog
         ShopOffersByKey = Data.ShopOffers.ToDictionary(o => (o.NpcId, o.ShopId, o.ItemId));
     }
 
-    public bool IsOdd(long itemId) => Data.OddDefinitions.ContainsKey(itemId);
-    public OddDef? FindOdd(long itemId) => Data.OddDefinitions.GetValueOrDefault(itemId);
+    // CN100 chn_400410009.equ through chn_400410062.equ. The two old
+    // gift pools contain these exact IDs. Their original mounting slot
+    // is blue even for 027-044, whose display keys describe a green jade.
+    // Keep the gift definitions separate from floor drops, synthesis and
+    // the enumerated GM catalog. The client must register the same IDs.
+    private static readonly Dictionary<long, OddDef> GiftVirtualOdds =
+        Enumerable.Range(400410009, 54).ToDictionary(id => (long)id, id =>
+            new OddDef(id, false, 2, 1, [id <= 400410026 ? "virtual_red" : "virtual_blue"], "sealing"));
+
+    public bool IsOdd(long itemId) => Data.OddDefinitions.ContainsKey(itemId) ||
+        GiftVirtualOdds.ContainsKey(itemId);
+    public OddDef? FindOdd(long itemId) => Data.OddDefinitions.GetValueOrDefault(itemId) ??
+        GiftVirtualOdds.GetValueOrDefault(itemId);
     public bool IsCompass(long itemId) => CompassesByItemId.ContainsKey(itemId);
     public CompassDef? FindCompass(long itemId) => CompassesByItemId.GetValueOrDefault(itemId);
     public bool IsMiangDungeon(uint dungeonId) => Dungeons.Dungeons.ContainsKey((int)dungeonId);

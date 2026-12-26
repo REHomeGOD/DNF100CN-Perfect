@@ -91,10 +91,12 @@ public sealed partial class CharStore
 public sealed partial class GameServer
 {
     // CN100 CHOICE_TRANSFORMATION_ITEM. Two native windows write the same
-    // nine bytes. Output is restricted to the resource for the actual ticket.
+    // nine payload bytes at offset 13 of a 22-byte block (00214C20,
+    // 003932F1). Decode once by length. The actual ticket decides the pool.
     private async Task ChooseDanjinEpicAsync(Stream stream,GameSession s,byte[] body)
     {
         const ushort op=1937;
+        if (body.Length==22) body=body[13..];
         string reason="请在土罐商店开放时回到普通城镇，选择背包中的装备和变换器。";
         var before=s.Selected;
         CharRow? saved=null;
