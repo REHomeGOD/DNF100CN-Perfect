@@ -28,6 +28,9 @@ public sealed partial class GameServer
         public bool Mythic { get; set; } = true;    // 神話 品級 7
         public string Template { get; set; } =
             "恭喜玩家 {player} 在副本 [{dungeon}·{difficulty}] 中获得 [{item}]";
+        public bool LoginEnabled { get; set; } = true; // 上線喇叭播報
+        public string LoginTemplate { get; set; } =
+            "玩家 {player}（Lv.{level}）上线了";
 
         internal bool RarityEnabled(int rarity) => rarity switch
         {
@@ -73,6 +76,8 @@ public sealed partial class GameServer
             }
             if (string.IsNullOrWhiteSpace(settings.Template))
                 settings.Template = new PickupBroadcastSettings().Template;
+            if (string.IsNullOrWhiteSpace(settings.LoginTemplate))
+                settings.LoginTemplate = new PickupBroadcastSettings().LoginTemplate;
             _pickupBroadcastSettings = settings;
             return settings;
         }
@@ -92,6 +97,8 @@ public sealed partial class GameServer
             legend = s.Legend,
             mythic = s.Mythic,
             template = s.Template,
+            loginEnabled = s.LoginEnabled,
+            loginTemplate = s.LoginTemplate,
             recent = recent.Select(e => new
             {
                 time = e.Time, player = e.Player, item = e.Item, itemId = e.ItemId,
@@ -116,6 +123,17 @@ public sealed partial class GameServer
             s.EpicBrave = ReadBool("epicBrave", s.EpicBrave);
             s.Legend = ReadBool("legend", s.Legend);
             s.Mythic = ReadBool("mythic", s.Mythic);
+            s.LoginEnabled = ReadBool("loginEnabled", s.LoginEnabled);
+            if (payload.TryGetProperty("loginTemplate", out var lt) &&
+                lt.ValueKind == JsonValueKind.String)
+            {
+                string loginTemplate = (lt.GetString() ?? "").Trim();
+                if (loginTemplate.Length == 0 || loginTemplate.Length > 200)
+                    throw new InvalidDataException("上線播報模板不能為空且最多 200 字。");
+                if (!loginTemplate.Contains("{player}"))
+                    throw new InvalidDataException("上線播報模板需保留 {player} 佔位符。");
+                s.LoginTemplate = loginTemplate;
+            }
             if (payload.TryGetProperty("template", out var t) &&
                 t.ValueKind == JsonValueKind.String)
             {
@@ -132,7 +150,7 @@ public sealed partial class GameServer
             File.WriteAllText(PickupBroadcastPath, JsonSerializer.Serialize(s,
                 new JsonSerializerOptions { WriteIndented = true }));
             _log.Write($"GM pickup-broadcast-update enabled={s.Enabled} link={s.Link} " +
-                       $"artifact={s.Artifact} epicBrave={s.EpicBrave} legend={s.Legend} mythic={s.Mythic}");
+                       $"artifact={s.Artifact} epicBrave={s.EpicBrave} legend={s.Legend} mythic={s.Mythic} login={s.LoginEnabled}");
         }
         return PickupBroadcastStatus();
     }
@@ -342,6 +360,45 @@ public sealed partial class GameServer
         }
     }
 
+    internal static string RenderLoginTemplate(string template, string player, int level) =>
+        template.Replace("{player}", player).Replace("{level}", level.ToString());
+
+    // 上線播報：角色登入進城完成後世界喇叭通知其他在線玩家（不發給
+    // 本人），每 session 每角色一次；開關/模板在 GM 工作台拾取播報頁。
+    internal async Task MaybeLoginBroadcastAsync(GameSession s)
+    {
+        try
+        {
+            if (s.Selected == null || s.Phase != "Town" || DuelChannel(s)) return;
+            if (s.LoginBroadcastCharacter == s.Selected.Id) return;
+            s.LoginBroadcastCharacter = s.Selected.Id;
+            var settings = PickupBroadcastLoad();
+            if (!settings.LoginEnabled) return;
+            string text = RenderLoginTemplate(settings.LoginTemplate,
+                s.Selected.Name, s.Selected.Level);
+            int delivered = 0;
+            foreach (var viewer in _online.Values.Distinct().ToArray())
+            {
+                if (viewer == s || viewer.Stream == null || !CurrentPlayer(viewer) ||
+                    viewer.Selected == null || viewer.Phase is not ("Town" or "Dungeon"))
+                    continue;
+                var packet = PickupBroadcastPacket(viewer, text, null);
+                if (packet == null) continue;
+                try
+                {
+                    await SendToSessionAsync(viewer, 0, 118, packet, "login-broadcast118");
+                    delivered++;
+                }
+                catch (Exception ex) when (ex is IOException or ObjectDisposedException) { }
+            }
+            _log.Write($"DIAG login-broadcast player={s.Selected.Name} delivered={delivered}");
+        }
+        catch (Exception ex)
+        {
+            _log.Write("DIAG login-broadcast-failed " + ex.GetType().Name);
+        }
+    }
+
     internal async Task<object> PickupBroadcastTestAsync() =>
         await PickupBroadcastSendAsync("测试玩家（测试）", 0, -1,
             "测试副本", "普通级", test: true);
@@ -361,6 +418,8 @@ public sealed partial class GameServer
         Check("difficulty", PickupDifficultyName(0) == "普通级" &&
               PickupDifficultyName(4) == "地狱级");
         Check("dungeon-name", PickupDungeonName(100000151u) == "智慧的引导");
+        Check("login-default", s.LoginEnabled &&
+              RenderLoginTemplate(s.LoginTemplate, "甲", 100) == "玩家 甲（Lv.100）上线了");
         var row = PickupLinkRow(10114, 4);
         Check("link-row", row.Length == 206 &&
               BitConverter.ToUInt32(row, 4) == 10114u &&

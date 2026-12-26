@@ -894,6 +894,7 @@ public sealed partial class GameServer
             && !s.AcceptedQuests.Contains(CharStore.EnlightenmentQuest))
             await ActivityFeedbackAsync(stream,s,"三次觉醒 · 任务手册角色类已开放领悟者卷轴任务，接取后按指引完成即可三觉。");
         await PublishAnnouncementAsync(stream,s);
+        await MaybeLoginBroadcastAsync(s);
     }
 
 	private async Task CompleteInitialTownAppearanceAsync(Stream stream, GameSession session, ushort readiness, byte[] body)

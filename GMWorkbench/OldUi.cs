@@ -347,11 +347,14 @@ input:disabled,select:disabled{background:#f1f5f9;color:#94a3b8}
           <label><input id="bc-epic" type="checkbox" checked> 史詩／勇者（品級 4-5）</label>
           <label><input id="bc-legend" type="checkbox" checked> 傳說（品級 6）</label>
           <label><input id="bc-mythic" type="checkbox" checked> 神話（品級 7）</label>
+          <label><input id="bc-login" type="checkbox" checked> 上線喇叭播報（通知其他在線玩家）</label>
         </div>
         <div class="hint" style="margin:8px 0">默認只開啟史詩/勇者、傳說、神話；神器需自行勾選，低於神器的品級不會播報。金幣拾取不播報。</div>
         <h3>播報文案</h3>
         <label class="field">模板<textarea id="bc-template" rows="3" style="width:100%;box-sizing:border-box">恭喜玩家 {player} 在副本 [{dungeon}·{difficulty}] 中获得 [{item}]</textarea></label>
         <div class="hint" style="margin:8px 0">可用佔位符：{player} 角色名、{dungeon} 副本名、{difficulty} 難度、{item} 物品名。啟用物品連結時模板中需保留 [{item}]。</div>
+        <label class="field">上線播報模板<textarea id="bc-login-template" rows="2" style="width:100%;box-sizing:border-box">玩家 {player}（Lv.{level}）上线了</textarea></label>
+        <div class="hint" style="margin:8px 0">可用佔位符：{player} 角色名、{level} 等級。角色登入進城後以世界喇叭通知其他在線玩家。</div>
         <div class="row"><button id="btn-bc-save" class="pri" style="margin-left:auto" type="button">保存設定</button></div>
       </div>
       <div class="card">
@@ -829,6 +832,8 @@ async function loadBroadcast(){
     $('bc-legend').checked=!!d.legend;
     $('bc-mythic').checked=!!d.mythic;
     if(d.template) $('bc-template').value=d.template;
+    $('bc-login').checked=d.loginEnabled!==false;
+    if(d.loginTemplate) $('bc-login-template').value=d.loginTemplate;
     const list=d.recent||[];
     $('bc-recent').innerHTML=list.length?list.map(e=>'<tr><td>'+esc(e.time)+'</td><td>'+esc(e.player)+'</td><td>'+esc(e.item)+'</td><td>'+(e.rarity>=0?e.rarity:'—')+'</td><td>'+esc(e.dungeon)+'·'+esc(e.difficulty)+'</td><td>'+esc(e.form)+'</td><td>送達 '+e.delivered+' 人</td><td>'+esc(e.text)+'</td></tr>').join(''):'<tr><td colspan="8" class="hint">尚無播報紀錄（重啟服務端後清空）。</td></tr>';
   }catch(e){ toast(e.message,'err'); }
@@ -836,7 +841,7 @@ async function loadBroadcast(){
 $('btn-bc-load').onclick=loadBroadcast;
 $('btn-bc-save').onclick=async()=>{
   try{
-    await gm('pickup-broadcast-update',{enabled:$('bc-enabled').checked,link:$('bc-link').checked,artifact:$('bc-artifact').checked,epicBrave:$('bc-epic').checked,legend:$('bc-legend').checked,mythic:$('bc-mythic').checked,template:$('bc-template').value});
+    await gm('pickup-broadcast-update',{enabled:$('bc-enabled').checked,link:$('bc-link').checked,artifact:$('bc-artifact').checked,epicBrave:$('bc-epic').checked,legend:$('bc-legend').checked,mythic:$('bc-mythic').checked,template:$('bc-template').value,loginEnabled:$('bc-login').checked,loginTemplate:$('bc-login-template').value});
     $('bc-msg').textContent='設定已保存，立即生效。';
     toast('拾取播報設定已保存');
     loadBroadcast();

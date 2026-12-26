@@ -29,6 +29,7 @@ public sealed class GameSession
     internal int AishaHintCharacter;
     internal uint LessonMeetHintQuest;
     internal int AnnouncementShownCharacter;
+    internal int LoginBroadcastCharacter;
     internal WatcherDungeons.Run WatcherRun;
     internal Sanctuary.Run SanctuaryRun;
     internal DarkDimensionCN.Run DarkRun;

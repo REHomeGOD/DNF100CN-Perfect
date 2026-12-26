@@ -630,11 +630,10 @@ public sealed partial class GameServer
                 return true;
             }
             case 1294:case 1296:case 1297:case 1298:
-                // Hongbao closed: refuse with the native fail shape
-                // plus a prompt; activity 2378 is never published, so
-                // the tab should not survive the guild window opening.
+                // Hongbao closed: silent native fail shape only.
+                // Opening the guild window polls this every time, so
+                // no prompt (user asked not to be spammed).
                 await Send(Packets.GuildHongbaoClosed(op));
-                await ActivityFeedbackAsync(stream,s,"公会红包未开放。");
                 return true;
             case 736:
                 await Send(new byte[]{1,0});return true;
