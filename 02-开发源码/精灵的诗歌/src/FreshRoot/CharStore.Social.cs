@@ -70,7 +70,8 @@ public sealed partial class CharStore
             var friends=new Dictionary<int,int[]>(data.Friends??new());
             var list=friends.GetValueOrDefault(owner.Id)??[];
             if(!list.Contains(target.Id))return false;
-            friends[owner.Id]=list.Where(id=>id!=target.Id).ToArray();
+            int targetId=target.Id;
+            friends[owner.Id]=list.Where(id=>id!=targetId).ToArray();
             var next=_file.Stage();
             next.SocialAccounts=new(_file.SocialAccounts)
                 {[owner.AccountId]=data with {Friends=friends}};
