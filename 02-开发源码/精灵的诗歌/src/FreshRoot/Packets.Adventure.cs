@@ -145,7 +145,9 @@ public static partial class Packets
         BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(32),
             AdventureRules.CapsulePreview(p.Capsule));
         PutAdventureBlock(packet, data);
-        Wire.PutU32(packet, 0);
+        // Native N1337 tail is ten zero bytes (dof Progress body=56);
+        // a 50-byte body left the capsule bar stale at 0%.
+        packet.AddRange(new byte[10]);
         return packet.ToArray();
     }
 

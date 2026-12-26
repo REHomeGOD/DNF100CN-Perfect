@@ -67,6 +67,7 @@ public sealed class GameSession
     internal AdventureProgress Adventure;
     internal int AdventureOwner;
     internal int AdventureDay;
+    internal bool CapsuleFullNotified;
     internal long AradRefreshAt;
     internal byte AradRegion;
     internal string? LastChallengeState;

@@ -203,12 +203,26 @@ public sealed partial class GameServer
             await SendAsync(stream,viewer,0,1878,skillView,"arad-level1878");
         if (roleLevelChanged) await RefreshAdventureRoleLevelAsync(viewer,row.Id,row.AccountId);
         if (!reply && subject == viewer) await ShareAdventureProfileAsync(subject, profile);
+        if (subject == viewer && profile.Progress.Capsule >= AdventureRules.CapsuleCapacity &&
+            !viewer.CapsuleFullNotified)
+        {
+            viewer.CapsuleFullNotified = true;
+            await ActivityFeedbackAsync(stream, viewer,
+                "冒險團成長膠囊已充滿 10 顆，1-99 級角色城鎮聊天輸入「領取成長膠囊」領取。");
+        }
     }
 
     private async Task UpdateAdventureProgressAsync(Stream stream, GameSession s)
     {
         if (s.Selected == null || s.Selected.AccountId != s.Account || s.AdventureOwner != s.Selected.Id) return;
         var next = _store.AdventureFor(s.Account);
+        if (next.Capsule >= AdventureRules.CapsuleCapacity && !s.CapsuleFullNotified)
+        {
+            s.CapsuleFullNotified = true;
+            await ActivityFeedbackAsync(stream, s,
+                "冒險團成長膠囊已充滿 10 顆（再刷滿級經驗不再累積），1-99 級角色城鎮聊天輸入「領取成長膠囊」領取。");
+        }
+        else if (next.Capsule < AdventureRules.CapsuleCapacity) s.CapsuleFullNotified = false;
         if (s.Adventure == next) return;
         bool refresh = next.Points != s.Adventure.Points || next.Level != s.Adventure.Level ||
             next.Glory != s.Adventure.Glory || next.Coins != s.Adventure.Coins;
