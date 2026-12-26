@@ -58,6 +58,7 @@ public static partial class Packets
     // cache 0 / grade-1 indexing); row 0 is otherwise unused.
     internal static uint GuildPermissions(byte grade)=>grade switch
     {
+        0=>0x1FFFFE,
         1=>0x1FFFFE,
         2=>(1U<<14)|(1U<<10)|(1U<<4)|(1U<<1)|(1U<<7)|(1U<<15)|(1U<<18),
         3=>(1U<<1)|(1U<<14)|(1U<<15),

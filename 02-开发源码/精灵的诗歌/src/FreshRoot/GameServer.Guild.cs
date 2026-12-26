@@ -472,6 +472,23 @@ public sealed partial class GameServer
         if(result.Error!=0)return true;
         if(action==11)
         {
+            // Opening the small-group tab: re-install the guild
+            // state (283/70/127) before the lists so the create
+            // button recomputes from a fresh grade/permission
+            // cache. Login/member-list state alone left it grey
+            // in game for master and grade-3 alike (2026-12-26
+            // log: C1774 action11 acked with lists, button grey),
+            // the same construction-cache behaviour as the guild
+            // sidebar. dof only acks + lists here; its squad UI
+            // was disassembly-only, never live-captured.
+            if(_store.GuildFor(row,DateTimeOffset.UtcNow) is {} view)
+            {
+                await SendAsync(stream,s,0,283,Packets.GuildActor(view.Character,view.Group.Id,view.Group.Name),"guild-group-actor283");
+                int online=view.Members.Count(m=>GuildPresence(m.Row.Id)!=null);
+                var chan=ChannelGroupId(s);
+                await SendAsync(stream,s,0,70,Packets.GuildInfo(view,online,chan.Group,chan.Id),"guild-group-info70");
+                await SendAsync(stream,s,0,127,new[]{Packets.GuildGrade(view)},"guild-group-grade127");
+            }
             await SendAsync(stream,s,0,1912,Packets.GuildSmallGroupList(result.Rows),"guild-groups1912");
             await SendAsync(stream,s,0,1914,Packets.GuildSmallGroupMembers(result.Members),"guild-group-members1914");
             return true;

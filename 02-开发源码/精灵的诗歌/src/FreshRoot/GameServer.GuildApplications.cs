@@ -295,8 +295,9 @@ public sealed partial class GameServer
         // Create button permission: master full mask, every grade
         // carries bit14 so any member can create (private server).
         Check(Packets.GuildPermissions(1)==0x1FFFFE
-            &&Packets.GuildPermissions(0)==0
+            &&Packets.GuildPermissions(0)==0x1FFFFE
             &&(Packets.GuildPermissions(2)&(1U<<14))!=0
+            &&(Packets.GuildPermissions(3)&(1U<<14))!=0
             &&(Packets.GuildPermissions(4)&(1U<<14))!=0,"small-group-create-permission");
         Check(GuildCN.HallContractOption(1,1) is {Days:7,Funds:21000}
             &&GuildCN.HallContractOption(4,2) is {Days:15,Funds:225000}
