@@ -159,23 +159,42 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond)
                 CharStore.WriteGmCount(gmRoot,ve,0,now);
                 Check(CharStore.ReadGmCount(gmRoot,ve,now)==0,"gm-counts-virtual0-"+vk);
             }
-            // 祭壇/悲嘆原生結算包：208排名六u32、209四槽、1267耗時/層/獎勵。
+            // 祭壇/悲嘆原生結算包：208排名六u32、209獎勵列表、1255耗時/層/獎勵。
             var rank208=BloodAltar.Ranking208(12345,15,15);
             Check(rank208.Length==24 && BitConverter.ToUInt32(rank208,0)==12345 &&
                 BitConverter.ToUInt32(rank208,4)==15 && BitConverter.ToUInt32(rank208,8)==12345 &&
                 BitConverter.ToUInt32(rank208,12)==15 && BitConverter.ToUInt32(rank208,16)==15 &&
                 BitConverter.ToUInt32(rank208,20)==0,"altar-ranking208");
-            Check(BloodAltar.Reward209(15,15).SequenceEqual(new byte[]{15,15,0,0,0,0}) &&
-                BloodAltar.Reward209(7,7).SequenceEqual(new byte[]{7,7,0,0,0,0}),"altar-reward209");
-            var grief1267=GriefTowerCN.ClearReward1267(15120,1,[(10160931u,3u),(10303266u,1u)]);
-            Check(grief1267.Length==23 && BitConverter.ToUInt32(grief1267,0)==15120 &&
-                BitConverter.ToUInt16(grief1267,4)==1 && grief1267[6]==2 &&
-                BitConverter.ToUInt32(grief1267,7)==10160931 && BitConverter.ToUInt32(grief1267,11)==3 &&
-                BitConverter.ToUInt32(grief1267,15)==10303266 && BitConverter.ToUInt32(grief1267,19)==1,
-                "grief-clear1267");
-            var griefEmpty=GriefTowerCN.ClearReward1267(1000,50,[]);
+            // 209：完成輪數、總輪數、自己那組獎勵（物品0=金幣）；自己那組不能是空的，否則停在黑幕。
+            var altar209=BloodAltar.Reward209(15,15,[(0u,4200u),(10010001u,1u)]);
+            Check(altar209.Length==2+1+16+3 && altar209[0]==15 && altar209[1]==15 && altar209[2]==2 &&
+                BitConverter.ToUInt32(altar209,3)==0 && BitConverter.ToUInt32(altar209,7)==4200 &&
+                BitConverter.ToUInt32(altar209,11)==10010001 && BitConverter.ToUInt32(altar209,15)==1 &&
+                altar209[19]==0 && altar209[20]==0 && altar209[21]==0,"altar-reward209");
+            var altarEmpty209=BloodAltar.Reward209(7,7,[]);
+            Check(altarEmpty209[2]==1 && BitConverter.ToUInt32(altarEmpty209,3)==0 &&
+                BitConverter.ToUInt32(altarEmpty209,7)>=1,"altar-reward209-never-empty");
+            // 210 末尾 u16：只有本房間最後一波為 0（客戶端清空後才開門），其餘波次非 0。
+            Check(!BloodAltar.LastWaveOfRoom(11006,0) && BloodAltar.LastWaveOfRoom(11006,4) &&
+                !BloodAltar.LastWaveOfRoom(11006,5) && BloodAltar.LastWaveOfRoom(11006,14) &&
+                !BloodAltar.LastWaveOfRoom(11007,5) && BloodAltar.LastWaveOfRoom(11007,6),"altar-door-last-wave");
+            var altarPrize=BloodAltar.DrawPrizes(60,15,15,40,new Random(7));
+            Check(altarPrize.Cards.Length is >=1 and <=10 && altarPrize.Gold==altarPrize.Cards.Where(c=>c.Item==0).Sum(c=>(long)c.Count) &&
+                altarPrize.Cards.All(c=>c.Count>=1),"altar-prize-draw");
+            Check(GriefTowerCN.ClearRewardOpcode==1255,"grief-clear1255-opcode");
+            var grief1255=GriefTowerCN.ClearReward1255(15120,1,[(10160931u,3u),(10303266u,1u)]);
+            Check(grief1255.Length==23 && BitConverter.ToUInt32(grief1255,0)==15120 &&
+                BitConverter.ToUInt16(grief1255,4)==1 && grief1255[6]==2 &&
+                BitConverter.ToUInt32(grief1255,7)==10160931 && BitConverter.ToUInt32(grief1255,11)==3 &&
+                BitConverter.ToUInt32(grief1255,15)==10303266 && BitConverter.ToUInt32(grief1255,19)==1,
+                "grief-clear1255");
+            var griefEmpty=GriefTowerCN.ClearReward1255(1000,50,[]);
             Check(griefEmpty.Length==7 && griefEmpty[6]==0 &&
-                BitConverter.ToUInt16(griefEmpty,4)==50,"grief-clear1267-empty");
+                BitConverter.ToUInt16(griefEmpty,4)==50,"grief-clear1255-empty");
+            Check(new GriefTowerCN.State("d",1,1,true).SelectorFloor==2 &&
+                new GriefTowerCN.State("d",1,1,false).SelectorFloor==2 &&
+                new GriefTowerCN.State("d",100,1,true).SelectorFloor==100 &&
+                new GriefTowerCN.State("d",0,0,false).SelectorFloor==1,"grief-selector-next-floor");
             // 結算階段推進0排名->1獎勵->2經驗收尾；專用頁後不送261，
             // 客戶端原生選單C72回城（261緊跟專用頁會暗屏卡死）。
             var altarStage=new BloodAltar(1,11006);

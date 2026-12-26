@@ -4411,6 +4411,7 @@ public sealed partial class GameServer
             if(RevelationChannel(s) && CurrentPlayer(s) && CharStore.RevelationUnlocked(s.Selected))
                 await SendAsync(stream,s,0,537,_store.RevelationCounts(s.Selected),"revelation-gate537");
             await SendAsync(stream, s, 1, 15, new byte[3] { 1, 1, 0 }, "ack-enter-dungeon15");
+			await PublishGraveBindingAsync(stream,s);
 			await SendAsync(stream,s,0,27,await GriefSelectorAsync(stream,s),"dungeon-list27");
             if(IsSpecialChannel(s,110)||(s.Town==SiroccoChallengeDungeons.WaitingTown && s.Area is not (4 or 7)))await SendSiroccoChallengeSequentialAsync(stream,s);
 			break;
@@ -6350,22 +6351,22 @@ public sealed partial class GameServer
             if (counted!=null) await GuildClearAsync(stream,s,oldLevel46,clearExp);
 			_log.Write($"DIAG op46-settle id={s.Selected.Id} dungeon={s.DungeonId} clearExp={clearExp} totalExp={newTotalExp} rank={rankPoint} elapsedMs={elapsedMs}");
 			// Native result state must be installed before experience/reward projection.
-            // 悲嘆之塔原生結算是1267專用獎勵頁，普通34/35客戶端不開（不回C69/C70）。
+            // 悲嘆之塔原生結算是1255專用獎勵頁，普通34/35客戶端不開（不回C69/C70）。
             if (s.Grief==null)
 			await SendAsync(stream, s, 0, 34, Packets.PlayResult((ushort)s.Selected.Id, (uint)elapsedMs, rankPoint,CardMembers(s).Select(p=>(ushort)p.Selected.Id).ToArray()), "settle-play34");
 			await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)newLevel, newTotalExp, (ushort)AvailableSp(s, newLevel), DuelWinPointGain(s,s.Selected)), "settle-exp37");
             if (s.Grief!=null)
             {
-                // 專用獎勵頁後不送261：261緊跟1267會把客戶端切進EPLP暗屏、
+                // 專用獎勵頁後不送261：261緊跟專用頁會把客戶端切進EPLP暗屏、
                 // 獎勵頁不跑也不出回城選單（11:26日誌實證，無C72）。
-                // 同眩惑1595/95JP：1267後客戶端原生出選單送C72，通用退出接。
+                // 同眩惑1595/95JP：專用頁後客戶端原生出選單送C72，通用退出接。
                 // FreeCardClaimed必須置位，否則C72被通用門擋下。
                 s.FreeCardClaimed=true;
                 s.CardRound=null;
                 s.AutoCardDue=default;
-                await SendAsync(stream,s,0,1267,GriefTowerCN.ClearReward1267(
-                    (uint)elapsedMs,s.Grief.Start.Floor,s.Grief.Prizes),"grief-clear1267");
-                // 同祭壇：1267後10秒伺服器主動回城（獎勵已入帳），
+                await SendAsync(stream,s,0,GriefTowerCN.ClearRewardOpcode,GriefTowerCN.ClearReward1255(
+                    (uint)elapsedMs,s.Grief.Start.Floor,s.Grief.Prizes),"grief-clear1255");
+                // 同祭壇：專用頁後10秒伺服器主動回城（獎勵已入帳），
                 // 不等不存在的C72選單；玩家先ESC/回城則run守衛擋下。
                 s.SettlementAutoReturnRun=s.Grief;
                 s.SettlementAutoReturnDue=DateTimeOffset.UtcNow.AddSeconds(10);

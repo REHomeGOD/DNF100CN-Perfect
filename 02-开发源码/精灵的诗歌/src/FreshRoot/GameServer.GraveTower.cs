@@ -91,6 +91,34 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,2052,packet,"grave-roster2052");
     }
 
+    // 選圖的「角色绑定地下城」：名字來自 0/1615（組號 10 = dungeonincountinfo.etc 冥靈之塔），
+    // 層數來自 0/2052，兩邊按名字對應；缺少 0/1615 時框是空的（dof 亡者峽谷修復）。
+    // 0/1615 每收一次會清掉客戶端全部名單，所以只在亡者峽谷打開選圖時、在 0/27 之前下發。
+    private async Task PublishGraveBindingAsync(Stream stream,GameSession s)
+    {
+        if(!AtGraveGate(s) || s.Selected is not {} row) return;
+        var state=await EnsureAuctionStateAsync();
+        GraveBook? book;
+        await _auctionLock.WaitAsync();
+        try { book=ReadFestival(state,row.AccountId).Grave.On(GraveWeek()); }
+        finally { _auctionLock.Release(); }
+        if(book==null || !CurrentPlayer(s) || s.Selected?.Id!=row.Id) return;
+        var members=book.Members.Take(GraveTowerCN.Seats).ToArray();
+        var packet=new List<byte>();
+        Wire.PutU16(packet,(ushort)members.Length);
+        foreach(var (id,member) in members)
+        {
+            var name=System.Text.Encoding.UTF8.GetBytes(member.Name ?? "");
+            if(name.Length>29) name=name[..29];
+            Wire.PutU32(packet,10);
+            Wire.PutU16(packet,(ushort)Math.Clamp(id,0,ushort.MaxValue));
+            Wire.PutU32(packet,(uint)name.Length);
+            packet.AddRange(name);
+            Wire.PutU32(packet,0);
+        }
+        await SendAsync(stream,s,0,1615,packet.ToArray(),"grave-binding1615");
+    }
+
     private async Task<bool> DeliverGraveAsync(Stream stream,GameSession s,GraveTowerCN.Run? run)
     {
         if(!CurrentPlayer(s) || _store.PostgresUp || s.Selected is not {} row ||
@@ -285,12 +313,10 @@ public sealed partial class GameServer
         byte[]? stage=null;
         if(run.Cleared!=run.Floor)
         {
-            if(run.Ended || run.Expired)
-            {
-                run.Ended=true;
-                await ActivityFeedbackAsync(stream,s,"冥灵之塔 · 本层限时已到，已通关的楼层仍可结算。");
+            if(run.Ended)
                 return;
-            }
+            // 倒計時歸零後客戶端放毒霧，怪物全滅時毒霧停止；dof 亡者峽谷修復：
+            // 毒霧裡打死怪物也能過層，所以逾時後的擊殺不再拒絕。
             stage=await SaveGraveFloorAsync(s,run);
             if(stage==null)
             {
