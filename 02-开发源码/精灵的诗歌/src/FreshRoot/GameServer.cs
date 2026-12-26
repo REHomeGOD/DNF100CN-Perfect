@@ -299,10 +299,16 @@ public sealed partial class GameServer
 
     // CN100 03051779: a zero count in N561 clears the completed-quest lookup
     // (02CBEB30, +0x1b0). Refill it via N342 before the next UI update.
-    private Task SendQuestSnapshotAsync(Stream stream, GameSession s, CharRow row,
-        byte[] active, string activeTag, string completedTag) =>
-        SendPacketsAsync(stream, s, 0, 561, active, activeTag, false,
+    private async Task SendQuestSnapshotAsync(Stream stream, GameSession s, CharRow row,
+        byte[] active, string activeTag, string completedTag)
+    {
+        await SendPacketsAsync(stream, s, 0, 561, active, activeTag, false,
             QuestCatalog.Completed(row, AccelerationAreaUnlocks(s, row)), completedTag);
+        // 故事簿完成章節走 N703，不隨 N342 位圖；任務快照是選角/
+        // 進城/接取/完成/回城的共同入口，在此同步下發（含空清單，
+        // 切換角色時清掉上一角色的簿內視圖）。
+        await SendStoryBookInfoAsync(stream, s, row);
+    }
 
     private async Task SendAsync(Stream stream, GameSession s, byte cls, ushort op, byte[] body, string what, bool compressed = false)
     {

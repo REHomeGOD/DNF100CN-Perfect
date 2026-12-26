@@ -49,6 +49,18 @@ public sealed partial class CharStore
         }
     }
 
+    // 故事簿完成狀態為帳號共用（同 StoryBookBlockReason）：任一角色
+    // 完成的故事任務，全部角色的故事簿都要顯示已完成。
+    internal uint[] AccountCompletedStoryBooks(CharRow row)
+    {
+        if (row == null) return Array.Empty<uint>();
+        lock (_gate)
+            return ListCharacters(row.AccountId)
+                .SelectMany(GetCompletedQuests)
+                .Where(QuestCatalog.IsStoryQuest)
+                .Distinct().Order().ToArray();
+    }
+
     // One [story book] item unlocks and accepts just the quest named by
     // its action, consuming one copy in the same commit.
     // Its [sequence] describes the book display, not a grant of every part.
@@ -93,6 +105,32 @@ public sealed partial class CharStore
 
 public sealed partial class GameServer
 {
+    // N703 STORY_BOOK_INFO：故事簿 UI 的完成章節只認這包，不讀
+    // N342 完成位圖。此前從未下發，用書接任務、甚至任務已完成，
+    // 簿內永遠顯示「沒有進行中或者完成的故事簿」。
+    // 格式（95JP 同協議實證）：U32 數量 + 每筆 48B 記錄，
+    // 記錄首字節=完成態 1，+4 處 U32 任務號，其餘保留 0。
+    // 進行中章節由客戶端依 N561 已接任務自行呈現。
+    internal static byte[] StoryBookInfo703(IReadOnlyList<uint> completed)
+    {
+        var ids = completed.Where(id => id is > 0 and < 30000)
+            .Distinct().Order().ToArray();
+        var body = new byte[4 + ids.Length * 48];
+        BitConverter.GetBytes((uint)ids.Length).CopyTo(body, 0);
+        for (int i = 0; i < ids.Length; i++)
+        {
+            int at = 4 + i * 48;
+            body[at] = 1;
+            BitConverter.GetBytes(ids[i]).CopyTo(body, at + 4);
+        }
+        return body;
+    }
+
+    internal Task SendStoryBookInfoAsync(Stream stream, GameSession s, CharRow row) =>
+        SendAsync(stream, s, 0, 703,
+            StoryBookInfo703(_store.AccountCompletedStoryBooks(row)),
+            "story-book-info703");
+
     // 故事簿右鍵走 C507 USE_STACKABLE_ACTION action=139，body 19B：
     // [U16 slot][U8 0][U32 0][U32 139][U32 quest][U32 0]（2026-12-25
     // 實測 slot=65 quest=2905）。此前 507 只認完成券/成長券 action，

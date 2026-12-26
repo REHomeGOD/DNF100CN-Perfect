@@ -542,7 +542,14 @@ public static partial class QuestCatalog
         bookBody[2] = 1;
         if (badAction || GameServer.TryParseStoryBookAction(bookBody,out _,out _))
             throw new InvalidOperationException("quest-selftest FAIL story-book507-reject");
-        return "quest-selftest PASS accepted-projection event/sanctuary/ineligible/bitmap siroco-dup-ack-only sanctuary-bhan-inn sanctuary-handin-town hunt-remaining-packed sanctuary-hunt-targets sanctuary-closed bitmap-successor village-elevator-76384 minette-dual-anchor fragment-topup story-book507";
+        // N703 故事簿完成資訊：空清單 4B 清視圖；每筆 48B、首字節
+        // 完成態 1、+4 任務號；重複/越界去重過濾。
+        var info703 = GameServer.StoryBookInfo703(new uint[]{2905,2905,0,30000});
+        if (!GameServer.StoryBookInfo703(Array.Empty<uint>()).SequenceEqual(new byte[4])
+            || info703.Length != 52 || BitConverter.ToUInt32(info703,0) != 1
+            || info703[4] != 1 || BitConverter.ToUInt32(info703,8) != 2905)
+            throw new InvalidOperationException("quest-selftest FAIL story-book703");
+        return "quest-selftest PASS accepted-projection event/sanctuary/ineligible/bitmap siroco-dup-ack-only sanctuary-bhan-inn sanctuary-handin-town hunt-remaining-packed sanctuary-hunt-targets sanctuary-closed bitmap-successor village-elevator-76384 minette-dual-anchor fragment-topup story-book507 story-book703";
     }
 
     // 接任/完成投影耗時量測（合成滿級角色：已完成約1500、已接20）。
