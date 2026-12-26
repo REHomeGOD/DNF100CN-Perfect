@@ -32,9 +32,9 @@ public sealed partial class CharStore
         6 => IsOculusDungeon(s.DungeonId),
         7 => ExileRun.IsExileDungeon(s.DungeonId),
         8 or 10 => true,
-        9 => PreyRun.PathFor(s.DungeonId) is PreyRun.Route.Raid or PreyRun.Route.Guide,
+        9 => PreyRun.IsPreyDungeon(s.DungeonId),
         11 => BlackCrowRun.IsBlackCrowDungeon(s.DungeonId),
-        12 => CosmoFiendWarRun.IsClassicRaid(s.DungeonId),
+        12 => CosmoFiendWarRun.IsClassicRaid(s.DungeonId) || CosmoFiendWarRun.IsSoloMap(s.DungeonId),
         _ => false
     };
 
@@ -49,7 +49,7 @@ public sealed partial class CharStore
                 card.Items.Any(item=>item is not [>0,>0]) ||
                 !(IsOculusDungeon(card.Dungeon) || BlackCrowRun.IsBlackCrowDungeon(card.Dungeon) || EvildomRun.Final(card.Dungeon) || ExileRun.Final(card.Dungeon) || SiroccoDungeons.IsRaidDungeon(card.Dungeon) || OzmaRun.IsOzmaDungeon(card.Dungeon) ||
                     SiroccoChallengeDungeons.IsChallengeDungeon(card.Dungeon) ||
-                    card.Dungeon is 5003 or 291100397 or 291100339 or 291100364 or 5356)) return null;
+                    LegacyRewardMap(card.Dungeon) || card.Dungeon is 5003 or 291100397 or 291100339 or 291100364 or 5356)) return null;
             return card;
         }
         catch (JsonException) { return null; }
@@ -67,14 +67,15 @@ public sealed partial class CharStore
 
     // The local character, account and growth event share a single file. Stage all
     // changes under the existing lock and restore both account views on a failed CAS.
-    private CharRow? CommitRaidStage(GameSession s,CharRow row,JsonObject root,bool growthOpen,AdventureAccount? booked)
+    private CharRow? CommitRaidStage(GameSession s,CharRow row,JsonObject root,bool growthOpen,AdventureAccount? booked,
+        uint raidClearExperience=0)
     {
         if (PostgresUp) return CommitCharacterState(row,root.ToJsonString());
         root[RaidStamp]=s.DungeonEnteredAt.UtcTicks;
         var planned=row with {StateJson=root.ToJsonString()};
         var json=PlanQuestAndTitleClear(planned,s.DungeonId,s.DungeonDifficulty,
             EpicQuests.RaidResult.From(s),s.RaidTitles?.Finish(s,confirmedStage:true),s.EntryPetSerial);
-        return CommitClearProgress(s,row,json,row.Level,growthOpen,booked,0);
+        return CommitClearProgress(s,row,json,row.Level,growthOpen,booked,raidClearExperience);
     }
 
     // A story clear and a paid raid stage share the same local account and
@@ -132,6 +133,8 @@ public sealed partial class CharStore
         var entered=s.DungeonEnteredAt;
         if (row==null || s.Account!=row.AccountId || entered==default || gold<0 ||
             !s.SettlementStarted || s.SettlementPublished) return null;
+        if (LegacyRaid(s))
+            return ReserveLegacyCard(s,row,now,final,gold,missionWeek,out prizes);
         bool oculus=s.SpecialRunKind==6;
         bool oculusBonus=false;
         bool crow=s.SpecialRunKind==11;
@@ -237,9 +240,16 @@ public sealed partial class CharStore
                     return RecordRaidWeekWithoutCard(s,now,missionWeek);
                 root["cosmofiend_weekly"]=counts.CosmoFiendWeekly+1;
             }
-            else if (!prey)
+            else if (prey)
             {
-                // Prey already spent its weekly entry at the time of admission.
+                // Eligible Sky Nest clear. The count and the pending card are
+                // committed together, after the saved-receipt checks above.
+                if (counts.PreyWeekly>=PreyRun.WeeklyClearCap)
+                    return RecordRaidWeekWithoutCard(s,now,missionWeek);
+                root["prey_weekly"]=counts.PreyWeekly+1;
+            }
+            else
+            {
                 bool allowed=sirocco
                     ? PlanSiroccoClear(root,counts,now,dungeon is >=100000367 and <=100000369)
                     : PlanOzmaClear(root,counts);
@@ -287,7 +297,11 @@ public sealed partial class CharStore
                 sirocco ? (66,0) :
                 s.SpecialRunKind==8 && dungeon is 100000612 or 400001555 or 400001560 ? (67,0) :
                 (-1,-1);
-            var saved=CommitWithPassFact(row,type,1,()=>CommitRaidStage(s,row,root,growthOpen,booked),
+            // adventurersystem2018.etc [raid clear exp list], indices 2/3/6/7.
+            // Only the paid final stage above owns this award. A retry returns
+            // its saved draw before reaching this point. No EXP for stage one.
+            uint raidExp=final && (war || prey || sirocco || s.SpecialRunKind==8) ? 324413u : 0u;
+            var saved=CommitWithPassFact(row,type,1,()=>CommitRaidStage(s,row,root,growthOpen,booked,raidExp),
                 param,entered.UtcTicks);
             if (saved!=null)
             {
@@ -375,6 +389,7 @@ public sealed partial class GameServer
 
     private CharRow? GrantClassicRaidLoot(GameSession s)
     {
+        if (CharStore.LegacyPreyFirst(s)) return SaveRaidFlip(s,false);
         if (ClassicFinal(s)) return SaveRaidFlip(s,true);
         s.PreyRewards=s.CosmoFiendRewards=[];
         s.FreeCardClaimed=true;
@@ -415,7 +430,7 @@ public sealed partial class GameServer
         }
         else if (s.SpecialRunKind is 9 or 12)
         {
-            first=false;
+            first=CharStore.LegacyPreyFirst(s);
             final=ClassicFinal(s);
         }
         else return;

@@ -8,7 +8,7 @@ internal readonly record struct FestivalMaterials(
     int Amethyst, int Diamond, int DanjinCoin,
     int PixelPieces=0, int AnniversarySeals=0, int ChaosSeals=0,
     int PandaCoin=0, int BambooCoin=0, int JarFragment=0, int SanctuaryMark=0, int DestinyOwned=0,
-    int WorldTreeFruit=0,int NeoEssence=0,int NeoFragments=0)
+    int WorldTreeFruit=0,int NeoEssence=0,int NeoFragments=0,int DimensionCrystals=0)
 {
     internal static readonly int[] Ids = [
         490025698, 490025741, 490025742, 490025743, 490025744,
@@ -18,12 +18,12 @@ internal readonly record struct FestivalMaterials(
         490023195, 490023196, 490023197, 490023198, 490023199, 490023200,
         490023201, 490023202, 490023203, 490023204, 490023205, 490023206,
         490023207, 490023208, 490023209, 490023210, 490023211, 490023212,
-        ForestFestival.Fruit, NeoDimensionCN.Essence, NeoDimensionCN.Fragment
+        ForestFestival.Fruit, NeoDimensionCN.Essence, NeoDimensionCN.Fragment, 490710480
     ];
     internal static bool Shared(long id) =>
         id is 490025698 or >=490025741 and <=490025746 or 490025758 or 490026073
         or 490020712 or 490022037 or 490023498 or 490026238 or 490026239 or 490026290 or 490026303 or ForestFestival.Fruit ||
-        DestinyRelics.Token(id) || NeoDimensionCN.Currency(id);
+        DestinyRelics.Token(id) || NeoDimensionCN.Currency(id) || id == 490710480;
 
     internal int Count(long id) => id switch
     {
@@ -36,6 +36,7 @@ internal readonly record struct FestivalMaterials(
         ForestFestival.Fruit => WorldTreeFruit,
         NeoDimensionCN.Essence => NeoEssence,
         NeoDimensionCN.Fragment => NeoFragments,
+        490710480 => DimensionCrystals,
         _ when DestinyRelics.Token(id) => (DestinyOwned&DestinyRelics.Flag(id))==0 ? 0 : 1,
         _ => 0
     };
@@ -83,6 +84,7 @@ internal readonly record struct FestivalMaterials(
             ForestFestival.Fruit => this with { WorldTreeFruit=value },
             NeoDimensionCN.Essence => this with { NeoEssence=value },
             NeoDimensionCN.Fragment => this with { NeoFragments=value },
+            490710480 => this with { DimensionCrystals=value },
             _ => this
         };
         return true;

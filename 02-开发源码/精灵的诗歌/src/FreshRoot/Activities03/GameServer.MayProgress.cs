@@ -18,13 +18,13 @@ public sealed partial class GameServer
             result=PublishActivity03ClearAsync(stream,s,saved);
     }
 
-    partial void RecordActivity03Fatigue(Stream stream,GameSession s,int used,DateTimeOffset now,ref Task result)
+    partial void RecordActivity03Fatigue(Stream? stream,GameSession s,int used,DateTimeOffset now,ref Task result)
     {
         if (used>0) result=SyncMayProgress03Async(stream,s,now,used,null,JarEvent03);
     }
 
     // 通关与实扣疲劳走公共结算点。进城与被拒绝的界面操作只投影现有数据。
-    private async Task SyncMayProgress03Async(Stream stream,GameSession s,DateTimeOffset now,int used,
+    private async Task SyncMayProgress03Async(Stream? stream,GameSession s,DateTimeOffset now,int used,
         Festival? beforeClear,ushort only=0,bool entering=false)
     {
         if (!CurrentPlayer(s) || s.Selected is not {} row || row.AccountId!=s.Account ||
@@ -48,10 +48,10 @@ public sealed partial class GameServer
             var next=old;
             if (panda && day>=old.Panda03.Day && TryMayPeriod(PandaEvent03,now,out _,out _))
             {
-                // 换日刷新不能在原窗倒计时中途下发空牌桌。新登录、通关仍按当天记录。
+                // 同连接尚在收尾时，即使倒计时刚好结束也不能先下发新日空桌。
+                // 动作 3 或 5 后由牌局回包切到新日。新登录、通关仍按当天记录。
                 bool playing=!clear && !entering && day>old.Panda03.Day && old.Panda03.Round is {} live &&
-                    _pandaOwners03.TryGetValue(s,out var owner) && live.Owns(row,owner.Token) &&
-                    live.InTime(now.ToUnixTimeMilliseconds());
+                    _pandaOwners03.TryGetValue(s,out var owner) && live.Owns(row,owner.Token);
                 var p=playing ? old.Panda03 : old.Panda03.At(day);
                 if (entering && p.Round is {} round &&
                     (!_pandaOwners03.TryGetValue(s,out var active) || !round.Owns(row,active.Token)))
@@ -85,7 +85,7 @@ public sealed partial class GameServer
             }
         }
         finally { _auctionLock.Release(); }
-        if (!CurrentPlayer(s) || s.Selected?.Id!=row.Id) return;
+        if (stream==null || !CurrentPlayer(s) || s.Selected?.Id!=row.Id) return;
         if (jarView!=null && VisibleTogether(JarEvent03))
         {
             await SendAsync(stream,s,0,538,jarView.View(),"jar-progress538");

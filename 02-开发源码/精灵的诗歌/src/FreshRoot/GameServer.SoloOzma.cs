@@ -8,6 +8,15 @@ namespace FreshRoot;
 
 public sealed partial class GameServer
 {
+    private bool OzmaDoorCleared(GameSession s)
+    {
+        // 艾罗雷诺前两房另有友军、动作对象，只核对房中的圣痕敌人。
+        if (s.DungeonId!=100000608 || s.MapId is not (100002933 or 100002934)) return RoomClearedFor(s);
+        s.KilledByMap.TryGetValue(s.MapId,out var killed);
+        return RoomMonstersFor(s).Where(m=>m.Item2 is 109013005 or 109013006)
+            .All(m=>killed?.Contains(m.Item1)==true);
+    }
+
     // 王座真假球和友军格兰蒂斯不参与击杀计数。其余房间继续按完整敌人列表核验。
     private static bool IsOzmaMechanismRoom(GameSession s) =>
         s.Ozma is {SoloThrone:true} && (s.DungeonId,s.MapId) is
@@ -40,9 +49,10 @@ public sealed partial class GameServer
 
     private static byte[] SoloThroneStates(OzmaRun run,DateTimeOffset now)
     {
-        byte State(uint dungeon) => run.Cleared.Contains(dungeon)?(byte)3 :
-            now<run.SoloRetry ? (byte)2 :
-            run.InBreak && dungeon is 100000610 or 100000609 || run.Unlocked.Contains(dungeon) ? (byte)0 : (byte)2;
+        // 仅 SoloNormal 调用。可再次开放的阿尔米斯与总面板一样优先判断能否进入。
+        int character=run.Admission.Members[0].Id;
+        byte State(uint dungeon) => run.PreviewEntry(dungeon,now) && run.PreviewThroneSanity(dungeon,character)
+            ? (byte)0 : dungeon!=100000609 && run.Cleared.Contains(dungeon) ? (byte)3 : (byte)2;
         return RaidStates((100000608,State(100000608)),(100000609,State(100000609)),
             (100000610,State(100000610)),(100000611,State(100000611)),(100000612,State(100000612)));
     }
@@ -50,9 +60,11 @@ public sealed partial class GameServer
     private async Task LoadSoloOzmaAsync(GameSession s,DateTimeOffset now)
     {
         if (s.Ozma is not {SoloThrone:true,InBreak:false,Finished:false,Failed:false} run ||
-            run.Remaining(now)==0 || run.Cleared.Contains(s.DungeonId)) return;
+            run.Remaining(now)==0 || run.ClearedThisVisit(s.DungeonId,s.DungeonEnteredAt)) return;
         if (run.Phase==1) {
             if (run.SoloNormal) {
+                if (OzmaRun.Phase1Main.Contains(s.DungeonId))
+                    run.EnterSoloRoom(s.DungeonId,s.MapId,s.DungeonEnteredAt,now);
                 if (s.DungeonId==KhazanDungeon && s.MapId==KhazanRoom)
                     await SendToSessionAsync(s,0,570,RaidSymbols((59,0),(207,1),(210,1)),"ozma-solo-khazan-lock570");
                 if (OzmaAreaDestination(s.DungeonId,s.MapId) is {} target)
@@ -90,9 +102,16 @@ public sealed partial class GameServer
             (304,b is {Timer:>21}?b.Timer:0u));
         await SendToSessionAsync(s,0,570,data,"ozma-solo-throne570");
         if (full && normal)
+        {
             await SendToSessionAsync(s,0,572,SoloThroneStates(run,now),"ozma-solo-throne572");
-        if (full && b!=null)
+            // 局部 N572 覆盖过客户端状态，下一次全图同步不可复用旧缓存。
+            s.RaidBoardView=Array.Empty<byte>();
+        }
+        if (full && b!=null) {
+            if (b.LastPattern)
+                await SendToSessionAsync(s,0,583,RaidCountdown(21,100000610,default,now),"ozma-last-stop583");
             await SendToSessionAsync(s,0,583,RaidCountdown(b.Timer,100000610,b.Due,now),"ozma-solo-pattern583");
+        }
     }
 
     private async Task<bool> ReceiveOzmaSymbolAsync(GameSession s,uint key,uint value,DateTimeOffset now)
@@ -134,6 +153,8 @@ public sealed partial class GameServer
         if (run.Finished || run.Failed || !run.SoloNormal || !SoloRaidMember(s,run.Admission)) return;
         var now=DateTimeOffset.UtcNow;
         if (run.Phase==1 && !run.InBreak) {
+            if (returning && now<run.SoloMainRetry)
+                await ActivityFeedbackAsync(s.Stream!,s,$"一阶段三处主战场共用重试时间，还需 {Math.Ceiling((run.SoloMainRetry-now).TotalSeconds)} 秒。可先前往已开放的支援地下城。");
             if (now>=run.ExpiresAt || !run.Unlocked.Contains(100000598u)) return;
             byte state(uint id) => run.CanEnter(id,now)?(byte)0:
                 id!=100000598 && run.Cleared.Contains(id)?(byte)3:(byte)2;
@@ -141,7 +162,7 @@ public sealed partial class GameServer
                 (100000599,state(100000599)),(100000600,state(100000600)),(100000601,state(100000601))),"ozma-khazan-stage572");
             return;
         }
-        if (run.InBreak) await SendToSessionAsync(s,0,574,[(byte)AntonState.Fighting,1],"ozma-solo-stage574");
+        // 阶段更新在全队攻坚面板同步时发出，休整期间保持下一页。
         if (returning)
             await SendToSessionAsync(s,0,570,RaidSymbols((216,1),(229,0),(231,0),(232,0),(233,0),
                 (234,0),(235,0),(236,0),(237,run.SoloThroneHp(now)),(240,run.Cleared.Contains(100000608u)?1u:0u),
@@ -149,5 +170,6 @@ public sealed partial class GameServer
         if (returning && now<run.SoloRetry)
             await ActivityFeedbackAsync(s.Stream!,s,"已撤退。王座、艾罗雷诺和阿尔米斯共用 60 秒重试时间，重返王座还需 80 点理智。");
         await SendToSessionAsync(s,0,572,SoloThroneStates(run,now),"ozma-solo-floor572");
+        s.RaidBoardView=Array.Empty<byte>();
     }
 }

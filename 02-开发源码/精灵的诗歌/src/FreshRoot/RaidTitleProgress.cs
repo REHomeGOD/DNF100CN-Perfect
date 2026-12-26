@@ -27,6 +27,17 @@ internal sealed class RaidTitleProgress
         return admission?.Members.Length==1 && admission.Members[0]==(row.Id,row.AccountId);
     }
 
+    // 仅重新绑定同一战局、同一单人团员。保留已进图、死亡和已用复活币记录。
+    internal bool ResumeSoloParty(GameSession s, uint previousParty)
+    {
+        if (soloParty==0 || soloParty!=previousParty || character!=s.Selected?.Id ||
+            s.SpecialRunMembers!=1 || s.PartyId!=s.SpecialRunPartyId ||
+            !SoloHost(run,s) || (run!=s.Prey && run!=s.Ozma && run!=s.CosmoFiend && run!=s.Sirocco)) return false;
+        if (run is SiroccoRun && leadingRaid!=s.Anton) return false;
+        soloParty=s.PartyId;
+        if (run is SiroccoRun si && ledParty==previousParty && LeadsSiroccoParty(s,si)) ledParty=s.PartyId;
+        return true;
+    }
     private bool PaidSolo(GameSession s)
     {
         if (soloParty==0) return true;
@@ -235,7 +246,7 @@ internal sealed class RaidTitleProgress
                 if (ledParty!=0 && ledParty==s.PartyId && LeadsSiroccoParty(s,si)) awards.Add(8730);
                 // These two conditions concern the shared attack, not just this party.
                 if (!si.Cleared.Overlaps([100000243,100000244,100000355,100000356])) awards.Add(8731);
-                if (!si.Cleared.Overlaps([100000274,100000372])) awards.Add(8732);
+                if (!si.RoxyDefeated && !si.Cleared.Overlaps([100000274,100000372])) awards.Add(8732);
                 if (!died && !s.PlayerDead) awards.Add(8733);
             }
             if (run is OzmaRun { Failed: false } ozma && ozma.Cleared.Contains(map))

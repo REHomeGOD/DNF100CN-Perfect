@@ -144,6 +144,13 @@ public static class JadeInventory
         return ms.ToArray();
     }
 
+    internal static byte[] ClientRow(long item, byte[] raw)
+    {
+        var copy = (byte[])raw.Clone();
+        if (copy.Length != 153 || BitConverter.ToUInt32(copy, 2) != item) return copy;
+        return copy;
+    }
+
     public static byte[] CompassBag(CharRow row)
     {
         using var ms = new MemoryStream();

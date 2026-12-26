@@ -51,6 +51,7 @@ public sealed partial class GameServer
         public int TownDay=-1;
         public long JewelUntil;
         public JewelView03? BattleJewel;
+        public JewelView03? WornJewel;
         public JewelForge03? Forge;
         public bool TownJewel;
         public long? PixelBeforeLogin;
@@ -133,24 +134,30 @@ public sealed partial class GameServer
             if (s.PrivilegeView is {} shown && shown.Enabled!=active.Contains((ushort)2484))
                 await PublishPrivilegeAsync(stream,s);
         }
-        if (s.PrivilegeView is {} privilege && privilege.Character==clock.Character &&
-            (privilege.Day!=FestivalDay(now) || s.PrivilegeAccount!=null && now>=s.PrivilegeTo))
-            await PublishPrivilegeAsync(stream,s);
+        // 本轮各项判断原本都使用入参 now。只复用同一时刻的活动日，各项状态仍在原处读取。
+        int? privilegeDay=null;
+        if (s.PrivilegeView is {} privilege && privilege.Character==clock.Character)
+        {
+            privilegeDay=FestivalDay(now);
+            if (privilege.Day!=privilegeDay.Value || s.PrivilegeAccount!=null && now>=s.PrivilegeTo)
+                await PublishPrivilegeAsync(stream,s);
+        }
         if (clock.JoustClose>0 && now.ToUnixTimeSeconds()>=clock.JoustClose)
             await SettleWatchedKnight03Async(s,clock);
-        if (clock.DustDay!=FestivalDay(now) && Activities.Enabled(GoldenDust.Event))
+        int day=privilegeDay ?? FestivalDay(now);
+        if (clock.DustDay!=day && Activities.Enabled(GoldenDust.Event))
             await PublishDustAsync(stream,s);
         if (clock.HoneyDue>0 && now.ToUnixTimeMilliseconds()>=clock.HoneyDue)
             await PublishHoneyAsync(stream,s,flush:true);
         if (clock.BattleJewel!=null) await RefreshJewelBattle03Async(stream,s,clock);
         if (clock.Forge!=null || s.ElfRing?.Set==15) await RefreshJewelForge03Async(stream,s);
+        if (clock.WornJewel!=clock.BattleJewel) await SyncJewelWorn03Async(stream,s);
         if (_khazanViews.TryGetValue(s,out _)) await RefreshKhazanJewelAsync(stream,s);
         if(_buffViews.TryGetValue(s,out var buffView) && Environment.TickCount64>=buffView.NextRefresh)
             await PublishTeamBuffsAsync(stream,s);
         if (s.Phase!="Town") return;
         if(s.Town==42 && s.Area==0 && !s.EntryQuestSyncPending && s.Selected is {Level:>=100})
             await RefreshRubyTownAsync(stream,s,now);
-        int day=FestivalDay(now);
         if (clock.PendingTown)
         {
             var active=Activities.VisibleEventIds();
@@ -218,7 +225,7 @@ public sealed partial class GameServer
             await RefreshKnight03Async(stream,s);
         }
         if ((clock.PixelWake>0 && now.ToUnixTimeSeconds()>=clock.PixelWake) ||
-            (clock.PixelDay>=0 && clock.PixelDay<FestivalDay(now)))
+            (clock.PixelDay>=0 && clock.PixelDay<day))
         {
             if (VisibleTogether(601))
                 await PublishPixel03Async(stream,s);
@@ -231,9 +238,9 @@ public sealed partial class GameServer
         if (clock.Market.NextVisitor!=0)
             await TickPixelMarket03Async(stream,s,clock,now.ToUnixTimeSeconds());
         if ((clock.Dock>0 && clock.Dock<=now.ToUnixTimeSeconds()) ||
-            (clock.FlightDay>=0 && clock.FlightDay<FestivalDay(now)))
+            (clock.FlightDay>=0 && clock.FlightDay<day))
         {
-            if (AirDate03(FestivalDay(now),out _))
+            if (AirDate03(day,out _))
                 await PublishSky03Async(stream,s);
             else
             {

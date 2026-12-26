@@ -42,12 +42,12 @@ public sealed partial class SiroccoRun
             if (id is >=100000387 and <=100000402 or >=100000447 and <=100000462)
             {
                 uint start=id<100000447 ? 100000387u : 100000447u;
-                bool left=Cleared.Contains(start+8) || Cleared.Contains(start+10);
-                bool right=Cleared.Contains(start+9) || Cleared.Contains(start+11);
+                bool left=Cleared.Contains(start+8) || _supportReopens.ContainsKey(start+8) || Cleared.Contains(start+10);
+                bool right=Cleared.Contains(start+9) || _supportReopens.ContainsKey(start+9) || Cleared.Contains(start+11);
                 return (id-start) switch
                 {
                     0 => true,
-                    >=4 and <=7 => Cleared.Contains(start),
+                    >=4 and <=7 => Cleared.Contains(start) && !Cleared.Contains(start+7),
                     8 or 10 => !right && Cleared.Contains(start+7),
                     9 or 11 => !left && Cleared.Contains(start+7),
                     12 or 14 => Cleared.Contains(start+10),
@@ -55,11 +55,13 @@ public sealed partial class SiroccoRun
                     _ => false
                 };
             }
+            // siroco.etc 的困难三层只开放 357、358、374。两张备用门初始及回退均隐藏。
+            if (id is 100000549 or 100000550) return false;
             bool hard=id>=100000343;
             uint gate=hard ? 100000343u : 100000231u;
             if (id<gate+4) return true;
             if (!All(gate,gate+1,gate+2,gate+3)) return false;
-            if (id<gate+8) return true;
+            if (id<gate+8) return !Cleared.Contains(gate+7);
             if (!Cleared.Contains(gate+7)) return false;
             if (id<gate+12) return true;
             return hard ? All(100000353,100000354) : All(100000239,100000240);
@@ -71,7 +73,7 @@ public sealed partial class SiroccoRun
             return (id-start) switch
             {
                 0 => true,
-                4 or 6 => Cleared.Contains(start),
+                4 or 6 => Cleared.Contains(start) && !Cleared.Contains(start+6),
                 11 or 12 => Cleared.Contains(start+6),
                 13 => Cleared.Contains(start+11),
                 8 => Cleared.Contains(start+13), // Luoxi releases the true coffin.
@@ -81,6 +83,8 @@ public sealed partial class SiroccoRun
         uint baseId=id<100000359 ? 100000261u : 100000359u;
         if (id<baseId+4) return true;
         if (!All(baseId,baseId+1,baseId+2,baseId+3)) return false;
+        // 通关意识之棺后原表关闭它对应的支援，两条都清完才开放六层。
+        if (id==baseId+4 || id==baseId+5) return !Cleared.Contains(id+2);
         return id<baseId+8 || All(baseId+6,baseId+7);
     }
 }

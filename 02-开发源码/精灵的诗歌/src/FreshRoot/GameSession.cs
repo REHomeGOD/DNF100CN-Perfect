@@ -334,6 +334,17 @@ public sealed class GameSession
 	internal bool FatigueNoticeSent;
 	internal bool PendingEpicWishes;
 	internal GuildDungeonVisit GuildVisit;
+	internal volatile bool Closing;
+	internal bool ExitHandled;
+	internal bool RosterReleased { get; set; }
+	internal bool RaidMapOpen;
+	internal int AccelerationHintLevel;
+	internal (int Owner,int Stage)? AccelerationTrip;
+	internal (uint Id, DateTimeOffset Start, bool Active, bool Locked) OzmaZoneView;
+	internal (uint Id, DateTimeOffset Start, bool Active, bool Locked) OzmaSanityZoneView;
+	internal byte[] RaidBoardView;
+	internal uint RaidBoardDue;
+	internal bool RaidBoardStopped;
 	internal readonly Queue<(int Owner, ushort Op, ushort Seq, long Frame, byte[] Data)> GoodsReceipts = new();
 	public ushort Seq;
 }

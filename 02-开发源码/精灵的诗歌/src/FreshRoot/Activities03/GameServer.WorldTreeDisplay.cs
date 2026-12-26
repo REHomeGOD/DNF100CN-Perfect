@@ -96,10 +96,15 @@ public sealed partial class GameServer
             (1,>=0 and <4)=>"daily",(1,>=4 and <8)=>"weekly",
             (2,>=0 and <10)=>"challenge",_=>null
         };
-        bool ok=kind!=null && await ClaimTreeAsync(stream,s,kind,index,FestivalDay(DateTimeOffset.UtcNow));
+        int? owner=s.Selected?.Id;
+        string reason=kind==null ? "任务编号不符，请重新打开世界树。" :
+            !VisibleTogether(4182) ? "活动未开启。" : s.Phase!="Town" ? "请回城后领取。" :
+            "奖励未能保存，请稍后重试。";
+        bool ok=kind!=null && await ClaimTreeAsync(stream,s,kind,index,FestivalDay(DateTimeOffset.UtcNow),
+            message=>reason=message);
         await PublishWorldTree03Async(stream,s);
-        if (!ok && CurrentPlayer(s))
-            await ActivityFeedbackAsync(stream,s,"精灵传说·世界树 · 本次未发奖，请核对任务进度和已领标记，已达标的未领任务可重试");
+        if (!ok && CurrentPlayer(s) && s.Selected?.Id==owner)
+            await ActivityFeedbackAsync(stream,s,"精灵传说·世界树 · "+reason);
         return await ReplyActivity03Async(stream,s,4182,body,ok,"tree");
     }
 

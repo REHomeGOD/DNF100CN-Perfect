@@ -257,6 +257,10 @@ public sealed partial class GameServer {
       await SendAsync(stream,s,0,36,FatiguePacketFor(s),"hope-fatigue36");
     }
   }
+  if(GuildDungeonCN.Is(s.DungeonId) &&
+      (s.GuildVisit?.Matches(s)!=true || s.SettlementStarted || !GuildDungeonCN.CanMove(s,target.Id))){
+    await SendAsync(stream,s,1,45,Packets.Fail(20),"guild-room-denied45");return true;
+  }
   if(s.DungeonId==CharStore.RevelationDungeon && !Revelation.CanMove(s,target)){
     await SendAsync(stream,s,1,45,Packets.Fail(20),"revelation-room-denied45");return true;
   }
@@ -264,7 +268,7 @@ public sealed partial class GameServer {
     await SendAsync(stream,s,1,45,Packets.Fail(20),"watcher-room-denied45");return true;
   }
   s.MapId=target.Id;s.Room=Array.IndexOf(layout.Rooms,target);s.RoomKills.Clear();s.Phase="DungeonSelect";s.KilledByMap.TryGetValue(target.Id,out var killed);
-  var packet=s.Expedition is {} expedition ? expedition.Map(s) : ruby03!=null ? ruby03.Map(target.Id,killed) : WatcherDungeons.Handles(s.DungeonId) ? WatcherRoomWithGuest(s,target.Id,killed) :
+  var packet=GuildDungeonCN.Is(s.DungeonId) ? GuildDungeonCN.Map(s,target.Id,killed) : s.Expedition is {} expedition ? expedition.Map(s) : ruby03!=null ? ruby03.Map(target.Id,killed) : WatcherDungeons.Handles(s.DungeonId) ? WatcherRoomWithGuest(s,target.Id,killed) :
     layout.Quest==0 && transition==0 && s.DungeonId is (100000180u or 100000181u)
       ? await AssembleKnightVisitorAsync(s,target.Id,killed,()=>Packets.StartMap(target.Id,523124044u,killed))
       : Packets.StartMap(target.Id,523124044u,killed);

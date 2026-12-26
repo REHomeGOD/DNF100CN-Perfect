@@ -130,6 +130,8 @@ public sealed partial class GameServer
         public int ToCharId { get; set; }
         public string ToAccount { get; set; } = "";
         public string Sender { get; set; } = ""; // 拍卖行 / 金币寄售行
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        public uint SenderId { get; set; }
         public string Title { get; set; } = "";
         public string Body { get; set; } = "";
         public long Gold { get; set; }
@@ -198,7 +200,7 @@ public sealed partial class GameServer
 
     private static long AuctionNow() => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-    private string AuctionFilePath() => Path.Combine(_store.StateDir, "auction.json");
+    private string AuctionFilePath() => AuctionFileIn(_store.StateDir);
 
     private async Task<AuctionState> EnsureAuctionStateAsync()
     {
@@ -208,16 +210,20 @@ public sealed partial class GameServer
         {
             if (_auctionState != null) return _auctionState;
             var path = AuctionFilePath();
-            AuctionState st = new();
+            AuctionState st;
             try
             {
-                // Never replace an unreadable mailbox (including delivery receipts) with an empty one.
-                st = JsonSerializer.Deserialize<AuctionState>(await File.ReadAllTextAsync(path))
-                    ?? throw new InvalidDataException("邮箱内容为空。");
-                if (st.Mails == null || st.Listings == null || st.Bids == null || st.History == null)
-                    throw new InvalidDataException("邮箱或拍卖记录不完整。");
+                var evidence = _store.AuctionFileEvidence();
+                string? json;
+                try { json = await File.ReadAllTextAsync(path); }
+                catch (FileNotFoundException ex)
+                {
+                    if (evidence.Required || _store.HasDeliveredMailEvidence())
+                        throw new InvalidDataException("主档仍有交易、活动或邮件记录，拍卖附档缺失。未重建拍卖附档。", ex);
+                    json = null;
+                }
+                st = json == null ? new AuctionState() : DecodeAuctionFile(json, evidence.Required, evidence.Journey);
             }
-            catch (FileNotFoundException) { } // Brand new local account.
             catch (Exception ex)
             {
                 _log.Write($"DIAG auction-load-failed path={path} err={ex.Message}");
@@ -277,6 +283,7 @@ public sealed partial class GameServer
         // rental or a daily PC-room prize to a permanent item through mail.
         if (CharStore.VoucherDays(itemId)>0) { reason = "limited-period"; return false; }
         if (CharStore.MonthlyCashItem(itemId)) { reason = "limited-monthly"; return false; }
+        if (CharStore.RaidAuctionExcluded(itemId)) { reason = "account-bound-raid"; return false; }
         if (CharStore.SpecialWeekly(itemId) || CharStore.MondayCashItem(itemId)) { reason = "limited-weekly"; return false; }
         if (PcRoomRental.IsRental(itemId) || PrivilegeRentals.Contains(itemId) || CharStore.DailyShopItem(itemId)) { reason = "limited-daily"; return false; }
         if (AuctionUntradeableIds.Contains(itemId)) { reason = "account-bound-reward"; return false; }
@@ -7692,18 +7699,27 @@ public sealed partial class GameServer
         foreach (var (claimId, itemId, count, gold, m) in summaries)
         {
             PutU64(w, claimId);
-            Wire.PutU32(w, 0); // 发件人角色 Id（系统发件，0）
+            Wire.PutU32(w, m.SenderId);
             PutDStr(w, m.Sender, 29);
             Wire.PutU32(w, gold);
             Wire.PutU32(w, (uint)itemId);
-            // 16 字节物品摘要 + 153 字节物品原始行（S100 PreservedInventoryRow fresh 路径，
-            // 2026-12-01 修复：之前全写 0，客户端收到全 0 行就不发 op95 领邮件）。
-            // 装备（type 12，如 100070686）在 op97 里没有 DSTR 段，DSTR 只用于时装 0..11 与宠物 26。
+            // 16 字节物品摘要 + 153 字节物品原始行（S100 PreservedInventoryRow fresh 路径）。
+            // CN100 N97 在 153 字节行两端处理时装(0..11)与宠物(26)扩展。
             if (itemId > 0)
             {
                 var attachment=m.Items.Single(i=>m.Id*1000+(ulong)(m.Items.IndexOf(i)+1)==claimId);
-                byte[] row153 = attachment.RawItem ?? BuildFreshMailRow153(itemId, count);
+                bool outfit=CharStore.AvatarWornSlot(itemId)>=0;
+                bool pet=CharStore.MailCreature(itemId);
+                byte[] row153 = outfit && attachment.RawItem==null
+                    ? Packets.AvatarRow168(0,itemId,3,now,AvatarOptionRules.Default(itemId),now)[3..]
+                    : attachment.RawItem is {Length:153} raw ? JadeInventory.ClientRow(itemId,raw)
+                    : BuildFreshMailRow153(itemId, count);
                 w.AddRange(BuildMailSummary16(row153));
+                if (pet)
+                {
+                    Wire.PutU32(w,0);
+                    w.Add(0); // Fresh attachment. No saved three-field pet details.
+                }
                 w.AddRange(row153);
             }
             else
@@ -7720,7 +7736,7 @@ public sealed partial class GameServer
         foreach (var m in mails)
         {
             PutU64(w, m.Id);
-            Wire.PutU32(w, 0); // 发件人角色 Id
+            Wire.PutU32(w, m.SenderId);
             PutDStr(w, m.Sender, 29);
             string body = OnlineMailBody(m);
             PutDStr(w, body, 511);

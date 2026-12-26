@@ -23,6 +23,9 @@ public sealed partial class CharStore
     public sealed class BattlePassState
     {
         public int LastClearGuildCredit { get; set; }
+        public bool CommunitySent { get; set; }
+        public int CommunityCount { get; set; }
+        public byte CommunityClaimed { get; set; }
         public string AccountId { get; set; } = "";
         public long Revision {get;set;}
         public int Level { get; set; } = 1;
@@ -47,7 +50,8 @@ public sealed partial class CharStore
     }
 
 
-    private static BattlePassState CopyPass(BattlePassState value)=>JsonSerializer.Deserialize<BattlePassState>(JsonSerializer.Serialize(value))!;
+    private static BattlePassState CopyPass(BattlePassState value) =>
+        JsonSerializer.Deserialize<BattlePassState>(JsonSerializer.SerializeToUtf8Bytes(value))!;
     public BattlePassState GetBattlePass(string account){
         if(PostgresUp){using var c=new NpgsqlConnection(_cfg.ConnectionString);((DbConnection)c).Open();using var cmd=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=-2520",c);cmd.Parameters.AddWithValue("a",account);var bytes=((DbCommand)cmd).ExecuteScalar() as byte[];return bytes==null?new(){AccountId=account}:JsonSerializer.Deserialize<BattlePassState>(bytes)!;}
         lock(_gate)return _file.BattlePass.TryGetValue(account,out var state)?CopyPass(state):new(){AccountId=account};

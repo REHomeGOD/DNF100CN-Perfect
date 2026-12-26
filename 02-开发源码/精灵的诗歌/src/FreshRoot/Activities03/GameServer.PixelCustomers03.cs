@@ -13,12 +13,20 @@ public sealed partial class GameServer
     private sealed record PixelVisitor03(int Profile,int Number,int Hunger,int Joy,int Money,long Since,
         long LastSale=0,int LastHouse=0)
     {
-        public PixelVisitor03 Age(long now)
+        private int Elapsed(long now) => (int)Math.Clamp(now-Since,0,100000);
+        private bool GoneAfter(int seconds) => Hunger-seconds<=0 || Joy-seconds<=0 || Money<=0;
+        private PixelVisitor03 Age(long now,int seconds) =>
+            this with {Hunger=Hunger-seconds,Joy=Joy-seconds,Since=Math.Max(Since,now)};
+
+        public PixelVisitor03 Age(long now) => Age(now,Elapsed(now));
+        public bool Gone => GoneAfter(0);
+
+        // 留店的来客仍从上次成交时刻计时。只有离店通知需要本轮衰减后的记录。
+        public PixelVisitor03? DepartingAt(long now)
         {
-            int seconds=(int)Math.Clamp(now-Since,0,100000);
-            return this with {Hunger=Hunger-seconds,Joy=Joy-seconds,Since=Math.Max(Since,now)};
+            int seconds=Elapsed(now);
+            return GoneAfter(seconds) ? Age(now,seconds) : null;
         }
-        public bool Gone => Hunger<=0 || Joy<=0 || Money<=0;
         public void Write(byte[] data,int offset)
         {
             BitConverter.GetBytes(Profile).CopyTo(data,offset);
@@ -85,8 +93,7 @@ public sealed partial class GameServer
         market.NextVisitor=now+10;
         foreach (var prior in market.Guests.Values.ToArray())
         {
-            var guest=prior.Age(now);
-            if (!guest.Gone) continue;
+            if (prior.DepartingAt(now) is not {} guest) continue;
             market.Guests.Remove(guest.Number);
             await SendVisitor03Async(stream,s,guest,2);
         }

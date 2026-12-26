@@ -30,6 +30,9 @@ public sealed partial class CharStore {
   if(slot==0)slot=FirstFreeSlot(inv.Select(i=>i.Slot).ToHashSet(),121,Math.Min(176,152+GetExpansionExtraSlots(expected)));if(slot<0)return expected;
   inv.RemoveAll(i=>i.ItemId==490023247);inv.Add((slot,490023247,amount));return CommitCharacterState(expected,WithInventory(expected.StateJson,inv))??expected;
  }
+ // CN100 [synchronization account quest] 1. The introductions are permanent.
+ // Keep only completed dialogues on retirement. Weekly claims stay per character.
+ private static int WeeklyIntroFlag(uint id) => id switch {8709=>1,8710=>2,8734=>4,_=>0};
  private uint[] EventQuestReceipts(string account) {
   if(PostgresUp)return Array.Empty<uint>();
   lock(_gate){

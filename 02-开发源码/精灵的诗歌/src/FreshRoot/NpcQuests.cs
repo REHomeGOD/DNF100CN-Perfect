@@ -11,6 +11,7 @@ public static class NpcQuests {
   var table=JsonSerializer.Deserialize<Definition[]>(f).ToDictionary(q=>q.Id);
   foreach(uint id in NeoDimensionCN.Quests)
    table.TryAdd(id,new(id,"`[meet npc]`",[id==8891 ? 400001346 : 400001345]));
+  table.TryAdd(11001,new(11001,"`[meet npc]`",[146]));
   return table;
  });
  public static bool Handles(uint id)=>Catalog.Value.ContainsKey(id);

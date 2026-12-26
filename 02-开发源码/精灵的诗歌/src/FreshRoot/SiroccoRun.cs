@@ -25,6 +25,9 @@ public sealed partial class SiroccoRun
     public DateTimeOffset ExpiresAt;
     public DateTimeOffset BreakEndsAt;
     public readonly HashSet<uint> Cleared = new();
+    // Cleared is the live board. Expiring a coffin window reopens its
+    // support maps, but cannot undo a Roxy defeat for title 8732.
+    internal bool RoxyDefeated { get; private set; }
     internal readonly Dictionary<int,HashSet<uint>> ChallengeEntries = new();
     public readonly Dictionary<uint, byte> Symbols = new();
     public int CoinsUsed;
@@ -44,10 +47,10 @@ public sealed partial class SiroccoRun
         {
             InBreak = false;
             Phase = 2;
-            PhaseStartedAt = now;
-            ExpiresAt = now.AddSeconds(SiroccoDungeons.Phase2Seconds);
+            PhaseStartedAt = BreakEndsAt;
+            ExpiresAt = PhaseStartedAt.AddSeconds(SiroccoDungeons.Phase2Seconds);
         }
-        else if (!InBreak && now >= ExpiresAt) Failed = true;
+        if (!InBreak && now >= ExpiresAt) Failed = true;
     }
 
     public uint Remaining(DateTimeOffset now)
@@ -65,7 +68,9 @@ public sealed partial class SiroccoRun
         if (Admission!=null && !Admission.Allows(id)) return false;
         Tick(now);
         if (Finished || Failed) return false;
-        if (!SiroccoDungeons.IsRaidDungeon(id) || Cleared.Contains(id) || !FloorOpen(id)) return false;
+        if (!SiroccoDungeons.IsRaidDungeon(id) || (Cleared.Contains(id) && !SupportReopened(id,now)) ||
+            !FloorOpen(id) ||
+            !CoffinRetryReady(id,now)) return false;
         // Allow entering Phase 2 immediately if player starts a Phase 2 map during break
         if (InBreak && SiroccoDungeons.IsPhase2(id))
         {
@@ -84,6 +89,8 @@ public sealed partial class SiroccoRun
     {
         if (Admission!=null && (Admission.Paid==0 || !Admission.Allows(id))) return false;
         if (!CanEnter(id,now) || !Cleared.Add(id)) return false;
+        if (id is 100000274 or 100000372) RoxyDefeated = true;
+        ReserveSoloSupport(id,now);
         CoinsUsed = 0;
         if (Phase == 1 && FirstCleared(id))
         {

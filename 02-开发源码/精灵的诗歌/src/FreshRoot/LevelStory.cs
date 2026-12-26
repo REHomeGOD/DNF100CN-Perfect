@@ -10,8 +10,25 @@ internal static partial class LevelStory
 {
     // CN100 proximity around the target NPC includes 40 extra units
     // on each axis. Floor rectangles have their own edge convention.
+    // new_westcoast.twn 的 6352 阶段沿用旧街道。12151 起改为联盟军营地，
+    // 罗杰、诺顿、奥菲利亚和卡坤随地图搬迁。95 级港口副本区仍有后两人。
+    internal static bool WestCoastContact(GameSession s, int npc)
+    {
+        if (s.Town != 40 || s.Selected == null) return false;
+        var done = QuestCatalog.EffectiveCompleted(s.Selected);
+        bool camp = done.Contains(12151u) || done.Contains(12301u) || done.Contains(12312u);
+        return npc switch
+        {
+            29 => s.Area == (camp ? 0u : 3u),
+            13 => s.Area == (camp ? 1u : 3u),
+            11 or 19 => s.Area == (camp ? 4u : 1u) || (s.Area == 6 && s.Selected.Level >= 95),
+            _ => false
+        };
+    }
+
     private const int NpcPadding = 40;
     internal static bool AtDestination(GameSession s, uint quest) =>
+        (quest != 3162 || WestCoastContact(s, 13)) &&
         Destinations.Any(d => d.Quest == quest && d.Town == s.Town && d.Area == s.Area
             && Math.Abs((int)s.X - d.X) <= d.XRange + NpcPadding
             && Math.Abs((int)s.Y - d.Y) <= d.YRange + NpcPadding);

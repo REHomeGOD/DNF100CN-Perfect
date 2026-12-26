@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace FreshRoot;
@@ -22,6 +23,7 @@ public sealed partial class GameServer
         internal int Index=-1;
         internal DateTimeOffset Until;
         internal bool Sold;
+        internal CancellationTokenSource? Notices;
         internal bool Open => Index>=0 && Index<Lots.Length && !Sold && DateTimeOffset.UtcNow<Until;
     }
     private readonly ConditionalWeakTable<GameSession,SingleBid> _singleBids=new();
@@ -47,10 +49,18 @@ public sealed partial class GameServer
         CurrentPlayer(s) && s.Selected.Id==bid.Actor && s.GamePort==bid.Port && s.Phase=="Town" &&
         s.SpecialRunKind==0 && _singleBids.TryGetValue(s,out var active) && ReferenceEquals(active,bid);
 
+    // 只由持有命令锁的注销或换批路径调用。定时任务负责释放自己的取消源。
+    private void CancelAuctionNotices(GameSession s)
+    {
+        if (!_singleBids.TryGetValue(s,out var previous)) return;
+        _singleBids.Remove(s);
+        lock(previous) previous.Notices?.Cancel();
+    }
+
     private async Task OpenAuctionAsync(GameSession s,SingleBid bid)
     {
         if (!CurrentPlayer(s) || s.Selected.Id!=bid.Actor || s.Phase!="Town")return;
-        _singleBids.Remove(s);
+        CancelAuctionNotices(s);
         _singleBids.Add(s,bid);
         var roster=new List<byte>();
         Wire.PutU32(roster,1);Wire.PutU16(roster,(ushort)bid.Actor);roster.Add(1);
@@ -79,43 +89,61 @@ public sealed partial class GameServer
     // leaving the channel, the next dungeon or a timeout voids unclaimed lots.
     private async Task AdvanceAuctionAsync(GameSession s,SingleBid bid)
     {
+        using var stop = new CancellationTokenSource();
+        lock(bid) bid.Notices=stop;
         try
         {
+            // 此任务继承了开拍时的命令上下文。每轮延时后必须重新取得锁，延时本身不占锁。
             for(int i=0;i<bid.Lots.Length;i++)
             {
-                await Task.Delay(TimeSpan.FromSeconds(10));
-                if(!AtAuction(s,bid))return;
                 var lot=bid.Lots[i];
-                lock(bid)
+                await Task.Delay(TimeSpan.FromSeconds(10),stop.Token);
+                await _testCommandGate.WaitAsync(stop.Token);
+                try
                 {
-                    bid.Index=i;
-                    bid.Sold=false;
-                    bid.Until=DateTimeOffset.UtcNow.AddSeconds(18);
+                    if(s.Closing || s.Stream is not {} stream || !AtAuction(s,bid))return;
+                    lock(bid)
+                    {
+                        bid.Index=i;
+                        bid.Sold=false;
+                        bid.Until=DateTimeOffset.UtcNow.AddSeconds(18);
+                    }
+                    await SendAsync(stream,s,0,2067,BidItem(lot.Item,lot.Cost),"raid-auction-start");
+                    await ActivityFeedbackAsync(stream,s,
+                        $"竞拍 {i+1}/{bid.Lots.Length} · {lot.Text}×1，起拍{lot.Cost}金币。可在18秒内输入“竞拍 {lot.Cost}”。");
+                    _log.Write($"DIAG raid-auction-lot actor={bid.Actor} n={i} item={lot.Item} gold={lot.Cost} kind={lot.Kind}");
                 }
-                await SendAsync(s.Stream,s,0,2067,BidItem(lot.Item,lot.Cost),"raid-auction-start");
-                await ActivityFeedbackAsync(s.Stream,s,
-                    $"竞拍 {i+1}/{bid.Lots.Length} · {lot.Text}×1，起拍{lot.Cost}金币。可在18秒内输入“竞拍 {lot.Cost}”。");
-                _log.Write($"DIAG raid-auction-lot actor={bid.Actor} n={i} item={lot.Item} gold={lot.Cost} kind={lot.Kind}");
-                await Task.Delay(TimeSpan.FromSeconds(18));
-                if(!AtAuction(s,bid))return;
-                bool sold;
-                lock(bid){bid.Until=default;sold=bid.Sold;}
-                if(!sold)
+                finally { _testCommandGate.Release(); }
+
+                await Task.Delay(TimeSpan.FromSeconds(18),stop.Token);
+                await _testCommandGate.WaitAsync(stop.Token);
+                try
                 {
-                    await SendAsync(s.Stream,s,1,1901,BidResult(null,i,0,2),"raid-auction-passed");
-                    await ActivityTextAsync(s.Stream,s,$"竞拍 · {lot.Text}无人出价，已流拍。");
+                    if(s.Closing || s.Stream is not {} stream || !AtAuction(s,bid))return;
+                    bool sold;
+                    lock(bid){bid.Until=default;sold=bid.Sold;}
+                    if(!sold)
+                    {
+                        await SendAsync(stream,s,1,1901,BidResult(null,i,0,2),"raid-auction-passed");
+                        await ActivityTextAsync(stream,s,$"竞拍 · {lot.Text}无人出价，已流拍。");
+                    }
                 }
+                finally { _testCommandGate.Release(); }
             }
-            if(AtAuction(s,bid))
+            await _testCommandGate.WaitAsync(stop.Token);
+            try
             {
-                await SendAsync(s.Stream,s,0,2067,BidItem(0,0),"raid-auction-end");
-                await ActivityTextAsync(s.Stream,s,"攻坚竞拍已结束。");
+                if(s.Closing || s.Stream is not {} stream || !AtAuction(s,bid))return;
+                await SendAsync(stream,s,0,2067,BidItem(0,0),"raid-auction-end");
+                await ActivityTextAsync(stream,s,"攻坚竞拍已结束。");
             }
+            finally { _testCommandGate.Release(); }
         }
+        catch(OperationCanceledException) when(stop.IsCancellationRequested) { }
         catch(Exception ex){_log.Write($"DIAG raid-auction-stop actor={bid.Actor} reason={ex.GetType().Name}");}
         finally
         {
-            lock(bid){bid.Until=default;bid.Index=bid.Lots.Length;}
+            lock(bid){bid.Notices=null;bid.Until=default;bid.Index=bid.Lots.Length;}
         }
     }
 

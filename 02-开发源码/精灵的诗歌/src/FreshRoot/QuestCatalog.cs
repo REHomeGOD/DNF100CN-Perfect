@@ -278,7 +278,8 @@ public static partial class QuestCatalog
         return map;
     });
 
-    public static byte[] Completed(CharRow row, IEnumerable<uint>? extraUnlocks = null)
+    internal static byte[] Completed(CharRow row, int roadStage) => Completed(row, null, roadStage);
+    public static byte[] Completed(CharRow row, IEnumerable<uint>? extraUnlocks = null, int roadStage = 0)
     {
         var bytes=new byte[30004];BitConverter.GetBytes(30000u).CopyTo(bytes,0);
         // 已接未完成的任務不能同時在完成位圖亮起：加速通行疊加與合成
@@ -310,6 +311,7 @@ public static partial class QuestCatalog
         // 加速角色的区域通行标记只叠加在下发位图上，存档 completed_quests 不变。
         if(extraUnlocks!=null)foreach(uint id in extraUnlocks)
             if(id>0&&id<30000&&!blocked.Contains(id))bytes[4+id]=1;
+        if (row != null && roadStage > 0) AddTravelFlags(bytes, roadStage);
         return Wire.ZlibCompress(bytes);
     }
     public static IReadOnlyList<uint> Available(CharRow row, ActivityControl activities)

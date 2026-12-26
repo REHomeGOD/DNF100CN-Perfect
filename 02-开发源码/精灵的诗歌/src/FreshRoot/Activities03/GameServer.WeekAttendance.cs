@@ -65,6 +65,36 @@ public sealed partial class GameServer
         }
     }
 
+    // A signed slot and its cumulative bonus can have different recipients.
+    // Called under _auctionLock. Keep display suppression in this server process only.
+    private readonly Dictionary<string,(int First,int Seen)> _stampMailHints03=new(StringComparer.Ordinal);
+
+    private string? StampMailHint03(GameSession s,CharRow row,StampCard03 card)
+    {
+        int seen=_stampMailHints03.TryGetValue(row.AccountId,out var prior) && prior.First==card.First
+            ? prior.Seen : 0;
+        var byOwner=new Dictionary<int,List<string>>();
+        void Include(int[]? recipients,int slot,bool total)
+        {
+            int bit=1<<(slot+(total?FestivalRules.StampWeeks:0));
+            if ((seen&bit)!=0 || recipients?.Length!=FestivalRules.StampWeeks) return;
+            int recipient=recipients[slot];
+            if (recipient<=0 || recipient==row.Id ||
+                !s.Roster.Any(c=>c.Id==recipient && c.AccountId==row.AccountId)) return;
+            if (!byOwner.TryGetValue(recipient,out var labels)) byOwner[recipient]=labels=new();
+            labels.Add(total?$"累计 {slot+1} 格":$"第 {slot+1} 格");
+            seen|=bit;
+        }
+        for (int slot=0;slot<Math.Min(card.Stamps,FestivalRules.StampWeeks);slot++)
+            Include(card.Recipients,slot,false);
+        foreach (var bonus in FestivalRules.TotalStamps)
+            if ((card.Claimed&(1<<bonus.Threshold))!=0 && card.Stamps>=bonus.Threshold)
+                Include(card.TotalRecipients,bonus.Threshold-1,true);
+        if (byOwner.Count==0) return null;
+        _stampMailHints03[row.AccountId]=(card.First,seen);
+        return string.Join("，",byOwner.Select(p=>string.Join("、",p.Value)+"已寄至"+OnlineMailbox(s,p.Key)))+"。";
+    }
+
     private StampCard03? CurrentCard03(Festival old,int day) =>
         CardForWeek03(old,day,Activities.Read().Events.FirstOrDefault(x=>x.Id==2208)?.StartUtc);
 
@@ -117,9 +147,7 @@ public sealed partial class GameServer
                 {
                     string due=string.Join("、",FestivalRules.TotalStamps.Where(card.Due).Select(g=>g.Threshold));
                     if (due.Length>0) hint+=$"第 {due} 格累计奖励可另领。";
-                    if (card.Signed && card.Stamps>0 && card.Recipients is {Length:7} who &&
-                        who[card.Stamps-1]>0 && who[card.Stamps-1]!=row.Id)
-                        hint+=$"第 {card.Stamps} 格已寄至{OnlineMailbox(s,who,card.Stamps-1)}。";
+                    if (StampMailHint03(s,row,card) is {} destinations) hint+=destinations;
                 }
             }
         }

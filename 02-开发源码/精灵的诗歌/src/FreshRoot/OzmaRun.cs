@@ -38,6 +38,102 @@ public sealed partial class OzmaRun {
  public static readonly uint[] Phase2Throne = { 100000610u, 100000611u, 100000612u };
  public static readonly uint[] GuidePhase1 = { 400001551u, 400001552u, 400001553u, 400001554u };
  public static readonly uint[] SquadPhase1 = { 400001556u, 400001557u, 400001558u, 400001559u };
+ // Ozma_Guide Area_3: B M J F F E / A D G A A A / B E A A A A.
+ // MOVE MAP EVEN ENEMY is enabled. The four warp sources may enter an Ego
+ // instance with enemies still alive. Its exit goes back to the same encounter.
+ internal static bool IsGuideArea3(uint id) => id is 400001553 or 400001558;
+ private (DateTimeOffset Entry,uint Origin) _area3Ego;
+ internal bool AcceptArea3Move(GameSession s,uint target)
+ {
+  if (!IsGuideArea3(s.DungeonId) || target==0 || s.Phase!="Dungeon" ||
+      s.DungeonEnteredAt==default || s.SettlementStarted || s.SettlementPublished ||
+      Finished || Failed || InBreak || Phase!=1 || Remaining(DateTimeOffset.UtcNow)==0 ||
+      Admission?.Paid!=490021190 || !Admission.Allows(s.DungeonId)) return false;
+  uint from=s.MapId;
+  if (from==target) return true;
+  static bool Ego(uint map) => map is 100002915 or 100002916;
+  if (Ego(from))
+   return _area3Ego.Entry==s.DungeonEnteredAt && (Ego(target) || target==_area3Ego.Origin);
+  if (Ego(target)) {
+   if (from is not (400004358 or 400004360 or 400004361 or 400004363)) return false;
+   _area3Ego=(s.DungeonEnteredAt,from);
+   return true;
+  }
+  return from switch {
+   400004355 => target==400004356,
+   400004356 => target is 400004355 or 400004358,
+   400004358 => target is 400004356 or 400004359,
+   400004359 => target is 400004358 or 400004360,
+   400004360 => target is 400004359 or 400004361,
+   400004361 => target is 400004360 or 400004362,
+   // 400004362 disables ordinary pathgates. Chariot_Stay kicks to (1,0).
+   // Last.act uses (5,0) for these two dungeons, including dead characters.
+   400004362 => target is 400004356 or 400004363,
+   400004363 => target==400004362,
+   _ => false
+  };
+ }
+ // 553/558 的同格双房和战车在 AcceptArea3Move 单独处理。
+ private static bool IsEgoRoom(uint room) => room is >=100002200 and <=100002203 or
+     >=100003235 and <=100003238 or >=100003250 and <=100003253 or 100002915 or 100002916 or 100002918;
+ // 仅供公共死亡守卫识别可能的脚本转场。实际入口、原房和返回格仍需下方逐图校验。
+ internal static bool ScriptedTransfer(uint dungeon,uint from,uint to)
+ {
+  if (!IsOzmaDungeon(dungeon) || from==0 || to==0) return false;
+  if (from==to || IsEgoRoom(from) || IsEgoRoom(to)) return true;
+  return (dungeon,from,to) is
+      (400001553 or 400001558,400004362,400004356 or 400004363) or
+      (100000603,100002874,100002875) or
+      (400001555 or 400001560,400004367,400004368) or
+      (400001555 or 400001560,400004368,400004369) or
+      (400001555 or 400001560,400004369,400004370);
+ }
+ private (uint Dungeon,DateTimeOffset Entry,uint Origin) _fixedEgo;
+ internal bool AcceptFixedMove(GameSession s,uint target,bool cleared)
+ {
+  uint id=s.DungeonId;
+  if (target==0 || s.Phase!="Dungeon" || s.DungeonEnteredAt==default || s.SettlementStarted ||
+      s.SettlementPublished || Finished || Failed || InBreak || Remaining(DateTimeOffset.UtcNow)==0 ||
+      Admission is not {Paid:>0,Members.Length:1} || !Admission.Allows(id) ||
+      !IsOzmaDungeon(id) || IsGuideArea3(id) || SpecialDungeons.Find(id) is not {} layout) return false;
+  var a=Array.Find(layout.Rooms,r=>r.Id==s.MapId);
+  var b=Array.Find(layout.Rooms,r=>r.Id==target);
+  if (a==null || b==null) return false;
+  if (a.Id==b.Id) return true;
+  if (s.PlayerDead && !ScriptedTransfer(id,a.Id,b.Id)) return false;
+  if (IsEgoRoom(a.Id))
+      return _fixedEgo.Dungeon==id && _fixedEgo.Entry==s.DungeonEnteredAt &&
+          (IsEgoRoom(b.Id) || b.Id==_fixedEgo.Origin);
+  if (IsEgoRoom(b.Id)) {
+      // 引导及小队按原 DGN 的 warp map condition。普通反向图的源格与实际
+      // 领主格可能不同，王座还有越界源格，保留原表源格和真实领主入口。
+      bool source=id switch {
+          400001551 or 400001556 => a.Id is 400004344 or 400004346 or 400004347 or 400004348,
+          400001552 or 400001557 => a.Id is >=400004350 and <=400004353,
+          400001555 or 400001560 => a.Id is >=400004367 and <=400004370,
+          100000594 => a.X==4,
+          100000598 or 100000601 or 100000606 => a.X==1,
+          100000605 => a.X==2,
+          _ => false
+      };
+      if (!source && a.Id!=layout.Boss) return false;
+      _fixedEgo=(id,s.DungeonEnteredAt,a.Id);
+      return true;
+  }
+  if (Math.Abs(a.X-b.X)+Math.Abs(a.Y-b.Y)!=1) return false;
+  // 相邻但两格间没有门。MM 和 JJ 只经下排相通，分岔路和恐怖大地
+  // 的端点也只能沿自身支路返回，不能横穿到另一扇门。
+  if (id is 400001551 or 400001556 && a.Y==0 && b.Y==0 && Math.Min(a.X,b.X)==1) return false;
+  if (id==100000592 && (a.Y==2 && b.Y==2 || a.X==1 && b.X==1 && Math.Min(a.Y,b.Y)==0)) return false;
+  if (id==100000597 && a.X==b.X && a.X!=2) return false;
+  if (id==100000602 && a.X==b.X && a.X is 0 or 4) return false;
+  // 安息之墓允许带怪移动。单人王座专用图 367→368→369→370 另有原生
+  // 传送，不要求真假球、首阶段奥兹玛或友军死亡。普通王座门口也有占位物。
+  if (id==100000603 || id is 400001555 or 400001560 && a.X>=1 && b.X==a.X+1) return true;
+  if (Phase2Throne.Contains(id) || a.Id==layout.Boss && id is 100000592 or 100000597 or 100000602)
+      return true;
+  return cleared;
+ }
  public static bool IsGuideDungeon(uint id) => id is >= 400001551u and <= 400001555u;
  public static bool IsSquadDungeon(uint id) => id is >= 400001556u and <= 400001560u;
  public static bool IsOzmaDungeon(uint id) => id is (>= 100000592u and <= 100000612u) or (>= 400001551u and <= 400001560u);
@@ -66,8 +162,17 @@ public sealed partial class OzmaRun {
  }
  public void Tick(DateTimeOffset now) {
   if (Finished || Failed) return;
-  if (InBreak && now >= BreakEndsAt) { InBreak = false; Phase = 2; PhaseStartedAt = now; ExpiresAt = now.AddSeconds(Phase2Seconds); Unlocked.Clear(); foreach (var d in new uint[] { 100000610u, 100000609u, 400001555u, 400001560u }) Unlocked.Add(d); }
-  else if (!InBreak && now >= ExpiresAt) Failed = true;
+  if (InBreak && now >= BreakEndsAt) BeginSecondPhase(BreakEndsAt);
+  if (!InBreak && now >= ExpiresAt) Failed = true;
+ }
+ private static readonly uint[] Phase2Open = {100000610u,100000609u,400001555u,400001560u};
+ private void BeginSecondPhase(DateTimeOffset start) {
+  InBreak=false;
+  Phase=2;
+  PhaseStartedAt=start;
+  ExpiresAt=start.AddSeconds(Phase2Seconds);
+  Unlocked.Clear();
+  foreach (var d in Phase2Open) Unlocked.Add(d);
  }
  public uint Remaining(DateTimeOffset now) {
   if (Finished || Failed) return 0;
@@ -82,28 +187,38 @@ public sealed partial class OzmaRun {
      _ => false
  });
  public bool RaidComplete => Phase == 2 && (Cleared.Contains(100000612u) || Cleared.Contains(400001555u) || Cleared.Contains(400001560u));
- public byte Status(uint id) => CanRevisitKhazanSupport(id,DateTimeOffset.UtcNow) ? (byte)0 :
+ public byte Status(uint id) => id is 100000605 or 100000607 or 100000609 || id==100000593 && IsArea(id)
+  ? PreviewEntry(id,DateTimeOffset.UtcNow)?(byte)0:(byte)1
+  : CanRevisitKhazanSupport(id,DateTimeOffset.UtcNow) ? (byte)0 :
      Cleared.Contains(id) ? (byte)2 : Unlocked.Contains(id) ? (byte)0 : (byte)1;
  public bool CanEnter(uint id, DateTimeOffset now)
     {
         if (Admission!=null && !Admission.Allows(id)) return false;
   Tick(now);
   if (Finished || Failed || !StageOpen(id,now) ||
+      SoloNormal && Phase1Main.Contains(id) && now<SoloMainRetry ||
       SoloNormal && id is >=100000608 and <=100000612 && now<SoloRetry) return false;
-  if (InBreak && IsPhase2(id)) { InBreak = false; Phase = 2; PhaseStartedAt = now; ExpiresAt = now.AddSeconds(Phase2Seconds); Unlocked.Clear(); foreach (var d in new uint[] { 100000610u, 100000609u, 400001555u, 400001560u }) Unlocked.Add(d); }
+  if (InBreak && IsPhase2(id)) {
+   // StageOpen 已核对路线。拒绝未开放的后续节点不能提前结束休整。
+   if (!Phase2Open.Contains(id)) return false;
+   BeginSecondPhase(now);
+  }
   if (InBreak) return false;
+  if (id==100000607u) return Phase==1 && IsElinosOpen(now) && Remaining(now)>0;
   if (!IsOzmaDungeon(id) || !Unlocked.Contains(id) ||
-      (Cleared.Contains(id) && !CanRevisitKhazanSupport(id,now))) return false;
+      (Cleared.Contains(id) && !CanRevisitKhazanSupport(id,now) && !CanRevisitArea(id,now))) return false;
   if (Phase == 1 && !IsPhase1(id)) return false;
   if (Phase == 2 && !IsPhase2(id)) return false;
-  if (id == 100000607u && (now - PhaseStartedAt).TotalSeconds < ElinosDelaySeconds) return false;
   // 个人理智只在选图核对。通关时不能再次要求 80 点。
   return Remaining(now) > 0;
  }
  // Returns true when this clear newly unlocks something or ends a phase.
  public bool MarkCleared(uint id, DateTimeOffset now) {
   if (Admission!=null && (Admission.Paid==0 || !Admission.Allows(id))) return false;
-  if (!CanEnter(id,now) || !Cleared.Add(id)) return false;
+  if (!CanEnter(id,now)) return false;
+  if (!Cleared.Add(id) && !IsArea(id) && id!=100000607u) return false;
+  if (IsArea(id)) StartArea(id,now);
+  if (id==100000607u) _elinosCleared=now;
   // A successful main room ends its own hard route. Do not allow adding a
   // harder level by returning later, or count the guide's shared maps as hard.
   if (id==100000596) Unlocked.Remove(100000595);

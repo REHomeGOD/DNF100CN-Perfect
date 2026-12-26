@@ -66,7 +66,7 @@ public sealed partial class GameServer
 
     private async Task PublishRaidResultAsync(Stream stream,GameSession s)
     {
-        if (!s.SettlementPublished || !CurrentPlayer(s) || !CharStore.UsesSavedRaidCard(s) ||
+        if (!s.SettlementPublished || !CurrentPlayer(s) || !CharStore.UsesSavedRaidCard(s) || CharStore.LegacyRaid(s) ||
             ActiveAdmission(s) is not {} ticket || !ticket.Members.Contains((s.Selected.Id,s.Account)) ||
             ticket.ResultFor(s.DungeonId) is not {} result) return;
         if (s.Anton!=null)
@@ -87,7 +87,7 @@ public sealed partial class GameServer
     // 限定为已完成的本团终图。阶段奖励继续使用原有的结算入口。
     private bool ModernFlipReady(GameSession s) =>
         CurrentPlayer(s) && s.Phase=="Dungeon" && s.SettlementPublished && s.CardRound!=null &&
-        s.Anton?.State==AntonState.Finished && ModernLoot(s) is {Length:>0} &&
+        !CharStore.LegacyRaid(s) && s.Anton?.State==AntonState.Finished && ModernLoot(s) is {Length:>0} &&
         ActiveAdmission(s) is {Paid:>0} pass && pass.Members.Contains((s.Selected.Id,s.Account)) &&
         pass.ResultFor(s.DungeonId)!=null && s.DungeonEnteredAt!=default &&
         CharStore.RaidCardSaved(s.Selected,s.DungeonEnteredAt,paid:s.FreeCardClaimed);

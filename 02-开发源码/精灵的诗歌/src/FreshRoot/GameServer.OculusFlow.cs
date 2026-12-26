@@ -10,6 +10,7 @@ public sealed partial class GameServer {
    ? Packets.BaseRoomMonsters(map).Select(m=>(m.Item1,m.Item2,(byte)130,m.Item4,m.Item5,m.Item6)).ToArray() : null;
  private (ushort,uint,byte,byte,byte,byte)[] RoomMonstersFor(GameSession s)
  {
+  if (GuildDungeonCN.Is(s.DungeonId)) return GuildDungeonCN.Monsters(s,s.MapId);
   if (s.Expedition is {} expedition && expedition.Matches(s)) return expedition.Placements(s.MapId);
   if (s.Grave is {} grave && grave.Matches(s)) return grave.Actors;
   if (s.Land is {} land && land.Matches(s)) return land.Actors;
@@ -30,6 +31,7 @@ public sealed partial class GameServer {
  }
  private byte[] StartMapFor(GameSession s,uint map,HashSet<uint>? dead,byte wisdomType=0)
  {
+  if (GuildDungeonCN.Is(s.DungeonId)) return GuildDungeonCN.Map(s,map,dead);
   if (s.Expedition is {} expedition && expedition.Matches(s) && map==s.MapId) return expedition.Map(s);
   if (s.Grave is {} grave && map==s.MapId && grave.Matches(s)) return grave.Map();
   if (s.Land is {} land && map==s.MapId && land.Matches(s)) return land.Map(s);

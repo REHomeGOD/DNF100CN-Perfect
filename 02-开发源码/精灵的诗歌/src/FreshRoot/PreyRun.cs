@@ -9,7 +9,8 @@ public sealed partial class PreyRun {
  public const long EntryCostItemGuide = 10309342L;
  public const int EntryCostCount = 1;
  public const int DailyEntryCap = 1;
- public const int WeeklyEntryCap = 2;
+ public const int WeeklyClearCap = 2;
+ public const int WeeklyEntryCap = WeeklyClearCap;
  public const int MinLevel = 95;
  public const int MemberMax = 12;
  public const int TotalSeconds = 3600;

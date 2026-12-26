@@ -6,6 +6,23 @@ using System.Runtime.CompilerServices;
 
 namespace FreshRoot;
 
+// 接在宝戒单颗属性和黑鸦追随者之后。每一原附魔组的四行顺序与内置清单一致。
+internal static class JewelSkillCards03
+{
+    private const int First=490851475;
+    internal const int Last=First+675*4-1;
+    internal static bool Installed=>ModCatalog.HasRepair("elf-jewel-skill-v1");
+
+    internal static uint Projection(int set,int group,uint ordinary)
+    {
+        int offset=set switch {19=>0,35=>1,36=>2,42=>3,_=>-1};
+        if (offset<0) return ordinary;
+        // 资料缺失不能把宝戒技能投影退化成普通三颗宝石，更不能退回到改学习页。
+        if (!Installed || group is <0 or >=675) return 0;
+        return checked((uint)(First+group*4+offset));
+    }
+}
+
 public sealed partial class GameServer
 {
     // 每个角色状态快照各自取一次。背包、技能、耐久或换装后 CharRow 都会换成新记录。
@@ -32,6 +49,8 @@ public sealed partial class GameServer
             if (durability.TryGetValue(key,out int life) && life<=0 && RepairCatalog.MaxDurability((int)item)>0)
                 continue;
             var previous=craft.GetValueOrDefault(key)??new CharStore.CraftState(item);
+            // N2 和 N14 均优先写随机称号词条，该格的普通附魔卡不会下发。
+            // 宝戒和黑鸦跟随者共用此选择器，应继续寻找能承载临时卡的部位。
             if (previous.Item!=item || previous.GrowthUntil!=0 || previous.Type is <0 or >4 ||
                 !JewelEnchantTable03.Cards.TryGetValue(previous.EnchantCard,out var card) ||
                 previous.EnchantStage>=card.Levels) continue;
@@ -81,7 +100,8 @@ public sealed partial class GameServer
             return null;
         // 只换本次 Mode1Dynamic 的资料副本。分组内原表每个等级均已叠入相同的增益。
         // 不改 EnchantStage、实际附魔、徽章、强化、锻造、品级、耐久或角色存档。
-        uint projection=JewelOverlayId03(layer,code);
+        uint projection=JewelSkillCards03.Projection(ring.Set,layer.Group,JewelOverlayId03(layer,code));
+        if (projection==0) return null;
         battle[layer.Key]=old with {EnchantCard=projection};
         return layer;
     }

@@ -26,23 +26,28 @@ public static class PartyUdp
 
 	public static byte[] BuildPeers11(IReadOnlyList<(ushort CharId, UdpEndpoint Ep, uint NetworkIdentity, byte Stamina)> peers)
 	{
-		List<byte> list = new List<byte> { (byte)peers.Count };
-		foreach (var (v, udpEndpoint, num, item) in peers)
+		const int rowSize = 22;
+		int count = peers.Count;
+		byte[] packet = new byte[1 + count * rowSize];
+		packet[0] = (byte)count;
+		for (int i = 0; i < count; i++)
 		{
-			if (num == 0)
+			var (charId, endpoint, identity, stamina) = peers[i];
+			if (identity == 0)
 			{
 				throw new InvalidDataException("PARTY_PEER_NETWORK_IDENTITY");
 			}
-			Wire.PutU16(list, v);
-			Wire.PutU32(list, udpEndpoint.Address0);
-			Wire.PutU32(list, udpEndpoint.Address1);
-			Wire.PutU16(list, udpEndpoint.PortWord);
-			Wire.PutU32(list, num);
-			list.Add(udpEndpoint.NetworkType);
-			Wire.PutU32(list, udpEndpoint.NativeSize);
-			list.Add(item);
+			var row = packet.AsSpan(1 + i * rowSize, rowSize);
+			BinaryPrimitives.WriteUInt16LittleEndian(row, charId);
+			BinaryPrimitives.WriteUInt32LittleEndian(row[2..], endpoint.Address0);
+			BinaryPrimitives.WriteUInt32LittleEndian(row[6..], endpoint.Address1);
+			BinaryPrimitives.WriteUInt16LittleEndian(row[10..], endpoint.PortWord);
+			BinaryPrimitives.WriteUInt32LittleEndian(row[12..], identity);
+			row[16] = endpoint.NetworkType;
+			BinaryPrimitives.WriteUInt32LittleEndian(row[17..], endpoint.NativeSize);
+			row[21] = stamina;
 		}
-		return list.ToArray();
+		return packet;
 	}
 
 	public static byte[] BuildHost26(byte slot)

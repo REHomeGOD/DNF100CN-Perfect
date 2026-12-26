@@ -176,6 +176,7 @@ public sealed partial class GameServer
         if(_store.GuildFor(s.Selected,now) is not {} view)return;
         await GuildShowAsync(stream,s,view,entered:true);
         if(result.Message.Length!=0)await ActivityTextAsync(stream,s,result.Message);
+        await GuildDungeonInfoAsync(stream,s);
         if(view.Self.Due>0||view.Self.Monthly>=GuildCN.MonthlyGoal&&view.Self.ClaimedMonth<view.Self.Month)
             await ActivityTextAsync(stream,s,"公会 · 有奖励待领，在城镇输入“公会领奖”。");
         if(view.Group.Notice.Length!=0)await ActivityTextAsync(stream,s,"公会公告 · "+view.Group.Notice);
