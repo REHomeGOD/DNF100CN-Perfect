@@ -27,6 +27,7 @@ public sealed partial class CharStore {
   int first=category switch{1=>9,2=>65,3=>121,4=>177,9=>289,10=>233,_=>-1};
   if(expected==null||first<0||order!=0)return null;
   int last=category==9?360:Math.Min(first+31+GetExpansionExtraSlots(expected),first+55);
+  var sortStarted=DateTimeOffset.UtcNow;
   var inv=GetInventory(expected);
   if(inv.Select(i=>i.Slot).Distinct().Count()!=inv.Count)return null;
   var root=JsonNode.Parse(expected.StateJson)!.AsObject();
@@ -46,7 +47,12 @@ public sealed partial class CharStore {
   if(mapping.All(pair=>pair.Key==pair.Value))return expected;
   if(!MoveSortedAttributes(expected,root,mapping))return null;
   var next=inv.Select(i=>mapping.TryGetValue(i.Slot,out int slot)?(Slot:slot,i.ItemId,i.Count):i).ToList();
-  string state=MoveAdventureTimes(expected,WithInventory(root.ToJsonString(),next),mapping);
+  var staged=root.ToJsonString();
+  var written=WithInventory(staged,next);
+  if(ReferenceEquals(written,staged))return null;
+  string state=MoveAdventureTimes(expected,written,mapping);
+  if(category==1 && !TryRemapSwitchBag(expected,state,mapping,out state))return null;
+  if(CrossedBagExpiry(expected,sortStarted,next))return null;
   return CommitCharacterState(expected,state);
  }
  public CharRow SortTalismanInventory(CharRow expected,uint order){

@@ -3,6 +3,21 @@ using System.Threading.Tasks;
 namespace FreshRoot;
 public sealed partial class GameServer {
  private async Task<bool> HandleWisdomMoveAsync(Stream stream,GameSession s,byte[] body){
+  // 有效的红玉与注视者换房已由 HandleSirocoChainMoveAsync 处理，
+  // 失去本次路线后不得退到普通地图坐标分支。
+  if (RubyFloor03.Managed(s.DungeonId) || WatcherDungeons.Handles(s.DungeonId)){
+   await SendAsync(stream,s,1,45,Packets.Fail(20),"missing-special-route45");
+   return true;
+  }
+  // C42 回城仍保留图号。普通换房路径没有专用路线校验，旧 C45
+  // 不能重发上一局的柱房。正常重挑会由新 C16 建好计划和实际领主图。
+  if(s.DungeonId==CharStore.WisdomDungeon && (s.Phase!="Dungeon" || !CurrentPlayer(s) ||
+     s.SpecialRunKind!=0 || s.DungeonEnteredAt==default || s.SettlementPublished ||
+     s.WisdomRewardPlan==null || !Packets.IsWisdomBossMap(s.WisdomBossMap) ||
+     s.MapId!=100000221u && s.MapId!=s.WisdomBossMap)){
+   await SendAsync(stream,s,1,45,Packets.Fail(20),"wisdom-move-inactive45");
+   return true;
+  }
   if(s.DungeonId!=100000197u)return false;
   if(s.Phase!="Dungeon"||s.Selected==null||s.Account!=s.Selected.AccountId||!s.AcceptedQuests.Contains(12176u)||body.Length is not (64 or 100)||body[10]>1)return true;
   byte x=body[0],y=body[1],transition=0;uint target;

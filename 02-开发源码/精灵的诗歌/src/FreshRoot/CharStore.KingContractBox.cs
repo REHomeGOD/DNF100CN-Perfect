@@ -10,8 +10,8 @@ public sealed partial class CharStore
 {
     // 105773 is a box. Its purchase limit and lifetime are independent.
     internal const long KingContractBox=490706836;
-    internal static bool DailyShopItem(long item) => FatiguePotions.CashShop(item) ||
-        HarlemDaily(item) || item is 490709062 or 490709061 or 490708240 || item==KingContractBox || PcDailyItem(item) || RuneGifts.Daily(item) || CrowDailyTicket(item) || ChesterReset(item);
+    internal static bool DailyShopItem(long item) => TimeRiftDaily(item) || FatiguePotions.CashShop(item) ||
+        HarlemDaily(item) || item is 490709062 or 490709061 or 490708240 or 490705561 || item==KingContractBox || PcDailyItem(item) || RuneGifts.Daily(item) || CrowDailyTicket(item) || ChesterReset(item);
 
     private static string ShopWeek(DateTimeOffset at)
     {

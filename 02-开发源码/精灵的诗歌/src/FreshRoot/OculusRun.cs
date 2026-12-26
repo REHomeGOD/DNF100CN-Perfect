@@ -44,7 +44,11 @@ public sealed class OculusRun {
  public int NamedDefeatedCount=>Rules.Named.Count(NamedDefeated);
  // This is a projection of the client PVF rule, never an extra server damage multiplier.
  public int NativeBaseDamageBonusPercent=>(Rules.AttackBonuses??Array.Empty<int>()).Take(NamedDefeatedCount).Sum();
+ // theoculus.etc [extend mode boss] uses the fixed Soryun, distinct
+ // from Mad Soryun (109010534) already placed on the stair map.
+ private const uint AbyssSoryun=109011020u;
  public uint[] SoryunCandidates(){
+  if(Rules.Mode==3)return [AbyssSoryun];
   if(Rules.Soryun.Length<3)return Rules.Soryun.Take(1).ToArray();
   // PVF grim seeker order: Rosebery Ron (Asura), Luise (poison).
   var forms=new List<uint>();if(!NamedDefeated(Rules.Named[1]))forms.Add(Rules.Soryun[1]);
@@ -63,19 +67,50 @@ public sealed class OculusRun {
   var layout=SpecialDungeons.Find(Rules.Dungeon);foreach(var room in layout.Rooms)Cells[room.Id]=new Cell{Map=room.Id,X=room.X,Y=room.Y};
   // Oculus_abyss.dgn has exactly one warp (0,1)->(6,1). The two
   // unused (4,0)/(4,2) cells have no doors and must never host an event.
-  if(mode==3)Cells[100000663u].Kind=5;
+  if(mode==3){
+   Cells[100000663u].Kind=5;
+   PlaceAbyssEncounters(random);
+   return;
+  }
   if(Rules.Plans.Length==0)return;
   SoryunChoice=random.Next(2);var plan=Rules.Plans[random.Next(Rules.Plans.Length)];
   var pools=new Dictionary<int,Queue<uint>>();
   foreach(var pair in new[]{(1,Rules.Named),(2,Rules.Imposters),(3,Rules.Beasts),(4,Rules.Soryun)})pools[pair.Item1]=new Queue<uint>(pair.Item1==4?pair.Item2.Take(1):pair.Item2.OrderBy(_=>random.Next()));
   for(int at=0;at+5<plan.Length;at+=6){int floor=plan[at];
-   var available=Cells.Values.Where(c=>Floor(c.Map)==floor&&c.Map!=Rules.StartMaps[floor-1]&&c.Kind==0&&c.Map!=layout.Boss&&(Rules.Mode==3?DoorMask(c)!=0:Packets.RoomMonsterCount(c.Map)>0)).OrderBy(_=>random.Next()).ToList();
+   var available=Cells.Values.Where(c=>Floor(c.Map)==floor&&c.Map!=Rules.StartMaps[floor-1]&&c.Kind==0&&c.Map!=layout.Boss&&Packets.RoomMonsterCount(c.Map)>0).OrderBy(_=>random.Next()).ToList();
    for(int role=0;role<5;role++)if(plan[at+role+1]!=0){
-    if(mode==3 && role==0)continue;
     if(available.Count==0)throw new InvalidDataException("Oculus spawn plan exceeds native rooms");
     var cell=available[0];available.RemoveAt(0);cell.Kind=(byte)(role==0?5:role);
     if(role>0){if(pools[role].Count==0)throw new InvalidDataException("Oculus spawn plan exceeds PVF monster pool");cell.Code=pools[role].Dequeue();cell.Actor=(ushort)(402+Packets.BaseRoomMonsters(cell.Map).Length);}
    }
+  }
+ }
+ // theoculus.etc [extend mode random boss/named] and [extend mode
+ // boss/named pos]. Choose one entire row per pool at admission. The
+ // ordinary floor plans would put too few encounters in unrelated rooms.
+ private static readonly int[][] AbyssBossOrders=[
+  [0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+ private static readonly int[][] AbyssNamedOrders=[
+  [0,1,2,3],[1,0,2,3],[0,1,3,2],[1,0,3,2],
+  [2,3,0,1],[2,3,1,0],[3,2,0,1],[3,2,1,0]];
+ private void PlaceAbyssEncounters(Random random)
+ {
+  SoryunEncounterCode=AbyssSoryun;
+  uint[] bosses=[AbyssSoryun,Rules.Named[0],Rules.Named[1]];
+  uint[] named=[Rules.Beasts[0],Rules.Beasts[1],Rules.Imposters[0],Rules.Imposters[1]];
+  var center=AbyssBossOrders[random.Next(AbyssBossOrders.Length)];
+  var sides=AbyssNamedOrders[random.Next(AbyssNamedOrders.Length)];
+  for(int i=0;i<center.Length;i++)
+   Place(i+1,1,bosses[center[i]],center[i]==0 ? 4 : 1);
+  for(int i=0;i<sides.Length;i++)
+   Place(i%2==0 ? 1 : 3,i<2 ? 0 : 2,named[sides[i]],sides[i]<2 ? 3 : 2);
+
+  void Place(int x,int y,uint code,int kind)
+  {
+   var cell=Cells.Values.Single(c=>c.X==x && c.Y==y);
+   cell.Kind=(byte)kind;
+   cell.Code=code;
+   cell.Actor=checked((ushort)(402+Packets.BaseRoomMonsters(cell.Map).Length));
   }
  }
  public int Floor(uint map){var cell=Cells[map];return cell.Y<3?(cell.X<5?1:2):cell.X<5?3:4;}

@@ -25,6 +25,7 @@ public static partial class GiftCatalog
             FestivalTradeGoods.AddJoustBoxes(result);
             SummerFruit.AddBoxes(result);
             GoldenDust.Add(result);
+            result.TryAdd(10014910,LegacyDrawingBox);
             // 圣域降临 Lv105史诗武器自选礼盒: the frozen extraction has
             // both nested weapon boxes (490026350/351) but not this outer
             // box, so opening it was rejected as an unknown gift. Its
@@ -35,6 +36,7 @@ public static partial class GiftCatalog
                 "[stackable]\n490026350 1 490026351 1 \n[/stackable]\n\n"+
                 "[/booster select category]\n");
         }
+        if(name=="equipment-kinds")FixedPackageAvatars.RestoreKinds(result);
         foreach(var entry in name=="equipment-kinds" ? ModCatalog.Data.Kinds : ModCatalog.Data.Gifts)
             result.TryAdd(entry.Key,entry.Value);
         return result;
@@ -127,6 +129,11 @@ public static partial class GiftCatalog
         SealCatalog.AutoOpen(id) && Definitions.Value.TryGetValue(id,out var text) &&
         Section(text,"random option unseal")=="1";
     public static bool Contains(long id)=>Definitions.Value.ContainsKey(id);
+    [Flags]
+    internal enum ChoiceRule
+    {
+        None=0,NoDisassembly=1,NoEpicExchange=2,NoAssault=4,Attributes=8,DelayOneSecond=16,PerfectGrade=32
+    }
     // 禮盒/stackable 定義的 [rarity]，供自動拾取判材料品級；無定義回 -1。
     private static readonly Lazy<Dictionary<long,int>> DefinitionRarities=new(() =>
     {

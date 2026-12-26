@@ -4,6 +4,13 @@ namespace FreshRoot;
 // permissions, settlement, reward periods and limits belong to FIX-0024.
 internal static partial class GuildCN
 {
+    // MOD-0008. Keep real clears intact when the collection MOD is off.
+    // A solo win satisfies this gate, never any other gate or a second payout.
+    static partial void SoloPurification(Gate gate,int soloWins,ref int effective)
+    {
+        if(soloWins>0 && ModCatalog.CollectionEnabled)
+            effective=System.Math.Max(effective,gate.Need);
+    }
     static partial void SoloRules(ref int level,ref int fame,ref int bonus)
     {
         level=10;

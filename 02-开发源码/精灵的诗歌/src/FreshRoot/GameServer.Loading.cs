@@ -44,10 +44,54 @@ internal sealed class RoomLoadTiming
 public sealed partial class GameServer
 {
     // 只合并 TCP 写操作，帧头、消息序号和内容仍各自独立。
-    private sealed class EntryProfile(GameSession session) : MemoryStream(16384)
+    private sealed class EntryProfile(GameSession session, int capacity=16384, int count=40) : MemoryStream(capacity)
     {
         internal readonly GameSession Session = session;
-        internal readonly List<(ushort Op, int Size, string Tag, ushort Seq)> Events = new(40);
+        internal readonly List<(ushort Op, int Size, string Tag, ushort Seq)> Events = new(count);
+    }
+
+    // 限定为单机无队伍的连续普通通知。沿用首房的逐帧编码、发送锁和逐条日志格式。
+    // 不跨条件分支、应答、状态落账或切换阶段打包。
+    private static bool CanGroupLocalNotices(Stream stream, GameSession s) =>
+        s.IsLoopback && stream is NetworkStream && s.PartyId==0 && s.SpecialRunKind==0;
+
+    private async Task SendLocalNoticesAsync(Stream stream, GameSession s,
+        params (ushort Op, byte[] Body, string Tag)[] notices)
+    {
+        if (!CanGroupLocalNotices(stream,s))
+        {
+            foreach (var item in notices)
+                await SendAsync(stream,s,0,item.Op,item.Body,item.Tag);
+            return;
+        }
+        int capacity=0;
+        foreach (var item in notices) capacity=checked(capacity+item.Body.Length+32);
+        using var batch=new EntryProfile(s,capacity,notices.Length);
+        await s.SendLock.WaitAsync();
+        try
+        {
+            foreach (var item in notices)
+                await SendAsync(batch,s,0,item.Op,item.Body,item.Tag);
+            _log.LogDungeonProfile(batch.Events);
+            await stream.WriteAsync(batch.GetBuffer().AsMemory(0,checked((int)batch.Length)));
+        }
+        finally { s.SendLock.Release(); }
+    }
+
+    private async Task SendTitlePagesAsync(Stream stream, GameSession s)
+    {
+        if (!CanGroupLocalNotices(stream,s))
+        {
+            for (int tab=0;tab<5;tab++)
+                await SendAsync(stream,s,0,344,Packets.TitleShelf344(s.Selected,tab),$"select-344-{tab}");
+            return;
+        }
+        // CharRow 是不可变记录。先构造本次五页，再一次取得发送锁，页码与条目各自保留。
+        var pages=new Packets.TitlePages(s.Selected);
+        var frames=new (ushort Op,byte[] Body,string Tag)[5];
+        for (int tab=0;tab<frames.Length;tab++)
+            frames[tab]=(344,pages.Page(tab),$"select-344-{tab}");
+        await SendLocalNoticesAsync(stream,s,frames);
     }
 
     private async Task<int> SendEntryProfileAsync(Stream stream, GameSession s)

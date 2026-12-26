@@ -37,6 +37,10 @@ public sealed partial class CosmoFiendWarRun
     public readonly HashSet<uint> Cleared = new();
     public readonly Dictionary<uint, byte> Symbols = new();
     public int CoinsUsed;
+    // Only the ordinary solo raid has explicit per-map caps (4 or 8).
+    // Returning to an unfinished map restores its own usage, never the other side's.
+    private readonly Dictionary<uint,int> _soloCoinsByDungeon=new();
+    private uint _soloCoinDungeon;
 
     public int GuideType { get; }
     public uint FinalDungeon { get; private set; }
@@ -144,7 +148,14 @@ public sealed partial class CosmoFiendWarRun
         }
         if (!entered.TryGetValue(character,out var old) || old.Id!=id)
             entered[character]=(id,Areas.TryGetValue(id,out var area) ? now.AddSeconds(area.Seconds) : ExpiresAt);
-        return Inside(id,character,now);
+        if (!Inside(id,character,now)) return false;
+        if (IsRaidMap(id) && SoloPlanets && Admission.Members[0].Id==character && _soloCoinDungeon!=id)
+        {
+            if (_soloCoinDungeon!=0) _soloCoinsByDungeon[_soloCoinDungeon]=CoinsUsed;
+            CoinsUsed=_soloCoinsByDungeon.GetValueOrDefault(id);
+            _soloCoinDungeon=id;
+        }
+        return true;
     }
     // FIX-0011 7004. fiendwar_kr/fiendwar.etc: the attack starts at
     // 14/16/18. The three routes warn the base 5s before the last move.

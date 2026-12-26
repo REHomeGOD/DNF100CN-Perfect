@@ -26,7 +26,7 @@ public sealed partial class CharStore
         var personal=new PersonalBoxes(CollectBoxCN.Default,[]);
         try
         {
-            using var doc=JsonDocument.Parse(row.StateJson);
+            var doc=ReadState(row.StateJson);
             if (doc.RootElement.TryGetProperty(CollectKey,out var data))
                 personal=data.Deserialize<PersonalBoxes>();
         }
@@ -48,8 +48,8 @@ public sealed partial class CharStore
     {
         lock (_gate)
         {
-            var current=_file.Characters.Find(c=>c.Id==row.Id && c.AccountId==row.AccountId);
-            return current==null ? null : ReadCollectBoxes(current);
+            int at=IndexOfRosterRowLocked(row.Id,row.AccountId);
+            return at<0 ? null : ReadCollectBoxes(_file.Characters[at]);
         }
     }
 
@@ -68,7 +68,7 @@ public sealed partial class CharStore
         if (PostgresUp || !CollectBoxCN.Valid(group) || op is not (1015 or 1016 or 1017)) return null;
         lock (_gate)
         {
-            int at=_file.Characters.FindIndex(c=>c.Id==expected.Id && c.AccountId==expected.AccountId);
+            int at=IndexOfRosterRowLocked(expected.Id,expected.AccountId);
             if (at<0 || _file.Characters[at]!=expected || ReadCollectBoxes(expected) is not {} current)
                 return null;
             if (op==1015 && group==current.Selected) return new(expected,current);

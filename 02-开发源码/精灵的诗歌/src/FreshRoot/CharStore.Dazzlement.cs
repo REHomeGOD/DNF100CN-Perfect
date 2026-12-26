@@ -50,8 +50,9 @@ internal static partial class DazzlementCN
                 Tasks.Add(id);
         }
     }
-    internal static Record Read(CharRow row) =>
-        JsonNode.Parse(row.StateJson)?["tower_dazzlement"]?.Deserialize<Record>() ?? new();
+    internal static Record Read(CharRow row) => ReadRecord(JsonNode.Parse(row.StateJson));
+    internal static Record ReadRecord(JsonNode? root) =>
+        root?["tower_dazzlement"]?.Deserialize<Record>() ?? new();
 
 }
 

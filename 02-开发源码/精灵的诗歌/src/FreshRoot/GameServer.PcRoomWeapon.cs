@@ -107,10 +107,10 @@ public sealed partial class GameServer
             else reason="请选择一把网吧武器";
         }
         if(saved!=null)ApplyTicketRow(s,saved);
-        // N13 全量刷新旧穿戴槽与背包。A485 成功时无额外删除项，勿将复用格再次清空。
+        // N14 刷新旧穿戴槽，N13 刷新背包。A485 不再次清空复用格。
         if(player && s.Phase=="Town" && s.Selected is {} current)
         {
-            await SendAsync(stream,s,0,13,Packets.WornSnapshot13(current),"pc-weapon-worn13");
+            await SendAsync(stream,s,0,14,Packets.WornSnapshot14(current),"pc-weapon-worn14");
             await SendAsync(stream,s,0,13,Packets.ItemMain13Town((uint)Math.Max(0,CharStore.GetGold(current)),
                 CharStore.GetInventory(current),CharStore.GetExpansionExtraSlots(current),CharStore.GetUnsealed(current),
                 CharStore.GetDurability(current)),"pc-weapon-bag13");

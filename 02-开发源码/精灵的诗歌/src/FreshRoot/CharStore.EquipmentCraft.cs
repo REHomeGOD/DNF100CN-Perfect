@@ -44,7 +44,7 @@ public sealed partial class CharStore {
 
  // Keep other items' metadata intact. On destruction remove only the actual
  // bag or worn instance, including pre-migration durability and seal records.
- private CharRow SaveUpgrade(CharRow row, JsonObject root, CraftBag inv, int key,
+ private CharRow SaveUpgrade(CharRow row, JsonObject root, CraftBag inv, DateTimeOffset started, int key,
      CraftState next, bool destroyed = false, int cost = 0, bool creditTitle = false, int passType = -1)
  {
   var equipment = GetEquipment(row).ToList();
@@ -136,7 +136,7 @@ public sealed partial class CharStore {
                                  : draw switch{<40=>3,<70=>4,<90=>5,_=>6};
    next=next with{Upgrade=grade};
   }
-  var row=SaveUpgrade(expected,root,inv,targetSlot,next);
+  var row=SaveUpgrade(expected,root,inv,DateTimeOffset.UtcNow,targetSlot,next);
   return row==null?null:new(row,bookSlot,inv.Where(i=>i.Slot==bookSlot).Sum(i=>i.Count),targetSlot,next);
  }
 
@@ -158,7 +158,7 @@ public sealed partial class CharStore {
      count<=0 || !ConsumeCraft(inv,materialSlot,material.ItemId,count))return null;
   // The removal scroll destroys the aura. A purifying book exposes its underlying type.
   var next=remove ? old with{Type=0,Value=0} : old with{Type=old.Type&127};
-  var row=SaveUpgrade(expected,root,inv,targetSlot,next);
+  var row=SaveUpgrade(expected,root,inv,DateTimeOffset.UtcNow,targetSlot,next);
   return row==null?null:new(row,materialSlot,inv.Where(i=>i.Slot==materialSlot).Sum(i=>i.Count),targetSlot,next);
  }
 
@@ -201,7 +201,7 @@ public sealed partial class CharStore {
   var next=success ? old with {Upgrade=ticket.Target,
       Reinforce11=ticket.Target>=11?0:old.Reinforce11,
       Reinforce12=ticket.Target>=12?0:old.Reinforce12} : old;
-  var saved=SaveUpgrade(expected,root,inv,key,next);
+  var saved=SaveUpgrade(expected,root,inv,DateTimeOffset.UtcNow,key,next);
   if (saved==null) return null;
   return new(saved,ticketSlot,source.Count-1,targetSlot,next,(byte)old.Upgrade,success?(byte)0:(byte)1,new());
  }
@@ -332,7 +332,7 @@ public sealed partial class CharStore {
   }
   var next=old with{Upgrade=nextLevel};
   bool credit=!ticketUse && result==0 && nextLevel>=10 && nextLevel>old.Upgrade && rarity is 2 or 3 or 4 or 6 or 7;
-  var saved=SaveUpgrade(expected,root,inv,key,next,destroyed,gold,credit,passType:ticketUse ? -1 : 38);
+  var saved=SaveUpgrade(expected,root,inv,DateTimeOffset.UtcNow,key,next,destroyed,gold,credit,passType:ticketUse ? -1 : 38);
   if(saved==null)return null;
   long remaining=inv.Where(i=>i.Slot==materialSlot && i.ItemId==material.ItemId).Sum(i=>i.Count);
   return new(saved,materialSlot,remaining,targetSlot,next,(byte)old.Upgrade,result,returns);

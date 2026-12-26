@@ -16,12 +16,7 @@ public sealed record PetItem(int Slot, uint Item, uint Serial, string Name = "",
 
 public static class PetInventory
 {
-    public static List<PetItem> Read(CharRow row)
-    {
-        using var doc = JsonDocument.Parse(row.StateJson);
-        return doc.RootElement.TryGetProperty("pet_inventory", out var pets)
-            ? JsonSerializer.Deserialize<List<PetItem>>(pets.GetRawText()) ?? new() : new();
-    }
+    public static List<PetItem> Read(CharRow row) => CharStore.ReadPetItems(row);
     public static bool IsCreatureSlot(int slot) => (slot >= 0 && slot <= 159) || slot == 1000 || slot == 1001;
     public static bool IsArtifactSlot(int slot) => slot >= 160 && slot <= 215;
     public static bool IsFoodSlot(int slot) => slot >= 216 && slot <= 271;
@@ -42,9 +37,13 @@ public static class PetInventory
         if(IsCreatureSlot(p.Slot)) { BitConverter.GetBytes(-1).CopyTo(b,22); BitConverter.GetBytes(p.EnchantCard).CopyTo(b,14); b[18]=p.EnchantStage; }
         return b;
     }
-    public static byte[] Actor(byte[] packet, CharRow row)
+    public static byte[] Actor(byte[] packet, CharRow row, IReadOnlyList<PetItem>? captured=null)
     {
-        var pets=Read(row);var p=pets.SingleOrDefault(p=>p.Slot==1000);var skin=pets.SingleOrDefault(p=>p.Slot==1001);if(p==null&&skin==null)return packet;
+        var pets=captured??Read(row);
+        var p=pets.SingleOrDefault(p=>p.Slot==1000);
+        var skin=pets.SingleOrDefault(p=>p.Slot==1001);
+        var artifacts=pets.Where(p=>PetArtifacts.Worn(p.Slot)).OrderBy(p=>p.Slot).ToArray();
+        if(p==null && skin==null && artifacts.Length==0) return packet;
         // DIAG fix-seal-actor: walk rows by content, not fixed lengths.
         // Avatar rows (actorSlot<=11: slots 0-10 + title 24->11) are 123B, no unseal segment.
         // Equipment rows (actorSlot>=12: weapon 11->12, armor 12-17->13-18) carry the
@@ -61,13 +60,38 @@ public static class PetInventory
             else {int extra=packet[offset+35]*4;int n=packet[offset+38+extra];rowLen=115+extra+(n>0?3*n+2:0);}
             offset+=rowLen;
         }
-        var records=new List<byte>();if(p!=null)records.AddRange(ActorRow(p,26));if(skin!=null)records.AddRange(ActorRow(skin,33));
-        var result=new byte[packet.Length+records.Count];packet.AsSpan(0,offset).CopyTo(result);records.ToArray().CopyTo(result,offset);packet.AsSpan(offset).CopyTo(result.AsSpan(offset+records.Count));result[133]+=(byte)(records.Count/119);return result;
+        // N14 updates an existing actor slot. N2 must first create the artifact object.
+        // Only creatures carry the extra 4-byte field before the option count.
+        var records=new List<byte>();
+        if(p!=null) records.AddRange(ActorRow(p,26));
+        foreach(var part in artifacts)
+        {
+            byte[] item=S100LogBytes.TownUserInfo549.AsSpan(249,115).ToArray();
+            item[0]=checked((byte)(part.Slot-1000));
+            BitConverter.GetBytes(part.Item).CopyTo(item,1);
+            BitConverter.GetBytes(1u).CopyTo(item,5);
+            item[10]=item[11]=0;
+            records.AddRange(item);
+        }
+        if(skin!=null) records.AddRange(ActorRow(skin,33));
+        var result=new byte[packet.Length+records.Count];
+        packet.AsSpan(0,offset).CopyTo(result);
+        records.CopyTo(result,offset);
+        packet.AsSpan(offset).CopyTo(result.AsSpan(offset+records.Count));
+        result[133]=checked((byte)(packet[133]+artifacts.Length+(p==null?0:1)+(skin==null?0:1)));
+        return result;
     }
     public static byte[] ActorRow(PetItem pet,byte slot){
         // Native fields contain length-prefixed late blocks. Padding with 119 zero
         // bytes changes where the native reader finds the next equipment row.
-        var row=Convert.FromHexString("1abba1e617020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000040000000000000008000000000000000000000000050000000000000000010000000001000000000100000000000000000400000000000000050000000000000000");row[0]=slot;BitConverter.GetBytes(pet.EnchantCard).CopyTo(row,13);row[17]=pet.EnchantStage;BitConverter.GetBytes(pet.Item).CopyTo(row,1);BitConverter.GetBytes(pet.Serial).CopyTo(row,5);BitConverter.GetBytes(uint.MaxValue).CopyTo(row,30);return row;
+        var row=Convert.FromHexString("1abba1e617020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000040000000000000008000000000000000000000000050000000000000000010000000001000000000100000000000000000400000000000000050000000000000000");
+        row[0]=slot;
+        BitConverter.GetBytes(pet.Item).CopyTo(row,1);
+        BitConverter.GetBytes(pet.Serial).CopyTo(row,5);
+        BitConverter.GetBytes(pet.EnchantCard).CopyTo(row,22);
+        row[26]=pet.EnchantStage;
+        BitConverter.GetBytes(uint.MaxValue).CopyTo(row,30);
+        return row;
     }
 
     public static byte[] Scene(byte[] packet,CharRow row)
@@ -104,9 +128,9 @@ public static class PetInventory
     {
         using var ms=new MemoryStream();
         using var w=new BinaryWriter(ms);
-        var artifacts=pets.Where(p=>PetArtifacts.Worn(p.Slot)).OrderBy(p=>p.Slot).ToArray();
         w.Write((byte)3);
-        w.Write((ushort)((skinUnlocked?2:1)+artifacts.Length));
+        // Update all three artifact positions, even when the last item was removed.
+        w.Write((ushort)5);
         void WritePet(int key,ushort position)
         {
             var item=pets.SingleOrDefault(p=>p.Slot==key);
@@ -120,8 +144,8 @@ public static class PetInventory
             }
         }
         WritePet(1000,26);
-        foreach (var item in artifacts) w.Write(Core(item,item.Slot-1000));
-        if (skinUnlocked) WritePet(1001,33);
+        for(ushort slot=27;slot<=29;slot++) WritePet(1000+slot,slot);
+        WritePet(skinUnlocked?1001:-1,33);
         return ms.ToArray();
     }
 }
@@ -133,12 +157,7 @@ public sealed partial class GameServer
         if(s.Selected==null)return;var pets=PetInventory.Read(s.Selected);
         await SendAsync(stream,s,0,105,PetInventory.Details(pets),"pet-details");
         await SendAsync(stream,s,0,13,PetInventory.Bag(pets),"pet-bag");
-        await SendAsync(stream,s,0,13,Packets.WornSnapshot13(s.Selected),"equipment-pet-worn13");
-        // Reconcile the native item cache through its equipment update path too.
-        // Actor appearance alone does not establish the equipped inventory item.
-        var weapon=CharStore.GetEquipment(s.Selected).FirstOrDefault(e=>e.EquipSlot==11);
-        await SendAsync(stream,s,0,14,Packets.WornUpdate14(12,11,weapon.ItemId,
-            CharStore.GetUnsealed(s.Selected),CharStore.GetDurability(s.Selected)),"weapon-worn14-reconcile");
+        await SendAsync(stream,s,0,14,PetInventory.Worn(pets,(CharStore.GetEquipSlotStat(s.Selected)&32)!=0),"pet-worn14");
     }
     private async System.Threading.Tasks.Task SendPetQuestsAsync(Stream stream, GameSession s)
     {
@@ -170,6 +189,14 @@ public sealed partial class GameServer
 
 public sealed partial class CharStore
 {
+    // Reuse the immutable JSON only. Every caller gets its own mutable list.
+    internal static List<PetItem> ReadPetItems(CharRow row)
+    {
+        var root = ReadState(row.StateJson).RootElement;
+        return root.TryGetProperty("pet_inventory", out var pets)
+            ? pets.Deserialize<List<PetItem>>() ?? new() : new();
+    }
+
     internal sealed record PetMove(CharRow Row, uint Item, ushort Destination);
     internal PetMove MovePet(CharRow row, byte src, ushort from, uint srcCode,
         byte dst, ushort to, uint dstCode, uint count)

@@ -22,7 +22,7 @@ public sealed partial class CharStore
         if (row == null || string.IsNullOrWhiteSpace(row.StateJson)) return result;
         try
         {
-            using var doc = JsonDocument.Parse(row.StateJson);
+            var doc = ReadState(row.StateJson);
             if (!doc.RootElement.TryGetProperty("change_ability", out var obj) || obj.ValueKind != JsonValueKind.Object)
                 return result;
             foreach (var prop in obj.EnumerateObject())
@@ -119,6 +119,7 @@ public sealed partial class CharStore
         uint option,int gold,long material=0,int count=0,int exactSlot=-1,
         PurgatoryTarget? source=null)
     {
+        var started=DateTimeOffset.UtcNow;
         int balance=GetGold(expected);
         if (gold<0 || balance<gold || option!=0 && !target.Rule.Valid(option) ||
             PurgatoryItem(expected,target.List,target.Slot)!=target) return null;
@@ -144,7 +145,7 @@ public sealed partial class CharStore
             }
             if (need!=0) return null;
             state=WriteReceivedItems(expected,root.ToJsonString(),inv);
-            if (state==null) return null;
+            if (state==null || CrossedBagExpiry(expected,started,inv)) return null;
         }
         if (gold!=0) state=WithGold(state,balance-gold);
         if (source!=null) state=WithoutChangeAbility(state,source.Key);
@@ -195,7 +196,7 @@ public sealed partial class GameServer
             return;
         }
         if (!PurgatoryTown(s) || body.Length!=11 || body[0]!=3 ||
-            BitConverter.ToUInt32(body,7)>1 ||
+            BitConverter.ToUInt32(body,7)>1 || GoodsReplay(s,s.Selected.Id,1854,body) ||
             CharStore.PurgatoryItem(s.Selected,body[0],BitConverter.ToUInt16(body,1)) is not {} target ||
             target.Item!=BitConverter.ToUInt32(body,3) || !CharStore.HasPurgatorySet(s.Selected))
         {
@@ -213,6 +214,8 @@ public sealed partial class GameServer
             await SendPurgatoryError(stream,s,1854);
             return;
         }
+        // A preview already paid the fee. A retransmission must not replace it or charge again.
+        GoodsReplay(s,before.Id,1854,body,true);
         ApplyTicketRow(s,saved);
         s.PendingChangeAbility=master ? null : (saved,target,option);
         var ack=new List<byte>{1};

@@ -11687,6 +11687,12 @@ public static partial class Packets
 
     public const byte NpcShopExplained = 19;
 
+    public static byte[] WornSnapshot14(CharRow row) =>
+        WornPositions14(row,[12,13,14,15,16,17,18,19,20,21,22,23,24,25,32]);
+
+    public static byte[] WornUpdate14(int actorSlot, int equipSlot, long itemId, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed, Dictionary<int, int>? durability, CharRow? owner)
+        => WornUpdate14(actorSlot, equipSlot, itemId, unsealed, durability, ((int Period, long PurchasedAt, int Ability)?)null);
+
     internal static byte[] WornPositions14(CharRow row, ReadOnlySpan<int> actors)
     {
         var equipment = CharStore.EquipmentForClient(row);
@@ -11910,7 +11916,8 @@ public static partial class Packets
 	// Babylon is an APC (wire type 5) in the normal Ghent defense finale.
 	// The same APC is an ordinary enemy at two other quest placements.
 	internal static bool RoomBossPlacement(uint map,ushort actor,uint code,byte type) =>
-		type==3 || (map==21314 && actor==494 && code==10409 && type==5) ||
+		type==3 || HeavenTrialRoutes.PubBoss(map,actor,code,type) ||
+        (map==21314 && actor==494 && code==10409 && type==5) ||
         (map==450106 && code==1250 && type==5);
 
 	// Find the boss tile of the selected dungeon for the minimap.

@@ -25,8 +25,9 @@ public sealed partial class CharStore
     // Ozma (kind 8): ozma_daily (daily entry 1, wiki) / ozma_weekly (weekly
     // clear 2, ozma.etc WEEKLY CLEAR COUNT). Entry cost is an item
     // (490021188 x1), not fatigue, so Ozma does not use PlanSpecialRun.
-    // Prey (kind 9): prey_daily (daily entry 1) / prey_weekly (weekly
-    // entry 2, 17173). Entry cost is an item (10308560 x1), not fatigue.
+    // Prey (kind 9): one daily admission, two weekly clears shared by
+    // raid and guide (etc/raid/prey/prey.etc, WEEKLY CLEAR COUNT).
+    // Keep the existing keys; failed admissions leave weekly clears intact.
     // The four raids use the existing Saturday 06:00 (prey_week), NOT the shared Thursday
     // week key — see CharStore.PreyEntry.cs.
     // Exile: 1 daily / 2 weekly entries. A weekly boss drop and a weekly
@@ -75,6 +76,15 @@ public sealed partial class CharStore
     private static string NormalizeDungeonCountsState(string state, DateTimeOffset now, out DungeonCounts counts)
     {
         var root = JsonNode.Parse(state)!.AsObject();
+        counts = ReadDungeonCounts(root, now, out bool changed, normalize: true);
+        return changed ? root.ToJsonString() : state;
+    }
+
+    // Only the weekly display may skip normalization on its shared local tree.
+    // Admission checks must retain the full normalization and serialization path.
+    private static DungeonCounts ReadDungeonCounts(JsonObject root, DateTimeOffset now,
+        out bool changed, bool normalize)
+    {
         string day = DungeonCountsDay(now);
         string week = DungeonCountsWeek(now);
         string preyWeek = PreyWeek(now);
@@ -108,7 +118,7 @@ public sealed partial class CharStore
         int siroccoRaidWeekly = ReadCount(root, "sirocco_raid_weekly");
         int cosmoFiendDaily = ReadCount(root, "cosmofiend_daily");
         int cosmoFiendWeekly = ReadCount(root, "cosmofiend_weekly");
-        bool changed = false;
+        changed = false;
         if (!string.Equals(prevDay, day, StringComparison.Ordinal))
         {
             oculusDaily = 0; oculusAbyssReward = 0; fiendDaily = 0; ozmaDaily = 0; preyDaily = 0; exileDaily = 0; blackCrowDaily = 0; blackCrowFinal = 0; blackCrowDaily522 = 0; blackCrowDaily523 = 0; blackCrowDaily524 = 0; blackCrowDaily525 = 0; siroccoRaidDaily = 0; cosmoFiendDaily = 0; changed = true;
@@ -132,11 +142,11 @@ public sealed partial class CharStore
             hard.TryGetValue<string>(out var stamp) && stamp==prevWeek && stamp!=preyWeek &&
             (prevPreyWeek==preyWeek || string.IsNullOrEmpty(prevPreyWeek) && prevWeek==week))
         {
-            root["sirocco_hard_clear_week"]=preyWeek;
+            if (normalize) root["sirocco_hard_clear_week"]=preyWeek;
             changed=true;
         }
-        counts = new DungeonCounts(oculusDaily, oculusWeekly, oculusReward, fiendDaily, fiendWeekly, oculusAbyssReward, ozmaDaily, ozmaWeekly, preyDaily, preyWeekly, exileDaily, exileWeekly, exileBossReward, blackCrowWeekly, blackCrowReward, blackCrowFinal, blackCrowDaily522, blackCrowDaily523, blackCrowDaily524, blackCrowDaily525, blackCrowDaily, siroccoRaidDaily, siroccoRaidWeekly, cosmoFiendDaily, cosmoFiendWeekly, exileCard);
-        if (!changed) return state;
+        var counts = new DungeonCounts(oculusDaily, oculusWeekly, oculusReward, fiendDaily, fiendWeekly, oculusAbyssReward, ozmaDaily, ozmaWeekly, preyDaily, preyWeekly, exileDaily, exileWeekly, exileBossReward, blackCrowWeekly, blackCrowReward, blackCrowFinal, blackCrowDaily522, blackCrowDaily523, blackCrowDaily524, blackCrowDaily525, blackCrowDaily, siroccoRaidDaily, siroccoRaidWeekly, cosmoFiendDaily, cosmoFiendWeekly, exileCard);
+        if (!changed || !normalize) return counts;
         root["dungeon_counts_day"] = day;
         root["dungeon_counts_week"] = week;
         root["prey_week"] = preyWeek;
@@ -166,7 +176,7 @@ public sealed partial class CharStore
         root["sirocco_raid_weekly"] = siroccoRaidWeekly;
         root["cosmofiend_daily"] = cosmoFiendDaily;
         root["cosmofiend_weekly"] = cosmoFiendWeekly;
-        return root.ToJsonString();
+        return counts;
     }
 
     // Effective counts for display (day/week reset applied in memory; not committed).
@@ -249,28 +259,38 @@ public sealed partial class CharStore
         return true;
     }
 
+    // A Chester daily visit can occur between a disconnected operation
+    // and its voucher, or between that voucher and the same-day retry.
+    // Only the charged operation owns the existing prepaid/debit fields.
+    private const string CrowDailyEntry="blackcrow_daily_entry_";
+    private const string CrowWeeklyEntry="blackcrow_entry_";
+    private static string CrowEntryPrefix(uint dungeon) =>
+        BlackCrowRun.IsDailyDungeon(dungeon) ? CrowDailyEntry : CrowWeeklyEntry;
+
     internal static bool CrowPaid(CharRow? row,BlackCrowRun run,bool open=false)
     {
         if(row==null || run==null || run.StartedAt==default)return false;
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
-        return root["blackcrow_entry_id"] is JsonValue id && id.TryGetValue<long>(out long stamp) &&
-            stamp==run.StartedAt.UtcTicks && ReadCount(root,"blackcrow_entry_map")==run.EntryDungeon &&
-            ReadCount(root,"blackcrow_entry_difficulty")==run.Difficulty &&
-            (!open || root["blackcrow_entry_day"]!=null && root["blackcrow_entry_week"]!=null &&
-             ReadCount(root,"blackcrow_entry_fatigue")==(BlackCrowRun.IsChargedDungeon(run.EntryDungeon)?BlackCrowRun.FatigueCost:1));
+        string prefix=CrowEntryPrefix(run.EntryDungeon);
+        return root[prefix+"id"] is JsonValue id && id.TryGetValue<long>(out long stamp) &&
+            stamp==run.StartedAt.UtcTicks && ReadCount(root,prefix+"map")==run.EntryDungeon &&
+            ReadCount(root,prefix+"difficulty")==run.Difficulty &&
+            (!open || root[prefix+"day"]!=null && root[prefix+"week"]!=null &&
+             ReadCount(root,prefix+"fatigue")==(BlackCrowRun.IsChargedDungeon(run.EntryDungeon)?BlackCrowRun.FatigueCost:1));
     }
 
-    private static void CloseCrowEntry(JsonObject root)
+    private static void CloseCrowEntry(JsonObject root,string prefix)
     {
-        root.Remove("blackcrow_entry_day");
-        root.Remove("blackcrow_entry_week");
-        root.Remove("blackcrow_entry_fatigue");
-        root.Remove("blackcrow_entry_unlimited"); root.Remove("blackcrow_entry_debit");
+        root.Remove(prefix+"day");
+        root.Remove(prefix+"week");
+        root.Remove(prefix+"fatigue");
+        root.Remove(prefix+"unlimited"); root.Remove(prefix+"debit");
+        root.Remove(prefix+"prepaid");
     }
 
     private static bool PlanCrowBonus(JsonObject root,DungeonCounts c,uint dungeon)
     {
-        CloseCrowEntry(root);
+        CloseCrowEntry(root,CrowEntryPrefix(dungeon));
         if(BlackCrowRun.IsDailyDungeon(dungeon))
         {
             string key="blackcrow_daily_"+(dungeon-100000000u);

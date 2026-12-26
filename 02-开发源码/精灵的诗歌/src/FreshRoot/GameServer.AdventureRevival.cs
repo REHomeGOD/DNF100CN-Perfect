@@ -14,14 +14,22 @@ public sealed partial class GameServer
         if (GriefTowerCN.Handles(s.DungeonId)) return false;
         if (RubyFloor03.Managed(s.DungeonId)) return false;
         if (NeoDimensionCN.Dungeon(s.DungeonId) && s.Neo is not {Coins:<8}) return false;
-        if (s.SpecialRunKind == 6 && s.Oculus != null && s.Oculus.CoinsUsed >= s.Oculus.CoinLimit) return false;
-        if (s.SiroccoChallenge != null && SiroccoChallengeDungeons.IsChallengeDungeon(s.DungeonId) &&
-            s.SiroccoChallenge.CoinsUsed >= SiroccoChallengeDungeons.CoinLimit) return false;
+        var now = DateTimeOffset.UtcNow;
+        if (s.SpecialRunKind == 5 && (s.Evildom is not {} war || !war.CanEnter(s.DungeonId,now) ||
+            (war.CoinLimit is int limit && war.CoinsUsed>=limit))) return false;
+        if (s.SpecialRunKind == 6 && (s.Oculus is not {} eye || eye.Completed || eye.Expired(now) ||
+            eye.Rules.Dungeon!=s.DungeonId || eye.CoinsUsed>=eye.CoinLimit)) return false;
+        if (s.SpecialRunKind == 7 && (s.Exile is not {} exile || exile.Phase!=ExileRun.PhaseActive ||
+            exile.ActiveDungeon!=s.DungeonId || !exile.BattleInTime(now) || exile.CoinsUsed>=exile.CoinLimit)) return false;
+        if (SiroccoChallengeDungeons.IsChallengeDungeon(s.DungeonId) &&
+            (s.SiroccoChallenge is not {} conquest || conquest.CurrentDungeon!=s.DungeonId ||
+             conquest.CharId!=s.Selected?.Id || conquest.Expired(now) ||
+             conquest.CoinsUsed>=SiroccoChallengeDungeons.CoinLimit)) return false;
         if (s.SpecialRunKind == 8 && s.Ozma != null && !s.Ozma.AllowRevival(s.DungeonId,s.DungeonEnteredAt)) return false;
-        if (s.SpecialRunKind == 10 && s.Sirocco != null && s.Sirocco.CoinsUsed >= SiroccoDungeons.CoinLimit) return false;
+        if (s.SpecialRunKind == 10 && s.Sirocco != null && s.Sirocco.CoinsUsed >= SiroccoDungeons.CoinLimitFor(s.DungeonId)) return false;
         if (s.SpecialRunKind == 9 && s.Prey != null && s.Prey.CoinsUsed >= s.Prey.CurrentCoinLimit) return false;
         if (s.SpecialRunKind == 12 && s.CosmoFiend != null && s.CosmoFiend.CoinsUsed >= CosmoFiendWarRun.CoinCap(s.DungeonId)) return false;
-        return s.SpecialRunKind != 11 || (s.BlackCrow is {} crow && crow.InTime(DateTimeOffset.UtcNow) &&
+        return s.SpecialRunKind != 11 || (s.BlackCrow is {} crow && crow.InTime(now) &&
             crow.CoinsUsed < crow.CoinLimit);
     }
 
@@ -36,20 +44,24 @@ public sealed partial class GameServer
         try
         {
             if (body.Length == 2 && CurrentPlayer(s) && before == s.Selected && s.Phase == "Dungeon" &&
-                !s.SettlementStarted && HasRevivalAllowance(s))
+                !s.SettlementStarted && !GoodsReplay(s,before.Id,41,body) && HasRevivalAllowance(s))
             {
                 int id = BitConverter.ToUInt16(body);
                 bool other = id != before.Id;
                 party = s.PartyId == 0 ? [s] : SpecialMembers(s);
                 var target = !other ? s : party.FirstOrDefault(member => member.Selected?.Id == id);
+                var reviveAt = DateTimeOffset.UtcNow;
                 if (target != null && CurrentPlayer(target) && target.PlayerDead &&
                     (!other || (!s.PlayerDead && party.Contains(s) && SameActiveParty(s, target))) &&
                     target.Phase == "Dungeon" && !target.SettlementStarted &&
                     s.DungeonId == target.DungeonId && s.MapId == target.MapId &&
                     s.SpecialRunPartyId == target.SpecialRunPartyId && s.SpecialRunKind == target.SpecialRunKind &&
+                    RaidCombatOpen(s,reviveAt) && (!other || RaidCombatOpen(target,reviveAt)) &&
                     (s.MiangRun is {} palace ? palace.Rescue(_store,s,target) :
                         target.MiangRun==null ? _store.SpendRevivalCoin(before,other) : null) is { } paid)
                 {
+                    // A later death is a new rescue, even when the target ID is unchanged.
+                    GoodsReplay(s,before.Id,41,body,true);
                     ApplyTicketRow(s, paid);
                     s.PaidRevivalEntry = s.DungeonEnteredAt;
                     if (s.SoulTournament is { PublicMatch:true } match) ++match.CoinsUsed;
@@ -61,6 +73,8 @@ public sealed partial class GameServer
                     if (target.Ozma is {} ozma && OzmaMember(target,ozma))
                         ozma.SanityCoin(target.Selected!.Id,target.DungeonEnteredAt);
                     rescued = target;
+                    if (s.SpecialRunKind == 5 && s.Evildom is { CoinLimit: not null } war) ++war.CoinsUsed;
+                    if (s.SpecialRunKind == 7 && s.Exile is {} exile) ++exile.CoinsUsed;
                     if (s.SpecialRunKind == 6 && s.Oculus != null) s.Oculus.CoinsUsed++;
                     if (s.SiroccoChallenge != null && SiroccoChallengeDungeons.IsChallengeDungeon(s.DungeonId))
                         s.SiroccoChallenge.CoinsUsed++;

@@ -30,13 +30,13 @@ public sealed partial class CharStore
     // Store the item and all of its per-slot data in the same revision.
     // Only the affected slots change. Preserve the original JSON values,
     // including any fields that a newer save may carry.
-    private static bool TransferEquipmentRecords(JsonObject root, CharRow before, int first, int second)
+    private static bool TransferEquipmentRecords(JsonObject root, CharRow before, int first, int second, bool? secondOccupied = null)
     {
         var bag = GetInventory(before);
         var worn = GetEquipment(before);
         bool HasBag(int slot) => bag.Any(e => e.Slot == slot);
         bool HasWorn(int slot) => worn.Any(e => e.EquipSlot == slot);
-        bool Occupied(int slot) => slot >= 65536 ? HasWorn(slot - 65536) : HasBag(slot);
+        bool Occupied(int slot) => slot == second && secondOccupied.HasValue ? secondOccupied.Value : slot >= 65536 ? HasWorn(slot - 65536) : HasBag(slot);
 
         foreach (string name in new[] { "unsealed", "durability", "equipment_craft", "change_ability" })
         {

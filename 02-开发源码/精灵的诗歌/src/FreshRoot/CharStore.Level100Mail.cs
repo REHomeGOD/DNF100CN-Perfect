@@ -83,7 +83,7 @@ public sealed partial class CharStore
     {
         try
         {
-            using JsonDocument doc = JsonDocument.Parse(row.StateJson);
+            var doc = ReadState(row.StateJson);
             return doc.RootElement.TryGetProperty("level100_highest_mail_sent", out var value) && value.ValueKind == JsonValueKind.True;
         }
         catch

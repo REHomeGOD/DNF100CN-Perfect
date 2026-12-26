@@ -36,6 +36,11 @@ public sealed partial class CharStore
             if(!rules.Gifts.ContainsKey(item) || !rules.StackLimits.TryGetValue(item,out int limit) ||
                 limit!=99 || CashShopCatalog.TryGet(sale,out _) || CashShopCatalog.TryGetAvatar(sale,out _))
                 return null;
+            if(!GiftCatalog.CanBuyCollection(item,row.Job))
+            {
+                reason="所选礼包没有当前职业可穿的完整装扮，请换用适用职业购买";
+                return null;
+            }
             if(!PlaceInBag(row,bag,item,1,out var gain) || gain.Count>limit || LockedInBag(row,gain.Slot))
             {
                 reason="请整理消耗品栏，给整单礼盒留出空间";

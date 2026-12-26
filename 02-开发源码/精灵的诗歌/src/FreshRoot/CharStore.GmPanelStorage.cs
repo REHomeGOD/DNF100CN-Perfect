@@ -16,12 +16,18 @@ public sealed partial class CharStore
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
         var vault=cargo?AccountCargoSnapshot(row.AccountId):new JsonObject();
         var craft=GetCraftState(row);
+        var registrations=SkillSwitchCN.Read(row);
         object[] Items(IEnumerable<(int Slot,long ItemId,long Count)> items,bool bag)=>items.OrderBy(i=>i.Slot).Select(x=>
         {
             var gear=craft.GetValueOrDefault(x.Slot);
-            bool protect=bag&&(x.Slot<3||LockedForCraft(root,x.Slot)||gear is {GrowthUntil:>0} or {PrivilegeLease:>0}||
-                PcRoomRental.IsRental(x.ItemId)||PrivilegeRentals.Contains(x.ItemId));
-            return (object)new{x.Slot,item=x.ItemId,x.Count,protect,canDelete=bag&&!protect&&gear?.Fusion==null,
+            bool protect=bag
+                ? x.Slot<3||LockedForCraft(root,x.Slot)||gear is {GrowthUntil:>0} or {PrivilegeLease:>0}||
+                    PcRoomRental.IsRental(x.ItemId)||PrivilegeRentals.Contains(x.ItemId)
+                : LockedForCraft(root,131072+x.Slot);
+            bool registered=bag&&x.Count==1&&PanelRegistered(registrations,x.Slot,x.ItemId);
+            // 旧材料栏中的金色小晶块仍是角色私有，只有固定仓位计入账号余额。
+            bool accountWide=PanelAccountCube(x.ItemId,bag,x.Slot);
+            return (object)new{x.Slot,item=x.ItemId,x.Count,protect,accountWide,registered,canDelete=bag&&!protect&&gear?.Fusion==null,
                 level=bag?gear?.Upgrade:null};
         }).ToArray();
         return new{bag=Items(GetInventory(row),true),worn=GetEquipment(row).Where(x=>x.ItemId>0).Select(x=>new{slot=x.EquipSlot,item=x.ItemId}),
@@ -104,6 +110,59 @@ public sealed partial class CharStore
         return PanelSave(row,root.ToJsonString(),label,worn?PanelWornMedal:null);
     }
 
+    private static bool PanelAccountCube(long item,bool bag,int slot)
+    {
+        int address=FixedCubeSlot(item);
+        return address>=0&&(!bag||address==slot);
+    }
+
+    private static void CheckPanelCubeScope(JsonElement edit,long item,bool bag,int slot)
+    {
+        if(PanelAccountCube(item,bag,slot)&&
+            (!edit.TryGetProperty("accountWide",out var scope)||scope.ValueKind!=JsonValueKind.True))
+            throw new InvalidDataException("此操作会改变账号共用的晶块或灵魂余额，请刷新后核对。");
+    }
+
+    private static bool PanelRegistered(SkillSwitchCN.Loadout? data,int slot,long item)=>
+        data?.Parts.Any(p=>p.List==0&&p.Slot==slot&&p.Item==item)==true;
+
+    private static void CheckPanelRegistration(CharRow row,JsonElement edit,int slot,long item)
+    {
+        // 存仓和删除都会由普通背包提交清除本件登记。同号另一格不受影响。
+        if(PanelRegistered(SkillSwitchCN.Read(row),slot,item)&&
+           GetInventory(row).Any(x=>x.Slot==slot&&x.ItemId==item&&x.Count==1)&&
+           (!edit.TryGetProperty("registered",out var seen)||seen.ValueKind!=JsonValueKind.True))
+            throw new InvalidDataException("该格装备已登记增益强化，移出后需重新登记。请刷新后核对。");
+    }
+
+    private static int PanelCargoTarget(CharRow current,int size,bool deposit,int source,long item,uint count)
+    {
+        // 仓库的锁键沿用本面板原有的整理口径。取出时仍由共用存取逻辑选择背包目标。
+        var root=JsonNode.Parse(current.StateJson)!.AsObject();
+        bool Locked(int pos)=>LockedForCraft(root,131072+pos);
+        if(!deposit)
+        {
+            if(source>=size||Locked(source))throw new InvalidDataException("仓库来源格已锁定或不可用。");
+            return ushort.MaxValue;
+        }
+        if(!Enumerable.Range(0,size).Any(Locked))return ushort.MaxValue;
+
+        // 有仓库锁时只替代自动选格，仍需原存取逻辑重验数量、归属、期限和空间。
+        var cargo=ReadPersonalCargo(root);
+        if(!SeparateCopies(item))
+        {
+            long remaining=StackCapacity(item)-count;
+            bool dated=SharedStone(item);
+            foreach(var target in cargo)
+                if(target.ItemId==item&&target.Slot>=0&&target.Slot<size&&target.Count<=remaining&&
+                   !Locked(target.Slot)&&(!dated||StoneEnd(root,source)==StoneEnd(root,131072+target.Slot)))
+                    return target.Slot;
+        }
+        var occupied=cargo.Select(x=>x.Slot).ToHashSet();
+        for(int i=0;i<size;i++)if(!occupied.Contains(i)&&!Locked(i))return i;
+        throw new InvalidDataException("仓库没有可用的未锁定格位。");
+    }
+
     private object PanelInventoryWrite(CharRow row,JsonElement edit,bool cargo)
     {
         string action=edit.ActionName();
@@ -113,7 +172,9 @@ public sealed partial class CharStore
             if(action is "unequipMedal" or "deleteMedal")return PanelMedalWrite(row,edit);
             if(action!="delete")throw new InvalidDataException("非法背包操作。");
             int slot=edit.Number("slot",3,65535),id=N("item"),n=N("count");
-            if(GetCraftState(row).GetValueOrDefault(slot) is {GrowthUntil:>0} or {PrivilegeLease:>0}||
+            CheckPanelCubeScope(edit,id,true,slot);
+            CheckPanelRegistration(row,edit,slot,id);
+            if(GetCraftState(row).GetValueOrDefault(slot) is {GrowthUntil:>0} or {PrivilegeLease:>0} or {Fusion:not null}||
                 PcRoomRental.IsRental(id)||PrivilegeRentals.Contains(id)||
                 DeleteBagItems(row,[(0u,slot,(long)id,n)])==null)
                 throw new InvalidDataException("物品有保护、已变化或数量不符，未删除。");
@@ -157,10 +218,13 @@ public sealed partial class CharStore
             bool deposit=edit.GetProperty("deposit").GetBoolean();
             uint count=(uint)N("count");
             int id=N("item");
+            CheckPanelCubeScope(edit,id,deposit,source);
+            if(deposit)CheckPanelRegistration(row,edit,source,id);
             if(deposit&&(GetCraftState(row).GetValueOrDefault(source) is {PrivilegeLease:>0}||PcRoomRental.IsRental(id)||PrivilegeRentals.Contains(id)))
                 throw new InvalidDataException("不能转移租赁物品。");
-            var result=shared?MoveAccountCargo(row,deposit,source,ushort.MaxValue,count,id):
-                MovePersonalCargo(row,deposit,source,ushort.MaxValue,count,id);
+            int target=PanelCargoTarget(shared?AccountCargoVirtual(row,before):row,size,deposit,source,id,count);
+            var result=shared?MoveAccountCargo(row,deposit,source,target,count,id):
+                MovePersonalCargo(row,deposit,source,target,count,id);
             if(result.Row==null)throw new InvalidDataException("物品锁定、不可转移、数量不符或目标空间不足。");
             return new{message=$"已转移 #{id} × {count}，目标格 {result.Slot}。"};
         }
@@ -170,7 +234,8 @@ public sealed partial class CharStore
         var items=GetPersonalCargo(current).OrderBy(x=>x.ItemId).ThenBy(x=>x.Slot).ToArray();
         if(items.Length==0||items.Any(x=>x.Slot<0||x.Slot>=size)||items.Select(x=>x.Slot).Distinct().Count()!=items.Length)
             throw new InvalidDataException("没有可整理的物品。");
-        var fixedSlots=items.Where(i=>LockedForCraft(root,131072+i.Slot)).Select(i=>i.Slot).ToHashSet();
+        // 空锁格同样不能成为整理目的地。
+        var fixedSlots=Enumerable.Range(0,size).Where(i=>LockedForCraft(root,131072+i)).ToHashSet();
         var available=new Queue<int>(Enumerable.Range(0,size).Where(i=>!fixedSlots.Contains(i)));
         var mapping=items.ToDictionary(i=>131072+i.Slot,i=>131072+(fixedSlots.Contains(i.Slot)?i.Slot:available.Dequeue()));
         root["personal_cargo_items"]=new JsonArray(items.Select(i=>(JsonNode)new JsonArray(mapping[131072+i.Slot]-131072,i.ItemId,i.Count)).ToArray());
@@ -186,7 +251,9 @@ public sealed partial class CharStore
     {
         var now=DateTimeOffset.UtcNow;
         var b=_file.Guilds??GuildBook.Empty();
-        return new{own=b.People.GetValueOrDefault(row.Id)?.Guild??0,left=b.People.GetValueOrDefault(row.Id)?.Left??-1,
+        var (today,_,_)=GuildCN.Period(now);
+        var member=b.People.GetValueOrDefault(row.Id);
+        return new{own=member?.Guild??0,left=member is {Guild:0}&&member.Left>=today?member.Left:-1,
             groups=b.Groups.Values.Select(g=>GuildCN.Roll(g,now.ToUnixTimeSeconds())).Select(g=>new{
                 g.Id,g.Name,g.Xp,g.Funds,g.Crystals,g.Tier,g.Promotion,rank=GuildCN.Tiers[g.Tier],
                 maxFunds=GuildCN.FundsCap[g.Tier],maxXp=GuildCN.Goals[^1],level=GuildCN.Level(g),
@@ -201,7 +268,8 @@ public sealed partial class CharStore
         var b=_file.Guilds?.Copy()??throw new InvalidDataException("还没有公会。");
         if(edit.ActionName()=="cooldown")
         {
-            if(!b.People.TryGetValue(row.Id,out var m)||m.Guild>0||m.Left<0)throw new InvalidDataException("当前角色没有可清除的退会冷却。");
+            var (today,_,_)=GuildCN.Period(now);
+            if(!b.People.TryGetValue(row.Id,out var m)||m.Guild!=0||m.Left<today)throw new InvalidDataException("当前角色没有可清除的退会冷却。");
             b.People[row.Id]=m with{Left=-1};
         }
         else

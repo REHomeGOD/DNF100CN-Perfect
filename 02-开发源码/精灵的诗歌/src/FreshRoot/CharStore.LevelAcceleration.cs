@@ -31,6 +31,8 @@ public sealed partial class CharStore
         ulong cap = TotalExpForLevel(100);
         if (before >= cap) return null;
         ulong experience = route.ClearExp;
+        // 消暑果汁的 490008902 适用于任意地下城通关，沿用角色已保存的 10 分钟药效。
+        if (SummerFruit.HasClearElixir(expected, DateTimeOffset.UtcNow)) experience *= 3;
         if (assaultPotion) experience = experience * 3 / 2;
         if (joann) experience *= 2;
         credited = (uint)Math.Min(cap - before, experience);

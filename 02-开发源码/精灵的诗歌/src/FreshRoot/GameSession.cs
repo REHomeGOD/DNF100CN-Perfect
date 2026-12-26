@@ -25,6 +25,7 @@ public sealed class GameSession
 	// one (the party stays together for the next run). An individual
 	// return while teammates are still in the dungeon does auto-leave.
 	internal bool SuppressPartyAutoLeave;
+    internal TimeRiftVisit RiftVisit;
     internal SoulTournament SoulTournament;
     internal int AishaHintCharacter;
     internal uint LessonMeetHintQuest;
@@ -43,12 +44,14 @@ public sealed class GameSession
     internal DazzlementCN.Run Dazzle;
     internal DazzlementCN.Page? DazzlePage;
     internal LostLandCN.Run Land;
+    internal GoldenDreamCN.Run GoldenDream;
     internal AeternaCN.Run Expedition;
     internal AeternaCN.View ExpeditionView;
     internal readonly List<(byte Type,int Id)> RecentSkins=new();
     internal (int Character,int Slot,int Fingerprint,long At)? LastExpeditionSpeech;
     internal NeoDimensionCN.Run Neo;
     internal Guid RevelationEntry;
+    internal long BastetToken;
     internal Guid EkernEntry;
     internal Guid ElfDefensePlay;
     internal Guid ElfDefenseNotice;
@@ -150,6 +153,7 @@ public sealed class GameSession
 
 	public uint Area;
     internal (int Owner,uint Quest,uint Town,uint Area,long Tick)? PendingStoryWalk;
+    internal (int Owner,byte Profession,uint Town,uint Area,uint Price)? ExpertStall;
 
 	public int X = 1677;
 

@@ -67,7 +67,7 @@ public sealed partial class CharStore
 
     // C593 with two bag items is the player's own enchant service. Only
     // base-stage cards are represented by this inventory format.
-    internal (CharRow? Row,uint Card) EnchantBagEquipment(CharRow row,int recipe,ushort a,ushort b)
+    internal (CharRow? Row,uint Card,bool Applied) EnchantBagEquipment(CharRow row,int recipe,ushort a,ushort b)
     {
         if (a==b || ExpertJobs.Current(row)!=1 ||
             !EnchantCards.Formulas.TryGetValue(recipe,out var formula)) return default;
@@ -76,10 +76,14 @@ public sealed partial class CharStore
             !learned.Any(r=>r!.GetValue<int>()==recipe)) return default;
         int rank=job["level"]?.GetValue<int>()??0;
         int durability=job["durability"]?.GetValue<int>()??0;
-        // Keep both inputs when a lower-rank attempt has a failure branch
-        // whose return/consumption policy is not present in the recipe.
-        if (rank<formula.Learn || rank<formula.Guaranteed || rank>EnchantCards.Experience.Length ||
+        // enchanter.exj [monstercard exp]. Only the artifact and legendary
+        // recipes have a learned rank below their guaranteed rank.
+        if (rank<formula.Learn || rank>EnchantCards.Experience.Length ||
+            !GetSkills(row).TryGetValue(191,out var passive) || passive.Level<(recipe==10159564?10:1) ||
             durability<1 || LockedForCraft(root,a) || LockedForCraft(root,b)) return default;
+        int chance=rank>=formula.Guaranteed ? 100 :
+            (recipe,rank) is (10015132,9) or (10159564,10) ? 90 : 0;
+        if (chance==0) return default;
 
         var inv=GetInventory(row);
         if (inv.Select(i=>i.Slot).Distinct().Count()!=inv.Count ||
@@ -96,15 +100,28 @@ public sealed partial class CharStore
             card.Slot>=65 && card.Slot<=96+extra || card.Slot>=121 && card.Slot<=152+extra)) return default;
         int part=EquipmentMetadata.WornSlot(target.ItemId);
         if (part is <11 or >23 || (rule.Slots & (1<<part))==0 || !WeaponCraftCN.AllowEnchant(target.ItemId)) return default;
+        if (!EnchantCards.AllowedRarity(card.ItemId,target.ItemId)) return default;
         var previous=GetCraftState(row).GetValueOrDefault(target.Slot)??new CraftState(target.ItemId);
-        if (previous.Item!=target.ItemId || previous.EnchantCard!=0 || previous.EnchantStage!=0 ||
+        if (previous.Item!=target.ItemId || previous.EnchantCard!=0 || previous.EnchantStage!=0 || previous.TitleEnchant!=0 ||
             previous.Type>=128 || previous.GrowthUntil!=0) return default;
-        if (!ConsumeCraft(inv,card.Slot,card.ItemId,1)) return default;
         int gold=GetGold(row);
         if (!ConsumeQuestItems(row,inv,formula.Costs,ref gold) || gold!=GetGold(row)) return default;
+        bool success=chance==100 || Random.Shared.Next(100)<chance;
+        if (success && !ConsumeCraft(inv,card.Slot,card.ItemId,1)) return default;
         foreach (var old in GetInventory(row))
             if (!inv.Any(i=>i.Slot==old.Slot) && !ClearBagPosition(root,row,old.Slot,false)) return default;
 
+        job["durability"]=durability-1;
+        if (!success)
+        {
+            // Solo policy: the recipe lists the consumables, not destruction
+            // of the card. Charge those inputs and one use, keep both pieces,
+            // do not grant successful-enchantment XP or practice credit.
+            string? attempted=WriteReceivedItems(row,root.ToJsonString(),inv);
+            if (attempted==null) return default;
+            var failed=CommitCharacterState(row,attempted);
+            return failed==null ? default : (failed,(uint)card.ItemId,false);
+        }
         if ((root["equipment_craft"]??=new JsonObject()) is not JsonObject records) return default;
         string key=target.Slot.ToString();
         if (records[key] is JsonObject gear)
@@ -114,7 +131,6 @@ public sealed partial class CharStore
         }
         else records[key]=System.Text.Json.JsonSerializer.SerializeToNode(
             previous with { EnchantCard=(uint)card.ItemId, EnchantStage=0 });
-        job["durability"]=durability-1;
         var exp=EnchantCards.Experience[rank-1];
         // 11009 asks for a successful enchant, with no card or part restriction.
         ExpertJobs.Progress(root,row,Random.Shared.Next(exp.From,exp.To+1),true);
@@ -125,7 +141,7 @@ public sealed partial class CharStore
         if (changed==null || changed.Item!=target.ItemId || changed.EnchantCard!=card.ItemId ||
             changed.Upgrade!=previous.Upgrade || changed.Forge!=previous.Forge) return default;
         var saved=CommitCharacterState(row,state);
-        return saved==null ? default : (saved,(uint)card.ItemId);
+        return saved==null ? default : (saved,(uint)card.ItemId,true);
     }
 
     internal CharRow? ServiceExpertMachine(CharRow row, ushort op)

@@ -12,13 +12,14 @@ public sealed partial class CharStore
     {
         const uint crystal = 3242;
         if (PostgresUp || quantity is 0 or > ushort.MaxValue || quantity > StackCapacity(crystal)) return null;
+        var started=DateTimeOffset.UtcNow;
         var payment = new List<(uint,int,long,long)>();
         if (!PlanLandMaterial(row,3037,1000L*quantity,payment)) return null;
         var root = PrepareBagRemoval(row,payment,out var bag);
         if (root == null || !PlaceInBag(row,bag,crystal,quantity,out var gain,gear:false) ||
             LockedInBag(row,gain.Slot)) return null;
         var state = WriteReceivedItems(row,root.ToJsonString(),bag);
-        return state != null && CommitCharacterState(row,state) is {} saved
+        return state != null && !CrossedBagExpiry(row,started,bag) && CommitCharacterState(row,state) is {} saved
             ? new(saved,gain.Slot,crystal,gain.Count) : null;
     }
 }
@@ -30,5 +31,5 @@ public sealed partial class GameServer
         !_store.PostgresUp && s.Phase=="Town" && s.Town==41 && s.Area==1 &&
         s.SpecialRunKind==0 && s.SpecialRunPartyId==0 && !IsAnyRaidChannel(s) &&
         row.Level>=30 && QuestCatalog.EffectiveCompleted(row).Contains(3223u) &&
-        Math.Abs((long)s.X-789)<=180 && Math.Abs((long)s.Y-105)<=100;
+        Math.Abs((long)s.X-473)<=180 && Math.Abs((long)s.Y-105)<=100;
 }

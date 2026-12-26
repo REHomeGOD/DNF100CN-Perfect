@@ -159,7 +159,7 @@ public sealed partial class CharStore
     }
 
     private static BladeSongState CopyBladeSong(BladeSongState value)
-        => JsonSerializer.Deserialize<BladeSongState>(JsonSerializer.Serialize(value))!;
+        => JsonSerializer.Deserialize<BladeSongState>(JsonSerializer.SerializeToUtf8Bytes(value))!;
 
     // 删除入口有按 ID 和按名字两条。两条都应在旧刃影限制前检查本版账号绑定。
     // 活动设置在发布快照前已保存到同一 StateDir，直接读取可兼顾无在线会话的删除。
@@ -303,22 +303,22 @@ public sealed partial class CharStore
             string temp = _filePath + ".bladesong-" + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                if (index >= 0) _file.Characters[index] = paid;
-                _file.BladeSong[state.AccountId] = saved;
+                // The card debit and account revision become visible together, after replacement.
+                var staged = index >= 0 ? _file.StageRoster() : _file.Stage();
+                if (index >= 0) staged.Characters[index] = paid;
+                staged.BladeSong = new(_file.BladeSong) { [state.AccountId] = saved };
                 using (var f = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
-                    JsonSerializer.Serialize(f, _file);
+                    JsonSerializer.Serialize(f, staged);
                     f.Flush(true);
                 }
                 File.Move(temp, _filePath, true);
+                _file = staged;
                 state.Revision = saved.Revision;
                 return true;
             }
             catch (Exception e)
             {
-                if (index >= 0) _file.Characters[index] = expected;
-                if (before == null) _file.BladeSong.Remove(state.AccountId);
-                else _file.BladeSong[state.AccountId] = before;
                 try { File.Delete(temp); } catch { }
                 _log.Write("DIAG blade-song commit rolled back: " + e.Message);
                 return false;

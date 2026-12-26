@@ -89,7 +89,8 @@ public sealed partial class GameServer
         int tier=body.Length==21 && BitConverter.ToInt32(body,13)==0
             ? BitConverter.ToInt32(body,17) : -1;
         bool ok=tier>=0 && tier<FestivalRules.WeeklyPoints.Length &&
-            s.WeeklyView is {} view && s.Selected?.Id==view.Character &&
+            s.WeeklyView is {} view && s.Selected is { Level: >=96 } row &&
+            row.Id==view.Character && CharStore.GetCompletedQuests(row).Contains(8734u) &&
             Activities.Read().Revision==view.Revision &&
             await ClaimWeeklyAsync(stream,s,view.Week,tier,view.Character,view.Revision);
         if (ok)
@@ -126,7 +127,10 @@ public sealed partial class GameServer
             if (log.Week==view.Week && log.Claimed!=null && log.Counts is {Length:8})
             {
                 int goal=FestivalRules.WeeklyPoints[tier].Threshold;
-                reason=(log.Claimed.GetValueOrDefault(row.Id)&(1u<<tier))!=0
+                reason=row.Level<96 ? "请达到 96 级，再完成「事务所所长的委托」后领取。"
+                    : !CharStore.GetCompletedQuests(row).Contains(8734u)
+                    ? "请先到赛丽亚旅馆左下角完成「事务所所长的委托」。找不到黛娜时，在那里输入“黛娜指引”。"
+                    : (log.Claimed.GetValueOrDefault(row.Id)&(1u<<tier))!=0
                     ? "当前角色本周已领取这档，奖励通过邮箱发放。"
                     : log.Points<goal ? $"当前 {log.Points} 分，领取这档需要 {goal} 分。"
                     : !log.Claimed.ContainsKey(row.Id) && log.Claimed.Count>=FestivalRules.WeeklyCharacterCap

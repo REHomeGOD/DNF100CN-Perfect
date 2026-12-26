@@ -8,6 +8,12 @@ internal static partial class LegacyJars
 {
     internal static readonly Dictionary<long,int> NonTitleCosts = new()
     {
+        // [lottery use cost], one debit per opening.
+        [490009888] = 1000000,
+        [490009889] = 1000000,
+        [490009890] = 1000000,
+        [490009891] = 1000000,
+        [490009892] = 1000000,
         [DarkDimensionCN.EpicJar] = 2000000,
         [7500] = 0,
         [7501] = 0,

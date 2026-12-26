@@ -7,7 +7,7 @@ internal static class PassItems
     internal static int CargoStage(long tool) => tool switch {110=>2,68=>4,_=>0};
     internal static bool MedalBox(long item) => item is 490710291 or 490710293 or 490710317;
     internal static bool Material(long item) => item is
-        490700411 or 490704427 or 490706388 or 490706389 or 490710281 or 490710315 or 490710316;
+        490700411 or 490704411 or 490704427 or 490706388 or 490706389 or 490710281 or 490710315 or 490710316;
     internal static int Limit(long item) => item switch
     {
         490700411 or 490710285 or 490710334 => 1,

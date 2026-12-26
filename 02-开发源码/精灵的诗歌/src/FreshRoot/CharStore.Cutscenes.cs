@@ -10,7 +10,7 @@ public sealed partial class CharStore
 {
     public static byte[] GetWatchedCutscenes(CharRow row)
     {
-        using var doc=JsonDocument.Parse(row.StateJson);
+        var doc=ReadState(row.StateJson);
         return doc.RootElement.TryGetProperty("watched_cutscenes",out var value)
             ?value.EnumerateArray().Select(v=>v.GetByte()).Distinct().Order().ToArray():Array.Empty<byte>();
     }

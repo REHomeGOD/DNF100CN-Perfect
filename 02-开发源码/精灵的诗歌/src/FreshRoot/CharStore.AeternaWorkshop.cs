@@ -13,9 +13,16 @@ public sealed partial class CharStore
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
         var bag=GetInventory(row);
         var lines=new List<(uint,int,long,long)>();
+        // The row stays immutable until all ingredients have been selected.
+        SkillSwitchCN.Loadout? registeredGear=null;
+        ICollection<int>? crafted=null, unsealed=null, changed=null;
         foreach(var (item,count) in required)
         {
             bool gear=EquipmentMetadata.WornSlot(item)>=0;
+            var registration=gear ? (registeredGear ??= SkillSwitchCN.Read(row)) : SkillSwitchCN.Empty;
+            if(registration==null)
+            { reason="无法核对增益强化登记，未扣除制作材料"; return null; }
+            bool registered=false;
             int left=count;
             foreach(var cost in bag.Where(i=>i.ItemId==item && i.Count>0).OrderBy(i=>i.Slot))
             {
@@ -23,14 +30,26 @@ public sealed partial class CharStore
                 if(!AllowedBagPosition(row,item,slot) || LockedForCraft(root,slot)) continue;
                 // C1861 has no user-selected equipment slot. Never choose an
                 // enhanced, enchanted, adjusted, unsealed or locked copy for them.
-                if(gear && (cost.Count!=1 || GetCraftState(row).ContainsKey(slot) ||
-                    GetUnsealed(row).ContainsKey(slot) || GetChangeAbility(row).ContainsKey(slot))) continue;
+                if(gear && (cost.Count!=1 || (crafted ??= GetCraftState(row).Keys).Contains(slot) ||
+                    (unsealed ??= GetUnsealed(row).Keys).Contains(slot) ||
+                    (changed ??= GetChangeAbility(row).Keys).Contains(slot))) continue;
+                // C1861 selects a recipe, never a particular copy of its gear.
+                if(gear && registration.Parts.Any(p=>p.List==0 && p.Slot==slot && p.Item==item))
+                {
+                    registered=true;
+                    continue;
+                }
                 int take=(int)Math.Min(cost.Count,left);
                 lines.Add((0,slot,item,take));
                 left-=take;
                 if(left==0) break;
             }
             if(left<=0) continue;
+            if(registered)
+            {
+                reason=$"{AeternaCN.CraftName(item)}已登记增益强化，请另备一件或先解除登记。未扣除制作材料";
+                return null;
+            }
             reason=gear ? $"需要背包中未上锁、未经改造的{AeternaCN.CraftName(item)}" :
                 $"还缺 {left} 个可用的{AeternaCN.CraftName(item)}，请检查背包数量和道具锁";
             return null;
@@ -111,8 +130,11 @@ public sealed partial class CharStore
                     if(job==null || instant>=job.Finish)
                     { reason="没有正在制作的物品，未扣复苏金"; return null; }
                     long left=job.Finish-instant;
-                    if(value>left/AeternaWorkshop.SecondsPerUnit+1)
-                    { reason="加速数量超出原窗口范围，请重新选择"; return null; }
+                    // The client offers one extra unit at whole 600-second boundaries.
+                    // Check the current job before charging, including time spent in the dialog.
+                    long needed=1+(left-1)/AeternaWorkshop.SecondsPerUnit;
+                    if(value>needed)
+                    { reason=$"当前最多需要 {needed} 枚复苏金，请重新选择。本次未扣除"; return null; }
                     state=SpendExpeditionInputs(row,[(AeternaWorkshop.Catalyst,value)],out reason);
                     if(state==null) return null;
                     work.Slots[slot]=job with {Finish=(int)Math.Max(instant,

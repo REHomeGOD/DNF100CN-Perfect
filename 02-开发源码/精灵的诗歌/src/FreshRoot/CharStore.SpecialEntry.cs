@@ -6,11 +6,17 @@ public sealed partial class CharStore {
  public static int SpecialFatigueCost(byte kind,ushort mode)=>kind==6&&mode==3?8:30;
  private static bool OculusEntryBlocked(DungeonCounts c,ushort mode)=>
   mode!=3 && !GmPanelRates.UnlimitedEntries && (c.OculusDaily>=OculusRules.For(mode).Day || c.OculusWeekly>=OculusRules.For(mode).Week);
+ // enterablespecialchannel.etc [oculus], airshipportalinfo.etc slot 4.
+ // Quest 6229 is turned in on this channel. Only the abyss dungeon needs it.
+ internal static bool OculusUnlocked(CharRow row,ushort mode=0){
+  if(row is not {Level:>=100})return false;
+  var completed=GetCompletedQuests(row);
+  return completed.Contains(12167u) && (mode!=3 || completed.Contains(6229u));
+ }
  private string PlanSpecialRun(CharRow expected,byte kind,ushort mode,DateTimeOffset now){
   if(expected==null||kind is not (5 or 6))return null;
-  if(kind==6 && (expected.Level<100 || mode is not (0 or 2 or 3 or 6) || now==default ||
-     mode==3 && !GetCompletedQuests(expected).Contains(6229u)))return null;
-  if(kind==5 && (expected.Level<95 || mode is not (0 or 1 or 2 or 6) || now==default))return null;
+  if(kind==6 && (mode is not (0 or 2 or 3 or 6) || now==default || !OculusUnlocked(expected,mode)))return null;
+  if(kind==5 && (expected.Level<(mode==4?100:95) || mode is not (0 or 1 or 2 or 4 or 6) || now==default))return null;
   string state=NormalizeDungeonCountsState(NormalizeFatigueState(expected.StateJson,now),now,out var c);
   var root=JsonNode.Parse(state)!.AsObject();int fatigue=root["fatigue"]?.GetValue<int>()??156;
   int cost=SpecialFatigueCost(kind,mode);
@@ -87,7 +93,11 @@ public sealed partial class CharStore {
  }
  // 流放者山脉 mtrangeofexile.cos 三种模式均为 30 疲劳，日 1 周 2，开始时一次性扣。
  // 用 exile_entry_* 标记, 与 5/6 的 special_entry_* 分开, 不冲突.
- // 抗魔 5938 无法校验 (服务端无名望/抗魔值); 前置任务 ID 未查到, 不设任务门.
+ // enterablespecialchannel.etc [mtrangeofexile] and airshipportalinfo.etc
+ // town 93 both require the common ending, after either story branch.
+ internal static bool ExileUnlocked(CharRow row) =>
+  row!=null && row.Level>=100 && GetCompletedQuests(row).Contains(12361u);
+
  // FIX-0016. A terminal session may be released before its old debit can be
  // cancelled. Only an expired, still open charge can fund a new solo attempt.
  // A clear removes day/week/fatigue even though it retains the original id.
@@ -108,7 +118,7 @@ public sealed partial class CharStore {
  }
  private string PlanExileRun(CharRow expected, ushort mode, DateTimeOffset now, bool solo)
  {
-  if (expected == null || expected.Level<100 || mode is not (0 or 2 or 6)) return null;
+  if (!ExileUnlocked(expected) || mode is not (0 or 2 or 6)) return null;
   string state = NormalizeDungeonCountsState(NormalizeFatigueState(expected.StateJson, now), now, out var c);
   var root = JsonNode.Parse(state)!.AsObject();
   int fatigue = root["fatigue"]?.GetValue<int>() ?? 156;
@@ -180,40 +190,41 @@ public sealed partial class CharStore {
   var root=JsonNode.Parse(state)!.AsObject();
   int fatigue=root["fatigue"]?.GetValue<int>()??156;
   bool charged=BlackCrowRun.IsChargedDungeon(dungeonId);
+  string prefix=CrowEntryPrefix(dungeonId);
   int cost=charged ? BlackCrowRun.FatigueCost : 1;
   int daily=c.BlackCrowDaily, weekly=c.BlackCrowWeekly;
   // FIX-0012. Only replace an expired charge for the same dungeon and a solo
   // attempt. Retrying a live run continues to use its own party and timer.
   bool unlimited=charged && GmPanelRates.UnlimitedEntries;
-  bool priorUnlimited=root.Remove("blackcrow_entry_unlimited");
+  bool priorUnlimited=root.Remove(prefix+"unlimited");
   if(!unlimited && !priorUnlimited && solo && charged &&
-     ReadCount(root,"blackcrow_entry_map")==dungeonId &&
-     ReadCount(root,"blackcrow_entry_difficulty")==2 &&
-     ExpiredOpenCharge(root,"blackcrow_entry_",now,BlackCrowRun.LimitSeconds,cost,out bool sameDay,out bool sameWeek))
+     ReadCount(root,prefix+"map")==dungeonId &&
+     ReadCount(root,prefix+"difficulty")==2 &&
+     ExpiredOpenCharge(root,prefix,now,BlackCrowRun.LimitSeconds,cost,out bool sameDay,out bool sameWeek))
   {
-   CancelReplacedRetry(root,"blackcrow_entry_",11);
+   CancelReplacedRetry(root,prefix,11);
    if(sameDay && daily>0){ daily--; cost=0; }
    if(sameWeek && weekly>0)weekly--;
   }
-  if(charged && !unlimited && TakeRetryCredit(root,"blackcrow_entry_",now,"map",(int)dungeonId,solo,daily)) cost=0;
+  if(charged && !unlimited && TakeRetryCredit(root,prefix,now,"map",(int)dungeonId,solo,daily)) cost=0;
   int debit=GmPanelRates.Cost(cost);
   if(fatigue<debit || charged && !unlimited && (daily>=BlackCrowRun.DailyEntryCap ||
      weekly>=BlackCrowRun.WeeklyEntryCap))return null;
-  if(unlimited)root["blackcrow_entry_unlimited"]=true;
+  if(unlimited)root[prefix+"unlimited"]=true;
   else if(charged)
   {
    root["blackcrow_daily"]=daily+1;
    root["blackcrow_weekly"]=weekly+1;
   }
-  if (charged) StoreRefundDebit(root,"blackcrow_entry_",debit,BlackCrowRun.FatigueCost,cost==0);
-  else root.Remove("blackcrow_entry_debit");
+  if (charged) StoreRefundDebit(root,prefix,debit,BlackCrowRun.FatigueCost,cost==0);
+  else root.Remove(prefix+"debit");
   root["fatigue"]=fatigue-debit;
-  root["blackcrow_entry_id"]=now.UtcTicks;
-  root["blackcrow_entry_map"]=(int)dungeonId;
-  root["blackcrow_entry_difficulty"]=charged?2:(int)difficulty;
-  root["blackcrow_entry_day"]=DungeonCountsDay(now);
-  root["blackcrow_entry_week"]=DungeonCountsWeek(now);
-  root["blackcrow_entry_fatigue"]=charged?BlackCrowRun.FatigueCost:cost;
+  root[prefix+"id"]=now.UtcTicks;
+  root[prefix+"map"]=(int)dungeonId;
+  root[prefix+"difficulty"]=charged?2:(int)difficulty;
+  root[prefix+"day"]=DungeonCountsDay(now);
+  root[prefix+"week"]=DungeonCountsWeek(now);
+  root[prefix+"fatigue"]=charged?BlackCrowRun.FatigueCost:cost;
   if(charged)root.Remove("blackcrow_daily_rooms");
   else root["blackcrow_daily_rooms"]=1; // Entrance is room zero, already paid.
   return root.ToJsonString();
@@ -242,30 +253,38 @@ public sealed partial class CharStore {
   return CommitSpecialParty(rows,rows.Select(r=>PlanBlackCrowRun(r,dungeonId,now,difficulty,rows.Length==1)).ToArray());
  }
 
- public CharRow[] RefundBlackCrowParty(CharRow[] rows,DateTimeOffset now)
+ public CharRow[] RefundBlackCrowParty(CharRow[] rows,DateTimeOffset now) =>
+  RefundBlackCrowParty(rows,now,null);
+
+ internal CharRow[] RefundBlackCrowParty(CharRow[] rows,DateTimeOffset now,BlackCrowRun run)
  {
   if(rows==null || rows.Length is <1 or >4 || rows.Any(r=>r==null) ||
      rows.Select(r=>r.Id).Distinct().Count()!=rows.Length)return null;
   var plans=rows.Select(r=>
   {
    var root=JsonNode.Parse(NormalizeDungeonCountsState(NormalizeFatigueState(r.StateJson,now),now,out _))!.AsObject();
-   if(root["blackcrow_entry_day"]==null || root["blackcrow_entry_week"]==null)return null;
-   uint id=(uint)ReadCount(root,"blackcrow_entry_map");
-   if(!BlackCrowRun.IsBlackCrowDungeon(id))return null;
+   // Network callers bind the refund to this actual paid run. The public
+   // store overload uses the last admitted mode (only dailies have room bits).
+   if(run!=null && !CrowPaid(r,run,open:true))return null;
+   string prefix=run!=null ? CrowEntryPrefix(run.EntryDungeon) :
+      root["blackcrow_daily_rooms"]!=null ? CrowDailyEntry : CrowWeeklyEntry;
+   if(root[prefix+"day"]==null || root[prefix+"week"]==null)return null;
+   uint id=(uint)ReadCount(root,prefix+"map");
+   if(!BlackCrowRun.IsBlackCrowDungeon(id) || CrowEntryPrefix(id)!=prefix)return null;
    if(BlackCrowRun.IsChargedDungeon(id))
    {
-    if(ReadCount(root,"blackcrow_entry_fatigue")!=BlackCrowRun.FatigueCost)return null;
-    if(root["blackcrow_entry_day"]?.GetValue<string>()==DungeonCountsDay(now))
+    if(ReadCount(root,prefix+"fatigue")!=BlackCrowRun.FatigueCost)return null;
+    if(root[prefix+"day"]?.GetValue<string>()==DungeonCountsDay(now))
     {
-     if(root["blackcrow_entry_unlimited"]==null) root["blackcrow_daily"]=Math.Max(0,ReadCount(root,"blackcrow_daily")-1);
-     RefundDebit(root,r,"blackcrow_entry_");
+     if(root[prefix+"unlimited"]==null) root["blackcrow_daily"]=Math.Max(0,ReadCount(root,"blackcrow_daily")-1);
+     RefundDebit(root,r,prefix);
     }
-    if(root["blackcrow_entry_unlimited"]==null && root["blackcrow_entry_week"]?.GetValue<string>()==DungeonCountsWeek(now))
+    if(root[prefix+"unlimited"]==null && root[prefix+"week"]?.GetValue<string>()==DungeonCountsWeek(now))
      root["blackcrow_weekly"]=Math.Max(0,ReadCount(root,"blackcrow_weekly")-1);
    }
    // A daily dungeon consumed its first room on entry. It never refunds a weekly run.
-   CloseCrowEntry(root);
-   root.Remove("blackcrow_entry_id");root.Remove("blackcrow_entry_map");root.Remove("blackcrow_entry_difficulty");
+   CloseCrowEntry(root,prefix);
+   root.Remove(prefix+"id");root.Remove(prefix+"map");root.Remove(prefix+"difficulty");
    return root.ToJsonString();
   }).ToArray();
   return CommitSpecialParty(rows,plans);
@@ -294,10 +313,31 @@ public sealed partial class CharStore {
   if(PostgresUp){try{using var c=new NpgsqlConnection(_cfg.ConnectionString);((DbConnection)(object)c).Open();using var tx=((DbConnection)(object)c).BeginTransaction();
    for(int i=0;i<rows.Length;i++){using var cmd=new NpgsqlCommand("UPDATE characters SET state_json=@next, revision=revision+1 WHERE id=@id AND account_id=@a AND state_json=@old",c);((DbCommand)(object)cmd).Transaction=tx;cmd.Parameters.AddWithValue("next",plans[i]);cmd.Parameters.AddWithValue("id",rows[i].Id);cmd.Parameters.AddWithValue("a",rows[i].AccountId);cmd.Parameters.AddWithValue("old",rows[i].StateJson);if(((DbCommand)(object)cmd).ExecuteNonQuery()!=1){tx.Rollback();return null;}}
    tx.Commit();return next;}catch(Exception e){_log.Write("DIAG special-party persistence rejected: "+e.Message);return null;}}
-  lock(_gate){var indices=rows.Select(r=>_file.Characters.FindIndex(c=>c.Id==r.Id&&c.AccountId==r.AccountId&&c.StateJson==r.StateJson)).ToArray();if(indices.Any(i=>i<0))return null;
+  lock(_gate)
+  {
+   var indices=rows.Select(r=>_file.Characters.FindIndex(c=>c.Id==r.Id&&c.AccountId==r.AccountId&&c.StateJson==r.StateJson)).ToArray();
+   if(indices.Any(i=>i<0))return null;
    string tmp=_filePath+".special-"+Guid.NewGuid().ToString("N")+".tmp";
-   try{for(int i=0;i<rows.Length;i++)_file.Characters[indices[i]]=next[i];using(var f=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(f,_file);f.Flush(true);}File.Move(tmp,_filePath,true);return next;}
-   catch(Exception e){for(int i=0;i<rows.Length;i++)_file.Characters[indices[i]]=rows[i];try{File.Delete(tmp);}catch{} _log.Write("DIAG special-party save rolled back: "+e.Message);return null;}
+   try
+   {
+    // Keep previously published rows intact, including during a failed write.
+    var staged=_file.StageRoster();
+    for(int i=0;i<rows.Length;i++)staged.Characters[indices[i]]=next[i];
+    using(var f=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+    {
+     JsonSerializer.Serialize(f,staged);
+     f.Flush(true);
+    }
+    File.Move(tmp,_filePath,true);
+    _file=staged;
+    return next;
+   }
+   catch(Exception e)
+   {
+    try{File.Delete(tmp);}catch{}
+    _log.Write("DIAG special-party save rolled back: "+e.Message);
+    return null;
+   }
   }
  }
 

@@ -45,6 +45,7 @@ public sealed partial class CharStore
     internal LightResult? ChangeProductLight(CharRow row,byte list,ushort slot,uint input,
         uint output,int? level,out string reason)
     {
+        var started=DateTimeOffset.UtcNow;
         bool upgrade=level!=null;
         reason=upgrade ? "请放入可进行光影升级的原装备。" : "请先完成光影升级。";
         if (PostgresUp || row.Level<100 || !RemodelCN.CanRemodel(input) ||
@@ -104,7 +105,9 @@ public sealed partial class CharStore
                 current[nameof(CraftState.Item)]=output;
             }
         }
-        string state=WithGold(WithInventory(root.ToJsonString(),bag),balance-cost);
+        var inventory=WriteDebitedInventory(row,root,bag,started);
+        if (inventory==null) return null;
+        string state=WithGold(inventory,balance-cost);
         if (upgrade && SkillSwitchCN.Has(row))
         {
             var data=SkillSwitchCN.Read(row);
@@ -164,7 +167,7 @@ public sealed partial class GameServer
         uint item=BitConverter.ToUInt32(body,3);
         string reason="请在朱蒂·灵伍德处选择已升级的产物。";
         var guard=s.LastLightRoll;
-        if (before==null || !AtLightAltar(s) ||
+        if (before==null || !AtLightAltar(s) || GoodsReplay(s,before.Id,1854,body) ||
             guard.Until>Environment.TickCount64 && guard.Character==before.Id &&
                 guard.List==list && guard.Slot==slot && guard.Item==item ||
             _store.ChangeProductLight(before,list,slot,item,item,null,out reason) is not {} result)
@@ -173,6 +176,7 @@ public sealed partial class GameServer
             if (before!=null) await ActivityFeedbackAsync(stream,s,reason+" 未扣除材料和金币。");
             return;
         }
+        GoodsReplay(s,before.Id,1854,body,true);
         ApplyTicketRow(s,result.Row);
         s.PendingChangeAbility=null;
         await PublishPurgatoryAsync(stream,s,before);

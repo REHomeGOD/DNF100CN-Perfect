@@ -308,4 +308,79 @@ public sealed partial class CharStore
         if (saved != null && potion is { Keep: false, Delay: > 0 }) timers![potion.Key] = next;
         return saved;
     }
+
+    // Only share the read-only lock and expiry snapshot within a batch for the same row.
+    private static bool PlaceInBagCore(CharRow row, Bag inv, long item, long count,
+        out (int Slot, long Count, bool IsNew) result, ref JsonObject? snapshot,
+        bool quickFirst = false, bool gear = false, bool emblem = false,
+        long stoneEnd = 0, long stackLimit = long.MaxValue)
+    {
+        result = (-1,0,false);
+        if (item is <= 0 or >= uint.MaxValue || count <= 0) return false;
+        // A vendor may publish a lower [stack limit]. Exclude full stacks
+        // before choosing the destination so a later stack or empty slot wins.
+        long capacity = Math.Min(StackCapacity(item),stackLimit);
+        if (count > capacity || IsRune(item) || IsTalisman(item)) return false;
+        var range = BagRange(row,item);
+        if (gear) range = (9,40 + GetExpansionExtraSlots(row));
+        if (emblem) range = (289,344);
+        bool single = gear || SeparateCopies(item);
+        if (item == 1)
+        {
+            long total = count;
+            foreach (var other in inv)
+            {
+                if (other.ItemId != item) continue;
+                if (other.Count > int.MaxValue - total) return false;
+                total += other.Count;
+            }
+            inv.RemoveAll(static i => i.ItemId == 1);
+            inv.Add((1,1,total));
+            result = (1,total,false);
+            return true;
+        }
+        var root = snapshot ??= JsonNode.Parse(row.StateJson)!.AsObject();
+        if (!single)
+        {
+            bool stone = SharedStone(item);
+            for (int at = 0; at < inv.Count; ++at)
+            {
+                var old = inv[at];
+                if (old.ItemId != item || old.Count > capacity - count || LockedForCraft(root,old.Slot) ||
+                    (stone && StoneEnd(root,old.Slot) != stoneEnd)) continue;
+                if (!(old.Slot >= range.Start && old.Slot <= range.End ||
+                      range.Start == 65 && old.Slot is >= 3 and <= 8)) continue;
+                inv[at] = (old.Slot,item,old.Count+count);
+                result = (old.Slot,old.Count+count,false);
+                return true;
+            }
+        }
+        var used = new HashSet<int>(inv.Count);
+        foreach (var existing in inv)
+            if (!used.Add(existing.Slot)) return false;
+        // Existing slots and locks stay fixed within this plan. Each disjoint
+        // range advances past every issued slot, including separate copies.
+        int NextFree(ref int cursor, int end)
+        {
+            while (cursor <= end)
+            {
+                int candidate = cursor++;
+                if (!LockedForCraft(root,candidate) && !used.Contains(candidate)) return candidate;
+            }
+            return -1;
+        }
+        bool quick = range.Start == 65;
+        int mainCursor = range.Start, quickCursor = 3;
+        for (long i = 0; i < (single ? count : 1); ++i)
+        {
+            int slot = quick && quickFirst ? NextFree(ref quickCursor,8) : -1;
+            if (slot < 0) slot = NextFree(ref mainCursor,range.End);
+            if (slot < 0 && quick && !quickFirst) slot = NextFree(ref quickCursor,8);
+            if (slot < 0) return false;
+            long amount = single ? 1 : count;
+            inv.Add((slot,item,amount));
+            if (i == 0) result = (slot,amount,true);
+        }
+        return true;
+    }
 }

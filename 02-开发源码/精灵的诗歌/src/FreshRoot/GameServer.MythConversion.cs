@@ -12,6 +12,7 @@ public sealed partial class CharStore
     // opening click nor a rejected conversion is allowed to consume a ticket.
     internal CharRow? ConvertFestivalMyth(CharRow row,int slot,uint input,int payment,long ticket)
     {
+        var started=DateTimeOffset.UtcNow;
         if (PostgresUp || slot==payment || row.Level<1 || !MythConversion.Supports(ticket) ||
             !AllowedBagPosition(row,input,slot) ||
             !AllowedBagPosition(row,ticket,payment) || LockedInBag(row,payment) || LockedInBag(row,slot) ||
@@ -32,7 +33,7 @@ public sealed partial class CharStore
         bag.Add((slot,output,1L));
         // The same receipt path as a drop creates the new item's options.
         var clean=WriteReceivedItems(row,root.ToJsonString(),bag);
-        return clean==null ? null : CommitCharacterState(row,clean);
+        return clean==null || CrossedBagExpiry(row,started,bag) ? null : CommitCharacterState(row,clean);
     }
 }
 
@@ -63,10 +64,9 @@ public sealed partial class GameServer
         ApplyTicketRow(s,saved);
         // The result window looks up the item in this location immediately.
         await SendCraftChangesAsync(stream,s,before);
-        byte[] reply=new byte[12];
-        reply[0]=1;
-        // Result i32, inventory u8, slot u16. Four unused bytes stay clear.
-        BitConverter.GetBytes(slot).CopyTo(reply,6);
+        // 03029622 reads list:u8, 0302962C reads slot:u16 immediately
+        // after it. C1937 has a separate i32 status, C1908 does not.
+        byte[] reply=[1,0,..BitConverter.GetBytes(slot)];
         await SendAsync(stream,s,1,1908,reply,"myth-replaced1908");
     }
 }

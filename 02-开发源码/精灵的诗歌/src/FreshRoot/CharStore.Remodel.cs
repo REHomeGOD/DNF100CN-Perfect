@@ -52,6 +52,7 @@ public sealed partial class CharStore
             !RemodelCN.CanRemodel(item) || PcRoomRental.IsRental(item) || PrivilegeRentals.Contains(item))
             return null;
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
+        var started=DateTimeOffset.UtcNow;
         var bag=GetInventory(row);
         int key=slot, part=EquipmentMetadata.WornSlot(item);
         reason="请检查装备栏位和锁定状态。";
@@ -101,7 +102,7 @@ public sealed partial class CharStore
         else returns.Clear();
         var after=state with {Upgrade=rank};
         reason="装备或余额有变化，请重新打开改造窗口。";
-        var updated=SaveUpgrade(row,root,bag,key,after,destroyed:result==3,cost:price);
+        var updated=SaveUpgrade(row,root,bag,started,key,after,destroyed:result==3,cost:price);
         return updated==null ? null : new(updated,material,left,slot,after,(byte)level,result,returns);
     }
 }

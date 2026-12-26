@@ -34,15 +34,10 @@ public sealed partial class GameServer
             if(_store.ListAllCharacters().Any(c=>c.Id!=row.Id&&(c.AccountId==row.AccountId||panel=="guild")&&IsOnline(c.Id)))
                 throw new InvalidDataException("其他关联角色仍在线，请先切换到要管理的角色。");
         }
-        if(write&&panel!="rates")CheckRole();
+        if(panel=="rates")return GmGlobalRates(request,write);
+        if(write)CheckRole();
         if(panel is "post" or "send" or "closet" or "jade")
             return await PanelDelivery(row,panel,write,edit,token,CheckRole);
-        if(panel=="rates")
-        {
-            if(write)return GmPanelRates.Write(PanelRuleArgs(edit),token);
-            var data=GmPanelRates.Read();
-            return new{panel,data,token=JsonSerializer.SerializeToElement(data).Required("token")};
-        }
         if(panel=="perks")
         {
             if(write)return GmPanelRates.WritePerks(_store,row,PanelRuleArgs(edit),token);
@@ -50,6 +45,14 @@ public sealed partial class GameServer
             return new{panel,data,token=JsonSerializer.SerializeToElement(data).Required("token")};
         }
         return _store.Panel(row,panel,write,edit,token,CheckRole,Activities);
+    }
+
+    internal static object GmGlobalRates(JsonElement request,bool write)
+    {
+        if(request.Required("panel")!="rates")throw new InvalidDataException("请选择全服掉落与疲劳设置。");
+        if(write)return GmPanelRates.Write(PanelRuleArgs(request.GetProperty("edit")),request.Required("token"));
+        var data=GmPanelRates.Read();
+        return new{panel="rates",data,token=JsonSerializer.SerializeToElement(data).Required("token")};
     }
 
     private static JsonElement PanelRuleArgs(JsonElement edit)
@@ -132,7 +135,7 @@ public sealed partial class CharStore
             if(PostgresUp || FindCharacter(row.Id)!=row)throw new InvalidDataException("只支持本区单机角色，请重新读取。");
             object? shared=panel switch{
                 "cargo"=>PanelVaultStamp(row),"guild"=>PanelGuildStamp(row),"role"=>PremiumExpirations(row.AccountId),
-                "challenges"=>WeeklySpecialCounts(row).Weekly,"jobs"=>activities.Read().Revision,
+                "challenges"=>PanelChallengeStamp(row),"jobs"=>activities.Read().Revision,
                 _=>null
             };
             string revision=GmToken(new{panel,row,shared,day=FatigueDay(DateTimeOffset.UtcNow)});

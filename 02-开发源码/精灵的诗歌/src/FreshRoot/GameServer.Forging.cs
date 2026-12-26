@@ -18,6 +18,7 @@ public sealed partial class CharStore
             (portable ? !WeaponCraftCN.Furnace(material) : material!=WeaponCraftCN.Energy))
             return null;
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
+        var started=DateTimeOffset.UtcNow;
         var bag=GetInventory(row);
         if (!CraftBagRow(row,root,bag,source,material)) return null;
         int key=slot;
@@ -39,7 +40,7 @@ public sealed partial class CharStore
         // No upgrade loss on a failed forge. The energy or furnace is still spent.
         bool ok=RandomNumberGenerator.GetInt32(10000)<WeaponCraftCN.Success[old.Forge];
         var next=ok ? old with {Forge=(byte)(old.Forge+1)} : old;
-        var saved=SaveUpgrade(row,root,bag,key,next);
+        var saved=SaveUpgrade(row,root,bag,started,key,next);
         return saved==null ? null : new(saved,source,bag.FirstOrDefault(i=>i.Slot==source).Count,
             slot,next,old.Forge,ok ? (byte)0 : (byte)1);
     }
@@ -65,7 +66,7 @@ public sealed partial class GameServer
         // display name, mode. The name is not used to identify the equipment.
         if (!CurrentPlayer(s) || s.Selected is not {} row || s.Phase!="Town" ||
             body.Length<14 || body.Length>142 || BitConverter.ToUInt32(body,9)!=body.Length-14 ||
-            body[^1]>1)
+            body[^1]>1 || GoodsReplay(s,row.Id,430,body))
         {
             await SendAsync(stream,s,1,430,Packets.Fail(20),"forge-request430");
             return;
@@ -83,6 +84,7 @@ public sealed partial class GameServer
             await SendAsync(stream,s,1,430,Packets.Fail(20),"forge-unavailable430");
             return;
         }
+        GoodsReplay(s,row.Id,430,body,true);
         ApplyTicketRow(s,result.Row);
         var ack=new List<byte>{1};
         Wire.PutU16(ack,source);

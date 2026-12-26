@@ -64,6 +64,7 @@ public sealed partial class CharStore
             (5, 2) => HeavySet, // AT GUNNER / LAUNCHER
             (5, 3) => ClothSet, // AT GUNNER / MECHANIC
             (5, 4) => LeatherSet, // AT GUNNER / SPIT FIRE
+            (5, 5) when SkillBranches.HasBranch(5, 5) => ClothSet, // AT GUNNER / PARAMEDIC · skill 511
             (7, 1) => ClothSet, // AT FIGHTER / NEN MASTER
             (7, 2) => LightSet, // AT FIGHTER / STRIKER
             (7, 3) => HeavySet, // AT FIGHTER / STREET FIGHTER
@@ -87,6 +88,7 @@ public sealed partial class CharStore
             (14, 2) => HeavySet, // AT PRIEST / INQUISITOR
             (14, 3) => ClothSet, // AT PRIEST / MIKO
             (14, 4) => HeavySet, // AT PRIEST / TEMPTRESS
+            (14, 5) when SkillBranches.HasBranch(14, 5) => LightSet, // AT PRIEST / INFIGHTER · skill 511
             (15, 1) => LightSet, // GUN BLADER / HITMAN
             (15, 2) => LeatherSet, // GUN BLADER / AGENT
             (15, 3) => HeavySet, // GUN BLADER / TROUBLESHOOTER

@@ -95,7 +95,7 @@ public sealed partial class GameServer
             });
         if (!ok || s.Selected is not {} after || owner?.Id!=after.Id || offer==null)
         {
-            await SendAsync(stream,s,1,21,new byte[]{0,4,0},"neo-shop-denied21");
+            await SendAsync(stream,s,1,21,Packets.Fail(Packets.NpcShopExplained),"neo-shop-denied21");
             if (CurrentPlayer(s) && owner?.Id==s.Selected?.Id)
                 await ActivityFeedbackAsync(stream,s,"魂·异界 · "+reason+"未扣材料。");
             return;

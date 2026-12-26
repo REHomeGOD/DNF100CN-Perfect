@@ -64,7 +64,7 @@ internal static partial class AradRoster
         }
         if (PetProgress.Equipped(row) is { Item: > 0 } pet)
         {
-            int petFame=LookupGrowthFame(GrowthPetFame,pet.Item);
+            int petFame=LookupGrowthFame(GrowthPetFame,PetProgress.NativeStatItem(pet.Item));
             if (petFame==0) missing=true;
             value += petFame;
             value += PetArtifacts.Active(row,PetInventory.Read(row)).Sum(rule=>rule.Fame);
@@ -85,6 +85,7 @@ internal static partial class AradRoster
             {
                 // 作品装扮沿用本服原生同档曲线。只补名望，不扩大合成和分解白名单。
                 int grade=GiftCatalog.CollectionGrade(part.ItemId);
+                if(grade==0 && FixedPackageAvatars.LegacyAdvanced(part.ItemId))grade=2;
                 if(grade>0 && (CharStore.AvatarWornSlot(part.ItemId)!=part.EquipSlot ||
                     !AvatarOptionRules.CanWear(row,part.ItemId,avatar.Ability)))grade=0;
                 if(grade==0 && AvatarCraftCatalog.Find(row.Job,part.ItemId) is {} rule && rule.Part==part.EquipSlot)

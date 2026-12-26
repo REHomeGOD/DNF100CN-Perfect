@@ -8,23 +8,43 @@ public static class TutorialCatalog {
  private sealed record Data(Route[] Routes,Layout[] Layouts,Room[] Rooms);
  private static readonly Lazy<Data> Source=new(()=>{using var input=typeof(TutorialCatalog).Assembly.GetManifestResourceStream("FreshRoot.tutorial-data.json")!;return JsonSerializer.Deserialize<Data>(input)!;});
  public static Route[] Routes=>Source.Value.Routes;
- public static Layout[] Layouts=>Source.Value.Layouts.GroupBy(x=>x.Id).Select(x=>x.Last()).ToArray();
- public static Room[] Rooms=>Source.Value.Rooms.GroupBy(x=>x.Id).Select(x=>x.Last()).ToArray();
+ // Keep the first occurrence order of each ID and the last record for that ID.
+ // Only the outer arrays are private. Nested data remains live on the records.
+ private sealed class CatalogIndex<T> where T : class
+ {
+     internal readonly T[] Ordered;
+     private readonly Dictionary<uint,T> _byId;
+
+     internal CatalogIndex(T[] rows, Func<T,uint> id)
+     {
+         Ordered = rows.GroupBy(id).Select(g => g.Last()).ToArray();
+         _byId = Ordered.ToDictionary(id);
+     }
+
+     internal T Find(uint id) => _byId.TryGetValue(id, out var row) ? row : null;
+ }
+
+ private static readonly Lazy<CatalogIndex<Layout>> LayoutIndex =
+     new(() => new CatalogIndex<Layout>(Source.Value.Layouts, static x => x.Id));
+ private static readonly Lazy<CatalogIndex<Room>> RoomIndex =
+     new(() => new CatalogIndex<Room>(Source.Value.Rooms, static x => x.Id));
+
+ public static Layout[] Layouts => LayoutIndex.Value.Ordered.ToArray();
+ public static Room[] Rooms => RoomIndex.Value.Ordered.ToArray();
  public static Route For(CharRow row)=>Routes.FirstOrDefault(x=>x.Job==row.Job&&x.Grow==(CharStore.GetGrowType(row)&15)&&x.EventOnly)??Routes.Single(x=>x.Job==row.Job&&!x.EventOnly);
- // Lookup must select the last original entry for duplicate IDs, just like
- // GroupBy(...).Last(), without rebuilding the full lists for individual IDs.
- public static Layout Find(uint dungeon){
-     var layouts=Source.Value.Layouts;
-     for(int i=layouts.Length-1;i>=0;i--)if(layouts[i].Id==dungeon)return layouts[i];
-     return null;
- }
- public static Room Map(uint map){
-     var rooms=Source.Value.Rooms;
-     for(int i=rooms.Length-1;i>=0;i--)if(rooms[i].Id==map)return rooms[i];
-     return null;
- }
+ public static Layout Find(uint dungeon) => LayoutIndex.Value.Find(dungeon);
+ public static Room Map(uint map) => RoomIndex.Value.Find(map);
  public static bool IsTutorial(uint dungeon)=>Find(dungeon)!=null;
- public static bool IsBoss(uint map)=>Layouts.Any(l=>l.Rooms.Any(r=>r.Id==map&&r.X==l.BossX&&r.Y==l.BossY));
+ public static bool IsBoss(uint map)
+ {
+     foreach (var layout in LayoutIndex.Value.Ordered)
+     {
+         ArgumentNullException.ThrowIfNull(layout.Rooms, "source");
+         foreach (var tile in layout.Rooms)
+             if (tile.Id == map && tile.X == layout.BossX && tile.Y == layout.BossY) return true;
+     }
+     return false;
+ }
  public static void ApplyInfo(byte[] info,uint dungeon){var l=Find(dungeon);if(l==null)return;info[7]=l.Maze;info[8]=l.BossX;info[9]=l.BossY;}
 }
 public static partial class Packets {

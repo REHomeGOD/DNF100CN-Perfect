@@ -45,6 +45,7 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="equipment-price.json.gz" />
+    <EmbeddedResource Include="collection-roles-cn.json.gz" LogicalName="FreshRoot.collection-roles-cn.json.gz" />
   </ItemGroup>
 </Project>
 

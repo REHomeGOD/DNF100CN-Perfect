@@ -61,6 +61,10 @@ internal static class ExpertSupplies
         [10015719] = new(70, 900000, 100, false, 0),
         [10015720] = new(75, 900000, 100, false, 0),
         [10015721] = new(75, 900000, 100, false, 0),
+        // Guild shop puppets share the ordinary doll cooldown. GuildDo also
+        // checks membership and spends the current week's grant.
+        [490016162] = new(60, 900000, 100, false, 0),
+        [490016163] = new(80, 900000, 100, false, 0),
     };
 
     internal static RegularPotions.Potion? Rule(long item) => Supplies.GetValueOrDefault(item);

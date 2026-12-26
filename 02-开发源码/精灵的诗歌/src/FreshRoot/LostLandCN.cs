@@ -58,6 +58,7 @@ internal static partial class LostLandCN
         private readonly Dictionary<uint,Spawn> waves=new();
         private readonly HashSet<uint> retired=new();
         private readonly Dictionary<uint,long[]> timers=new();
+        private readonly Dictionary<uint,long> mapTimers=new();
         private long loadedAt;
         private int summoned;
         private Spawn? hunter;
@@ -66,13 +67,16 @@ internal static partial class LostLandCN
         internal bool IsHunter(uint actor) => hunter?.First==actor;
         internal void RemoveHunter() => hunter=null;
 
-        // CN100 C520 groups identical requests from the same passive object.
+        // CN100 C520 groups the same monster type inside one maze cell.
         // Reserve one independent cooldown for each actual placement in the MAP.
         internal Spawn? Summon(GameSession s,byte[] body)
         {
             if(body.Length!=19 || BitConverter.ToUInt16(body,0)!=0 || !Playing(s) || loadedAt==0) return null;
             uint code=BitConverter.ToUInt32(body,2),token=BitConverter.ToUInt32(body,6);
-            uint source=BitConverter.ToUInt32(body,10);
+            // The client supplies a MAP and its maze grid. A passive object
+            // is resolved below from the room and monster, never from the wire.
+            if(BitConverter.ToUInt32(body,10)!=Here.Id || BitConverter.ToUInt16(body,14)!=Here.X ||
+                BitConverter.ToUInt16(body,16)!=Here.Y) return null;
             byte count=body[18];
             if(count==0 || retired.Contains(token)) return null;
             if(waves.TryGetValue(token,out var previous))
@@ -87,22 +91,28 @@ internal static partial class LostLandCN
             var wave=new Spawn(body.ToArray(),checked((ushort)(8000+summoned)),count,code,code==59822?(ushort)85:(ushort)20);
             if(code==59822)
             {
-                if(source!=37246 || count!=1 || !HunterRoom(Here.Id) || !Night || ChaserPresent) return null;
+                if(count!=1 || !HunterRoom(Here.Id) || !Night || ChaserPresent) return null;
                 hunter=wave;
                 hunterNight=Elapsed/Period;
             }
             else
             {
+                if(!MapSummons.TryGetValue((Here.Id,code),out var gate)) return null;
+                uint source=gate.Object;
                 if(!Respawns.TryGetValue(source,out var rule) || rule.Code!=code || (rule.NightOnly && !Night) ||
                     !SpawnPoints.TryGetValue((Here.Id,source),out var points) || count>points) return null;
                 s.KilledByMap.TryGetValue(Here.Id,out var dead);
-                if(Actors.Count(a=>a.Item2==code && dead?.Contains(a.Item1)!=true)>rule.MaxBefore) return null;
+                int alive=Actors.Count(a=>a.Item2==code && dead?.Contains(a.Item1)!=true);
+                if(alive>rule.MaxBefore || alive>=gate.Limit) return null;
                 if(!timers.TryGetValue(source,out var due))
                     timers[source]=due=Enumerable.Repeat(loadedAt+rule.Interval,(int)points).ToArray();
                 long now=Environment.TickCount64;
                 Array.Sort(due);
                 // A client can start counting during the room's final loading frame.
-                if(due[count-1]>now+250) return null;
+                // ACT checks each placement. The MAP also times the last
+                // accepted batch for this monster, even across placements.
+                if(due[count-1]>now+250 || (mapTimers.TryGetValue(code,out long ready) && ready>now+250)) return null;
+                mapTimers[code]=now+gate.Interval;
                 var actors=Actors.Where(m=>dead?.Contains(m.Item1)!=true).ToList();
                 for(int i=0;i<count;i++)
                 {
@@ -222,6 +232,7 @@ internal static partial class LostLandCN
             hunter=null;
             retired.UnionWith(waves.Keys);
             timers.Clear();
+            mapTimers.Clear();
             waves.Clear();
             loadedAt=0;
             Here=cell;

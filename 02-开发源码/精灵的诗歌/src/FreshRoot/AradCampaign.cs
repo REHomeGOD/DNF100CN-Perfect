@@ -241,7 +241,7 @@ internal static partial class AradCampaign
     }
 
     internal static AradRun? Start(AradCampaignState state,AradRosterState roster,int dungeon,
-        AradSeat[] seats,DateTimeOffset now)
+        AradSeat[] seats,DateTimeOffset now,bool pcRoom=false,Action<string>? decline=null)
     {
         var d = Resolve(dungeon);
         if (d==null || seats.Length==0 || seats.Length>d.PartySize || !Accessible(state,d)) return null;
@@ -252,14 +252,31 @@ internal static partial class AradCampaign
         {
             if (seat.Empty) continue;
             var unit = AradRoster.Resolve(roster,seat);
-            if (unit==null || !distinct.Add(MemberKey(seat)) || Busy(state,seat) ||
-                (d.Raid!=null && RestUntil(state,seat)>at)) return null;
+            if (unit==null || !distinct.Add(MemberKey(seat))) return null;
+            if (Busy(state,seat) || (d.Raid!=null && RestUntil(state,seat)>at))
+            {
+                decline?.Invoke("dispatch-busy");
+                return null;
+            }
             party.Add(unit);
         }
-        if (party.Count==0 || (d.Raid!=null && party.Count!=d.PartySize)) return null;
+        if (party.Count==0 || (d.Raid!=null && party.Count!=d.PartySize))
+        {
+            decline?.Invoke("dispatch-size");
+            return null;
+        }
         long power = party.Sum(p=>(long)p.Power);
-        // Normal adventure shows a recommendation. Suppression gates entry.
-        if (power>int.MaxValue || (d.Raid!=null && power<d.Power)) return null;
+        // CN100 aradadvinfo.evt [pcroom antievil]. The client adds this once
+        // per occupied seat when comparing the conquest minimum (00854614).
+        // Keep N1880/N1882 at base power; normal combat adds its own bonus.
+        const int roomPowerPerMember=50;
+        if (d.Raid!=null && pcRoom) power+=(long)party.Count*roomPowerPerMember;
+        if (power>int.MaxValue) return null;
+        if (d.Raid!=null && power<d.Power)
+        {
+            decline?.Invoke("dispatch-power");
+            return null;
+        }
         int[] traits = Attributes(state,d.Id);
         var run = new AradRun
         {

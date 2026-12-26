@@ -13,6 +13,14 @@ namespace FreshRoot;
 
 public sealed partial class GameServer
 {
+    private async Task SendPurchaseRowsAsync(Stream stream,GameSession s,uint[] products)
+    {
+        int total=products.Length==1 ? 0 : products.Length;
+        for (int i=0;i<products.Length;i++)
+            await SendAsync(stream,s,1,64,Packets.CashShopPurchased(products[i],total,total==0 ? 0 : i+1),
+                "buy-cerashop64-purchased");
+    }
+
 	private sealed record MoveOutcome(bool Ok, string Error, long ItemId, uint MoveValue, ushort DstSlot,
 		bool MainBagChanged, bool WornChanged, List<int> AvatarBagSlotsChanged, bool RefreshEquipment = false);
 
@@ -1045,7 +1053,13 @@ public sealed partial class GameServer
 		uint zero2 = Wire.ReadU32(body, ref off);
 		uint zero3 = Wire.ReadU32(body, ref off);
 		// Dispatch by the item actually occupying the requested slot.
-		if (zero0 == 0 && CharStore.GetInventory(s.Selected).Any(i => i.Slot == slot && i.ItemId == CharStore.AirshipItem))
+		if (action==193)
+        {
+            var capsule=CharStore.GetInventory(s.Selected).FirstOrDefault(i=>i.Slot==slot);
+            await UseLevelCapsuleAsync(stream,s,slot,capsule.ItemId,507,0,zero2,zero0==0 && zero1==0 && zero3==0);
+            return;
+        }
+        if (zero0 == 0 && CharStore.GetInventory(s.Selected).Any(i => i.Slot == slot && i.ItemId == CharStore.AirshipItem))
 		{
 			await BoardAirshipAsync(stream, s, slot, action, actionPacket: true);
 			return;
@@ -1182,7 +1196,7 @@ public sealed partial class GameServer
 		if (toolSlot != ushort.MaxValue)
         {
             if (!all && automatic==0 && quick==0)
-                await RepairWithToolAsync(stream,s,list,slot,toolSlot);
+                await RepairWithToolAsync(stream,s,list,slot,toolSlot,body);
             else
                 await DenyRepairAsync(stream,s,"使用修理券时，请单独选择一件需要修理的装备。");
             return;
@@ -1193,7 +1207,7 @@ public sealed partial class GameServer
 		{ await DenyRepairAsync(stream,s,"请选择背包内或已穿戴的装备。"); return; }
         if (automatic==1)
         {
-            await RepairOnBreakAsync(stream,s,true);
+            await RepairOnBreakAsync(stream,s,body);
             return;
         }
         bool inDungeon = s.Phase=="Dungeon" && s.DungeonId!=0 && s.MapId!=0 && !s.PlayerDead;
@@ -1428,14 +1442,19 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 1, 19, Packets.MoveItemspaceFail(2, srcListOrig, dstListOrig, num), "fail-op19-nochar");
 			return;
 		}
-		if(srcList==12||dstList==12){await HandleAccountCargoMoveAsync(stream,s,srcList,srcSlot,dstList,num3,num2,num);return;}
-        if(srcList==2||dstList==2){await HandlePersonalCargoMoveAsync(stream,s,srcList,srcSlot,dstList,num3,num2,num);return;}
+		if (srcListOrig==0 && num==490710480 && (dstListOrig==44 || dstListOrig==0 && num3 is >=121 and <=176))
+        {
+            await MoveDimensionCrystalsAsync(stream,s,body,srcSlotOrig,dstListOrig,dstSlotOrig,num2,value);
+            return;
+        }
+        if(srcList==12||dstList==12){await HandleAccountCargoMoveAsync(stream,s,srcList,srcSlot,dstList,num3,num2,num);return;}
+        if(srcList==2||dstList==2){await HandlePersonalCargoMoveAsync(stream,s,srcList,srcSlot,dstList,num3,num2,num,body);return;}
         MoveOutcome outcome;
         bool trackEquipment = srcList == 0 && dstList == 0 && s.Selected != null && (CharStore.CategoryRange(num).Start == 9 || CharStore.WornSlotForEquipment(num) >= 0);
         if (trackEquipment && GoodsReplay(s, s.Selected!.Id, 19, body))
             outcome = MoveFail("equipment move replay");
         else if(srcList==38||dstList==38){outcome=MoveMedalItemspace(s,srcList,srcSlot,dstList,num3,num2,num);}
-        else if(srcList==47||dstList==47||srcList==48||dstList==48){outcome=MoveMiangItemspace(s,srcList,srcSlot,dstList,num3,num2,num,value,value2);}
+        else if(srcList==47||dstList==47||srcList==48||dstList==48){outcome=MoveMiangItemspace(s,srcList,srcSlot,dstList,num3,num2,num,value,value2,body);}
         else if(srcList==7 || dstList==7)
         {
             var pet = _store.MovePet(s.Selected,srcList,srcSlot,num,dstList,num3,value,num2);
@@ -2426,7 +2445,8 @@ public sealed partial class GameServer
 		ushort townExtra = (ushort)(((object)s.Selected != null) ? CharStore.GetExpansionExtraSlots(s.Selected) : 0);
 		await SendAsync(stream, s, 0, 13, Packets.ItemMain13Town(townGold, townInv, townExtra, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected)), "town-item13-main");
 		s.BackpackInitSent = true;
-        await SendNpcFavorAsync(stream,s);
+        await SendTitlePagesAsync(stream,s);
+            await SendNpcFavorAsync(stream,s);
 		await SendQuickbarReconcileAsync(stream, s);
 		_log.Write($"DIAG town-item13-main id={s.Selected?.Id} count={2 + townInv.Count + ((!townInv.Any(((int Slot, long ItemId, long Count) i) => i.ItemId == 8474)) ? 1 : 0)} gold={townGold} extraSlots={townExtra} (no equip rows, equipped stays in op2)");
         await SendAvatarInventoryAsync(stream, s);
@@ -2728,6 +2748,9 @@ public sealed partial class GameServer
         if(await RouteOrdinaryPartyAsync(stream,s,remote,op,body))return;
         if (await TryGuildAsync(stream,s,op,body)) return;
         if (op is 4 or 36 or 37) _terraniumWindows.Remove(s);
+        if (s.ExpertStall is {} stall && (op is 4 or 36 or 37 || s.Phase!="Town" ||
+            s.Selected?.Id!=stall.Owner || s.Town!=stall.Town || s.Area!=stall.Area))
+            s.ExpertStall=null;
         if (op is 21 or 707 or 885 && await TryTerraniumAsync(stream,s,op,body)) return;
         if (op==17 && await TryEarringTradeAsync(stream,s,body)) return;
         if (op==17 && await TryAnnouncementChatAsync(stream,s,body)) return;
@@ -4577,6 +4600,21 @@ public sealed partial class GameServer
             if(await HandleAntonEnterAsync(stream,s,body))break;
             uint trialDungeon = BitConverter.ToUInt32(body, 0);
             GuildDungeonVisit guildEntry=null;
+            bool bastet=trialDungeon==WeeklyRift.Dungeon;
+            if (bastet && BastetDeny(s) is { } bastetReason)
+            {
+                await SendAsync(stream,s,1,16,Packets.Fail(20),"bastet-denied16");
+                if(CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,bastetReason);
+                break;
+            }
+            var dreamEntry=trialDungeon==GoldenDreamCN.Dungeon && body.Length==25 &&
+                body[7]==0 && body[20]==0 ? PlanGoldenDream(s,body[4]) : null;
+            if (s.GoldenDream!=null || (trialDungeon==GoldenDreamCN.Dungeon && dreamEntry==null))
+            {
+                await SendAsync(stream,s,1,16,Packets.Fail(20),"golden-dream-denied16");
+                if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,"当前无法进入黄金梦境。");
+                break;
+            }
             if (GuildDungeonCN.Is(trialDungeon) || AtGuildGate(s))
             {
                 var guildReason=GuildGateReason(s,trialDungeon,out guildEntry);
@@ -4843,6 +4881,14 @@ public sealed partial class GameServer
                     await WatcherDeniedAsync(stream,s,trialDungeon,body[4]);
                     break;
                 }
+            }
+            EpicQuests.Entry timeRift=null;
+            if (TimeRifts.Is(trialDungeon) &&
+                !TryChooseTimeRift(s,trialDungeon,admission,out timeRift,out var riftReason))
+            {
+                await SendAsync(stream,s,1,16,Packets.Fail(20),"time-rift-denied16");
+                if(CurrentPlayer(s) && !string.IsNullOrEmpty(riftReason)) await ActivityFeedbackAsync(stream,s,riftReason);
+                break;
             }
             bool wisdomEntry = trialDungeon == CharStore.WisdomDungeon;
             if (wisdomEntry && (!CurrentPlayer(s) || !CharStore.CanEnterWisdom(s.Selected, body[4], FestivalDiscount(s),Activities,ringStone)))
@@ -5179,6 +5225,19 @@ public sealed partial class GameServer
             if (s.Abaddon!=null) sirocoLayout=s.Abaddon.Route;
             if (s.SpecialRunKind == 0 && sirocoLayout == null)
                 sirocoLayout = KurunCN.Find(s.DungeonId) ?? StormLane.Find(s.DungeonId) ?? SelectPalaceOrMine(s);
+            var bastetRoute=bastet ? ChooseBastetLayout() : null;
+            long bastetToken=bastet ? _store.EnterBastet(entryBefore,DateTimeOffset.UtcNow) : 0;
+            if(bastet && bastetToken==0)
+            {
+                await SendAsync(stream,s,1,16,Packets.Fail(20),"bastet-token-denied16");
+                await SendBastetCountAsync(stream,s);
+                break;
+            }
+            s.GoldenDream=dreamEntry;
+            if (dreamEntry!=null) sirocoLayout=dreamEntry.Route;
+            s.BastetToken=bastetToken;
+            if (bastet) sirocoLayout=bastetRoute;
+            s.RiftVisit=timeRift==null ? null : new TimeRiftVisit(s,timeRift.Mazes[0]);
             s.GuildVisit=guildEntry;
             if (guildEntry!=null) sirocoLayout=guildEntry.Route;
             s.Hope=hope;
@@ -5284,6 +5343,7 @@ public sealed partial class GameServer
             if(graveEntry!=null) await PublishGraveAsync(stream,s);
             if(dazzleEntry!=null) await ActivityTextAsync(stream,s,$"眩惑之塔 · 地下 {dazzleEntry.Depth} 层，击败本层所有领主后结算。");
             if(landEntry!=null) await PublishLandCountAsync(stream,s);
+            if(bastet) await SendBastetCountAsync(stream,s);
             if(watcher!=null) await PublishWatcherBalanceAsync(stream,s,"watcher-entry2086");
             if(watcher?.Pursuit is {} boost)
                 await ActivityTextAsync(stream,s,$"{boost.Name} · 本次入场生效，剩余 {watcher.PursuitLeft} 次");
@@ -5431,7 +5491,7 @@ public sealed partial class GameServer
             if (s.SpecialRunKind==8) await KhazanLoadedAsync(stream,s);
             await CompleteNativeTutorialRoomAsync(stream,s);
             if (s.PendingStoryObject!=null) await ResumeStoryObjectAsync(stream,s);
-            await RepairOnBreakAsync(stream,s,false);
+            await RepairOnBreakAsync(stream,s);
             if(s.PlayerDead)await SendAsync(stream,s,0,32,PlayerLife32(s),"finish-preserve-dead32");
             if (s.Gathering is { Explained:false } enteringArena && enteringArena.Active(s) && s.Room==0)
             {
@@ -5793,7 +5853,7 @@ public sealed partial class GameServer
                 conquestLoot.AddRange(await RollDustAsync(s,(ushort)sid));
                 await SendAsync(stream,s,0,38,EnemyGround(s,modEnemy,(ushort)sid,0,conquestLoot),"conquest-ground38");
             }
-            else if(await SendEvildomBossDropsAsync(stream,s,(ushort)sid,modEnemy)){}
+            else if(await SendEvildomBossDropsAsync(stream,s,(ushort)sid,modEnemy,DateTimeOffset.UtcNow)){}
             else if(await SendExileBossDropsAsync(stream,s,(ushort)sid,modEnemy)){}
             else if(await SendBlackCrowBossDropsAsync(stream,s,(ushort)sid,modEnemy)){}
             else if(await SendStormMaterialsDeathAsync(stream,s,(ushort)sid,modEnemy)){}
@@ -5858,7 +5918,7 @@ public sealed partial class GameServer
 				s.KilledByMap[s.MapId] = killedInRoom;
 			}
 			if(killedInRoom.Add(sid) && killedInRoom.Count==1 && !sceneRemoval)
-                await CombatWearAsync(stream,s);
+                await CombatWearAsync(stream,s,body);
             if(!sceneRemoval) s.Expedition?.Defeated(s);
             s.Abaddon?.NoteKill(s,sid);
             if (!sceneRemoval) s.Neo?.Defeat(s,sid);
@@ -5889,6 +5949,8 @@ public sealed partial class GameServer
                 ? s.MiangRun.Won(s)
                 : RubyFloor03.Managed(s.DungeonId) ? RubyFloor03.Find(s)?.Won(s)==true
                 : GuildDungeonCN.Is(s.DungeonId) ? s.GuildVisit?.Matches(s)==true && GuildDungeonCN.Won(s)
+                : TimeRifts.Is(s.DungeonId) ? TimeRifts.Won(s)
+                : s.DungeonId==WeeklyRift.Dungeon ? BastetActive(s) && WeeklyRift.Won(s)
                 : AbaddonCN.Is(s.DungeonId) ? s.Abaddon?.Won(s)==true
                 : s.Expedition!=null ? s.Expedition.Won(s)
                 : NeoDimensionCN.Dungeon(s.DungeonId) ? s.Neo?.Won(s)==true
@@ -7136,11 +7198,11 @@ public sealed partial class GameServer
 		case 38:
             await RecordEventSkillAsync(stream,s,body);
             break;
-        case 404:
-            await HandleTitleBookPutAsync(stream,s,body);
+        case 404: case 405:
+            await MoveTitleAsync(stream,s,op,body);
             break;
-        case 405:
-            await HandleTitleBookGetAsync(stream,s,body);
+        case 590: case 591: case 592:
+            await HandleExpertStallAsync(stream,s,op,body);
             break;
         case 415:
             await HandleTitleBookOtherAsync(stream,s,body);

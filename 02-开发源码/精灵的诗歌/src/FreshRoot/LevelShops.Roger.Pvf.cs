@@ -46,5 +46,7 @@ internal static partial class LevelShops
         or 3136 or 3137 or 3138 or 3139 or 3140 or 3141 or 3142 or 3143 or 3144 or 3145
         or 3146 or 3147 or 3148 or 3149 or 3150 or 3151 or 3152 or 3153 or 3154 or 3155
         or 3156 or 3157 or 3158 or 3159 or 3160 or 3168 or 3169 or 3172 or 3173 or 3174
-        or 3228 or 3240 or 3241;
+        or 3228 or 3240 or 3241
+        // ticket_brazier1..5.stk, all five [material] rows also sold in Roger shop 49.
+        or 3175 or 3161 or 3162 or 3163 or 3164;
 }

@@ -4,6 +4,19 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 namespace FreshRoot;
 public sealed partial class GameServer {
+ // 400001082 和 400001083 共用旅馆地图和 [hide at town]。保留原地图的其他入口。
+ internal static bool WeekDungeonInnLocation(uint town,uint area) =>
+    (town,area) is (38,1) or (14,3) or (18,1) or
+        (1 or 2 or 3 or 4 or 5 or 17 or 20 or 21 or 22 or 30 or 31 or 60 or 70 or 98 or 117 or 129,0);
+ private bool AtWeekDungeonInn(GameSession s) =>
+    CurrentPlayer(s) && s.Phase=="Town" && WeekDungeonInnLocation(s.Town,s.Area) &&
+    Activities.VisibleEventIds().Contains((ushort)2514);
+ private bool AtWeekDungeonTown(GameSession s) =>
+    CurrentPlayer(s) && s.Phase=="Town" && s.Town==107 && s.Area==0 && s.Selected.Level>=50 &&
+    CharStore.GetCompletedQuests(s.Selected).Contains(8709u) && Activities.VisibleEventIds().Contains((ushort)2514);
+ // Task A moved 400001083 to (360,330) to fix overlap with 400001082 at (115,341), so gate on the room like AtBhan/AtInn.
+ private static bool AtDanaMissionSpeaker(GameSession s) =>
+    s.Phase=="Town" && WeekDungeonInnLocation(s.Town,s.Area);
  // 米內特在暗黑城主線中途換位置:任務3268在阿法利亞(41,1)見NPC556,
  // 3266/3276在暗黑城廣場(42,0)見NPC560,PVF visibility依任務狀態
  // 隱藏舊錨點顯示新錨點。客戶端引導與顯示若與服務端單一門檻錯位,

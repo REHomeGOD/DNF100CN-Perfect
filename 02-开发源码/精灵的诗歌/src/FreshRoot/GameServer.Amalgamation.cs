@@ -37,7 +37,8 @@ public sealed partial class GameServer
         string reason="请在对应祭坛打开融合界面，确认角色已完成前置任务。";
         try
         {
-            if (before!=null && body.Length==(op==1738?12:op==1739?6:5))
+            if (before!=null && body.Length==(op==1738?12:op==1739?6:5) &&
+                (op!=1740 || !GoodsReplay(s,before.Id,op,body)))
             {
                 ushort slot=BitConverter.ToUInt16(body,0);
                 bool ozma=s.Town is 80 or 98;
@@ -63,6 +64,7 @@ public sealed partial class GameServer
             if (before!=null) await ActivityFeedbackAsync(stream,s,reason+" 未扣除材料。");
             return;
         }
+        if(op==1740) GoodsReplay(s,before.Id,op,body,true);
         s.PendingChangeAbility=null;
         ApplyTicketRow(s,result.Row);
         var ack=new List<byte>{1};
@@ -76,7 +78,8 @@ public sealed partial class GameServer
                 Wire.PutU32(ack,result.Material);
             }
         }
-        await SendCraftChangesAsync(stream,s,before);
+        // C1740 has no result bytes. A valid draw can repeat both old values.
+        await SendCraftChangesAsync(stream,s,before,result.Slot);
         await SendAsync(stream,s,1,op,ack.ToArray(),"amalgamation-"+op);
     }
 }

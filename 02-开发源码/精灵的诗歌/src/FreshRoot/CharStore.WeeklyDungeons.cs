@@ -4,6 +4,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Text.Json.Nodes;
 
 namespace FreshRoot;
 
@@ -21,8 +22,16 @@ public sealed partial class CharStore
     private static bool ValidWeeklySelection(byte[] values)
     {
         if (values.Length!=5) return false;
-        var seen=new HashSet<byte>();
-        return values.All(id=>id==byte.MaxValue || (WeeklyIndex(id) && seen.Add(id)));
+        uint seen=0;
+        foreach (byte id in values)
+        {
+            if (id==byte.MaxValue) continue;
+            if (!WeeklyIndex(id)) return false;
+            uint bit=1u<<id; // Valid column indices are all below 28.
+            if ((seen & bit)!=0) return false;
+            seen|=bit;
+        }
+        return true;
     }
 
     // C783 and N708 share the same five-byte layout. Never persist a read,
@@ -32,7 +41,7 @@ public sealed partial class CharStore
         if (PostgresUp || (selection!=null && !ValidWeeklySelection(selection))) return null;
         lock (_gate)
         {
-            if (!_file.Characters.Any(c=>c.AccountId==expected.AccountId && c.Id==expected.Id)) return null;
+            if (IndexOfRosterRowLocked(expected.Id,expected.AccountId)<0) return null;
             var data=AdventureData(expected.AccountId);
             var saved=data.WeeklyDungeons;
             if (selection==null) return (saved!=null && ValidWeeklySelection(saved) ? saved : WeeklyDefaults).ToArray();
@@ -42,15 +51,13 @@ public sealed partial class CharStore
         }
     }
 
-    private CharRow[] WeeklyRoster(CharRow expected)
+    // Caller holds _gate so the C782 roster and account counter can be read together.
+    private CharRow[] WeeklyRosterLocked(CharRow expected)
     {
         if (PostgresUp) return [];
-        lock (_gate)
-        {
-            var account=_file.Characters.Where(c=>c.AccountId==expected.AccountId)
-                .OrderBy(c=>c.Slot).ThenBy(c=>c.Id).ToArray();
-            return account.Any(c=>c.Id==expected.Id) ? account : [];
-        }
+        var account=_file.Characters.Where(c=>c.AccountId==expected.AccountId)
+            .OrderBy(c=>c.Slot).ThenBy(c=>c.Id).ToArray();
+        return account.Any(c=>c.Id==expected.Id) ? account : [];
     }
 
     private static bool PutWeeklyName(List<byte> output,string name)
@@ -66,7 +73,8 @@ public sealed partial class CharStore
     // N705 also feeds the name list. Its weekly tab filters to Lv95+ itself.
     internal byte[]? WeeklyCharacters(CharRow expected,byte region)
     {
-        var roster=WeeklyRoster(expected);
+        CharRow[] roster;
+        lock (_gate) roster=WeeklyRosterLocked(expected);
         if (roster.Length is 0 or >byte.MaxValue) return null;
         var output=new List<byte>{region,(byte)roster.Length};
         foreach (var member in roster)
@@ -82,15 +90,28 @@ public sealed partial class CharStore
         return output.ToArray();
     }
 
+    private const int WeeklyRecordSize = 252;
+
     // C782 has a region, a column (28 means initial fetch), up to fourteen
     // names and no account ID. Resolve only names from the current account.
     internal byte[]? WeeklyCounts(CharRow expected,byte[] body)
     {
         if (body.Length<3 || body[1]>28 || body[2] is 0 or >14) return null;
-        var roster=WeeklyRoster(expected);
-        if (roster.Length==0) return null;
-        var now=DateTimeOffset.UtcNow;
-        var output=new List<byte>{body[0],body[2]};
+        CharRow[] roster;
+        DateTimeOffset now;
+        int day, revelationEntries;
+        lock (_gate)
+        {
+            roster=WeeklyRosterLocked(expected);
+            if (roster.Length==0) return null;
+            now=DateTimeOffset.UtcNow;
+            day=RevelationDay(now);
+            // The ledger uses only Revelation fields, independent of capsule and shop resets.
+            var account=_file.AdventureAccounts.GetValueOrDefault(expected.AccountId) ?? new AdventureAccount();
+            revelationEntries=RevelationLedger(account,day).RevelationEntries;
+        }
+        // Reserve up to four length bytes, 29 name bytes and one record per member.
+        var output=new List<byte>(2 + body[2] * (4 + 29 + WeeklyRecordSize)){body[0],body[2]};
         var selected=new HashSet<int>();
         int offset=3;
         for (int i=0;i<body[2];i++)
@@ -101,9 +122,15 @@ public sealed partial class CharStore
             if (length is <1 or >=30 || body.Length-offset<length) return null;
             string name=WeeklyNameEncoding.GetString(body,offset,length);
             offset+=length;
-            var member=roster.FirstOrDefault(c=>c.Name==name);
+            CharRow? member=null;
+            foreach (var candidate in roster)
+            {
+                if (candidate.Name!=name) continue;
+                member=candidate;
+                break;
+            }
             if (member==null || !selected.Add(member.Id) || !PutWeeklyName(output,member.Name)) return null;
-            output.AddRange(WeeklyRecord(member,now));
+            output.AddRange(WeeklyRecord(member,now,day,revelationEntries));
         }
         return offset==body.Length ? output.ToArray() : null;
     }
@@ -112,11 +139,14 @@ public sealed partial class CharStore
     // The UI subtracts used counts from its own PVF caps. Daily-only special
     // rewards use the second array. Untracked content displays a dash. Using
     // -100 there would instead keep the native client requesting a refill.
-    private byte[] WeeklyRecord(CharRow member,DateTimeOffset now)
+    private byte[] WeeklyRecord(CharRow member,DateTimeOffset now,int day,int revelationEntries)
     {
-        var record=new byte[252];
+        var record=new byte[WeeklyRecordSize];
         if (member.Level<95) return record;
-        var counters=GetDungeonCounts(member,now);
+        var root=JsonNode.Parse(member.StateJson)!.AsObject();
+        // Never skip the original normalization and serialization on reset or migration.
+        var counters=ReadDungeonCounts(root,now,out bool dungeonChanged,normalize: false);
+        if (dungeonChanged) counters=GetDungeonCounts(member,now);
         void Set(int column,int weekly,int daily)
         {
             if (GmPanelRates.UnlimitedEntries && column is 9 or 17 or 19 or 21) weekly=daily=0;
@@ -126,16 +156,27 @@ public sealed partial class CharStore
         }
         Set(0,counters.PreyWeekly,counters.PreyDaily);
         Set(1,counters.CosmoFiendWeekly,counters.CosmoFiendDaily);
+        // Native weekly tables 00BE6E10 and 0185CFE4. Hope counts admissions,
+        // including abandonments, while the tower consumes a day only on a win.
+        var hope = HopeUsage(root,now);
+        Set(4,hope.Weekly,hope.Daily);
+        var tower = DazzlementCN.ReadRecord(root).Current(day);
+        Set(6,tower?.Depth ?? 0,tower?.LastDay == day ? 1 : 0);
         Set(7,counters.FiendWeekly,counters.FiendDaily);
+        if(GuildAttempts(member,now) is {} used && used.Valid(now))
+            Set(8,used.Weekly,used.Daily);
         Set(9,counters.OculusWeekly,counters.OculusDaily);
-        var special = WeeklySpecialCounts(member);
-        foreach (int column in new[] {10,11,12,13,21,26})
-            Set(column, column == 21 ? special.Weekly : 0, special.Daily[column]);
+        // A single response must not mix service days or account weeks at 06:00.
+        var specialDaily = WeeklyDailyCounts(member,day,root);
+        ReadOnlySpan<int> specialColumns = [10,11,12,13,21,26];
+        foreach (int column in specialColumns)
+            Set(column, column == 21 ? revelationEntries : 0, specialDaily[column]);
         Set(14,0,counters.OculusAbyssRewardDaily);
         Set(15,counters.SiroccoRaidWeekly,counters.SiroccoRaidDaily);
         Set(17,counters.ExileWeekly,counters.ExileDaily);
         Set(19,counters.BlackCrowWeekly,counters.BlackCrowDaily);
-        var challenge=GetSiroccoChallengeState(member,now);
+        var challenge=ReadSiroccoChallengeState(root,now,out bool challengeChanged,normalize: false);
+        if (challengeChanged) challenge=GetSiroccoChallengeState(member,now);
         Set(20,challenge.Weekly,challenge.Daily);
         Set(22,0,counters.BlackCrowDaily522);
         Set(23,0,counters.BlackCrowDaily523);

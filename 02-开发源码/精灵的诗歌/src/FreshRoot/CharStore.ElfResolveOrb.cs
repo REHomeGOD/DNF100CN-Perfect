@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 
 namespace FreshRoot;
@@ -92,7 +93,9 @@ public sealed partial class CharStore
             error="所选宝珠已经变化，请刷新物品栏后重新选择。";
             return null;
         }
-        if (LockedInBag(row,ticket.Slot) || LockedInBag(row,bead.Slot))
+        // Keep the unmodified lock snapshot separate from the removal plan.
+        JsonObject? snapshot=JsonNode.Parse(row.StateJson)!.AsObject();
+        if (LockedForCraft(snapshot,ticket.Slot) || LockedForCraft(snapshot,bead.Slot))
         {
             error="变更券或所选宝珠已锁定，请先解锁。";
             return null;
@@ -107,7 +110,7 @@ public sealed partial class CharStore
         foreach (var cell in inventory.Where(p=>p.ItemId==ElfResolveOrb.Crystal)
             .OrderBy(p=>p.Slot==FixedCubeSlot(ElfResolveOrb.Crystal)?0:1).ThenBy(p=>p.Slot))
         {
-            if (LockedInBag(row,cell.Slot)) continue;
+            if (LockedForCraft(snapshot,cell.Slot)) continue;
             int take=(int)Math.Min(left,cell.Count);
             if (take<=0) continue;
             costs.Add((0,cell.Slot,cell.ItemId,take));
@@ -133,14 +136,14 @@ public sealed partial class CharStore
                 error="宠物附魔资料不完整，本次没有转换。";
                 return null;
             }
-            if (!PlaceInBag(row,new(bag),item,1,out var candidate) || candidate.Count>ElfResolveOrb.Stack)
+            if (!PlaceInBagCore(row,new(bag),item,1,out var candidate,ref snapshot) || candidate.Count>ElfResolveOrb.Stack)
             {
                 error="消耗品栏空间不足，请空出一格再转换。";
                 return null;
             }
         }
         long winner=ElfResolveOrb.Roll();
-        if (!PlaceInBag(row,bag,winner,1,out var result) || result.Count>ElfResolveOrb.Stack) return null;
+        if (!PlaceInBagCore(row,bag,winner,1,out var result,ref snapshot) || result.Count>ElfResolveOrb.Stack) return null;
         var state=WriteReceivedItems(row,root.ToJsonString(),bag);
         if (state==null) return null;
         var saved=CommitCharacterState(row,state);

@@ -107,6 +107,14 @@ public sealed partial class CharStore
         busy=challenge.Open||root["special_entry_kind"]!=null||root["exile_entry_id"]!=null||root["blackcrow_entry_id"]!=null;
         return root;
     }
+    // 不限入场时仍会单独消耗账号周奖励。两项都纳入页面版本，防止旧页覆盖其他角色的新进度。
+    private sealed record PanelRevelation(int Day,int Entries,int Rewards);
+    private PanelRevelation PanelChallengeStamp(CharRow row)
+    {
+        int day=AdventureServiceDay();
+        var account=RevelationLedger(AdventureData(row.AccountId),day);
+        return new(day,account.RevelationEntries,account.RevelationRewards);
+    }
     private object PanelChallenge(CharRow row)
     {
         var root=PanelCounters(row,out bool busy);
