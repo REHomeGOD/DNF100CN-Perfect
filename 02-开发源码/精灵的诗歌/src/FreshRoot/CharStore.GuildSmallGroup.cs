@@ -37,8 +37,9 @@ public sealed partial class CharStore
     {
         lock(_gate)
         {
-            if(_file.Guilds is not {} b||b.People.GetValueOrDefault(row.Id)?.Guild is not >0 and var guildId||
-                !b.Groups.TryGetValue(guildId,out var g))return null;
+            if(_file.Guilds is not {} b)return null;
+            int guildId=b.People.GetValueOrDefault(row.Id)?.Guild??0;
+            if(guildId<=0||!b.Groups.TryGetValue(guildId,out var g))return null;
             return SmallGroupRows(_file,g).FirstOrDefault(r=>r.Id==groupId);
         }
     }
@@ -47,8 +48,9 @@ public sealed partial class CharStore
     {
         lock(_gate)
         {
-            if(_file.Guilds is not {} b||b.People.GetValueOrDefault(row.Id)?.Guild is not >0 and var guildId||
-                !b.Groups.TryGetValue(guildId,out var g))return [];
+            if(_file.Guilds is not {} b)return [];
+            int guildId=b.People.GetValueOrDefault(row.Id)?.Guild??0;
+            if(guildId<=0||!b.Groups.TryGetValue(guildId,out var g))return [];
             return (g.SmallGroups??[]).FirstOrDefault(x=>x.Members.Contains(row.Id))?.Members??[];
         }
     }
@@ -73,9 +75,9 @@ public sealed partial class CharStore
                 g==null?[]:SmallGroupRows(_file,g),g==null?[]:SmallGroupMembers(g));
             int who=expected.Id;
             int index=_file.Characters.FindIndex(c=>c.Id==who&&c.AccountId==expected.AccountId);
-            if(index<0||_file.Guilds is not {} current||
-                current.People.GetValueOrDefault(who)?.Guild is not >0 and var guildId||
-                !current.Groups.TryGetValue(guildId,out var stored))
+            if(index<0||_file.Guilds is not {} current)return No(1);
+            int guildId=current.People.GetValueOrDefault(who)?.Guild??0;
+            if(guildId<=0||!current.Groups.TryGetValue(guildId,out var stored))
                 return No(1);
             var b=current.Copy();
             var g=stored;
