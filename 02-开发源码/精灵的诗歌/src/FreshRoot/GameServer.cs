@@ -3942,11 +3942,14 @@ public sealed partial class GameServer
                 await BuySecondStyleAsync(stream, s, num45, num44, offer64);
                 break;
             }
+            string failureReason64 = "请在城镇选择当前角色后再购买。";
 			var purchase64 = CurrentPlayer(s) ? _store.PurchaseItem(s.Selected,offer64,num44,num52,num53,
-				isAvatar64,period64,ability64,DateTimeOffset.UtcNow.ToUnixTimeSeconds()) : null;
+				isAvatar64,period64,ability64,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),out failureReason64) : null;
 			if (purchase64 == null)
 			{
 				await SendAsync(stream,s,1,64,Packets.CashShopRejected(20,num45),"buy-cerashop64-inventory-rejected");
+                if (CurrentPlayer(s) && !string.IsNullOrEmpty(failureReason64))
+                    await ActivityFeedbackAsync(stream,s,"商城 · "+failureReason64+"点券未扣除。");
 				await SendAsync(stream,s,0,53,Packets.CeraWallet53(lvl475),"buy-cerashop64-noti53");
 				break;
 			}
@@ -4007,7 +4010,7 @@ public sealed partial class GameServer
 			{
 				await SendAsync(stream,s,0,13,MedalInventory(s.Selected),"buy-medal13");
 			}
-			else if (offer64.Count * num44 > 1 && CharStore.SeparateCopies(offer64.Item))
+			else if (purchase64.RefreshBag || offer64.Count * num44 > 1 && CharStore.SeparateCopies(offer64.Item))
 			{
 				await SendItemMain13Async(stream,s);
 			}

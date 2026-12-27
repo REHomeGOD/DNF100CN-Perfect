@@ -158,7 +158,8 @@ public sealed partial class CharStore
         return CommitCharacterState(row,root.ToJsonString());
     }
 
-    internal sealed record PurchasedItem(CharRow Row, int Slot, long Count, bool IsNew, long Timestamp);
+    internal sealed record PurchasedItem(CharRow Row, int Slot, long Count, bool IsNew, long Timestamp,
+        bool RefreshBag = false);
     internal static bool ShopPetEgg(long item) => item is 63022 or 100330837;
 
     // Pet-tab items live in pet_inventory, not the main bag: consumables
@@ -264,6 +265,48 @@ public sealed partial class CharStore
     }
     // Plan one cash-shop line (inventory, currency, per-character stamps) without
     // saving, so a basket of several lines can be committed as one order.
+    // A single C64 line can contain several packs. Keep the usual one-slot
+    // receipt whenever it fits. Otherwise, plan the whole order in the local
+    // bag and ask the caller to refresh all changed slots. No partial commit.
+    private static bool PlaceShopStacks(CharRow row, List<(int Slot,long ItemId,long Count)> bag,
+        long item, long count, out (int Slot,long Count,bool IsNew) grant, out bool refreshBag,
+        bool quickFirst=false, long stackLimit=long.MaxValue)
+    {
+        refreshBag=false;
+        JsonObject? snapshot=null;
+        if (PlaceInBagCore(row,bag,item,count,out grant,ref snapshot,quickFirst:quickFirst,
+                stackLimit:stackLimit)) return true;
+
+        // Separate copies can already have a partial plan on failure. Never
+        // retry those or combine timed, dedicated or fixed-slot items here.
+        long capacity=Math.Min(StackCapacity(item),stackLimit);
+        var range=BagRange(row,item);
+        if (item is <=1 or >=uint.MaxValue || count<=1 || capacity<=0 ||
+            range.Start is not (65 or 121 or 177 or 233) || SeparateCopies(item) ||
+            SharedStone(item) || VoucherDays(item)>0 || IsRune(item) || IsTalisman(item)) return false;
+        snapshot??=JsonNode.Parse(row.StateJson)!.AsObject();
+        refreshBag=true;
+        for (int i=0; i<bag.Count && count>0; ++i)
+        {
+            var old=bag[i];
+            if (old.ItemId!=item || old.Count<=0 || old.Count>=capacity ||
+                !AllowedBagPosition(row,item,old.Slot) || LockedForCraft(snapshot,old.Slot)) continue;
+            long add=Math.Min(count,capacity-old.Count);
+            bag[i]=(old.Slot,item,old.Count+add);
+            if (grant.Slot<0) grant=(old.Slot,old.Count+add,false);
+            count-=add;
+        }
+        while (count>0)
+        {
+            long part=Math.Min(count,capacity);
+            if (!PlaceInBagCore(row,bag,item,part,out var placed,ref snapshot,quickFirst:quickFirst,
+                    stackLimit:stackLimit)) return false;
+            if (grant.Slot<0) grant=placed;
+            count-=part;
+        }
+        return true;
+    }
+
     private PurchasedItem? PlanCashLine(CharRow row, CashShopCatalog.Offer offer, int quantity,
         int expansion, int cargo, bool avatar, int period, int ability, long now, out string reason)
     {
@@ -271,6 +314,7 @@ public sealed partial class CharStore
         if (quantity is < 1 or > 32 || offer.Cera <= 0 || offer.Cera > GetCera(row)/quantity) return null;
         string state = row.StateJson;
         (int Slot,long Count,bool IsNew) grant = (-1,0,false);
+        bool refreshBag = false;
         if (expansion >= 0)
         {
             if (quantity != 1 || expansion >= 3 || GetExpansionStage(row) != expansion) return null;
@@ -291,7 +335,7 @@ public sealed partial class CharStore
             for (int i = 0; i < quantity; i++)
             {
                 int slot = FirstFreeSlot(used,0,last);
-                if (slot < 0) return null;
+                if (slot < 0) { reason="装扮栏空位不足。"; return null; }
                 used.Add(slot);
                 items.Add((slot,offer.Item,period,now,1,ability));
                 if (i == 0) grant = (slot,1,true);
@@ -307,7 +351,7 @@ public sealed partial class CharStore
                 (offer.Count!=1 || PetProgress.Definition((uint)offer.Item) is not {Egg:true,Output:>0}))
                 return null;
             var planned = PlanPetTabItem(state,row,offer.Item,offer.Count*quantity,out grant);
-            if (planned == null) return null;
+            if (planned == null) { reason="宠物栏空位不足。"; return null; }
             state = planned;
         }
         else
@@ -324,9 +368,20 @@ public sealed partial class CharStore
             else
             {
                 var inv = GetInventory(row);
-                if (!PlaceInBag(row,inv,offer.Item,count,out grant,quickFirst:true)) return null;
+                if (!PlaceShopStacks(row,inv,offer.Item,count,out grant,out refreshBag,quickFirst:true))
+                {
+                    reason=BagRange(row,offer.Item).Start switch
+                    {
+                        9 => "请检查装备栏空位。",
+                        65 => "请检查消耗品栏和快捷栏的空位、叠放上限和锁定状态。",
+                        121 => "请检查材料栏的空位、叠放上限和锁定状态。",
+                        _ => "请检查对应物品栏的空位、叠放上限和锁定状态。"
+                    };
+                    return null;
+                }
                 if (FatiguePotions.CashShop(offer.Item))
                 {
+                    reason="该疲劳药每角色每天限购 1 瓶，请检查购买次数。";
                     // Record the purchase on this character even after the vial is consumed.
                     if (quantity!=1 || count!=1) return null;
                     var root=JsonNode.Parse(state)!.AsObject();
@@ -358,14 +413,15 @@ public sealed partial class CharStore
         int balance = GetCera(row) - (int)(offer.Cera*quantity);
         var paid = WithCera(state,balance);
         if (GetCera(row with {StateJson=paid}) != balance) return null;
-        return new PurchasedItem(row with {StateJson=paid},grant.Slot,grant.Count,grant.IsNew,now);
+        return new PurchasedItem(row with {StateJson=paid},grant.Slot,grant.Count,grant.IsNew,now,refreshBag);
     }
 
     internal PurchasedItem? PurchaseItem(CharRow row, CashShopCatalog.Offer offer, int quantity,
-        int expansion, int cargo, bool avatar, int period, int ability, long now)
+        int expansion, int cargo, bool avatar, int period, int ability, long now, out string reason)
     {
-        var plan=PlanCashLine(row,offer,quantity,expansion,cargo,avatar,period,ability,now,out _);
+        var plan=PlanCashLine(row,offer,quantity,expansion,cargo,avatar,period,ability,now,out reason);
         if (plan==null) return null;
+        reason="订单未保存，请检查限购条件后重试。";
         var saved = WeeklyCashBag(offer.Item)
             ? CommitWeeklyCashBag(row,offer,quantity,now,plan.Row.StateJson)
             : MonthlyCashProduct(offer.Item)!=0
