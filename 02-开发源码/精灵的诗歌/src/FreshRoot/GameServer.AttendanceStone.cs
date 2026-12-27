@@ -26,16 +26,16 @@ public sealed partial class CharStore
         item=0;
         reason=AttendanceStoneProblem(row,stone) ?? "";
         if (reason.Length>0) return default;
-        reason="请把一件符合条件的 100 级史诗放在装备栏，并解除道具锁。";
+        reason="请把一件符合条件的 100 级装备放在装备栏，并解除道具锁。";
         if (PostgresUp || gear==stone || gear is <9 or >64) return default;
         var at=GetInventory(row).Where(i=>i.Slot==gear).ToArray();
         if (at.Length!=1 || at[0].Count!=1 || !AllowedBagPosition(row,at[0].ItemId,gear) ||
             LockedInBag(row,gear)) return default;
         item=at[0].ItemId;
         long used=GetInventory(row).First(i=>i.Slot==stone).ItemId;
-        reason="这件装备不在 Lv100 史诗跨界石的适用范围内。";
-        if (GiftCatalog.ChoiceNoTransportStone(item) || !AttendanceStoneCN.Includes(item) || CategoryRange(item).Start!=9 ||
-            EquipmentMetadata.Level(item)!=100 || EquipmentMetadata.Rarity(item)!=4) return default;
+        reason=$"这颗跨界石只能用于{AttendanceStoneCN.Scope(used)}。";
+        if (GiftCatalog.ChoiceNoTransportStone(item) || !AttendanceStoneCN.Fits(used,item) || CategoryRange(item).Start!=9)
+            return default;
         reason="限时、租赁、继承或禁止跨界的装备不能使用这颗跨界石。";
         if (PrivilegeRentals.Contains(item) || PcRoomRental.IsRental(item)) return default;
         var craft=GetCraftState(row).GetValueOrDefault(gear);
@@ -101,9 +101,9 @@ public sealed partial class GameServer
         // Window 0x75A sends a character selector with no stone slot.
         // It must not transfer to account cargo or consume another item.
         if (body.Length==9 && body[4]==2 && BitConverter.ToUInt16(body,0)==0)
-            reason="该窗口未指定跨界石。请从背包使用 Lv100 史诗跨界石转入账号金库。";
+            reason="该窗口未指定跨界石。请从背包使用跨界石转入账号金库。";
         else if (body.Length!=9 || body[4]!=0 || BitConverter.ToUInt32(body,5)!=0)
-            reason="请使用 Lv100 史诗跨界石并选择背包中的装备。";
+            reason="请使用跨界石并选择背包中的装备。";
         ushort stone=0, gear=0;
         long item=0;
         (CharRow? Row,int Slot) move=default;
@@ -135,7 +135,7 @@ public sealed partial class GameServer
         await SyncSwitchChangesAsync(stream,s,row);
         foreach (var viewer in _online.Values.Where(v=>CurrentPlayer(v) && v.Account==s.Account && v.Phase=="Town").ToArray())
             await SendToSessionAsync(viewer,0,13,AccountCargo13(viewer),"attendance-stone-cargo13");
-        string name=AttendanceNamesCN.Name(item) ?? "Lv100 史诗装备";
+        string name=AttendanceNamesCN.Name(item) ?? "Lv100 装备";
         await ActivityFeedbackAsync(stream,s,$"{name} ×1 已转入账号金库第 {move.Slot+1} 格。消耗跨界石 ×1，原格还剩 {left} 个。");
     }
 }

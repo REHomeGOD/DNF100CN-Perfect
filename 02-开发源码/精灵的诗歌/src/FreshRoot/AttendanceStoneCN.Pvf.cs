@@ -4,10 +4,67 @@ namespace FreshRoot;
 internal static class AttendanceStoneCN
 {
     internal const uint Item=490022661;
-    // 動作標籤 `[cargo transport stone]` 4047 的全部同規則跨界石（編號取自 dof100service ee0ef20e）。
-    // 其他規則編號（4044、4045、4048～4050、4056）的適用清單不同，未納入。
-    internal static bool Stone(long item) => item is Item or 490019418 or 490707227 or 490707962 or
-        490708658 or 490709224 or 490709353 or 490709665;
+    // etc/cargotransportstone.etc 的規則編號；道具對應的編號取自 dof100service。
+    // 4045 的原規則是 1～100 級史詩，低等級缺少成長型與限時裝備資料，這裡只開放 Lv100。
+    internal static int RuleOf(long item) => item switch
+    {
+        Item or 490019418 or 490707227 or 490707962 or 490708658 or 490709224 or 490709353 or 490709665 => 4047,
+        490016799 or 490019419 or 490707228 => 4044,
+        490017289 => 4045,
+        490707894 => 4048,
+        490707895 => 4049,
+        490708031 => 4050,
+        490709688 => 4056,
+        _ => 0
+    };
+    internal static bool Stone(long item) => RuleOf(item) != 0;
+
+    internal static bool Fits(long stone,long gear)
+    {
+        int rule=RuleOf(stone), slot=CharStore.WornSlotForEquipment(gear);
+        if (rule==0 || EquipmentMetadata.Level(gear)!=100) return false;
+        // 4050 列出的 111 件與本版全部 Lv100 神話裝備完全相同。
+        if (rule is 4050 or 4056) return EquipmentMetadata.Rarity(gear)==7;
+        if (EquipmentMetadata.Rarity(gear)!=4 || !Includes(gear)) return false;
+        return rule switch
+        {
+            4044 => slot==11 && ListedWeapon(gear),
+            4048 => slot is >=12 and <=16,
+            4049 => slot is >=18 and <=23,
+            _ => true
+        };
+    }
+
+    internal static string Scope(long stone) => RuleOf(stone) switch
+    {
+        4044 => "指定的 Lv100 史诗武器",
+        4048 => "Lv100 史诗防具",
+        4049 => "Lv100 史诗首饰和特殊装备",
+        4050 or 4056 => "Lv100 神话装备",
+        _ => "Lv100 史诗装备"
+    };
+
+    // 規則 4044 的 [cargo transport stone include index]，共 111 把。
+    private static bool ListedWeapon(long item) => item is
+        >=101000860 and <=101000861 or 101000997 or >=101011025 and <=101011026 or 101011169 or
+        >=101020806 and <=101020807 or 101020937 or >=101030890 and <=101030891 or 101031036 or
+        >=101040587 and <=101040588 or 101040708 or >=102000626 and <=102000627 or 102000765 or
+        >=102010681 and <=102010682 or 102010813 or >=102020583 and <=102020584 or 102020712 or
+        >=102030575 and <=102030576 or 102030690 or >=102040638 and <=102040639 or 102040757 or
+        >=104000656 and <=104000657 or 104000787 or >=104010639 and <=104010640 or 104010766 or
+        >=104020626 and <=104020627 or 104020748 or >=104030639 and <=104030640 or 104030775 or
+        >=104040650 and <=104040651 or 104040777 or >=106000606 and <=106000607 or 106000737 or
+        >=106010631 and <=106010632 or 106010757 or >=106020675 and <=106020676 or 106020801 or
+        >=106030707 and <=106030708 or 106030834 or >=106040579 and <=106040580 or 106040701 or
+        >=108000599 and <=108000600 or 108000726 or >=108010588 and <=108010589 or 108010711 or
+        >=108020498 and <=108020499 or 108020618 or >=108030612 and <=108030613 or 108030739 or
+        >=108040562 and <=108040563 or 108040690 or >=109000565 and <=109000566 or 109000694 or
+        >=109010517 and <=109010518 or 109010638 or >=109030492 and <=109030493 or 109030615 or
+        >=109040373 and <=109040374 or 109040469 or >=114000304 and <=114000305 or 114000391 or
+        >=114010285 and <=114010286 or 114010371 or >=114020187 and <=114020188 or 114020262 or
+        >=114030187 and <=114030188 or 114030262 or >=116000206 and <=116000207 or 116000280 or
+        >=116010180 and <=116010181 or 116010255 or >=116020182 and <=116020183 or 116020257 or
+        >=116030220 and <=116030221 or 116030292;
     // CN100 cargotransportstone.etc type 4047. 12 slots, grade 100,
     // rarity 4. Excludes explicit cargo bans and time-limited templates.
     // [item growtype] under [all skill item] is a skill rule only.
