@@ -1850,7 +1850,7 @@ public sealed partial class GameServer
             await OpenJoannGoldJarAsync(stream, s, slot, body);
             return;
         }
-        if (item.ItemId==AttendanceStoneCN.Item)
+        if (AttendanceStoneCN.Stone(item.ItemId))
         {
             await OpenAttendanceStoneAsync(stream,s,slot,body);
             return;

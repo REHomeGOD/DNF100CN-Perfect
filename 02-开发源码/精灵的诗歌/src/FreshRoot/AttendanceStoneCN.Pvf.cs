@@ -4,6 +4,10 @@ namespace FreshRoot;
 internal static class AttendanceStoneCN
 {
     internal const uint Item=490022661;
+    // 動作標籤 `[cargo transport stone]` 4047 的全部同規則跨界石（編號取自 dof100service ee0ef20e）。
+    // 其他規則編號（4044、4045、4048～4050、4056）的適用清單不同，未納入。
+    internal static bool Stone(long item) => item is Item or 490019418 or 490707227 or 490707962 or
+        490708658 or 490709224 or 490709353 or 490709665;
     // CN100 cargotransportstone.etc type 4047. 12 slots, grade 100,
     // rarity 4. Excludes explicit cargo bans and time-limited templates.
     // [item growtype] under [all skill item] is a skill rule only.

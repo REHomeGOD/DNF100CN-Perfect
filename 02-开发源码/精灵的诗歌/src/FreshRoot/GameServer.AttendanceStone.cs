@@ -14,8 +14,8 @@ public sealed partial class CharStore
     {
         if (row.Level<100) return "需要达到 100 级。";
         var at=GetInventory(row).Where(i=>i.Slot==slot).ToArray();
-        if (at.Length!=1 || at[0].ItemId!=AttendanceStoneCN.Item || at[0].Count is <1 or >ushort.MaxValue ||
-            !AllowedBagPosition(row,AttendanceStoneCN.Item,slot) || LockedInBag(row,slot))
+        if (at.Length!=1 || !AttendanceStoneCN.Stone(at[0].ItemId) || at[0].Count is <1 or >ushort.MaxValue ||
+            !AllowedBagPosition(row,at[0].ItemId,slot) || LockedInBag(row,slot))
             return "请检查跨界石所在的格子和道具锁。";
         return null;
     }
@@ -32,6 +32,7 @@ public sealed partial class CharStore
         if (at.Length!=1 || at[0].Count!=1 || !AllowedBagPosition(row,at[0].ItemId,gear) ||
             LockedInBag(row,gear)) return default;
         item=at[0].ItemId;
+        long used=GetInventory(row).First(i=>i.Slot==stone).ItemId;
         reason="这件装备不在 Lv100 史诗跨界石的适用范围内。";
         if (GiftCatalog.ChoiceNoTransportStone(item) || !AttendanceStoneCN.Includes(item) || CategoryRange(item).Start!=9 ||
             EquipmentMetadata.Level(item)!=100 || EquipmentMetadata.Rarity(item)!=4) return default;
@@ -52,7 +53,7 @@ public sealed partial class CharStore
         reason="背包状态有变化，请重新选择。";
         // Paying the stone stages the first whole-bag write, before cargo planning.
         var transferStarted=DateTimeOffset.UtcNow;
-        var paid=PrepareBagRemoval(row,[(0u,stone,AttendanceStoneCN.Item,1L)],out var bag);
+        var paid=PrepareBagRemoval(row,[(0u,stone,used,1L)],out var bag);
         if (paid==null || paid[AdventureExpiry] is JsonObject timers && timers.ContainsKey(gear.ToString()) ||
             WriteReceivedItems(row,paid.ToJsonString(),bag) is not {} state) return default;
         var staging=AccountCargoVirtual(row with {StateJson=state},snapshot);
@@ -60,40 +61,43 @@ public sealed partial class CharStore
         var plan=PlanPersonalCargo(staging,true,gear,ushort.MaxValue,1,item,capacity,transferStarted);
         if (plan.State==null || plan.Slot<0 || plan.Slot>=capacity) return default;
         reason="账号金库或角色状态有变化，请重新打开窗口。";
-        if (!ActivitySwitches.Enabled(2208)) return default;
+        if (used==AttendanceStoneCN.Item && !ActivitySwitches.Enabled(2208)) return default;
         return FinishAccountCargoPlan(row,snapshot,plan);
     }
 }
 
 public sealed partial class GameServer
 {
-    private string? StoneLocation(GameSession s)
+    private string? StoneLocation(GameSession s,long stone)
     {
         if (!CurrentPlayer(s) || s.Phase!="Town" || !DestinyCN.AtInn(s))
             return "请在赛丽亚房间使用。";
-        if (!SupplyAvailable(s,AttendanceStoneCN.Item) || _store.PostgresUp)
+        if (!SupplyAvailable(s,stone) || _store.PostgresUp)
             return "请在周周惊喜乐开怀活动开启时使用。";
         return null;
     }
 
     private async Task OpenAttendanceStoneAsync(Stream stream,GameSession s,ushort slot,byte[] body)
     {
-        string? reason=StoneLocation(s) ?? CharStore.AttendanceStoneProblem(s.Selected!,slot);
+        long item=CharStore.GetInventory(s.Selected!).FirstOrDefault(i=>i.Slot==slot).ItemId;
+        string? reason=StoneLocation(s,item) ?? CharStore.AttendanceStoneProblem(s.Selected!,slot);
         if (reason!=null)
         {
             await SendAsync(stream,s,1,44,Packets.Fail(20),"attendance-stone-keep44");
             if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,reason+"跨界石已保留。");
             return;
         }
-        await SendGrowthUseAckAsync(stream,s,slot,AttendanceStoneCN.Item,body);
-        await SendGrowthSupplyAsync(stream,s,slot,AttendanceStoneCN.Item);
+        await SendGrowthUseAckAsync(stream,s,slot,item,body);
+        await SendGrowthSupplyAsync(stream,s,slot,item);
     }
 
     private async Task UseAttendanceStoneAsync(Stream stream,GameSession s,byte[] body)
     {
         // C549, standard account-cargo branch only. Other lists name a
         // different target and must never move a bag slot by accident.
-        string? reason=StoneLocation(s);
+        ushort picked=body.Length>=2 ? BitConverter.ToUInt16(body,0) : (ushort)0;
+        long held=s.Selected==null ? 0 : CharStore.GetInventory(s.Selected).FirstOrDefault(i=>i.Slot==picked).ItemId;
+        string? reason=StoneLocation(s,AttendanceStoneCN.Stone(held) ? held : AttendanceStoneCN.Item);
         // Window 0x75A sends a character selector with no stone slot.
         // It must not transfer to account cargo or consume another item.
         if (body.Length==9 && body[4]==2 && BitConverter.ToUInt16(body,0)==0)
