@@ -1106,13 +1106,13 @@ public sealed partial class GameServer
             await SendTicket507FailAsync(stream,s,slot,action);
             return;
         }
-        if (zero0 == 0 && zero1 == 0 && zero2 == 0 && zero3 == 0 && action is not (130 or 119 or 122) &&
+        if (zero0 == 0 && zero1 == 0 && zero2 == 0 && zero3 == 0 && action is not (130 or 119 or 122 or 241) &&
             CharStore.GetInventory(s.Selected).Any(i => i.Slot == slot && CompletionTickets.Protect(i.ItemId)))
         {
             await SendTicket507FailAsync(stream,s,slot,action);
             return;
         }
-		if (zero0 != 0 || zero1 != 0 || zero2 != 0 || zero3 != 0 || (action != 130 && action != 119 && action != 122))
+		if (zero0 != 0 || zero1 != 0 || zero2 != 0 || zero3 != 0 || (action != 130 && action != 119 && action != 122 && action != 241))
 		{
 			_log.Write($"DIAG ticket507-badbody slot={slot} action={action} item={CharStore.GetInventory(s.Selected).FirstOrDefault(i=>i.Slot==slot).ItemId} zeros={zero0}/{zero1}/{zero2}/{zero3}");
 			return;
@@ -1140,7 +1140,7 @@ public sealed partial class GameServer
 		// second -> 122). One ticket clears the whole awakening chain and
 		// advances grow_type; handled separately from the slot tickets.
         if (action == 130 && await UseGrowthTicketAsync(stream, s, row, slot, item.ItemId, 507, 0)) return;
-		if (action == 119 || action == 122)
+		if (action is 119 or 122 or 241)
 		{
 			await HandleAwakeningTicketAsync(stream, s, slot, action, item.ItemId, charId, row);
 			return;
@@ -1154,7 +1154,7 @@ public sealed partial class GameServer
     // publish mode0, mode1 and skills after the single durable ticket commit.
 	private async Task HandleAwakeningTicketAsync(Stream stream, GameSession s, ushort slot, uint action, long ticketItemId, int charId, CharRow row)
     {
-        int stage=action==119?1:2;
+        int stage=action switch {119=>1,122=>2,241=>3,_=>0};
         byte oldGrow=CharStore.GetGrowType(row);var profile=AwakeningProfiles.Get(row.Job,oldGrow&15,stage);
         if(!CompletionTickets.Active.TryGetValue(ticketItemId,out var rule) || rule.Stage!=stage ||
            row.Level<rule.Level || CharStore.LockedInBag(row,slot) ||
@@ -1164,7 +1164,7 @@ public sealed partial class GameServer
             await SendTicket507FailAsync(stream,s,slot,action);
             if (CurrentPlayer(s) && CompletionTickets.Active.TryGetValue(ticketItemId,out var known) && known.Stage==stage)
                 await ActivityFeedbackAsync(stream,s,(oldGrow>>4)>=stage
-                    ? $"Lv{known.Level}券 · 已完成{(stage==1?"一":"二")}次觉醒，无需重复使用，券已保留。"
+                    ? $"Lv{known.Level}券 · 已完成{(stage switch {1=>"一",2=>"二",_=>"三"})}次觉醒，无需重复使用，券已保留。"
                     : row.Level<known.Level
                     ? $"Lv{known.Level}券 · 需要 {known.Level} 级，当前 {row.Level} 级，券已保留。"
                     : $"Lv{known.Level}券 · 暂时无法使用，请检查道具锁，券已保留。");
@@ -1179,6 +1179,7 @@ public sealed partial class GameServer
         var ack=new byte[8];ack[0]=1;BitConverter.GetBytes(slot).CopyTo(ack,1);BitConverter.GetBytes(action).CopyTo(ack,4);
         await SendAsync(stream,s,1,507,ack,"ack-ticket507-awaken");
         await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,committed.Remaining>0?ticketItemId:4294967295L,committed.Remaining),"ticket507-awaken-item14");
+        if(stage==3) await SendQuestInventoryChangesAsync(stream,s,row,committed.Row);
         await ProjectCompletionTicketsAsync(stream,s,route);
         _log.Write($"DIAG ticket507-awaken-ok id={charId} job={row.Job} branch={oldGrow&15} stage={stage} grow={oldGrow}->{newGrow} remaining={committed.Remaining}");
     }

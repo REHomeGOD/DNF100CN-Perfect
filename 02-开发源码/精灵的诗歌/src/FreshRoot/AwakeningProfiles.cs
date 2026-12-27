@@ -24,7 +24,15 @@ public static class AwakeningProfiles {
   return stage;
  }
  // Each terminal carries [awakening type]. Quest numbers are not chronological.
+ // 12313 grants the 6413 flag. The independent 6420..6423 chain follows it.
+ // Do not mark the unrelated epic predecessor 12301 as played.
+ private static readonly uint[] ThirdChain={CharStore.EnlightenmentQuest,6413,6420,6421,6422,6423};
  public static uint[] TicketRoute(CharRow row, Profile profile) {
+  if(profile?.Stage==3) {
+   if(!ThirdChain.ToHashSet().SetEquals(profile.Quests) || CharStore.GetCompletedQuests(row).Contains(6423u) ||
+      !QuestCatalog.CharacterEligible(row,6423)) return Array.Empty<uint>();
+   return (uint[])ThirdChain.Clone();
+  }
   if(profile?.Routes==null)return Array.Empty<uint>();
   var active=CharStore.GetAcceptedQuests(row).ToHashSet();
   var completed=CharStore.GetCompletedQuests(row).ToHashSet();
@@ -36,6 +44,7 @@ public static class AwakeningProfiles {
       .FirstOrDefault() ?? Array.Empty<uint>();
  }
  public static uint CompletedTerminal(CharRow row,Profile profile) {
+  if(profile?.Stage==3)return CharStore.GetCompletedQuests(row).Contains(6423u)?6423u:0u;
   if(profile?.Routes==null)return 0;
   var completed=CharStore.GetCompletedQuests(row).ToHashSet();
   return profile.Routes.Where(r=>r.Length>0).Select(r=>r[^1]).FirstOrDefault(completed.Contains);

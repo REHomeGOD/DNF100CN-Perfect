@@ -32,7 +32,21 @@ public sealed partial class CharStore {
    inv.RemoveAt(index);
    if(!ClearBagPosition(root,expected,slot,false))return(null,0);
   }
-  if(grow.HasValue){
+  if(rule.Stage==3) {
+   // A partially completed route may have already delivered the 12313 scroll.
+   // Consume only that outstanding quest scroll and respect item protection.
+   if(completed.Contains(EnlightenmentQuest) && !completed.Contains(6420u) &&
+      inv.Any(i=>i.ItemId==EnlightenmentItem && i.Count>0)) {
+    int scroll=AwakeningDialogue.ScrollSlot(expected);
+    int pos=inv.FindIndex(i=>i.Slot==scroll && i.ItemId==EnlightenmentItem && i.Count==1);
+    if(scroll<0 || pos<0 || !ClearBagPosition(root,expected,scroll,false))return(null,0);
+    inv.RemoveAt(pos);
+   }
+   foreach(uint id in quests)(root["npc_quest_ready"] as JsonObject)?.Remove(id.ToString());
+   if(!AwakeningSp.Enabled(expected))root["sp_spent"]=AwakeningSp.Reprice(expected);
+   root=JsonNode.Parse(WithCompletedQuests(root.ToJsonString(),completed.Concat(quests).Distinct().ToList())).AsObject();
+   ApplyThirdAwakening(expected with {StateJson=root.ToJsonString()},root);
+  } else if(grow.HasValue){
    byte old=GetGrowType(expected);
    if((old&15)!=(grow.Value&15) || (old>>4)+1!=(grow.Value>>4))return(null,0);
    GrantGrowthSkills(root,expected.Job,old,expected.Level,grow.Value,expected.Level);
@@ -45,7 +59,7 @@ public sealed partial class CharStore {
   if(MonthlyCashItem(ticket) && !MonthlyMachineCurrent(expected))return(null,0);
   // Different native item actions share this one consumption. Login
   // reconciliation has a separate path and must not count a second use.
-  int newlyCompleted=complete.Except(completed).Count();
+  int newlyCompleted=complete.Except(completed).Count(id=>rule.Stage!=3 || id!=6413);
   return(CommitWithPassFact(expected,13,newlyCompleted,()=>CommitCharacterState(expected,state)),remaining);
  }
  public CharRow ReconcileCompletionTickets(CharRow expected) {

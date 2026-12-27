@@ -36,7 +36,7 @@ public sealed partial class GameServer {
   int stage=CharStore.GetGrowType(s.Selected)>>4;
   var awakening=AwakeningProfiles.Get(s.Selected.Job,CharStore.GetGrowType(s.Selected)&15,stage);
   uint terminal=AwakeningProfiles.CompletedTerminal(s.Selected,awakening);
-  if(terminal!=0&&stage is >=1 and <=2) {
+  if(terminal!=0&&(stage is 1 or 2 || stage==3 && completedEvents.Contains(terminal))) {
    var ack=new List<byte>{1};Wire.PutU16(ack,(ushort)terminal);ack.Add(0);Wire.PutU32(ack,0);
    AppendAwakeningState(ack, s, stage);
    await SendAsync(stream,s,1,34,ack.ToArray(),"ticket-awakening-skill-state34");
