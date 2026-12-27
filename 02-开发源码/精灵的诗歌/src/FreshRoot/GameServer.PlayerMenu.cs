@@ -126,12 +126,15 @@ public sealed partial class GameServer
     }
 
     // Native N2 Mode3 (inspect) derived from our proven Mode1 packet,
-    // per same-version reference layout: hdr5 + 27B (adventure level
-    // U32, 7B, tutorial flag, 15B) + id/exp/stats/mask/equipment rows
+    // DNF.exe F8AAF5D9 layout (ported from dof100service eba93037):
+    // after hdr5, 0376ED10 copies only 13B (adventure level U32, 7B,
+    // tutorial flag, 1B) and reads the actor U16 at +18. The older 27B
+    // prefix made it read actor 0 and the viewer crashed at 0376F025.
+    // Then id/exp/stats/mask/equipment rows
     // (identical to Mode1 from the actor id on), then the detail
     // suffix without Mode1's extra 3 bytes after the rune block,
-    // skill style, both skill trees, and a 36B tail (pet level,
-    // 17B, U32, 8B, U32, U8, U8).
+    // skill style, both skill trees, and a 40B tail (pet level,
+    // 17B, U32, U16, U32, U32 string length, U8, U8, U32, U8, U8).
     //
     // The equipment-row region is located from the END of the Mode1
     // packet, never by walking row lengths: dyed avatar rows carry a
@@ -160,7 +163,7 @@ public sealed partial class GameServer
         Wire.PutU32(b, (uint)Math.Max(1, adventureLevel));
         b.AddRange(new byte[7]);
         b.Add(tutorialDone ? (byte)1 : p[24]);
-        b.AddRange(new byte[15]);
+        b.Add(0);
         if (!valid)
         {
             // Minimal inspect: id/exp/stats/mask, zero equipment rows,
@@ -193,7 +196,7 @@ public sealed partial class GameServer
         }
         b.Add(petLevel);
         b.AddRange(new byte[17]); Wire.PutU32(b, 0);
-        b.AddRange(new byte[8]); Wire.PutU32(b, 0);
+        b.AddRange(new byte[12]); Wire.PutU32(b, 0);
         b.Add(0); b.Add(0);
         return b.ToArray();
     }
@@ -219,16 +222,16 @@ public sealed partial class GameServer
         int rowsEnd = 134 + 123 + 115;
         bool ok = m3 != null && m3[0] == 3 && m3[3] == 0 && m3[4] == 10
             && BitConverter.ToUInt32(m3, 5) == 7 && m3[16] == 1
-            && BitConverter.ToUInt16(m3, 32) == 42
-            && BitConverter.ToUInt64(m3, 34) == 123456
-            && BitConverter.ToUInt32(m3, 42) == 92
-            && m3[32 + (rowsEnd - 26)] == 0x09 // clone title 777 low byte at suffix
-            && m3.Length == 32 + (rowsEnd - 26) + 9 + 17 + 1 + 7 + 7 + 36;
+            && BitConverter.ToUInt16(m3, 18) == 42
+            && BitConverter.ToUInt64(m3, 20) == 123456
+            && BitConverter.ToUInt32(m3, 28) == 92
+            && m3[18 + (rowsEnd - 26)] == 0x09 // clone title 777 low byte at suffix
+            && m3.Length == 18 + (rowsEnd - 26) + 9 + 17 + 1 + 7 + 7 + 40;
         var tinted = new List<byte>(p);
         tinted.InsertRange(134 + 34, new byte[] { 4, 0, 0, 0 });
         var m3t = Mode3FromMode1(tinted.ToArray(), 7, 3, true, 2, 1);
         ok = ok && m3t != null && m3t.Length == m3.Length + 4 &&
-            BitConverter.ToUInt32(m3t, 32 + (rowsEnd + 4 - 26)) == 777;
+            BitConverter.ToUInt32(m3t, 18 + (rowsEnd + 4 - 26)) == 777;
         return $"character-info-selftest {(ok ? "PASS" : "FAIL")} len={m3?.Length}";
     }
 }

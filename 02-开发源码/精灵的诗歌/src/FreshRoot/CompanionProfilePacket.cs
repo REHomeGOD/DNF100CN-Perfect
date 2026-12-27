@@ -41,27 +41,8 @@ internal static class CompanionProfilePacket
             at += 3;
         }
 
-        // 033641FC / 0336421A / 03364229 / 0336CEF5 / 0336CEFF.
-        // The profile has a 27-byte header of its own, not the 21-byte
-        // town header. Only copy fields with the same native setters.
-        int skillCountAt = skillAt + 6 - 3;
-        byte[] profile = new byte[skillCountAt + 1 + 3*count + 41];
-        input[..5].CopyTo(profile);
-        profile[0] = 3;
-        input.Slice(5,2).CopyTo(profile.AsSpan(9));   // 030F6070
-        input.Slice(19,7).CopyTo(profile.AsSpan(11)); // 03A832D0 ... 038DAD40
-
-        // Both readers take the same role ID, stats, equipment and the
-        // six-byte end of 0304F200. Only town mode invokes 03368130 (2+1
-        // when empty). The 8+4+4 bytes after it have identical consumers.
-        input.Slice(26,end+6-26).CopyTo(profile.AsSpan(32));
-        input.Slice(end+9,16).CopyTo(profile.AsSpan(end+12));
-        input.Slice(skillAt-1,2+3*count).CopyTo(profile.AsSpan(skillCountAt-1));
-
-        // 03368760: no second skill list. 0336D246: no extra flag.
-        // 033649A0: 3 DWORDs, 4 bytes and count 0. 0336D425: active set 0.
-        // 033669B0: word, DWORD, empty text, two bytes. 0336D43F: no entries.
-        // 03365060,03365480: no auxiliary lists. All are absent on this actor.
+        // 與查看其他玩家共用同一份 N2/3 版面（DNF.exe F8AAF5D9，角色號在 +18）。
+        if (GameServer.Mode3FromMode1(details, 1, 0, true, count, 0) is not { } profile) return false;
         packet = profile;
         return true;
     }

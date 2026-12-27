@@ -1533,6 +1533,9 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 1, 19, Packets.MoveItemspaceFail(2, srcListOrig, dstListOrig, num), "fail-op19-move");
 			if (outcome.Error=="second myth equipment")
 				await ActivityFeedbackAsync(stream,s,"神话装备只能同时穿戴一件。请先卸下其他部位的神话装备。");
+			else if (CurrentPlayer(s) && CharStore.HasItemLocks(s.Selected.StateJson) &&
+				(srcList == 0 && CharStore.LockedInBag(s.Selected,srcSlot) || dstList == 0 && CharStore.LockedInBag(s.Selected,num3)))
+				await ActivityFeedbackAsync(stream,s,"该道具已锁定，请先解除装备锁或位置锁再移动、穿戴。");
 			if (outcome.RefreshEquipment && CurrentPlayer(s))
 			{
 				var fresh = _store.FindCharacter(s.Selected.Id);
