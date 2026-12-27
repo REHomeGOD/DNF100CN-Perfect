@@ -2835,6 +2835,7 @@ public sealed partial class GameServer
         if (op==17 && await TrySanctuaryWeaponBoxChatAsync(stream,s,body)) return;
         if (op==17 && await TryGrowthRegistrationAsync(stream,s,body)) return;
         if (op==17 && await TrySummerJuiceChatAsync(stream,s,body)) return;
+        if (op==17 && await TryDanaMissionAsync(stream,s,remote,body)) return;
         if (op==17 && await TryStormChatAsync(stream,s,body)) return;
 #if CN100_SHORTCUTS
         if (op is 7 or 42 or 43 or 72 && s.CompanionTrip!=null &&
@@ -4488,6 +4489,7 @@ public sealed partial class GameServer
             }
             else
             {
+                if (await LeaveWeekDungeonAsync(stream,s,body)) break;
                 if (await VisitWeddingHomeAsync(stream,s,body)) break;
                 uint prevTown = s.Town, prevArea = s.Area; int prevX = s.X, prevY = s.Y;
                 byte prevDir = s.Dir;

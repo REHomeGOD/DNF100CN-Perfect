@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 namespace FreshRoot;
@@ -25,6 +26,50 @@ public sealed partial class GameServer {
  // 先例),劇情順序仍由接取/前置把關。
  internal static bool MinetteMeetPlace(uint quest,uint town,uint area)=>
   quest is 3266 or 3268 or 3276 && (town,area) is (41,1) or (42,0);
+ private async Task<bool> TryDanaMissionAsync(Stream stream,GameSession s,string remote,byte[] body){
+  int at=7;
+  if(body.Length!=19 || body[0] is not (2 or 3) || !NativeSocialText.Read(body,ref at,8,out string text) ||
+     at!=body.Length || text is not ("黛娜指引" or "黛娜接取" or "黛娜请教" or "黛娜交付"))return false;
+  if(!CurrentPlayer(s) || s.Phase!="Town" || s.Selected is not {} row)return true;
+  const ushort id=8734;
+  var events=Activities.VisibleEventIds();
+  string reason=!events.Contains((ushort)2615) ? "每周任务未开启。"
+    : row.Level<96 ? "96级起可接取「事务所所长的委托」。"
+    : CharStore.GetCompletedQuests(row).Contains(id) ? "这项委托已完成。"
+    : !AtDanaMissionSpeaker(s) ? "请先到赛丽亚旅馆左下角，再输入“黛娜指引”。"
+    : events.Contains((ushort)2514) ? "请直接与事务所的黛娜对话，完成「事务所所长的委托」。"
+    : null;
+  if(reason!=null){await ActivityTextAsync(stream,s,"每周任务 · "+reason);return true;}
+  if(!s.AcceptedQuests.Contains(id)){
+    if(text=="黛娜接取" && QuestCatalog.CanAccept(row,id,Activities) && QuestCatalog.Available(row,Activities).Contains((uint)id))
+      await DispatchCoreAsync(stream,s,remote,31,[31,0,(byte)(id&255),(byte)(id>>8)]);
+    else await ActivityTextAsync(stream,s,"每周任务 · 在此输入“黛娜接取”，领取「事务所所长的委托」。");
+    return true;
+  }
+  if(NpcQuests.Remaining(row,id)!=0){
+    if(text!="黛娜请教"){
+      await ActivityTextAsync(stream,s,"每周任务 · 已接取委托，请在此输入“黛娜请教”。");
+      return true;
+    }
+    await HandleQuestNpcAsync(stream,s,id,[33,0,(byte)(id&255),(byte)(id>>8),0,0]);
+    if(!CurrentPlayer(s) || s.Selected?.Id!=row.Id || NpcQuests.Remaining(s.Selected,id)!=0)return true;
+    await ActivityTextAsync(stream,s,"黛娜 · 完成本周的委托可以获得奖励。输入“黛娜交付”领取这次对话的任务奖励。");
+    return true;
+  }
+  if(text=="黛娜交付")await FinishRegularQuestAsync(stream,s,id,0);
+  else await ActivityTextAsync(stream,s,"每周任务 · 已请教黛娜，请在此输入“黛娜交付”。");
+  return true;
+ }
+
+ // 異次元遺跡（107）的出口若沿用來源城鎮，按 [exit town] 送回賽麗亞旅館。只補出口，不改進入條件。
+ private async Task<bool> LeaveWeekDungeonAsync(Stream stream,GameSession s,byte[] body){
+  if(s.Town!=107 || s.Phase!="Town" || !CurrentPlayer(s) || body.Length<20 ||
+     BitConverter.ToUInt32(body,0)!=107 || BitConverter.ToUInt32(body,16)!=400001081)return false;
+  s.Town=38;s.Area=1;s.X=450;s.Y=234;s.Dir=5;
+  await SendTownAreaAsync(stream,s);
+  return true;
+ }
+
  // The quest's destination NPC appears in the [NPC] list of this map.
  // Keep the normal town hand-in for a conversation already recorded inside.
  private bool NpcQuestSession(GameSession s,uint quest,bool handIn=false){
