@@ -1807,6 +1807,11 @@ public sealed partial class GameServer
             await ActivityFeedbackAsync(stream,s,"请使用背包中的复活币兑换操作，未扣除道具。");
             return;
         }
+        if(GuildCN.CraftSecret(item.ItemId))
+        {
+            await UseGuildSecretAsync(stream,s,slot,instance,item.ItemId);
+            return;
+        }
         if(item.ItemId==GuildCN.Potion||GuildCN.Box(item.ItemId))
         {
             await GuildUseAsync(stream,s,44,body,slot,(int)item.ItemId);

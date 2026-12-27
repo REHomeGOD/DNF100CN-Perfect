@@ -409,6 +409,18 @@ public sealed partial class CharStore
                     row=row with {StateJson=WithGold(row.StateJson,GetGold(row)-value)};
                     if(GetGold(row)!=GetGold(expected)-value)return No("未扣款。");
                     g=g with {Funds=g.Funds+value};return Commit($"捐款 {value} 金币，公会资金 {g.Funds}。");
+                case GuildAction.Produce:
+                    if(!owner||g.Tier<1||g.Tier>=GuildCN.CrystalRecipes.Length)
+                        return No("请使用会长角色到公会守护石处生产。");
+                    if(g.CrystalOrder!=null)return No("已有一批纯粹的结晶体正在生产，未重复扣款。");
+                    var recipe=GuildCN.CrystalRecipes[g.Tier];
+                    if(value!=recipe.Benefit)return No("守护石等级已变动，请重新打开生产窗口。");
+                    if(g.Funds<recipe.Price)return No($"生产需要公会资金 {recipe.Price}。");
+                    if(g.Crystals>GuildCN.CrystalCap-recipe.Amount)
+                        return No($"生产后会超过公会晶体上限 {GuildCN.CrystalCap}。");
+                    g=g with {Funds=g.Funds-recipe.Price,
+                        CrystalOrder=new(recipe.Benefit,recipe.Amount,unix+GuildCN.CrystalSeconds)};
+                    return Commit($"已用公会资金 {recipe.Price} 开始生产，24 小时后公会获得纯粹的结晶体 ×{recipe.Amount}。");
                 case GuildAction.Promote:
                     if(!owner||g.Tier>=5||g.Promotion>0)return No("需要会长操作，晋阶中或已满级不能重复申请。");
                     int price=GuildCN.UpgradeCost[g.Tier],need=GuildCN.CrystalCost[g.Tier];
@@ -460,6 +472,28 @@ public sealed partial class CharStore
                     }
                     return Commit($"兑换成功，已扣 {cost} 个{(offer.Currency==GuildCN.Coin?"硬币":"材料")}。");
                 case GuildAction.Use:
+                    if(GuildCN.ScrollDungeon(value) is >0 and var dungeon)
+                    {
+                        if(run==null||run.Phase!="Town"||run.Selected!=expected||run.Account!=row.AccountId||
+                           row.Level<1||!AllowedBagPosition(row,value,position)||LockedInBag(row,position))
+                            return No("请在城镇使用未锁定的公会地下城净化卷轴。");
+                        var held=GetInventory(row).Where(x=>x.Slot==position).ToArray();
+                        if(held.Length!=1||held[0].ItemId!=value||held[0].Count<1)
+                            return No("卷轴已移动，请重新选择。");
+                        long ms=now.ToUnixTimeMilliseconds();
+                        if(m.ItemReadyAt?.GetValueOrDefault(value)>ms)return No("净化卷轴冷却中。");
+                        var gate=GuildCN.Gates.Single(x=>x.Id==dungeon);
+                        var nextGroup=g with {Purity=(g.Purity??GuildPurification.Empty()).AddScroll(dungeon)};
+                        int before=GuildCN.Gauge(g,gate),after=GuildCN.Gauge(nextGroup,gate);
+                        if(after<=before)return No(before<gate.Need
+                            ?"请先亲自通关这张公会地下城，卷轴已保留。"
+                            :"该公会地下城的净化率已满，卷轴已保留。");
+                        if(GuildTake(row,value,1,position) is not {} paidScroll)return No("卷轴未消耗，请重试。");
+                        row=paidScroll;
+                        m=m with {ItemReadyAt=new Dictionary<int,long>(m.ItemReadyAt??[]){[value]=ms+1000}};
+                        g=nextGroup;
+                        return Commit("");
+                    }
                     if(!GetInventory(row).Any(x=>x.ItemId==value&&x.Slot==position&&x.Count>0)||LockedInBag(row,position))
                         return No("物品已移动或被锁定。");
                     if(value==GuildCN.Potion)

@@ -21,7 +21,9 @@ internal sealed record GuildGroup(int Id, string Name, int Leader, int Created, 
     int[]? FacilityLevels=null, long[]? FacilityContracts=null,
     int RankMonth=0, int[]? RankLast=null, int RankPrev=0, int RankClears=0,
     GuildSmallGroup[]? SmallGroups=null, int NextSmallGroupId=1,
-    GuildHongbao[]? Hongbaos=null, int NextHongbaoId=1, GuildPurification? Purity=null);
+    GuildHongbao[]? Hongbaos=null, int NextHongbaoId=1, GuildPurification? Purity=null,
+    GuildCrystalOrder? CrystalOrder=null);
+internal sealed record GuildCrystalOrder(int Benefit,int Amount,long Until);
 // Guild small group (dof100service console-v4.2 LocalGuildSmallGroup):
 // leader is also in Members; private groups carry a 1-4 char password.
 // Optional save fields, old guilds load with no groups.
@@ -49,7 +51,7 @@ internal sealed record GuildView(int Character,GuildGroup Group, GuildMember Sel
 internal enum GuildAction
 {
     Check,Create,Join,Leave,Disband,Delegate,Expel,Announce,Memo,Login,Speech,
-    Clear,Goal,Claim,Donate,Promote,Visit,Buy,Use,Status,Appoint,HallUpgrade,HallContract
+    Clear,Goal,Claim,Donate,Promote,Visit,Buy,Use,Status,Appoint,HallUpgrade,HallContract,Produce
 }
 internal sealed record GuildReply(bool Ok,string Message,CharRow Row,int Slot=-1,long Count=0,int Reward=0,int Amount=0,int Error=0);
 internal sealed record GuildOffer(int Item,int Currency,int Cost,int Limit=0,int Output=0,int Amount=0);
@@ -58,6 +60,24 @@ internal static partial class GuildCN
     internal const int MemberLimit=300,ApplicationLimit=32;
     internal const int Cost=300000,Coin=490011648,Potion=10153528,Shop=241,Merchant=400001061;
     internal const int MonthlyGoal=1100;
+    internal const int GuardianStone=400001060;
+    internal const uint PurificationAction=167;
+    // [guild dungeon clear count] <dungeon> 0 1, one ordinary gauge increment.
+    internal static uint ScrollDungeon(long item)=>item switch {
+        10161078=>8504,10161079=>8507,10161080=>8505,
+        10161081=>8503,10161082=>8508,10161083=>8500,_=>0
+    };
+    internal static bool CraftSecret(long item)=>item is 490001533 or 490001534;
+    // guildreform.etc [npc benefit info]，守护石的五档 pure will crystal craft。
+    internal const int CrystalCap=5000,CrystalSeconds=1440*60;
+    internal static readonly (int Benefit,int Price,int Amount)[] CrystalRecipes=
+        [(0,0,0),(1004,10000,1),(1009,30000,3),(1014,50000,5),(1019,100000,7),(1024,200000,10)];
+    // 沒有生產單時原樣返回，公會其他資料不受影響。
+    private static GuildGroup SettleCrystals(GuildGroup group,long unix)=>
+        group.CrystalOrder is {Amount:>0,Until:>0} order && unix>=order.Until &&
+        group.Crystals<=CrystalCap-order.Amount &&
+        Array.Exists(CrystalRecipes,r=>r.Benefit==order.Benefit&&r.Amount==order.Amount)
+            ?group with {Crystals=group.Crystals+order.Amount,CrystalOrder=null}:group;
     internal static readonly int Minimum=100;
     internal static readonly int Fame=7743;
     internal static readonly int SoloBonus=0;
@@ -112,7 +132,8 @@ internal static partial class GuildCN
         if(day>member.ScrollDay)member=member with {ScrollDay=day,Scrolls=null};
         return member;
     }
-    internal static GuildGroup Roll(GuildGroup group,long unix)=>group.Promotion>0&&unix>=group.Promotion&&group.Tier<5
+    internal static GuildGroup Roll(GuildGroup group,long unix)=>SettleCrystals(RollTier(group,unix),unix);
+    private static GuildGroup RollTier(GuildGroup group,long unix)=>group.Promotion>0&&unix>=group.Promotion&&group.Tier<5
         ?group with {Tier=group.Tier+1,Promotion=0}:group;
     internal static GuildMember Earn(GuildMember m,int amount)=>m with {Points=checked(m.Points+amount),Monthly=checked(m.Monthly+amount),Total=checked(m.Total+amount)};
     // NPC 400001061, ItemShop/Agitwar_Reward.shp and the item [need material] rows.

@@ -542,6 +542,8 @@ public sealed partial class GameServer
     private async Task<bool> TryGuildAsync(Stream stream,GameSession s,ushort op,byte[] body)
     {
         if(op is 1774 or 1775)return await GuildSmallGroupAsync(stream,s,op,body);
+        if(op==1762&&await TryGuardianStoneAsync(stream,s,body))return true;
+        if(op==507&&await TryGuildScrollAsync(stream,s,body))return true;
         if(op==1762)return await GuildHallActionAsync(stream,s,body);
         if(op==151){await HandleGuildInviteAsync(stream,s,body);return true;}
         if(op==152){await HandleGuildInviteAnswerAsync(stream,s,body);return true;}
