@@ -30,8 +30,18 @@ public sealed partial class GameServer
     // 已确认转换的加速角色跳过剧情，存档里没有城镇通行任务的完成标记，
     // 客户端按完成位图锁传送门，指引指向下一区域却走不过去。按等级把
     // 区域通行标记叠加到下发位图（不写存档），选角/进城/回城快照都带上。
+    // 風鈴（AI 決鬥）視窗要求 2670～2674／2675～2678 全部完成才啟用「開始遊戲」，否則不送 C50。
+    // 排位決鬥頻道內、沒有接取其中任何一項時只在下發的位圖上標記完成，存檔與任務獎勵不變。
+    // 移植自 dof100service 9e82b53f。
+    private static readonly uint[] DuelTrainingQuests = { 2670, 2671, 2672, 2673, 2674, 2675, 2676, 2677, 2678 };
+
+    private bool DuelTrainingProjected(GameSession s, CharRow? row) =>
+        row != null && row.AccountId == s.Account && LoginChannelType(s) == 8 &&
+        !CharStore.GetAcceptedQuests(row).Any(id => Array.IndexOf(DuelTrainingQuests, id) >= 0);
+
     private uint[] AccelerationAreaUnlocks(GameSession s, CharRow? row)
     {
+        if (DuelTrainingProjected(s, row)) return DuelTrainingQuests;
         if (row == null || row.AccountId != s.Account || !BladeSongOpen() ||
             !_store.GetBladeSong(s.Account, row.Id).HasAcceleration(row.Id))
             return Array.Empty<uint>();
