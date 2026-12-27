@@ -90,8 +90,13 @@ public sealed partial class GameServer
         await SendPremiumContractsAsync(stream, s);
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var expires = _store.PremiumExpirations(s.Account);
-        string summary = string.Join("、", changed.Select(c => PremiumContracts.Rules[c.Item].Type).Distinct().Select(type =>
-            $"{type switch { 22 => "霸王契约", 27 => "达人契约", 84 => "成长契约", 97 => "晶之契约", _ => "契约" }}剩 {ContractSpan(Math.Max(0, expires.GetValueOrDefault(type) - now))}"));
+        var lines = new List<string>();
+        foreach (byte type in changed.Select(c => PremiumContracts.Rules[c.Item].Type).Distinct())
+        {
+            string name = type switch { 22 => "霸王契约", 27 => "达人契约", 84 => "成长契约", 97 => "晶之契约", _ => "契约" };
+            lines.Add(name + "剩 " + ContractSpan(Math.Max(0, expires.GetValueOrDefault(type) - now)));
+        }
+        string summary = string.Join("、", lines);
         await ActivityFeedbackAsync(stream, s, "契约 · 已生效。" + summary + "。");
         return true;
     }
