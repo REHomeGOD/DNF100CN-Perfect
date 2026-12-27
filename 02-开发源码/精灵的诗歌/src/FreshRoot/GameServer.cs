@@ -1888,6 +1888,11 @@ public sealed partial class GameServer
             await RedeemAvatarExpansionAsync(stream,s,slot,instance,item.ItemId,item.Count);
             return;
         }
+        if (item.ItemId!=490710140 && LevelCapsuleCN.RuleFor(item.ItemId)!=null)
+        {
+            await UseLevelCapsuleAsync(stream,s,slot,item.ItemId,44,instance,0,BitConverter.ToUInt32(body,11)==0);
+            return;
+        }
         if (item.ItemId is 490710140 or 490710150 or 490710153)
         {
             await UseMonthlySupplyAsync(stream,s,slot,instance,item.ItemId);

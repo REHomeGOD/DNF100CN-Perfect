@@ -168,6 +168,25 @@ public sealed partial class GameServer
         if(body.Length<15 || s.Selected==null || body[2]!=0)return false;
         ushort slot=BitConverter.ToUInt16(body,0);
         long source=CharStore.GetInventory(s.Selected).FirstOrDefault(i=>i.Slot==slot).ItemId;
+        if(CharStore.IsShopOwl(source))
+        {
+            // owl_unlimited and owl_new_unlimited use C44 for their native effect.
+            // Both are permanent. Reuse the original slot, never run bag removal.
+            var row=s.Selected;
+            long now=Environment.TickCount64;
+            bool place=s.Phase=="Town" && !(s.Town==38 && s.Area==1) ||
+                s.Phase=="Dungeon" && s.DungeonId!=0 && !s.PlayerDead && !s.SettlementStarted;
+            if(!CurrentPlayer(s) || !place || row.Level<1 ||
+                !CharStore.AllowedBagPosition(row,source,slot) || CharStore.LockedInBag(row,slot) ||
+                s.PotionReadyAt.TryGetValue(70,out long ready) && ready>now)
+            {
+                await SendAsync(stream,s,1,44,Packets.Fail(20),"permanent-owl-denied44");
+                return true;
+            }
+            s.PotionReadyAt[70]=now+3000;
+            await SendGrowthUseAckAsync(stream,s,slot,source,body);
+            return true;
+        }
         if(GiftCatalog.GrowthItem(source) && !ExpansionTicket(source) && !BladeSongOpen())
         {
             await SendAsync(stream,s,1,44,Packets.Fail(20),"growth-disabled44");

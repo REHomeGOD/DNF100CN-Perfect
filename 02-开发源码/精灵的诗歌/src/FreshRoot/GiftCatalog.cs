@@ -247,11 +247,17 @@ public static partial class GiftCatalog
         var rewards=new List<Reward>();
         if(opcode==510)
         {
-            if(body.Length!=3 || body[2]!=0 || !type.StartsWith("`[usable cera package]`"))
+            if(!type.StartsWith("`[usable cera package]`",StringComparison.Ordinal))
                 throw new InvalidDataException("Invalid fixed package request");
-            long[] values=Numbers(Section(text,"package data"));
-            if(values.Length==0 || values.Length%2!=0)throw new InvalidDataException("Invalid package data");
-            for(int i=0;i<values.Length;i+=2)rewards.Add(new(values[i],values[i+1],Kind(values[i],"stackable")));
+            ReadFixedPackage(source.ItemId,text,body,row,rewards);
+            // Contract entries in [package data] have no separate bag use.
+            // Use the same account-wide transaction as the native [cera] pool.
+            for(int i=0;i<rewards.Count;i++)
+            {
+                var entry=rewards[i];
+                if(entry.Kind=="stackable" && PremiumContracts.Rules.ContainsKey(entry.Item))
+                    rewards[i]=entry with { Kind="premium" };
+            }
         }
         else
         {
@@ -327,6 +333,15 @@ public static partial class GiftCatalog
                     throw new InvalidDataException("作品勋章登记、数量或强化状态错误。");
                 rewards[i]=r with {Kind="growth-medal"};
             }
+        }
+        // Both CN guild pouches use the [etc] booster pool. The contents
+        // must enter the medal page rather than a normal material slot.
+        else if(source.ItemId is 490011649 or 10156320)
+        {
+            if(rewards.Count!=1 || rewards[0].Count!=1 || !MedalDaphne.Dedicated(rewards[0].Item) ||
+               source.ItemId==490011649 && !MedalDaphne.Data.Value.Gems.ContainsKey(rewards[0].Item))
+                throw new InvalidDataException("公会守护珠或勋章资料不符，礼袋已保留。");
+            rewards[0]=rewards[0] with {Kind="growth-medal"};
         }
         else if(PassItems.MedalBox(source.ItemId))
         {
@@ -439,7 +454,8 @@ public static partial class GiftCatalog
                 {
                     int free=CharStore.FirstFreeSlot(avatars.Select(a=>a.Slot).ToHashSet(),0,CharStore.LastAvatarSlot(row));
                     if(free<0)throw new InvalidDataException("Avatar inventory is full");
-                    avatars.Add((free,reward.Item,3,now,1,reward.Ability));added.Add(free);
+                    int period=opcode==510 ? FixedPackageAvatars.Period(reward.Item) : 3;
+                    avatars.Add((free,reward.Item,period,now,1,reward.Ability));added.Add(free);
                 }
             }
             else

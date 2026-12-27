@@ -269,7 +269,7 @@ public sealed partial class CharStore
         string grantState=row.StateJson;
         bool petTab=IsPetTabItem(item);
         bool placed=petTab ? PlaceGrant(row,ref grantState,inv,item,quantity,out grant) : offer.Gear
-            ? PlaceInBag(row,inv,item,quantity,out grant,gear:true,stackLimit:offer.Limit)
+            ? PlaceInBag(row,inv,item,quantity,out grant,gear:true)
             : PlaceShopStacks(row,inv,item,quantity,out grant,out _,stackLimit:offer.Limit);
         if (!placed || grant.Count > offer.Limit || !petTab && LockedInBag(row,grant.Slot)) return null;
         reason="本次购买未保存，请重新打开商店后再试。";
