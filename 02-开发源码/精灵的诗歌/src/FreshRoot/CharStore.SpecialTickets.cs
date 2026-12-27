@@ -13,7 +13,7 @@ public sealed partial class CharStore
     // container stamps keep pre-existing unmarked stock intact on migration.
     private const string SpecialBagWeek="special_item_inventory_week";
     private const string SpecialCargoWeek="special_item_cargo_week";
-    internal static bool SpecialWeekly(long item) => item==RevelationShop.Jar || DarkDimensionCN.Weekly(item) || item is >=490023455 and <=490023459 or 490708185
+    internal static bool SpecialWeekly(long item) => BastetWeekly(item) || item==RevelationShop.Jar || DarkDimensionCN.Weekly(item) || item is >=490023455 and <=490023459 or 490708185
         or >=490019787 and <=490019789
         or ElfRewards.WeeklyBox or ElfRewards.WeeklyPass
         or 490017521 or 490017512 or 490017513 or 490023466

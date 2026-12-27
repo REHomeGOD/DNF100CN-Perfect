@@ -67,8 +67,9 @@ internal static partial class LevelShops
 public sealed partial class CharStore
 {
     internal NpcBuyResult? BuyLevelItem(CharRow row, uint town, uint area,
-        uint npc, uint shop, uint item, uint quantity)
+        uint npc, uint shop, uint item, uint quantity,out string reason)
     {
+        reason="兑换未完成。请核对所在区域、前置任务、所需材料和限购次数。";
         if (WeeklyPrice(shop,item).Units>0)
             return BuyWeeklyGoods(row,town,area,npc,shop,item,quantity,DateTimeOffset.UtcNow);
         // Roger has two separate roles. Only his production page lists
@@ -123,8 +124,18 @@ public sealed partial class CharStore
             490021196 => (100000767,100000372,490021192,242,0),
             _ => RaidBoxOffer(item)
         };
-        // CN100 aska.shp (No-yu), material_3323.stk and material_3329.stk.
-        bool shonanJade = (npc,shop,item) is (122,54,3323 or 3329);
+        // aska.shp. The six beads charge their [need material] here, once.
+        (int Material,int Units) shonan = item switch
+        {
+            3323 => (3329,2),
+            3329 => (3323,2),
+            2600540 or 2600541 => (4733,50),
+            2600542 => (4733,40),
+            2600543 or 2600544 => (4732,10),
+            2600545 => (4732,30),
+            _ => default
+        };
+        bool shonanJade = (npc,shop)==(122,54) && shonan.Units!=0;
         bool wisdom = item is 10313058 or 10313459 or 10313059 or 10313617 &&
             shop is 100000304 or 100000305 or 100000306;
         // A job tab is part of the shop offer. The player's current advancement
@@ -134,6 +145,7 @@ public sealed partial class CharStore
             (npc,shop,item) is (12,16,3299) or (124,55,4726 or 4727))
         {
             if (PostgresUp || quantity is 0 or > ushort.MaxValue) return null;
+            var started=DateTimeOffset.UtcNow;
             var payment = new List<(uint,int,long,long)>();
             if (palace != null)
             {
@@ -175,15 +187,26 @@ public sealed partial class CharStore
             {
                 if (town != 11 || area != 1 || row.Level < 75 ||
                     !QuestCatalog.EffectiveCompleted(row).Contains(3616u) ||
-                    !PlanLandMaterial(row,item == 3323 ? 3329 : 3323,2L * quantity,payment)) return null;
+                    quantity>StackCapacity(item) ||
+                    !PlanLandMaterial(row,shonan.Material,(long)shonan.Units * quantity,payment)) return null;
             }
             else if (town != 11 || area != 1 || row.Level < 75 ||
                      !QuestCatalog.EffectiveCompleted(row).Contains(3616u) ||
                      !PlanLandMaterial(row,3332,(item == 4726 ? 5L : 7L) * quantity,payment) ||
                      !PlanLandMaterial(row,3035,(item == 4726 ? 40L : 50L) * quantity,payment)) return null;
             var root = PrepareBagRemoval(row,payment,out var bag);
-            if (root == null || !PlaceGrant(row,ref root,bag,item,quantity,out var gain,gear:palace?.Gear == true && !IsPetTabItem(item)) ||
-                (!IsPetTabItem(item) && (shonanJade || wisdom || palace != null || raid.Units != 0) && LockedInBag(row,gain.Slot))) return null;
+            if (root == null) return null;
+            (int Slot,long Count,bool IsNew) gain;
+            bool pet=IsPetTabItem(item);
+            bool fits=pet ? PlaceGrant(row,ref root,bag,item,quantity,out gain) : palace?.Gear==true
+                ? PlaceInBag(row,bag,item,quantity,out gain,gear:true)
+                : PlaceShopStacks(row,bag,item,quantity,out gain,out _);
+            if (!fits || !pet && LockedInBag(row,gain.Slot))
+            {
+                reason=palace?.Gear==true ? "请检查装备栏空位和锁定状态，未扣除材料。" :
+                    "请检查对应物品栏的空位、叠放上限和锁定状态，未扣除金币或材料。";
+                return null;
+            }
             if (item is 490023037 or 490023075)
             {
                 var week=DungeonCountsWeek(DateTimeOffset.UtcNow);
@@ -201,28 +224,57 @@ public sealed partial class CharStore
                 root["sirocco_residue_box_bought"] = true;
             }
             var next = WriteReceivedItems(row,root.ToJsonString(),bag);
-            if (next == null) return null;
+            if (next == null || CrossedBagExpiry(row,started,bag)) return null;
             if (raid.Gold > 0)
                 next = WithGold(next,GetGold(row) - checked(raid.Gold * (int)quantity));
             if (CommitCharacterState(row,next) is not {} after) return null;
             return new(after,gain.Slot,item,gain.Count);
         }
         var offer = LevelShops.Find(row,town,area,npc,shop,item);
-        if (offer == null || quantity is 0 or > 65535 || quantity > offer.Limit) return null;
+        if (offer == null)
+        {
+            reason="当前区域或职业没有此商品。请重新打开对应商店，选择可购买的商品。";
+            return null;
+        }
+        if (quantity is 0 or > 65535 || quantity > offer.Limit)
+        {
+            reason=$"请调整购买数量，单次可选 1 至 {Math.Min(65535,offer.Limit)} 件。";
+            return null;
+        }
         long cost = (long)offer.Price * quantity;
         int wallet = GetGold(row);
         if (offer.Material!=0)
             return ExchangeModItem(row,offer,quantity,cost);
-        if (cost > wallet) return null;
+        if (cost > wallet)
+        {
+            reason=$"金币不足，需要 {cost} 金币，当前有 {wallet} 金币。";
+            return null;
+        }
 
         // A normal shop purchase and its price use the same character write.
         // A new copy of equipment always gets its own position and durability.
+        var bagStarted=DateTimeOffset.UtcNow;
         var inv = GetInventory(row);
-        string grantState = row.StateJson;
-        if (!PlaceGrant(row,ref grantState,inv,item,quantity,out var grant,gear:offer.Gear && !IsPetTabItem(item))
-            || grant.Count > offer.Limit || !IsPetTabItem(item) && LockedInBag(row,grant.Slot)) return null;
+        var range=BagRange(row,item);
+        reason=offer.Gear ? "装备栏没有可用空位，请检查空格和锁定状态。" :
+            range.Start switch
+            {
+                65 => "请检查消耗品栏和快捷栏的空位、单格叠放上限和锁定状态。",
+                121 => "请检查材料栏的空位、单格叠放上限和锁定状态。",
+                _ => "请检查对应物品栏的空位、叠放上限和锁定状态。"
+            };
+        // Preserve the unit limit and the C21 primary row. SendCraftChangesAsync
+        // publishes all other changed stacks after the purchase succeeds.
+        (int Slot,long Count,bool IsNew) grant;
+        string grantState=row.StateJson;
+        bool petTab=IsPetTabItem(item);
+        bool placed=petTab ? PlaceGrant(row,ref grantState,inv,item,quantity,out grant) : offer.Gear
+            ? PlaceInBag(row,inv,item,quantity,out grant,gear:true,stackLimit:offer.Limit)
+            : PlaceShopStacks(row,inv,item,quantity,out grant,out _,stackLimit:offer.Limit);
+        if (!placed || grant.Count > offer.Limit || !petTab && LockedInBag(row,grant.Slot)) return null;
+        reason="本次购买未保存，请重新打开商店后再试。";
         string? state = WriteReceivedItems(row,grantState,inv);
-        if (state == null) return null;
+        if (state == null || CrossedBagExpiry(row,bagStarted,inv)) return null;
         var saved = CommitCharacterState(row,WithGold(state,wallet - (int)cost));
         // C21 embeds an inventory row, including copies already in a merged stack.
         return saved == null ? null : new(saved,grant.Slot,item,grant.Count);
@@ -235,6 +287,7 @@ public sealed partial class CharStore
         long cost = (long)rule.Gold * quantity, amount = (long)rule.Required * quantity;
         int gold = GetGold(row);
         if (cost > gold || amount > int.MaxValue) return null;
+        var started=DateTimeOffset.UtcNow;
         var inv = GetInventory(row);
         if (inv.Any(i=>i.Count<=0) || inv.Select(i=>i.Slot).Distinct().Count()!=inv.Count) return null;
         var before = inv.Where(i=>i.ItemId==rule.Ingredient).ToArray();
@@ -242,10 +295,12 @@ public sealed partial class CharStore
         var root = JsonNode.Parse(row.StateJson)!.AsObject();
         foreach (var prior in before)
             if (!inv.Any(i=>i.Slot==prior.Slot) && !ClearBagPosition(root,row,prior.Slot,false)) return null;
-        if (!PlaceGrant(row,ref root,inv,rule.Result,quantity,out var grant)) return null;
+        (int Slot,long Count,bool IsNew) grant;
+        if (IsPetTabItem(rule.Result) ? !PlaceGrant(row,ref root,inv,rule.Result,quantity,out grant)
+            : !PlaceShopStacks(row,inv,rule.Result,quantity,out grant,out _)) return null;
         root["gold"]=gold;
         var state = WriteReceivedItems(row,root.ToJsonString(),inv);
-        var saved = state==null ? null : CommitCharacterState(row,state);
+        var saved = state==null || CrossedBagExpiry(row,started,inv) ? null : CommitCharacterState(row,state);
         return saved==null ? null : new(saved,grant.Slot,rule.Result,grant.Count);
     }
 }

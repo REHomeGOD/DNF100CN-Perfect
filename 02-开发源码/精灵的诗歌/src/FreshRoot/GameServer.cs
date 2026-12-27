@@ -1064,6 +1064,7 @@ public sealed partial class GameServer
 		if (!CurrentPlayer(s)) { _log.Write("DIAG ticket507-unauth"); return; }
 		if (body.Length != 19) { _log.Write($"DIAG ticket507-badbody len={body.Length}"); return; }
         if (await RefuseWardrobeActionAsync(stream,s,body)) return;
+        if (await UseContractActionAsync(stream,s,body)) return;
         if (await UseDestinyImageAsync(stream,s,body)) return;
         if (await HandleCloneAvatarFormAsync(stream,s,body)) return;
         if (await HandleHopeActionAsync(stream,s,body)) return;
@@ -1995,7 +1996,7 @@ public sealed partial class GameServer
             await SendAsync(stream,s,1,44,Packets.Fail(20),"wedding-capsule-invalid44");
             return;
         }
-        if (item.ItemId is 490708240 or WeddingCapsuleCN.Item)
+        if (item.ItemId is 490708240 or 490013628 or 490013635 or WeddingCapsuleCN.Item)
         {
             await UsePrivilegeCapsuleAsync(stream,s,slot,instance,(uint)item.ItemId);
             return;
@@ -2832,6 +2833,7 @@ public sealed partial class GameServer
         if (op==17 && await TryCompanionChatAsync(stream,s,body)) return;
 #endif
         if (op==17 && await TryCapsuleChatAsync(stream,s,body)) return;
+        if (op==17 && await TryContractChatAsync(stream,s,body)) return;
         if (op==17 && await TrySanctuaryWeaponBoxChatAsync(stream,s,body)) return;
         if (op==17 && await TryGrowthRegistrationAsync(stream,s,body)) return;
         if (op==17 && await TrySummerJuiceChatAsync(stream,s,body)) return;
@@ -7512,7 +7514,7 @@ public sealed partial class GameServer
                 ? $"game unknown opcode={op} from={remote} account={s.Account ?? "-"} duelroom mode={s.DuelRoomMode} diff={s.DuelRoomDifficulty} body={Convert.ToHexString(body)} (no reply)"
                 // C1774 (118B) arrives in the guild-panel open sequence
                 // (339/352/140/1498/1774/1294); log its body to identify it.
-                : op==1774 || HoldsWardrobeTicket(s,body)
+                : op==1774 || body.Length is >0 and <=24 || HoldsWardrobeTicket(s,body)
                 ? $"game unknown opcode={op} from={remote} account={s.Account ?? "-"} body={Convert.ToHexString(body)} (no reply)"
                 : $"game unknown opcode={op} from={remote} account={s.Account ?? "-"} body={body.Length} (no reply)");
 			break;

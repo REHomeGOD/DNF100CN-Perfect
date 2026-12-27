@@ -147,6 +147,14 @@ public sealed partial class GameServer {
            ? "土罐活动当前未开启，未扣材料。"
            : $"兑换未成功。请在赛丽亚房间准备{DanjinRewardName((int)CharStore.SeriaDanjinPrice(item))} ×{qty}，检查道具锁和消耗品栏空间。";
    }
+   else if (shop is 400000093 or 400000094 or 400000095)
+   {
+       if (s.SpecialRunKind==0 && s.SpecialRunPartyId==0 && !IsAnyRaidChannel(s))
+           result=_store.BuyBastetGoods(before,s.Town,s.Area,npc,shop,item,qty,DateTimeOffset.UtcNow);
+       if (result==null) purchaseFailure=Activities.Enabled(2514)
+           ? "每周地下城 · 兑换未成功，请检查商店、未锁定的异空间残片、每周限购和背包空间。"
+           : "每周地下城尚未开启，未扣异空间残片。";
+   }
    else if (shop==400000109)
    {
        if (Activities.Enabled(2535))
@@ -162,14 +170,14 @@ public sealed partial class GameServer {
             (listing.Material!=0 || ModCatalog.Coin(item)!=null))
    {
        if (before.Level>=1 && !IsAnyRaidChannel(s) && s.SpecialRunKind==0 && s.SpecialRunPartyId==0)
-           result=_store.BuyLevelItem(before,s.Town,s.Area,npc,shop,item,qty);
+           result=_store.BuyLevelItem(before,s.Town,s.Area,npc,shop,item,qty,out _);
        if (result==null)
            purchaseFailure=listing.Material==0 ? "购买失败，请检查金币余额、购买数量和材料栏空位。" :
                listing.Cera>0 ? "兑换失败，请检查未锁定的兑换币、兑换数量和点券余额上限。" :
                "兑换失败，请检查未锁定的兑换币、兑换数量和消耗品栏空位。";
    }
    else result=_store.BuyMiangShop(before,npc,shop,item,qty,DateTimeOffset.UtcNow)
-       ??_store.BuyLevelItem(before,s.Town,s.Area,npc,shop,item,qty);
+       ??_store.BuyLevelItem(before,s.Town,s.Area,npc,shop,item,qty,out purchaseFailure);
   }
   if(result==null){
       await SendAsync(stream,s,1,21,new byte[]{0,4,0},"npc-buy-rejected21");

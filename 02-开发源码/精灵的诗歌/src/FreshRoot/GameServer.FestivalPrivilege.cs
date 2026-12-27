@@ -44,18 +44,25 @@ public sealed partial class CharStore
     // 490708240 [expPercentUp] 50, Lv95-99, next daily reset.
     internal CharRow? UsePrivilegeCapsule(CharRow row,ushort slot,uint item=490708240)
     {
+        // Weekly dungeon STKs specify 10% or one level at Lv70..94.
         bool allowed=item switch {
             490708240 => row.Level is >=95 and <=99,
+            490013628 or 490013635 => row.Level is >=70 and <=94,
             WeddingCapsuleCN.Item => row.Level is >=30 and <=84,
             _ => false
         };
-        if (!allowed || !AllowedBagPosition(row,item,slot)) return null;
-        if (item==WeddingCapsuleCN.Item && LockedInBag(row,slot)) return null;
+        if (!allowed || !AllowedBagPosition(row,item,slot) || LockedInBag(row,slot)) return null;
         var root=PrepareBagRemoval(row,[(0u,slot,(long)item,1L)],out var inv);
         if (root==null) return null;
         ulong oldExp=GetExp(row), threshold=TotalExpForLevel(row.Level+1);
         if (oldExp>=threshold) return null;
-        ulong add=item==WeddingCapsuleCN.Item ? 30000UL : (threshold-TotalExpForLevel(row.Level))/2; // wedding capsule: [increase status type] [expUp]
+        ulong add=item switch
+        {
+            WeddingCapsuleCN.Item => 30000UL, // [increase status type] [expUp], not a percentage
+            490013635 => threshold-oldExp,
+            490013628 => (threshold-TotalExpForLevel(row.Level))/10,
+            _ => (threshold-TotalExpForLevel(row.Level))/2
+        };
         ulong next=Math.Min(oldExp+add,TotalExpForLevel(100));
         if (next<=oldExp) return null;
         int level=LevelForTotalExp(next);
@@ -90,15 +97,22 @@ public sealed partial class GameServer
         internal bool HasPrivilege(DateTimeOffset now) => PrivilegeStart<=now && now<PrivilegeUntil;
     }
 
-    private async Task UsePrivilegeCapsuleAsync(Stream stream,GameSession s,ushort slot,uint instance,uint item=490708240)
+    private async Task UsePrivilegeCapsuleAsync(Stream stream,GameSession s,ushort slot,uint instance,uint item)
     {
         bool wedding=item==WeddingCapsuleCN.Item;
-        string label=wedding ? "爱情成长胶囊" : "成长胶囊";
-        string range=wedding ? "30 至 84" : "95 至 99";
+        string label=wedding ? "爱情成长胶囊" : item==490013635 ? "升级券" : "成长胶囊";
+        string range=wedding ? "30 至 84" : item==490708240 ? "95 至 99" : "70 至 94";
         byte[] request=wedding ? BitConverter.GetBytes(slot) : Array.Empty<byte>();
         if (wedding && s.Selected is {} owner && GoodsReplay(s,owner.Id,44,request))
         {
             await SendAsync(stream,s,1,44,Packets.Fail(20),"wedding-capsule-repeat44");
+            return;
+        }
+        bool weekly=item is 490013628 or 490013635;
+        int key=checked(-(int)item);
+        if (weekly && s.PotionReadyAt.TryGetValue(key,out var ready) && Environment.TickCount64<ready)
+        {
+            await SendAsync(stream,s,1,44,Packets.Fail(20),"weekly-capsule-cooldown44");
             return;
         }
         var before=s.Selected;
@@ -108,11 +122,11 @@ public sealed partial class GameServer
         {
             await SendAsync(stream,s,1,44,Packets.Fail(20),"privilege-capsule-refused44");
             if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,
-                wedding ? $"{label} · 限 {range} 级在城镇使用，请检查道具锁和有效期。本次未扣道具。" :
-                "成长胶囊 · 限 95 至 99 级在城镇使用，请检查道具锁和有效期。本次未扣胶囊。");
+                $"{label} · 限 {range} 级在城镇使用，请检查道具锁和有效期。本次未扣道具。");
             return;
         }
         if (wedding) GoodsReplay(s,row.Id,44,request,true);
+        if (weekly) s.PotionReadyAt[key]=Environment.TickCount64+1000;
         ApplyTicketRow(s,row);
         var ack=new List<byte>{1};
         Wire.PutU16(ack,slot);
@@ -121,7 +135,7 @@ public sealed partial class GameServer
         Wire.PutU32(ack,item);
         await SendAsync(stream,s,1,44,ack.ToArray(),"privilege-capsule44");
         long left=CharStore.GetInventory(row).FirstOrDefault(i=>i.Slot==slot && i.ItemId==item).Count;
-        await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,left>0?(long)item:uint.MaxValue,left),
+        await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,left>0?item:uint.MaxValue,left),
             "privilege-capsule14");
         await SendAdventureLevelAsync(stream,s);
         if (before!=null && CurrentPlayer(s) && s.Selected?.Id==before.Id)
