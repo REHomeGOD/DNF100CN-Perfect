@@ -18,24 +18,67 @@ public sealed partial class GameServer {
   {
    int at=start+i*153;
    int slot=BitConverter.ToUInt16(copy,at);
+   if(list==3 && WornPacketSlot(slot)<0)continue; // Pet data and talismans have their own row encoders.
    int key=list==3?65536+WornPacketSlot(slot):list==2?131072+slot:slot;
    Packets.ApplyCraftAttributes(copy,at,key,states,abilities);
   }
   return copy;
  }
  private async Task SendCraftChangesAsync(Stream stream,GameSession s,CharRow before,int refreshSlot=-1){
-  var old=CharStore.GetInventory(before);var next=CharStore.GetInventory(s.Selected);
-  foreach(int slot in old.Select(i=>i.Slot).Union(next.Select(i=>i.Slot)).OrderBy(i=>i)){
-   var a=old.SingleOrDefault(i=>i.Slot==slot);var b=next.SingleOrDefault(i=>i.Slot==slot);
-   bool craft=CharStore.GetCraftState(before).GetValueOrDefault(slot)!=CharStore.GetCraftState(s.Selected).GetValueOrDefault(slot);
-   if(a==b&&!craft&&slot!=refreshSlot)continue;
-   await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,b.ItemId>0?b.ItemId:uint.MaxValue,b.Count,CharStore.GetUnsealed(s.Selected),CharStore.GetDurability(s.Selected)),"craft-item14-delta");
+  // Use a single pair of character snapshots for this update, even across sends.
+  var after=s.Selected;
+  var old=CharStore.GetInventory(before).ToDictionary(i=>i.Slot);
+  var next=CharStore.GetInventory(after).ToDictionary(i=>i.Slot);
+  var priorCraft=CharStore.GetCraftState(before);
+  var currentCraft=CharStore.GetCraftState(after);
+  var seals=CharStore.GetUnsealed(after);
+  var wear=CharStore.GetDurability(after);
+  foreach(int slot in old.Keys.Union(next.Keys).OrderBy(i=>i)){
+   var a=old.GetValueOrDefault(slot);
+   var b=next.GetValueOrDefault(slot);
+   if(a==b && slot!=refreshSlot && priorCraft.GetValueOrDefault(slot)==currentCraft.GetValueOrDefault(slot))continue;
+   await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,b.ItemId>0?b.ItemId:uint.MaxValue,b.Count,seals,wear),"craft-item14-delta");
   }
  }
- private async Task HandleAmplifyBookAsync(Stream stream,GameSession s,byte[] body){
-  if(!CurrentPlayer(s)||s.Phase!="Town"||body.Length!=14||body[0]>1||!SupplySlotAvailable(s,BitConverter.ToUInt16(body,7))){await SendAsync(stream,s,1,205,Packets.Fail(20),"amplify-book-invalid205");return;}
-  var before=s.Selected;byte action=body[0];ushort target=BitConverter.ToUInt16(body,1),book=BitConverter.ToUInt16(body,7);var result=_store.UseAmplifyBook(s.Selected,action,target,BitConverter.ToUInt32(body,3),book,BitConverter.ToUInt32(body,9),body[13]);
-  if(result==null){await SendAsync(stream,s,1,205,Packets.Fail(20),"amplify-book-denied205");return;}ApplyTicketRow(s,result.Row);var ack=new List<byte>{1,action};Wire.PutU16(ack,book);Wire.PutU32(ack,(uint)result.Remaining);Wire.PutU16(ack,target);ack.Add((byte)result.State.Type);Wire.PutU16(ack,(ushort)result.State.Value);await SendAsync(stream,s,1,205,ack.ToArray(),"amplify-book-done205");await SendCraftChangesAsync(stream,s,before);
+ // C205 mode 2 appends a DWORD byte count and the displayed equipment name.
+ // Identity and eligibility come from the character's slots, never from that label.
+ private static bool ValidAmplifyBookBody(byte[] body)
+ {
+  if(body.Length<14)return false;
+  if(body[0]<=1)return body.Length==14;
+  return body[0]==2 && body.Length>=18 &&
+         BitConverter.ToUInt32(body,14)==(uint)(body.Length-18) &&
+         Array.IndexOf(body,(byte)0,18)<0;
+ }
+
+ private async Task HandleAmplifyBookAsync(Stream stream,GameSession s,byte[] body)
+ {
+  if(!CurrentPlayer(s)||s.Phase!="Town"||!ValidAmplifyBookBody(body)||
+     !SupplySlotAvailable(s,BitConverter.ToUInt16(body,7)))
+  {
+   await SendAsync(stream,s,1,205,Packets.Fail(20),"amplify-book-invalid205");
+   return;
+  }
+  var before=s.Selected;
+  byte action=body[0];
+  ushort target=BitConverter.ToUInt16(body,1),book=BitConverter.ToUInt16(body,7);
+  var result=_store.UseAmplifyBook(before,action,target,BitConverter.ToUInt32(body,3),
+      book,BitConverter.ToUInt32(body,9),body[13]);
+  if(result==null)
+  {
+   await SendAsync(stream,s,1,205,Packets.Fail(20),"amplify-book-denied205");
+   return;
+  }
+  ApplyTicketRow(s,result.Row);
+  var ack=new List<byte>{1,action};
+  Wire.PutU16(ack,book);
+  Wire.PutU32(ack,(uint)result.Remaining);
+  Wire.PutU16(ack,target);
+  ack.Add((byte)result.State.Type);
+  Wire.PutU16(ack,(ushort)result.State.Value);
+  if(action==2)ack.Add((byte)result.State.Upgrade);
+  await SendAsync(stream,s,1,205,ack.ToArray(),"amplify-book-done205");
+  await SendCraftChangesAsync(stream,s,before);
  }
  private async Task HandlePurifyAsync(Stream stream,GameSession s,byte[] body){
   if(!CurrentPlayer(s)||s.Phase!="Town"||body.Length!=12){await SendAsync(stream,s,1,204,Packets.Fail(20),"purify-invalid204");return;}
@@ -49,20 +92,17 @@ public sealed partial class GameServer {
       s.PotionReadyAt[checked(-(int)materialId)]=Environment.TickCount64+1000;
   var ack=new List<byte>{1};Wire.PutU16(ack,material);Wire.PutU32(ack,(uint)result.Remaining);Wire.PutU16(ack,target);ack.Add((byte)result.State.Type);Wire.PutU16(ack,(ushort)result.State.Value);await SendAsync(stream,s,1,204,ack.ToArray(),"purify-done204");await SendCraftChangesAsync(stream,s,before);
  }
- private bool CanUsePortableAmplifier(GameSession s,long source) =>
-    CurrentPlayer(s) && s.Phase=="Town" && s.SpecialRunKind==0 && s.SpecialRunPartyId==0 &&
-    !IsAnyRaidChannel(s) && (source switch
-    {
-        490023466 => true,
-        490710299 or 490710877 => SupplyAvailable(s,source) && PortableCooldownReady(s,source),
-        490710152 => s.Selected is {Level:>=1} monthly && CharStore.MonthlyMachineCurrent(monthly) &&
-                     PortableCooldownReady(s,source),
-        490710162 => s.Selected is {Level:>=1} row && CharStore.WeeklyMachineCurrent(row) &&
-                     PortableCooldownReady(s,source),
-        490020771 or 490021326 or 490023512 or 490025667 or 490025776 or 490026228 or 490026298 => SupplyAvailable(s,source),
-        490711027 => CanUseDanjin(s) && Environment.TickCount64>=s.PortableAmplifyReadyAt,
-        _ => false
-    });
+ private bool CanUsePortableAmplifier(GameSession s,long source)
+ {
+    var limit=Amplifier100.Get(source);
+    if(!limit.Available || !CurrentPlayer(s) || s.Selected is not {Level:>=1} row ||
+       s.Phase!="Town" || s.SpecialRunKind!=0 || s.SpecialRunPartyId!=0 || IsAnyRaidChannel(s) ||
+       !SupplyAvailable(s,source)) return false;
+    if(CharStore.MonthlyCashItem(source) && !CharStore.MonthlyMachineCurrent(row) ||
+       CharStore.MondayCashItem(source) && !CharStore.WeeklyMachineCurrent(row))return false;
+    if(source==490711027 && (!CanUseDanjin(s) || Environment.TickCount64<s.PortableAmplifyReadyAt))return false;
+    return limit.Delay==0 || PortableCooldownReady(s,source);
+ }
 
  private async Task HandleEquipmentUpgradeAsync(Stream stream,GameSession s,byte[] body)
  {
@@ -80,16 +120,24 @@ public sealed partial class GameServer {
    var before=s.Selected;
    if(GoodsReplay(s,before.Id,80,body))throw new InvalidDataException();
    long source=CharStore.GetInventory(before).FirstOrDefault(i=>i.Slot==material).ItemId;
+   if(CharStore.PortableAmplifier(source) && (method!=1 || !CanUsePortableAmplifier(s,source)))
+   {
+      await SendAsync(stream,s,1,80,Packets.Fail(19),"amplifier-unavailable80");
+      await ActivityFeedbackAsync(stream,s,"增幅器 · 请在普通城镇使用，检查活动、期限与冷却。未扣道具。");
+      return;
+   }
    if(!SupplyAvailable(s,source)) throw new InvalidDataException();
    // C80 的公会勋章分支使用栏号 38，目标格与材料格不在同一个背包。
    bool medal=list==38;
-   if(medal && (method!=0 || protection!=-1 || source is not (490026233 or 490026250) ||
-      s.PotionReadyAt.TryGetValue(-490026250,out long medalReady) && medalReady>Environment.TickCount64))
+   bool paidMedal=medal && source==GuildCN.Coin;
+   if(medal && (method!=0 || protection!=-1 ||
+      (paidMedal ? !GuildHall(s) || s.SpecialRunKind!=0 || s.SpecialRunPartyId!=0 || IsAnyRaidChannel(s)
+                 : source is not (490026233 or 490026250) ||
+                   source==490026250 && s.PotionReadyAt.TryGetValue(-490026250,out long medalReady) &&
+                   medalReady>Environment.TickCount64)))
       throw new InvalidDataException();
    if(source is 490710148 or 490710151 &&
       (before.Level<1 || s.SpecialRunKind!=0 || s.SpecialRunPartyId!=0 || IsAnyRaidChannel(s)))
-       throw new InvalidDataException();
-   if(CharStore.PortableAmplifier(source) && (method!=1 || !CanUsePortableAmplifier(s,source)))
        throw new InvalidDataException();
    bool ticketUse=EquipmentCraftCatalog.Data.Value.Tickets.ContainsKey(source) ||
        ReinforcementTickets.Active.ContainsKey(source);
@@ -108,7 +156,7 @@ public sealed partial class GameServer {
    // substitute for each other or silently charge the normal gold price.
    var result=method switch
    {
-    0 when medal => _store.UsePandaMedalTool(before,slot,item,material,source),
+    0 when medal => _store.UpgradeGuildMedal(before,slot,item,material,source),
     0 when payKiri =>
        _store.KiriReinforce(before,list,slot,item,material,protection,JewelKiriDiscount(s)),
     0 when PortableUpgradeReady(s,source) =>
@@ -120,6 +168,13 @@ public sealed partial class GameServer {
    };
    if(result==null)
    {
+      if(CharStore.PortableAmplifier(source))
+      {
+         await SendAsync(stream,s,1,80,Packets.Fail(19),"amplifier-target80");
+         string issue=CharStore.AmplifierRejection(before,list,slot,item,material,source,protection);
+         await ActivityFeedbackAsync(stream,s,$"增幅器 · {issue}，未扣道具。");
+         return;
+      }
       if(LostLandCN.Machine(source))
       {
          await SendAsync(stream,s,1,80,Packets.Fail(19),"land-upgrade-rejected80");
@@ -129,7 +184,9 @@ public sealed partial class GameServer {
       if(medal || source is 490026301 or 490025677)
       {
          await SendAsync(stream,s,1,80,Packets.Fail(19),"festival-upgrade-rejected80");
-         await ActivityFeedbackAsync(stream,s,medal ?
+         await ActivityFeedbackAsync(stream,s,paidMedal ?
+             "勋章强化 · 请在公会大厅检查勋章和未锁定的公会硬币，未扣物品" :
+             medal ?
              "勋章强化 · 请检查勋章和强化道具，未扣物品" :
              source==490025677 ? "+10 增幅券 · 请选择低于 +10 且已赋予异次元属性的装备，未扣物品" :
              "+7 增幅券 · 请选择低于 +7 且已赋予异次元属性的装备，未扣物品");
@@ -140,7 +197,7 @@ public sealed partial class GameServer {
    GoodsReplay(s,before.Id,80,body,true);
    ApplyTicketRow(s,result.Row);
    if(medal && source==490026250)s.PotionReadyAt[-490026250]=Environment.TickCount64+1000;
-   if(source is 490710149 or 490710152 or 490710161 or 490710162 or 490710298 or 490710299 or 490710876 or 490710877 or 490711026)
+   if(source is 490710149 or 490710161 or 490710298 or 490710876 or 490711026 || Amplifier100.Get(source).Delay==1000)
        s.PotionReadyAt[checked(-(int)source)]=Environment.TickCount64+1000;
    if(source==490711027)s.PortableAmplifyReadyAt=Environment.TickCount64+1000;
    var ack=new List<byte>{1,method};
@@ -174,7 +231,9 @@ public sealed partial class GameServer {
          2=>$"强化失败，已降至 +{result.State.Upgrade}",
          _=>"强化失败，勋章已损坏"
       };
-      await ActivityFeedbackAsync(stream,s,$"勋章强化 · {outcome}，已消耗{FestivalName(source)} ×1");
+      string cost=paidMedal ? $"公会硬币 ×{GuildCN.Coins(before)-GuildCN.Coins(result.Row)}" :
+          $"{FestivalName(source)} ×1";
+      await ActivityFeedbackAsync(stream,s,$"勋章强化 · {outcome}，已消耗{cost}");
       return;
    }
    if(source==490026301)

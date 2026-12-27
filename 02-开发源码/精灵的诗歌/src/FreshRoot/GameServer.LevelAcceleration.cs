@@ -12,7 +12,19 @@ public sealed partial class GameServer
         CurrentPlayer(s) && s.Phase == "Town" && s.SpecialRunKind == 0 && s.PartyId == 0 &&
         s.GrowthRun == null && s.MiangRun == null && s.AccelerationRun == null &&
         route.Levels.Contains(s.Selected.Level) && BladeSongOpen() &&
-        _store.GetBladeSong(s.Account, s.Selected.Id).HasAcceleration(s.Selected.Id);
+        _store.GetBladeSong(s.Account, s.Selected.Id).HasAcceleration(s.Selected.Id) &&
+        !WrongAccelerationGate(s, route);
+
+    // 仅拒绝普通频道两个已知成长选图门之间的错选。保留旅馆直达、无选图门的场景和其他频道。
+    private bool WrongAccelerationGate(GameSession s, LevelAcceleration.Route route)
+    {
+        if (LoginChannelType(s) != 22 || StoryEntry.At(s.Town, s.Area) is not { } gate) return false;
+        int target = AccelerationGate(route.Dungeon);
+        // SkyCastle 与 AbyssalSkyTower 都挂 9503、9504。按门号比较，不限制共用门的区域。
+        uint current = gate.Id == 3 ? 185u : gate.Id;
+        return target >= 0 && current != target &&
+            LevelAcceleration.Routes.Any(r => AccelerationGate(r.Dungeon) == current);
+    }
 
     private bool AccelerationRoomActive(GameSession s) =>
         s.AccelerationRun is { } run && CurrentPlayer(s) && s.Selected.Id == run.Character &&
@@ -31,6 +43,31 @@ public sealed partial class GameServer
 
     private bool AccelerationBossDefeated(GameSession s) =>
         AccelerationRoomActive(s) && s.MapId == s.AccelerationRun.Route.Boss && RoomClearedFor(s);
+
+    // 1 是真零，6 是仅回城，9 由原生选图界面决定下一步。可继续同一选图门的
+    // 下一张成长图，但跨区、结束活动、满级或不足一次实际扣费时不提供重试。
+    private byte AccelerationOptions(GameSession s,LevelAcceleration.Route previous)
+    {
+        var row=s.Selected;
+        if (!CurrentPlayer(s) || s.PartyId!=0 || s.SpecialRunKind!=0 ||
+            AccelerationParticipant(s)?.HasAcceleration(row.Id)!=true) return 6;
+        int left=CharStore.GetFatigue(row);
+        if (!GmPanelRates.FreeFatigue && left<=0) return 1;
+        return LevelAcceleration.Routes.Any(r=>r.Levels.Contains(row.Level) &&
+            AccelerationGate(r.Dungeon)==AccelerationGate(previous.Dungeon) &&
+            left>=GmPanelRates.Cost(r.Fatigue)) ? (byte)9 : (byte)6;
+    }
+
+    // 同版 worldmap 的 [extra map] level acc，不能用上一次副本号猜下一关。
+    private static int AccelerationGate(uint dungeon) => dungeon switch
+    {
+        9501 or 9507 or 9502=>2, 9503 or 9504=>185, 9511 or 9512=>4, 9513 or 9514=>11,
+        9533 or 9534=>5, 9531 or 9532=>6, >=9561 and <=9563=>7, 9575 or 9576=>21,
+        9577 or 9578=>22, 9565 or 9566=>24, >=9572 and <=9574=>12, >=9524 and <=9526=>15,
+        >=9551 and <=9554=>17, 9555 or 9556=>19, 9505 or 9506=>28, >=9591 and <=9593=>32,
+        9594 or 9557 or 9558=>42, 9508 or 9515 or 9516 or 9517=>39, >=9535 and <=9540=>49,
+        9541=>45, 100003016 or 100003017=>183, 100003018 or 100003019=>184, _=>-1
+    };
 
     // [disable clear reward] 和 [reward card] 0：只走本图原始固定通关经验，不进普通翻牌流程。
     private async Task PublishAccelerationResultAsync(Stream stream, GameSession s, byte[] body)
@@ -51,7 +88,7 @@ public sealed partial class GameServer
                 await SendAsync(stream,s,0,35,Packets.ClearReward(0,
                     partyRewards:new Dictionary<int,uint>()),"level-acc-closed35");
             }
-            await SendAsync(stream,s,0,261,new byte[]{1},"level-acc-closed261");
+            await SendAsync(stream,s,0,261,[6],"level-acc-closed261");
             return;
         }
         var route = s.AccelerationRun.Route;
@@ -106,6 +143,6 @@ public sealed partial class GameServer
                 QuestCatalog.Available(saved, Activities)), "level-acc-levelup21");
         }
         await SendAsync(stream, s, 0, 36, FatiguePacketFor(s), "level-acc-fatigue36");
-        await SendAsync(stream, s, 0, 261, new byte[] { 1 }, "level-acc-return261");
+        await SendAsync(stream, s, 0, 261, [AccelerationOptions(s,route)], "level-acc-return261");
     }
 }
