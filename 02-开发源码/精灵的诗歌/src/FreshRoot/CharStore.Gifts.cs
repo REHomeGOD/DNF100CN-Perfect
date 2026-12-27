@@ -206,6 +206,7 @@ public sealed partial class CharStore
     private CharRow CommitCharacterState(CharRow expected, string state, int level)
     {
         state=DropMissingSwitchItems(expected,state);
+        state=DropStaleItemLocks(expected,state);
         var updated=expected with {StateJson=state, Level=level};
         if(PostgresUp)
         {

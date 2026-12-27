@@ -70,6 +70,11 @@ public sealed partial class GameServer
 
     private async Task RouteFestivalShopAsync(Stream stream,GameSession s,byte[] body)
     {
+        if (IsEmergencyCubeOrder(body))
+        {
+            await BuyEmergencyCubeAsync(stream,s,body);
+            return;
+        }
         if (CurrentPlayer(s) && s.Phase=="Town" && body.Length==17 && body[16]==0)
         {
             if (BitConverter.ToUInt32(body,8)==400000030 || BitConverter.ToUInt32(body,12)==20472)

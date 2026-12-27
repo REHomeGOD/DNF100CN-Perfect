@@ -161,6 +161,7 @@ public sealed class GameSession
 	internal bool DungeonLogSettlementFlushed;
     // N2 mode1 重建角色會清掉客戶端 Buff 強化登記，置位後於本次請求尾部恢復。
     internal bool SwitchRestorePending;
+    internal bool ItemLockRestorePending;
 
 	public uint Town = 38u;
 

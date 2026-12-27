@@ -364,6 +364,8 @@ public sealed partial class GameServer
         if (cls == 0 && op == 2 && !compressed && body.Length > 27 && body[0] == 1 &&
             s.Selected is { } actor && BitConverter.ToUInt16(body, 26) == actor.Id)
             s.SwitchRestorePending = true;
+        if (cls == 0 && op == 13 && !compressed && body.Length > 5 && body[0] == 0)
+            s.ItemLockRestorePending = true;
         // Progress-only updates can also drop the last active quest.
         if (cls == 0 && op == 561 && !compressed && body is [0, 0, 0, 0] && s.Selected is { } row)
         {
@@ -2719,6 +2721,8 @@ public sealed partial class GameServer
         if ((s.SwitchRestorePending || op is 19 or 20 or 37) && !DuelChannel(s) && s.Phase is "Town" or "Dungeon" &&
             s.Selected!=null && SkillSwitchCN.Has(s.Selected))
             await SendSwitchInventoryAsync(stream,s,"switch-restore-after-rebuild");
+        if (s.ItemLockRestorePending && s.Phase is "Town" or "Dungeon")
+            await RestoreItemLocksAsync(stream,s);
         // Explicit manual turn-ins use a town interaction. Only a committed,
         // previously accepted quest on this character can create one fact.
         // Exclude story-step resume, ordinary speech and all practice rounds.
@@ -2921,6 +2925,7 @@ public sealed partial class GameServer
         case 1405: await ClaimAssaultGiftAsync(stream,s,true,body.Length==0);break;
         case 202: await DisjointAvatarAsync(stream,s,body);break;
         case 251: await TownEffect251Async(stream,s,body);break;
+        case 267 or 268 or 705 or 706: await HandleItemLockAsync(stream,s,op,body);break;
         case 256: await CompoundEmblemsAsync(stream,s,body);break;
         case 823: await HandleMedalGemAsync(stream,s,op,body);break;
         case 907: case 908: await HandleEquipmentEmblemAsync(stream,s,op,body);break;
