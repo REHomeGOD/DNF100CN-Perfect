@@ -164,7 +164,7 @@ public sealed partial class GameServer
     private static bool IsStoryDropRoom(GameSession s) =>
         s.SpecialRunKind == 0 && s.MiangRun == null && s.SiroccoChallenge == null
         && !Sanctuary.Handles(s.DungeonId) && !StormLane.Is(s.DungeonId) && s.DungeonId is not (100000151u or SirocoQuestChain.SecondAwakening) && !TutorialCatalog.IsTutorial(s.DungeonId)
-        && (StoryDungeonIds.Value.Contains(s.DungeonId) || s.SirocoChainQuest != 0 ||
+        && (TimeRifts.OnRoute(s) || StoryDungeonIds.Value.Contains(s.DungeonId) || s.SirocoChainQuest != 0 ||
             Circulation.Is(s.DungeonId) && s.ActiveDungeonRoute?.Dungeon == s.DungeonId);
 
     // Wire type 5 is an AI character, not a monster grade. Use the grade
@@ -370,6 +370,7 @@ public sealed partial class GameServer
             if (mob.Item4 != 5)
             {
                 DungeonRewards.AppendMonsterItems(loot,s.MapId,mob.Item2,s.DungeonDifficulty,Random.Shared);
+                AppendTimeRiftCard(loot,s,actor,mob.Item2,Random.Shared);
                 DungeonRewards.AppendStoryFragments(loot,s.MapId,mob.Item2,s.DungeonDifficulty,Random.Shared);
                 DungeonRewards.AppendStoryStones(loot,s.DungeonId,s.SirocoChainQuest,s.MapId,
                     actor,mob.Item2,s.DungeonDifficulty,Random.Shared);

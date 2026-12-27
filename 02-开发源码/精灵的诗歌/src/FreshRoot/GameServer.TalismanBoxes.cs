@@ -72,6 +72,7 @@ public sealed partial class GameServer {
    }
    await OpenLegacyJarAsync(stream,s,sourceSlot,source,null,true);return;
   }
+  if(source==JoannGoldJar.Item){await OpenJoannGoldJarAsync(stream,s,sourceSlot,null);return;}
   if(source==490711013){await OpenDanjinItemAsync(stream,s,sourceSlot,source,null);return;}
   if(NeoDimensionCN.Jar(source)){await OpenNeoRelicAsync(stream,s,sourceSlot,source,null);return;}
   if(LegacyJars.Handles(source)){await OpenLegacyJarAsync(stream,s,sourceSlot,source,null);return;}

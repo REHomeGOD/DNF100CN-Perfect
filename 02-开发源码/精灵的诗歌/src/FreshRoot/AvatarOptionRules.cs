@@ -32,6 +32,21 @@ public static class AvatarOptionRules {
      112600021 => ["at swordman"], _ => ["all"]
     },[]));
   }
+  // CN100 10002631. The 14 tradable wedding weapons carry only [usable job].
+  rules.TryAdd(101600020,new Rule(["swordman","demonic swordman"],[]));
+  rules.TryAdd(102600019,new Rule(["fighter"],[]));
+  rules.TryAdd(103600019,new Rule(["at fighter"],[]));
+  rules.TryAdd(104600019,new Rule(["gunner"],[]));
+  rules.TryAdd(105600018,new Rule(["at gunner"],[]));
+  rules.TryAdd(106600019,new Rule(["mage","creator mage"],[]));
+  rules.TryAdd(107600017,new Rule(["at mage"],[]));
+  rules.TryAdd(108600026,new Rule(["priest"],[]));
+  rules.TryAdd(109600017,new Rule(["thief"],[]));
+  rules.TryAdd(112600017,new Rule(["at swordman"],[]));
+  rules.TryAdd(413600001,new Rule(["knight"],[]));
+  rules.TryAdd(414600001,new Rule(["demonic lancer"],[]));
+  rules.TryAdd(415600000,new Rule(["at priest"],[]));
+  rules.TryAdd(416600003,new Rule(["gun blader"],[]));
   return rules;
  });
  // 角色创建序号 0..15。共享关系只由各件装扮的 Jobs 决定。

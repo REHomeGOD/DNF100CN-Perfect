@@ -83,6 +83,7 @@ internal sealed record StoryScene(uint Quest, uint Dungeon, uint Map, uint Objec
          (Quest is 4861 or 4862 or 4863 && StoryBoss.Defeated(s,Map)));
 
     internal static bool EndConfirmed(GameSession s) =>
+        TimeRifts.Is(s.DungeonId) ? TimeRifts.Won(s) :
         For(s.SirocoChainQuest) is { } scene ? scene.Ended(s) :
         QuestObjects.AllowsClear(s) && GameServer.StoryRoomCleared(s,s.MapId) && StoryFullClear.CanSettle(s);
 }

@@ -104,7 +104,14 @@ public sealed partial class CharStore
                 }
                 if (!_file.Characters.Any(c => c.Id == row.Id && c.AccountId == row.AccountId && c.StateJson == row.StateJson))
                     return null;
-                SaveAdventureData(row.AccountId, next with { Materials = materials });
+                // SaveAdventureData 已恢复原账户数据。失败沿 C1406 原拒绝路径返回，不记购买回执。
+                try { SaveAdventureData(row.AccountId, next with { Materials = materials }); }
+                catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException or
+                    System.Text.Json.JsonException or System.Security.SecurityException)
+                {
+                    failure?.Invoke("无法保存召唤材料，已保留原余额和限购次数，请稍后重试。");
+                    return null;
+                }
                 return row;
             }
             var inventory = GetInventory(row);

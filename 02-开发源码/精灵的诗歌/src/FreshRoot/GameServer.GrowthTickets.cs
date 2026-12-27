@@ -13,11 +13,18 @@ public sealed partial class GameServer
     private async Task<bool> UseGrowthTicketAsync(Stream stream, GameSession s, CharRow row,
         ushort slot, long ticket, ushort command, uint instance)
     {
+        // 10005434 names 29 pre-rework quests. None exist in this build's quest.lst.
+        if (ticket==10005434) {
+            if(command==507) await SendTicket507FailAsync(stream,s,slot,130);
+            else await SendAsync(stream,s,1,44,Packets.Fail(20),"old-zelba-ticket44");
+            await ActivityFeedbackAsync(stream,s,"这张旧版克罗诺斯岛入场券对应的任务已移除。请按当前主线进入，道具已保留。");
+            return true;
+        }
         if (!CompletionTickets.Active.TryGetValue(ticket,out var rule)) return false;
         if (command == 44 && AdventureRules.Product(ticket) != null) return false;
         var quests = rule.Quests;
         int minLevel = rule.Level, bit = rule.SlotBit;
-        // Awakening requires the explicit action 119 or 122. Never discard it as a consumable.
+        // Awakening requires action 119, 122 or 241. Never spend those tickets via C44.
         if (quests.Length > 0 && CurrentPlayer(s) && s.Phase == "Town" && s.Selected?.Id == row.Id
             && s.Account == row.AccountId && row.Level >= minLevel && !CharStore.LockedInBag(row,slot) &&
             (DateTimeOffset.UtcNow - s.LastTicketUse).TotalMilliseconds >= 1000 &&

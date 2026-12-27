@@ -75,6 +75,7 @@ public sealed partial class GameServer
 
     private async Task<bool> HandleQuestObjectAsync(Stream stream, GameSession s, uint code, byte[] body)
     {
+        if (await HandleTimeRiftObjectAsync(stream,s,code,body)) return true;
         if (await HandlePowerObjectAsync(stream,s,code,body)) return true;
         if (await HandleMermaidQuestAsync(stream,s,code,body)) return true;
         if (await HandleGraveTowerQuestAsync(stream,s,code,body)) return true;

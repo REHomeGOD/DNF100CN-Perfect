@@ -39,7 +39,7 @@ internal static class DirectBeads
         _ => 0
     };
 
-    internal static bool Active(long id) => id is >=490015891 and <=490015894 ||
+    internal static bool Active(long id) => ArenaShopCN.BeadCard(id)!=0 || id is >=490015891 and <=490015894 ||
         PalaceCard(id)!=0 || JourneySupplies.Beads.ContainsKey(id) ||
         ForestCard(id)!=0 || TitleBeadsCN.Table(id)!=0 || DirectBeadsCN.Fixed.ContainsKey(id) ||
         GiftBeadsCN.Fixed.ContainsKey(id) || NeoDimensionCN.Beads.ContainsKey(id) || ModCatalog.Data.Beads.ContainsKey(id);
@@ -50,6 +50,9 @@ internal static class DirectBeads
         // weapons on Dorothy's weapon tab. They specify no cooldown.
         if (id is >=490015891 and <=490015894)
             return new(id switch {490015891=>3600u,490015892=>3722u,490015893=>3604u,_=>3774u},1<<11,0,0);
+        uint arena=ArenaShopCN.BeadCard(id);
+        // The ten STK scripts have no cooldown or rarity restrictions.
+        if (arena!=0) return new(arena,1<<11,0,0);
         uint palace=PalaceCard(id);
         // 490023374 is weapon-only and has no enchanter recipe.
         if (palace==490023374) return new(palace,1<<11,0,10000);

@@ -35,6 +35,8 @@ public sealed partial class GameServer {
        s.SpecialRunPartyId==0 || s.SpecialRunPartyId!=s.PartyId || s.SpecialRunMembers!=1 ||
        ActiveAdmission(s) is not {Members.Length:1} pass || !pass.Members.Contains((s.Selected.Id,s.Account)))
         throw new InvalidOperationException("Abandon the active group before leaving");
+    if (!RememberFailedRaid(s,DateTimeOffset.UtcNow))
+        throw new InvalidOperationException("Cannot save the failed raid before leaving");
     LeaveClassicRaidMap(s);
     s.SpecialRunPartyId=0;s.SpecialRunKind=0;s.SpecialRunMembers=0;
     s.Ozma=null;s.Prey=null;s.Sirocco=null;s.CosmoFiend=null;

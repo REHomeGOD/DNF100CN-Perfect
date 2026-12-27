@@ -309,7 +309,7 @@ public sealed partial class GameServer
             return;
         }
         if(!run.Loaded || s.Phase!="Dungeon" || run.Floor==0 || actor!=run.Actor ||
-            run.Actors.Length!=1 || body.Length<38 || body[37] is not (0 or 1)) return;
+            run.Actors.Length!=1 || !CombatDeathFrame.LivingActor(body)) return;
         byte[]? stage=null;
         if(run.Cleared!=run.Floor)
         {
