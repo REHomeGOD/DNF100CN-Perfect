@@ -58,12 +58,22 @@ public sealed partial class GameServer
         // 數量,補完同一次點擊即可交付,不必先回城重登。
         await TopUpStoryTokensAsync(stream,s);
         before = s.Selected;
-        var result = _store.FinishQuestWithCapacity(before, id, choice, handIn:true, out int missing);
+        bool fragments = id==3458 && s.AcceptedQuests.Contains(3473u);
+        if (fragments && (!CurrentPlayer(s) || s.Phase!="Town" || s.Town!=38 || s.Area!=1))
+        {
+            await SendAsync(stream,s,1,34,Packets.Fail(7),"albert-location34");
+            if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,"阿尔伯特的请求 · 请回赛丽亚房间向赛丽亚交付 3 个碎片。");
+            return;
+        }
+        int missing;
+        var result = fragments ? _store.FinishAlbertWithFragments(before,choice,out missing)
+            : _store.FinishQuestWithCapacity(before, id, choice, handIn:true, out missing);
         if (result == null)
         {
             await SendAsync(stream, s, 1, 34, Packets.Fail(7), "quest-finish-rejected34");
             if (QuestRewards.Resolve(before, id, choice)?.Items.Any(i => CharStore.IsPetTabItem(i.Item)) == true)
                 await ActivityFeedbackAsync(stream, s, "任务奖励含宠物物品，未能交付：请检查宠物栏空位后再次交付，任务进度已保留。");
+            if (fragments) await ActivityFeedbackAsync(stream,s,"阿尔伯特的请求 · 请检查 3 个碎片能否交付和背包剩余空间，进度已保留。");
             if (missing > 0 && id is 3145 or 3146 or 3149 or 3150 or 3151 or 3169 or 3170)
                 await ActivityFeedbackAsync(stream, s, $"装备栏还差 {missing} 格。任务进度已保留，腾出空位后可再次交付。");
             if (SoulTournament.Lesson(id))

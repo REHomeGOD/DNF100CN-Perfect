@@ -96,6 +96,23 @@ public sealed partial class CharStore
         }
     }
 
+    // mirrormelt_epic_12 and _12_02 both end with NPC 2. A main-quest
+    // click may carry 3458 while 3473 is still the visible objective.
+    // Prepare the exchange with the ordinary child rules, then save once.
+    internal QuestCompletion FinishAlbertWithFragments(CharRow before, ushort choice, out int missing)
+    {
+        missing = 0;
+        var done = GetCompletedQuests(before);
+        if (before.Level < 56 || !GetAcceptedQuests(before).Contains(3458u) ||
+            !QuestCatalog.RequirementsMet(before,3458) || !done.Contains(3472u) ||
+            done.Contains(3458u) || EpicQuests.NextStep(3458,done) != 3473 ||
+            EpicQuests.ParentOf(3473) != 3458 || QuestRemaining(before,3473) != 0)
+            return null;
+        var staged = PlanAndCommitQuest(before,3473,ushort.MaxValue,out missing,stageFragments:true);
+        if (staged == null) return null;
+        return PlanAndCommitQuest(staged.Row,3458,choice,out missing,handIn:true,fragmentBase:before);
+    }
+
     internal QuestCompletion FinishMapStep(CharRow row, uint map, uint chain)
     {
         uint step = EpicQuests.MapStep(map, chain, GetAcceptedQuests(row), GetCompletedQuests(row));
@@ -113,9 +130,11 @@ public sealed partial class CharStore
     }
 
     private QuestCompletion PlanAndCommitQuest(CharRow row, uint id, ushort choice, out int missingEquipmentSlots,
-        bool mapStep = false, bool objectStep = false,bool handIn=false)
+        bool mapStep = false, bool objectStep = false,bool handIn=false,
+        bool stageFragments=false, CharRow fragmentBase=null)
     {
         missingEquipmentSlots = 0;
+        var expected = fragmentBase ?? row;
         var active = GetAcceptedQuests(row);
         var completed = GetCompletedQuests(row);
         // Older rows may retain an active objective already closed by
@@ -320,8 +339,15 @@ public sealed partial class CharStore
         }
         // One explicit hand-in, including repeatable quests. A map transition,
         // an automatic sub-step and an account sync have no hand-in here.
-        var saved = CommitWithPassFact(row,13,handIn ? 1 : 0,
-            ()=>CommitQuestAndAdventure(row,state,level,exp,id,leaves));
+        if (stageFragments)
+        {
+            if (id != 3473 || exp != 0 || coins != 0 || level != row.Level ||
+                costs is not [10164800,3] || items.Count != 1 ||
+                items[0].Item != 10164800 || items[0].Count != 4) return null;
+            return new QuestCompletion(row with { StateJson=state },0);
+        }
+        var saved = CommitWithPassFact(expected,13,handIn ? 1 : 0,
+            ()=>CommitQuestAndAdventure(expected,state,level,exp,id,leaves));
         return saved == null ? null : new QuestCompletion(saved, row.Level >= 100 ? 0u : exp,leaves,marks);
     }
 
