@@ -18,5 +18,7 @@
 ## 編譯（mingw-w64）
 
 ```bash
-x86_64-w64-mingw32-g++ -shared -O2 -static -o DnfCompanion.dll DnfCompanion.cpp DnfCompanion.def
+x86_64-w64-mingw32-g++ -shared -O2 -static -Wl,--image-base,0x202600000 -o DnfCompanion.dll DnfCompanion.cpp DnfCompanion.def
 ```
+
+登入器的 `build.sh` 會自動執行這個指令，並把 DLL 放進成品的 `DnfDebug` 資料夾。
