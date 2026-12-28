@@ -48,6 +48,8 @@ public static class Program
 			}
 			case "login-selftest":
 				Console.WriteLine(AuthPending.SelfTest());
+				Console.WriteLine(CareerKeys.SelfTest());
+				Console.WriteLine(GameServer.CareerStateSelfTest());
 				return 0;
 			case "party-selftest":
 				Console.WriteLine(GameServer.PartySelfTest());
@@ -352,7 +354,7 @@ public static class Program
 			log.Write($"freshroot starting backend={store.Backend} channels={table.Channels.Count} public={cfg.PublicAddress} ports={string.Join(",", listeners.Select(l => ((IPEndPoint)l.LocalEndpoint).Port))}");
 			var pending = new AuthPending();
 			var game = new GameServer(cfg, store, log, pending, table, new ChannelHandoff(log));
-			var auth = new AuthHttpHost(store, log, pending);
+			var auth = new AuthHttpHost(store, log, pending, game);
 			workers.Add(auth.RunAsync(cts.Token));
 			gm = new GmPipeHost(root, new GmApplication(store, game, log, root), log)
 			{

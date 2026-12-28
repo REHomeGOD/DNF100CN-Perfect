@@ -143,7 +143,14 @@ internal sealed class MainForm : Form
         Controls.Add(lblStatus);
 
         Load += (_, _) => LoadSettings();
-        FormClosing += (_, _) => SaveSettings();
+        FormClosing += (_, e) =>
+        {
+            SaveSettings();
+            if (e.CloseReason == CloseReason.UserClosing && CareerCaptions.InUse() &&
+                MessageBox.Show(this, "遊戲還在進行中。關閉登入器後，協戰師與藍拳使者的技能會失效。\n（重新開啟登入器即可恢復）\n\n確定要關閉嗎？",
+                    Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                e.Cancel = true;
+        };
     }
 
     private Label MakeLabel(string text, int x, int y) =>
@@ -193,6 +200,14 @@ internal sealed class MainForm : Form
             else Status("就緒（找不到 DNF.exe，請把登入器放到 DNF.exe 旁，或按「瀏覽…」選擇）");
         }
         (txtAccount.Text.Length == 0 ? txtAccount : txtPassword).Focus();
+
+        // 遊戲仍在執行時重開登入器，自動接續協戰師與藍拳使者的技能支援。
+        try
+        {
+            if (File.Exists(txtGame.Text) && Path.GetDirectoryName(Path.GetFullPath(txtGame.Text)) is { } dir)
+                CareerCaptions.Resume(dir, ServerAddress);
+        }
+        catch { }
     }
 
     private void SaveSettings()
@@ -270,6 +285,12 @@ internal sealed class MainForm : Form
         return ((int)resp.StatusCode, json, raw);
     }
 
+    private static string ServerAddress => "http://" + Endpoint.Host + ":" + Endpoint.AuthPort;
+
+    // 只供查詢自己角色的職業狀態；舊版伺服器沒有這個欄位。
+    private static string CareerKey(JsonElement j) =>
+        j.ValueKind == JsonValueKind.Object && j.TryGetProperty("career", out var k) && k.ValueKind == JsonValueKind.String ? k.GetString() ?? "" : "";
+
     private static bool IsOk(JsonElement j) =>
         j.ValueKind == JsonValueKind.Object && j.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True;
 
@@ -329,11 +350,11 @@ internal sealed class MainForm : Form
         if (macs.Count == 0) { Status("無法取得本機網卡 MAC，無法登入。", true); return; }
 
         Status("正在連線…");
-        bool loggedIn = false; string lastErr = "";
+        bool loggedIn = false; string lastErr = "", careerKey = "";
         foreach (var mac in macs)
         {
             var (st, j, _) = await PostAuthAsync("/auth/login", new Dictionary<string, object> { ["account"] = account, ["password"] = password, ["mac"] = mac });
-            if (st == 200 && IsOk(j)) { loggedIn = true; continue; }
+            if (st == 200 && IsOk(j)) { loggedIn = true; careerKey = CareerKey(j); continue; }
             lastErr = ServerError(st, j);
             if (st == 401 || st == 400 || st == 409) break;
         }
@@ -342,11 +363,12 @@ internal sealed class MainForm : Form
 
         Status("登入成功，正在啟動遊戲…");
         await Task.Run(() => ClientCleaner.Clean(clientDir));
-        await Task.Run(() => CareerCaptions.Start(clientDir));
+        await Task.Run(() => CareerCaptions.Start(clientDir, ServerAddress));
         try
         {
             var p = Process.Start(BuildStartInfo(game, clientDir, Endpoint.Host, Endpoint.ChannelPort, account));
             if (p == null) { Status("啟動 DNF.exe 失敗。", true); return; }
+            CareerCaptions.Register(p, careerKey);
             Status($"已啟動遊戲（{account}）。");
             // 遊戲起來後載入客戶端 DnfDebug 內的插件（輸入法修復等），失敗不影響遊戲。
             string pluginClientDir = clientDir, pluginGame = game;

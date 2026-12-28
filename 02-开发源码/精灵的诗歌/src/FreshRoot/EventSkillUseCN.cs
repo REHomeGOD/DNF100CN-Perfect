@@ -91,9 +91,11 @@ public sealed partial class GameServer
         int paid=receipt is {} cost && cost.Character==row.Id && cost.Dungeon==s.DungeonId &&
             cost.Room==s.MapId && Environment.TickCount64-cost.At is >=0 and <5000 &&
             EventSkillUseCN.PaidCost(row.Job,skill,cost.Count) ? cost.Count : 0;
+        bool castable=!(ATInfighterSkills.Owns(row.Job,skill) && !ATInfighterSkills.CanCast(row,skill,_store)) &&
+            !(ATParamedicSkills.Owns(row.Job,skill) && !ATParamedicSkills.CanCast(row,skill,_store));
+        LogCareerCast(s,row,skill,body.Length,castable ? "ok" : "eligibility");
         if (!cube && mission==0 && !title && paid==0) return;
-        if (ATInfighterSkills.Owns(row.Job,skill) && !ATInfighterSkills.CanCast(row,skill,_store)) return;
-        if (ATParamedicSkills.Owns(row.Job,skill) && !ATParamedicSkills.CanCast(row,skill,_store)) return;
+        if (!castable) return;
         var learned=CharStore.GetSkills(row);
         if (!learned.TryGetValue(skill,out var entry) || entry.Level<=0) return;
         long now=Environment.TickCount64;

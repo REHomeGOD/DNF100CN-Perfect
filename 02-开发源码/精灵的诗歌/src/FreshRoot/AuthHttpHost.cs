@@ -24,10 +24,15 @@ public sealed class AuthHttpHost
 
 	private readonly AuthPending _pending;
 
+	private readonly GameServer? _game;
+
+	private readonly CareerKeys _careerKeys = new();
+
 	private TcpListener? _listener;
 
-	public AuthHttpHost(CharStore store, FileLog log, AuthPending pending)
+	public AuthHttpHost(CharStore store, FileLog log, AuthPending pending, GameServer? game = null)
 	{
+		_game = game;
 		_store = store;
 		_log = log;
 		_pending = pending;
@@ -107,7 +112,7 @@ public sealed class AuthHttpHost
 					return;
 				}
 				var (text, text2, body) = tuple.Value;
-				if (text != "POST" || (text2 != "/auth/login" && text2 != "/auth/register"))
+				if (text != "POST" || (text2 != "/auth/login" && text2 != "/auth/register" && text2 != "/auth/career"))
 				{
 					await WriteJsonAsync(stream, 404, new
 					{
@@ -121,6 +126,10 @@ public sealed class AuthHttpHost
 				if (text2 == "/auth/register")
 				{
 					(status, payload) = Register(body);
+				}
+				else if (text2 == "/auth/career")
+				{
+					(status, payload) = Career(body);
 				}
 				else
 				{
@@ -209,8 +218,39 @@ public sealed class AuthHttpHost
 		return (Status: 200, Payload: new
 		{
 			ok = true,
-			account = text
+			account = text,
+			career = _careerKeys.Issue(text)
 		});
+	}
+
+	// 登录器代替本机管道查询职业状态。凭证只在密码验证后发放，只能读取本账号
+	// 当前在线角色，不接受任何修改操作。
+	private (int Status, object Payload) Career(byte[] body)
+	{
+		string key = "", ask = "";
+		int cid = 0;
+		try
+		{
+			using JsonDocument doc = JsonDocument.Parse(body);
+			JsonElement root = doc.RootElement;
+			if (root.ValueKind == JsonValueKind.Object)
+			{
+				if (root.TryGetProperty("key", out var k) && k.ValueKind == JsonValueKind.String) key = k.GetString() ?? "";
+				if (root.TryGetProperty("ask", out var a) && a.ValueKind == JsonValueKind.String) ask = a.GetString() ?? "";
+				if (root.TryGetProperty("cid", out var c) && (c.ValueKind != JsonValueKind.Number || !c.TryGetInt32(out cid))) cid = -1;
+			}
+		}
+		catch (JsonException)
+		{
+			return (400, new { ok = false, error = "bad json" });
+		}
+		if (_game == null || !_careerKeys.Find(key, out string account)) return (401, new { ok = false, error = "bad key" });
+		return ask switch
+		{
+			"career-state" => (200, new { ok = true, data = _game.CareerState(account, cid) }),
+			"client-current" => (200, new { ok = true, data = new { cid = _game.CareerCharacter(account) } }),
+			_ => (400, new { ok = false, error = "bad request" })
+		};
 	}
 
 	private static (string Account, string Password, string Mac, string? Error) ParseCredentials(byte[] body)

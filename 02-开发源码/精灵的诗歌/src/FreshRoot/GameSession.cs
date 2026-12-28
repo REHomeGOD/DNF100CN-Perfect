@@ -90,6 +90,10 @@ public sealed class GameSession
     internal CompanionFormation? CompanionGroup;
     internal ushort CompanionRosterNumber;
     internal int RelayVisit;
+    internal readonly object CareerGate = new();
+    internal uint CareerSerial;
+    internal (int Character,int Visit,bool Trial) CareerSeen;
+    internal (uint Selection,uint Visit,bool Solo) CareerLogged;
 #endif
     internal bool ChallengeAwardPending;
     internal int ChallengeMasteryLevel;
