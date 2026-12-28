@@ -472,7 +472,7 @@ namespace GMWorkbench
             }
         }
 
-        private void Audit(string actor, string action, string detail)
+        internal void Audit(string actor, string action, string detail)
         {
             string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
                 + " actor=" + actor + " action=" + action + " " + detail + "\n";

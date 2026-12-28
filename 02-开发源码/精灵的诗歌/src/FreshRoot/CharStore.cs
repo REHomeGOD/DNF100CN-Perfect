@@ -74,6 +74,9 @@ public sealed partial class CharStore
         public Dictionary<string,RosterOrder>? RosterOrders {get;set;}
         [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public Dictionary<string,long>? FormerCharacterNames {get;set;}
+        // GM 徹底刪除後可再分配的角色 ID；遊戲內刪角仍不回收。
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public List<int>? FreedCharIds {get;set;}
 
 		public Dictionary<string, string> AdventureGroups { get; set; } = new Dictionary<string, string>();
         public Dictionary<string, AdventureAccount> AdventureAccounts { get; set; } = new();
@@ -2963,8 +2966,10 @@ public sealed partial class CharStore
             // live id or wrap the client character id into another character.
             int id = Math.Max(next.NextCharId, 1);
             int highest = next.Characters.Count == 0 ? 0 : next.Characters.Max(c => c.Id);
-            if (highest >= ushort.MaxValue || id > ushort.MaxValue) return null;
-            id = Math.Max(id, highest + 1);
+            // GM 徹底刪除且已無殘留紀錄的 ID 優先再分配。
+            int freed = TakeFreedCharacterId(next);
+            if (freed == 0 && (highest >= ushort.MaxValue || id > ushort.MaxValue)) return null;
+            id = freed != 0 ? freed : Math.Max(id, highest + 1);
             var charRow = new CharRow(id, accountId, slot, name, 1, job, NewState(job, growType: growType));
             int wallet = _file.AccountCera.GetValueOrDefault(accountId);
             // 點卷是帳號級錢包（AccountCera，鏡像到每個角色）：每次創建
@@ -2981,7 +2986,7 @@ public sealed partial class CharStore
                 next.AccountCargoCapacity = new(_file.AccountCargoCapacity);
                 next.AccountCargoCapacity[accountId] = accountCargoMax;
             }
-            next.NextCharId = id + 1;
+            next.NextCharId = Math.Max(next.NextCharId, Math.Max(id, highest) + 1);
             // 新角色自動入滿級公會（用戶設定，清檔保留公會時
             // 首位新角色接任會長）。與創角同一存檔提交。
             next.Guilds = AutoJoinDefaultGuild(_file.Guilds,

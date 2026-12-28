@@ -152,6 +152,8 @@ public sealed class GmApplication
 			}
 			return new { characterId = cid, checkedCount = targets.Length, updatedCount = updated };
 		}
+		case "character-delete":
+			return await _game.GmDeleteCharacterAsync(RequireCharacterId(payload), payload.Required("name"));
 		case "inbox-clear":
 		{
 			CharRow row = RequireCharacter(RequireCharacterId(payload));

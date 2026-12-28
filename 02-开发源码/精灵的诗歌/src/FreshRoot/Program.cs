@@ -103,6 +103,12 @@ public static class Program
 				return companionTest.Contains(" PASS ") ? 0 : 1;
 			}
 #endif
+			case "character-delete-selftest":
+			{
+				string deleteTest = CharStore.GmDeleteSelfTest();
+				Console.WriteLine(deleteTest);
+				return deleteTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "friend-selftest":
 				Console.WriteLine(GameServer.FriendSelfTest());
 				return 0;

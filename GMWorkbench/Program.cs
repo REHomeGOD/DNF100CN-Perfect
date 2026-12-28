@@ -473,7 +473,17 @@ namespace GMWorkbench
                 {
                     JsonElement body = doc.RootElement;
                     object data;
-                    if (path == "/api/gm")
+                    if (path == "/api/character-delete")
+                    {
+                        // 只經遊戲服刪除：離線改檔無法一併清掉記憶體與附檔的紀錄，不走停服回退。
+                        if (!GmChannel.TryCall("character-delete", body,
+                                out JsonElement deleted, out string deleteError))
+                            throw new InvalidDataException("未刪除：" + deleteError);
+                        _store.Audit(actor, "character-delete",
+                            "char=" + GameStore.RequireCharId(body));
+                        data = MarkHot(deleted);
+                    }
+                    else if (path == "/api/gm")
                     {
                         data = DispatchGm(body, actor);
                     }
@@ -530,6 +540,8 @@ namespace GMWorkbench
         {
             string op = (GameStore.PStr(body, "op") ?? "").Trim();
             if (op.Length == 0) throw new InvalidDataException("缺少 op 參數。");
+            if (op == "character-delete")
+                throw new InvalidDataException("請用「刪除角色」按鈕。");
             JsonElement payload = body.TryGetProperty("payload", out JsonElement p) ? p : body;
             // 熱更新優先：業務錯誤由 GmChannel 直接拋出（不回退停服）。
             if (GmChannel.TryCall(op, payload, out JsonElement hotData,

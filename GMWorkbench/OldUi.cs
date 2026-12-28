@@ -102,6 +102,7 @@ input:disabled,select:disabled{background:#f1f5f9;color:#94a3b8}
 <div class="shell">
   <aside>
     <div class="focus">
+      <div class="row" style="margin-bottom:8px"><button id="btn-char-delete" class="err sm" type="button" disabled>刪除角色</button></div>
       <div class="focus-head"><span>目前聚焦角色</span><span id="f-acc">未選擇</span></div>
       <div class="focus-name"><span id="f-dot" class="dot"></span><span id="f-name">請點擊下方角色</span></div>
       <div class="focus-meta" id="f-meta"></div>
@@ -482,6 +483,7 @@ function renderChars(){
     ).join('');
   }
   const cur = chars.find(c=>c.characterId===selId);
+  $('btn-char-delete').disabled = !cur;
   if(cur){
     $('f-name').textContent = cur.name + ' · Lv.' + cur.level;
     $('f-acc').textContent = '帳號 ' + cur.accountId + ' (ID:' + cur.characterId + ')';
@@ -749,6 +751,29 @@ function gearModal(title, desc, options){
     $('gear-modal').classList.add('open');
   });
 }
+// 刪除角色：兩次確認。目標在第一次按下時就固定，中途改選角色不會刪錯。
+$('btn-char-delete').onclick = async () => {
+  const btn=$('btn-char-delete');
+  try{
+    const cur=chars.find(c=>c.characterId===needChar());
+    if(!cur) throw new Error('請先從左側點選一個角色');
+    const who=cur.name+'（ID '+cur.characterId+'・Lv.'+cur.level+'・帳號 '+cur.accountId+'）';
+    if(!await gearModal('刪除角色？',who+'。角色身上的裝備、背包、個人倉庫、郵件與公會資格會一併刪除；帳號點券與帳號倉庫保留。帳號需先登出。',[
+      {label:'取消',value:null},
+      {label:'繼續',value:'next',cls:'err'},
+    ])) return;
+    if(!await gearModal('再次確認：永久刪除 '+cur.name,who+'。刪除後工作台無法還原，角色名稱與 ID 會釋出給新角色使用。',[
+      {label:'取消',value:null},
+      {label:'永久刪除',value:'delete',cls:'err'},
+    ])) return;
+    btn.disabled=true;
+    const r=await api('/api/character-delete',{characterId:cur.characterId, name:cur.name});
+    if(selId===cur.characterId) selId=0;
+    await refreshAll();
+    toast((r.data&&r.data.message)||('已刪除 '+cur.name));
+  }catch(e){ toast(e.message,'err'); }
+  finally{ btn.disabled=!chars.some(c=>c.characterId===selId); }
+};
 $('btn-gear-plus15').onclick = async () => {
   try{
     const cid=needChar();
