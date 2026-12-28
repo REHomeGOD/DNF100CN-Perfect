@@ -2007,7 +2007,7 @@ public sealed partial class GameServer
             await OpenNeoRelicAsync(stream,s,slot,item.ItemId,body);
             return;
         }
-        if (item.ItemId is 10317913 or 10317914)
+        if (item.ItemId is 10317913 or 10317914 or 490022743 or 490022750)
         {
             // These charges are paid only when the three inputs are committed by C1650.
             await SendAsync(stream,s,1,44,Packets.Fail(20),"rune-tool-dedicated44");
@@ -2276,7 +2276,7 @@ public sealed partial class GameServer
         }
         bool adjustment = portableForge || item.ItemId==490710301 || AvatarDyes.IsMaterial(item.ItemId) || portableUpgrade || portableAmplifier || item.ItemId == CharStore.SewingMachine || CharStore.DaphneTool(item.ItemId) || HopeShops.Conversion(item.ItemId) || CharStore.RepairTool(item.ItemId) ||
             portableInherit || portableTexture || avatarBox || item.ItemId is 490026233 or 490026250 or 490026300 ||
-            item.ItemId==490025101 || ReinforcementTickets.Active.ContainsKey(item.ItemId) ||
+            CharStore.AuraRemovalScroll(item.ItemId) || ReinforcementTickets.Active.ContainsKey(item.ItemId) ||
             EquipmentCraftCatalog.Data.Value.Tickets.ContainsKey(item.ItemId) ||
             item.ItemId==DanjinClassic.Jar || CharStore.GoldAmplificationBook(item.ItemId) ||
             DirectBeads.Active(item.ItemId) || ModCatalog.Data.Gifts.ContainsKey(item.ItemId) ||
@@ -2290,6 +2290,8 @@ public sealed partial class GameServer
 		if (saved == null)
 		{
 			await SendAsync(stream, s, 1, 44, Packets.Fail(20), "use-stackable-savefail44");
+            if(RewardGapsCN.Reserved(item.ItemId))
+                await ActivityFeedbackAsync(stream,s,"此道具的功能本服尚未开放，道具已保留，没有扣除。");
             if(item.ItemId==SummerFruit.EpicElixir)
                 await ActivityFeedbackAsync(stream,s,SummerFruit.EpicFactor(s.Selected,DateTimeOffset.UtcNow)==2
                     ? "史诗Buff药剂仍在生效，不能叠加。未扣除药剂。"

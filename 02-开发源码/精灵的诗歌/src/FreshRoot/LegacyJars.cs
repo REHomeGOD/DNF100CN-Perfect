@@ -62,7 +62,7 @@ public sealed partial class CharStore
             !ConsumeCraft(bag,slot,source,1)) return null;
         if (!bag.Any(i=>i.Slot==slot) && !ClearBagPosition(root,row,slot,false)) return null;
         var avatars=GetAvatarInventory(row);
-        bool nonTitle=LegacyJars.NonTitleCosts.TryGetValue(source,out int cost) || source is >=7705 and <=7709 ||
+        bool nonTitle=LegacyJars.NonTitleCosts.TryGetValue(source,out int cost) || RewardGapsCN.JarCosts.TryGetValue(source,out cost) || source is >=7705 and <=7709 ||
             LegacyJars.IsFlowerJar(source) || LegacyJars.DanjinJars.ContainsKey(source) ||
             LegacyJars.RaidJars.ContainsKey(source) || LegacyJars.OculusJars.ContainsKey(source) || source==RevelationShop.Jar;
         if (cost<0 || GetGold(row)<cost) return null;
@@ -103,7 +103,7 @@ public sealed partial class CharStore
             if (cost>0) root["gold"]=GetGold(row)-cost;
             string? state=WriteReceivedItems(row,root.ToJsonString(),bag);
             if (state==null || GetGold(row with {StateJson=state})!=GetGold(row)-cost) return null;
-            if (source is 490022008 or 490022009 or 490023030)
+            if (source is 490022008 or 490022009 or 490022042 or 490023030)
             {
                 // WriteReceivedItems already rolled the mythic once. Keep that
                 // exact result, for both single and double openings.
@@ -177,6 +177,8 @@ public sealed partial class GameServer
             await SendAsync(stream,s,1,(ushort)(use==null?27:44),Packets.Fail(20),"legacy-jar-denied");
             if (LegacyJars.IsFlowerJar(source) && CurrentPlayer(s))
                 await ActivityFeedbackAsync(stream,s,"花篮袖珍罐已保留。请在活动开启时回城，检查道具锁和装备栏空位。");
+            if (RewardGapsCN.JarCosts.TryGetValue(source,out int fee) && CurrentPlayer(s))
+                await ActivityFeedbackAsync(stream,s,fee>0 ? $"袖珍罐已保留。请在城镇开启，并确认装备栏有空位、金币不少于 {fee:N0}。" : "袖珍罐已保留。请在城镇开启，并确认装备栏有空位。");
             if (LegacyJars.DanjinJars.ContainsKey(source) && CurrentPlayer(s))
                 await ActivityFeedbackAsync(stream,s,"土罐商店 · 袖珍罐已保留。请在活动开启时回城，检查道具锁和装备栏空位。");
             return;
@@ -215,7 +217,7 @@ public sealed partial class GameServer
             await SendAsync(stream,s,0,(ushort)(bonus.Period==0?14:916),extra,"legacy-jar-second-loot");
             await SendDevilStatusAsync(stream,s);
         }
-        if (LegacyJars.NonTitleCosts.TryGetValue(source,out int price) && price>0)
+        if ((LegacyJars.NonTitleCosts.TryGetValue(source,out int price) || RewardGapsCN.JarCosts.TryGetValue(source,out price)) && price>0)
             await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(reward.Row)),"legacy-jar-gold14");
         if (reward.Quest!=0 && s.AcceptedQuests.Contains(reward.Quest))
             await SendAsync(stream,s,0,561,Packets.ActiveQuestList(s.AcceptedQuests,s.Selected),"legacy-jar-title561");

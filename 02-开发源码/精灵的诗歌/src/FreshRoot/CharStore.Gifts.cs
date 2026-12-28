@@ -127,6 +127,8 @@ public sealed partial class CharStore
             state=ApplyGiftCraft(expected,plan,state);
             if(state==null)return null;
         }
+        state=ApplyInstanceLocks(expected,plan,state);
+        if(state==null)return null;
         var candidate=expected with {StateJson=state};
         if(!GetInventory(candidate).OrderBy(i=>i.Slot).SequenceEqual(invClean.OrderBy(i=>i.Slot))
             || !GetAvatarInventory(candidate).OrderBy(i=>i.Slot).SequenceEqual(plan.Avatars.OrderBy(i=>i.Slot))

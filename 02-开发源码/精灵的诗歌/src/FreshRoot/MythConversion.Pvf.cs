@@ -13,9 +13,9 @@ internal static class MythConversion
 {
     internal const uint Box=490023507, Ticket=490023508, TreeTicket=490025670;
     // Each uses action 283, the same six pools and [except input item].
-    internal static bool Supports(long item) => item is Ticket or TreeTicket or 490022925 or 10325867 or 490024592;
-    internal static bool Dedicated(long item) => Supports(item) ||
-        item is 490022807 or 490023669 or 490023638 or 490024386 or 490024882 or 490025605;
+    internal static bool Supports(long item) => item is Ticket or TreeTicket or 490022925 or 10325867 or 490024592 or
+        490022807 or 490023669 or 490023638 or 490024386 or 490024882 or 490025605;
+    internal static bool Dedicated(long item) => Supports(item);
     private static readonly uint[] Cloth =
     [
         100050897,100050898,100050899,100050912,100050900,100050901,

@@ -51,7 +51,7 @@ public sealed partial class CharStore {
   var state=expected.StateJson;
   if(tool!=0 || toolSlot!=0)
   {
-   if(groups!=1 || tool==0 || (rule.Family,tool) is not ((0,10317914) or (2,10317913)) ||
+   if(groups!=1 || tool==0 || (rule.Family,tool) is not ((0,10317914) or (0,490022743) or (2,10317913) or (1,490022750)) ||
       !AllowedBagPosition(expected,tool,toolSlot) ||
       PrepareBagRemoval(expected,[(0u,toolSlot,(long)tool,1L)],out var inventory) is not {} paid)return default;
    state=WithInventory(paid.ToJsonString(),inventory);

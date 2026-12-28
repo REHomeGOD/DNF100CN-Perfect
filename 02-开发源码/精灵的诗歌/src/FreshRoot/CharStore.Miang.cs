@@ -45,7 +45,7 @@ public sealed partial class CharStore
     internal static bool PalaceMaterial(long item) => item is 490015886 or 490015887 or 490016826 or
         >=490017334 and <=490017337 or 490706388 or 490706389 or 490706607;
 
-    internal static bool SocketTool(long item) => item is 2749124 or 490013850 or FestivalSupplies.Socket;
+    internal static bool SocketTool(long item) => item is 2749124 or 490013850 or 490022744 or FestivalSupplies.Socket;
     internal static bool DaphneTool(long item) => SocketTool(item) || item is 490706392 or 490706393 or 490706394;
 
     // Previously these CN-only materials could be placed on the consumable tab.

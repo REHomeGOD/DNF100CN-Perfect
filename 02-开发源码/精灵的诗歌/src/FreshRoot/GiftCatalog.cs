@@ -240,6 +240,13 @@ public static partial class GiftCatalog
             if(RestrictedChoiceBox(source.ItemId) && policy is "set disjoint instance type" or "set ban transport stone")continue;
             if(policy=="set disjoint instance type" && (source.ItemId==ElfRewards.SetBox||GrowingRelic.Box(source.ItemId)||GrowthBoundGear(source.ItemId)||runeBox!=null||PcRoomRental.Box(source.ItemId)||SanctuaryWeaponBox(source.ItemId)))continue;
             if(policy=="set epic exchange instance type" && (BlockEpicExchange(source.ItemId) || AssaultExchange.BoundGift(source.ItemId)))continue;
+            // 三種實體限制由 CharStore.ApplyInstanceLocks 標記在領到的裝備上。
+            if(policy.StartsWith("set ",StringComparison.Ordinal))
+            {
+                if(BlockedGearRule(source.ItemId) is {} blocked && Regex.IsMatch(text,@"(?m)^\["+Regex.Escape(policy)+@"\]"))
+                    throw new InvalidDataException("礼盒需要本服尚未支持的规则："+blocked);
+                continue;
+            }
             if(Regex.IsMatch(text,@"(?m)^\["+Regex.Escape(policy)+@"\]"))
                 throw new InvalidDataException("Gift requires an unavailable source policy: "+policy);
         }
@@ -645,7 +652,9 @@ public static partial class GiftCatalog
         if(remainder.Length!=0 || products.Count==0)throw new InvalidDataException("Gift has unsupported category modifiers");
         // 10314743 的 0/0 类首尾均列 101000878×1。自选一件，合并完全相同的候选。
         if(source==10314743)products=products.Distinct().ToList();
-        int selection=int.Parse(Section(text,"booster selection num"));int count=selection==0?products.Count:selection;
+        string wanted=Section(text,"booster selection num");
+        // 沒有這一欄就是整組領取（490022722）。
+        int selection=wanted.Length==0?0:int.Parse(wanted);int count=selection==0?products.Count:selection;
         if(count<1 || count>255)throw new InvalidDataException("Invalid gift selection count");
         int attrOffset=8+4*count;
         if(attrOffset>=body.Length || body.Length!=10+4*count+5*body[attrOffset])throw new InvalidDataException("Gift choices do not match the resource count");

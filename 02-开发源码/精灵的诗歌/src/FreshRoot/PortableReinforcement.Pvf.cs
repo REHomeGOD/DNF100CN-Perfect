@@ -49,8 +49,9 @@ internal static class PortableReinforcement
     ];
 
     internal static bool Machine(long id) => LostLandCN.Machine(id) ||
-        id is 490014378 or 490021325 or 490022557 or 490023511 or 490025666 or 490025775 or 490026227 or 490026297 or 490710149 or 490710161 or 490710298 or 490710876 or 490711026;
-    internal const long Protection=490711037;
+        id is 490014378 or 490016588 or 490021325 or 490022557 or 490023511 or 490025666 or 490025775 or 490026227 or 490026297 or 490710149 or 490710161 or 490710298 or 490710876 or 490711026;
+    // 490710315：探險記發的同名保護券，[protect equipment] 相同。
+    internal static bool Guard(long item) => item is 490711037 or 490710315;
     internal const int Correction=1000;
 }
 
@@ -84,6 +85,7 @@ public sealed partial class CharStore
         var started=DateTimeOffset.UtcNow;
         var bag=GetInventory(row);
         var machine=bag.FirstOrDefault(x=>x.Slot==toolSlot);
+        long guardItem=guardSlot<0 ? 0 : bag.FirstOrDefault(x=>x.Slot==guardSlot).ItemId;
         if (!paid)
         {
             if (!PortableReinforcement.Machine(machine.ItemId) ||
@@ -121,7 +123,8 @@ public sealed partial class CharStore
         int loss=weapon ? step.WeaponLoss : step.OtherLoss;
         int failure=weapon ? step.WeaponFail : step.OtherFail;
         if (guardSlot>=0 && (penalty!=3 || guardSlot==toolSlot || guardSlot==key ||
-            !CraftBagRow(row,root,bag,guardSlot,PortableReinforcement.Protection))) return null;
+            !PortableReinforcement.Guard(guardItem) ||
+            !CraftBagRow(row,root,bag,guardSlot,guardItem))) return null;
         int gold=0;
         if (paid)
         {
@@ -183,7 +186,7 @@ public sealed partial class CharStore
                     bag=brokenBag;
                     if (list==0 && bag.RemoveAll(x=>x.Slot==key && x.ItemId==item)!=1) return null;
                 }
-                else if (!ConsumeCraft(bag,guardSlot,PortableReinforcement.Protection,1)) return null;
+                else if (!ConsumeCraft(bag,guardSlot,guardItem,1)) return null;
                 nextLevel=0;
             }
             else if (penalty==2) nextLevel=Math.Max(0,old.Upgrade-loss);

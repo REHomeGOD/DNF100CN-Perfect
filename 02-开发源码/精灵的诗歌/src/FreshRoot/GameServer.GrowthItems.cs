@@ -59,7 +59,7 @@ public sealed partial class GameServer
     // 2660296/97/98。金库扩展券：探险记银质/黄金 490710286/87。
     // 全部共用 inventory_expansion_stage（上限 3），活动券与商城券同等可用。
     internal static bool InventoryExpansionTicket(long id) =>
-        id is 490025819 or PassItems.Expansion or >=2660296 and <=2660298;
+        id is 490025819 or 490022725 or 490016592 or PassItems.Expansion or >=2660296 and <=2660298;
     internal static bool CargoExpansionTicket(long id) => id is 490710286 or 490710287;
     private static bool ExpansionTicket(long id) => InventoryExpansionTicket(id) ||
         CargoExpansionTicket(id) || CharStore.AvatarExpansionTarget(id)>0 ||

@@ -65,6 +65,8 @@ public sealed partial class CharStore
         // Old purchases do not retain the sale id identifying a 7/30 day
         // name card. Never discard one via the generic potion fallback.
         if (NameTagCard(item) || AvatarExpansionTarget(item)>0 || AvatarDyes.IsMaterial(item)) return null;
+        // 沒有對應伺服器效果的類型，保留道具，不當成普通藥水扣除。
+        if (RewardGapsCN.Reserved(item)) return null;
         if (NativeGrowthCN.Reserved(item) || QuestTicketsCN.Find(item) != null) return null; // 有專用流程，不可被通用兜底吃掉。
         if (LevelUpTicketRange(item) != null) return null; // 升級券走專用路徑，通用兜底不吞。
         // These tools need a chosen avatar or two inputs before consumption.
@@ -89,7 +91,7 @@ public sealed partial class CharStore
         // [weaving] recipes require the STK inputs and a separate crafting result.
         if (item is >= 10313442 and <= 10313449 or >= 10315113 and <= 10315125 or >= 10319562 and <= 10319567) return null;
         // Portable talisman and rune combiners are spent only on a successful operation.
-        if (item is 10317913 or 10317914) return null;
+        if (item is 10317913 or 10317914 or 490022743 or 490022750) return null;
         // Quest 3212: the reusable throw is acknowledged without bag removal.
         if (item == GameServer.AlicePerfume) return null;
         // Night of Revelation: six enchant beads and the upgradable legacy jar

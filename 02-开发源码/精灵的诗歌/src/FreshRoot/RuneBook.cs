@@ -74,7 +74,7 @@ internal static class RuneBook
             10315232 => new Chest(0,7,65535,1,0,false,-1,true),
             10318783 => new Chest(1,7,65535,1,0,false,-1,true),
             10318784 => new Chest(0,9,65535,1,0,false,-1,true),
-            10318785 => new Chest(2,1,65535,1,0,false,-1,true),
+            10318785 or 490022987 => new Chest(2,1,65535,1,0,false,-1,true),
             490017619 => new Chest(0,3,65535,1,100,true,-1,true),
             _ => null
         } ??

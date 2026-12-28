@@ -223,7 +223,7 @@ public sealed partial class CharStore {
   {
    long tool=GetInventory(row).FirstOrDefault(i=>i.Slot==material).ItemId;
    if(current.Emblems!=null || current.GrowthUntil!=0 || material==slot ||
-      tool is not (2749124 or FestivalSupplies.Socket) || !AllowedBagPosition(row,tool,material))return null;
+      !SocketTool(tool) || !AllowedBagPosition(row,tool,material))return null;
    costs.Add((0u,material,tool,1L));
    current=current with {Emblems=Enumerable.Repeat(uint.MaxValue,types.Length).ToArray()};
   }

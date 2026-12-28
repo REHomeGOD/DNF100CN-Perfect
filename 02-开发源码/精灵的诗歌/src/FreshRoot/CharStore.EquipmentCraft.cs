@@ -102,7 +102,8 @@ public sealed partial class CharStore {
   return CommitWithPassFact(row,passType,1,()=>CommitCharacterState(row,state));
  }
 
- private static bool LegacyGoldBook(long item) => item is 490020776 or 490022048 or 490025095 or 490026186 or 490710306;
+ private static bool LegacyGoldBook(long item) => item is 490020776 or 490022048 or 490025095 or 490026186 or 490710306 or
+     490016585 or 490022723 or 490022946 or 490710879;
  internal static bool GoldAmplificationBook(long item) => LegacyGoldBook(item) || item is 10319311 or 490020111 or 490710361;
 
  public CraftOutcome UseAmplifyBook(CharRow expected,byte action,int targetSlot,uint targetItem,int bookSlot,uint bookItem,byte choice)
@@ -139,8 +140,8 @@ public sealed partial class CharStore {
    // [amplification random value] is defined per item, even for identical names.
    int grade=bookItem switch
    {
-    490710306 => draw switch{<45=>9,<90=>10,<98=>11,_=>12},
-    10319311 or 490020111 => draw switch{<50=>3,<80=>4,<95=>5,_=>6},
+    490710306 or 490022946 => draw switch{<45=>9,<90=>10,<98=>11,_=>12},
+    10319311 or 490020111 or 490016585 => draw switch{<50=>3,<80=>4,<95=>5,_=>6},
     _ => draw switch{<40=>3,<70=>4,<90=>5,_=>6}
    };
    next=next with{Upgrade=grade};
@@ -160,7 +161,7 @@ public sealed partial class CharStore {
      !inv.Any(i=>i.Slot==targetSlot && i.Count==1))return null;
   var old=GetCraftState(expected).GetValueOrDefault(targetSlot);
   if(old==null || old.Item!=targetItem || old.Type is <129 or >132 || old.GrowthUntil!=0)return null;
-  bool remove=material.ItemId is 490710301 or 490025101;
+  bool remove=material.ItemId==490710301 || AuraRemovalScroll(material.ItemId);
   if(material.ItemId is 490710300 or 490710301 or 490025100 or 490025101 &&
      (EquipmentMetadata.Level(targetItem)<55 || EquipmentMetadata.Rarity(targetItem)<2))return null;
   int count=1;
@@ -289,7 +290,7 @@ public sealed partial class CharStore {
   long guard=protectionSlot<0 ? 0 : inv.FirstOrDefault(i=>i.Slot==protectionSlot).ItemId;
   if(protectionSlot < -1 || protectionSlot>=0 && (ticketUse || old.Upgrade<10 ||
      protectionSlot==materialSlot || protectionSlot==key ||
-     guard is not (490022047 or 490711038 or 490025097 or 490025676) ||
+     guard is not (490022047 or 490711038 or 490025097 or 490025676 or 490020787 or 490710316) ||
      !CraftBagRow(expected,root,inv,protectionSlot,guard)))return null;
   if(ticketUse)
   {

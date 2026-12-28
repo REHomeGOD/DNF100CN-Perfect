@@ -32,6 +32,7 @@
     <EmbeddedResource Include="weapon-craft-cn.json.gz" LogicalName="FreshRoot.weapon-craft-cn.json.gz" />
     <EmbeddedResource Include="armor-craft-cn.json.gz" LogicalName="FreshRoot.armor-craft-cn.json.gz" />
     <EmbeddedResource Include="legacy-jars.json.gz" LogicalName="FreshRoot.legacy-jars.json.gz" />
+    <EmbeddedResource Include="reserved-use.json.gz" LogicalName="FreshRoot.reserved-use.json.gz" />
     <EmbeddedResource Include="growth-rune-pools.json" />
     <EmbeddedResource Include="rune-book.json.gz" LogicalName="FreshRoot.rune-book.json.gz" />
     <EmbeddedResource Include="attendance-names.json.gz" LogicalName="FreshRoot.attendance-names.json.gz" />

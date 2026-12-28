@@ -65,7 +65,8 @@ internal static class WeaponCraftCN
 
     internal const long Energy=3326;
     internal static bool Furnace(long item) => item is 490021327 or 490022563 or 490023513 or 490025668 or 490025777 or
-        490026229 or 490026299 or 490710295 or 490710908;
+        490026229 or 490026299 or 490710295 or 490710908 or
+        490009757 or 490014380 or 490016590 or 490022742;
 
     // CN100 etc/upgrade_separate.etc [table], third and fourth fields.
     internal static readonly int[] Success=[10000,5000,5000,3000,3000,1500,1500,750];

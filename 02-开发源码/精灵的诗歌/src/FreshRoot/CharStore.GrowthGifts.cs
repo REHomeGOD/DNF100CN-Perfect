@@ -153,7 +153,7 @@ public sealed partial class CharStore
             if(!TryRestoreFatigue(row,root,item,clock))return null;
             return CommitCharacterState(row,root.ToJsonString());
         }
-        if(item is 490025819 or PassItems.Expansion or >=2660296 and <=2660298)
+        if(item is 490025819 or 490022725 or 490016592 or PassItems.Expansion or >=2660296 and <=2660298)
         {
             if(row.Level<1 || !AllowedBagPosition(row,item,slot))return null;
             int stage=GetExpansionStage(row);
