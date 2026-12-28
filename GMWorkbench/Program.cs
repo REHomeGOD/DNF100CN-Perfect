@@ -435,6 +435,38 @@ namespace GMWorkbench
                 WriteJson(ctx, 200, new { ok = true, data });
                 return;
             }
+            // GB-80: 智能队友面板代理（只经 127.0.0.1:18082 GM 通道）
+            if (path.StartsWith("/api/companions/", StringComparison.Ordinal))
+            {
+                string companionOp = (method == "GET" && path == "/api/companions/online") ? "companion-gm-online"
+                    : (method == "POST" && path == "/api/companions/state") ? "companion-gm-state"
+                    : (method == "POST" && path == "/api/companions/save") ? "companion-gm-save"
+                    : (method == "POST" && path == "/api/companions/rename") ? "companion-gm-rename"
+                    : null;
+                if (companionOp == null)
+                {
+                    WriteJson(ctx, 404, new { ok = false, error = "not found" });
+                    return;
+                }
+                JsonElement companionBody = default;
+                JsonDocument companionDoc = null;
+                try
+                {
+                    if (method == "POST")
+                    {
+                        companionDoc = ReadJsonBody(ctx);
+                        companionBody = companionDoc.RootElement;
+                    }
+                    if (!GmChannel.TryCall(companionOp, companionBody, out JsonElement companionData, out string companionErr))
+                    {
+                        WriteJson(ctx, 502, new { ok = false, error = companionErr ?? "GM 通道不可用" });
+                        return;
+                    }
+                    WriteJson(ctx, 200, new { ok = true, data = companionData });
+                }
+                finally { if (companionDoc != null) companionDoc.Dispose(); }
+                return;
+            }
             if (method == "POST")
             {
                 using (JsonDocument doc = ReadJsonBody(ctx))
