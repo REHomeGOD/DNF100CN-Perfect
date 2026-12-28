@@ -176,7 +176,7 @@ public sealed partial class CharStore
         490025879 => (50,99),  // 升级券 (Lv50~99)
         10002493 or 10002494 or 10002495 or 10002496 or 10002823 or
         10002964 or 10002965 or 10003925 or 10005816 => (1,99),
-        _ => null
+        _ => QuestTicketsCN.Level(item) is {} rule ? (rule.Min,rule.Max) : null
     };
 
     internal CharRow? UseLevelUpTicket(CharRow row, int slot, long item)
@@ -184,9 +184,12 @@ public sealed partial class CharStore
         if (LevelUpTicketRange(item) is not { } range ||
             row.Level < range.Min || row.Level > range.Max ||
             LockedInBag(row, slot) || !AllowedBagPosition(row, item, slot)) return null;
+        var rule = QuestTicketsCN.Level(item);
+        if (rule != null && (!CompletionTickets.JobAllowed(rule.Jobs,row.Job) ||
+            rule.Branch > 0 && (GetGrowType(row) & 15) != rule.Branch)) return null;
         var root = PrepareBagRemoval(row, [(0u, slot, item, 1L)], out var inv);
         if (root == null) return null;
-        int level = row.Level + 1;
+        int level = Math.Min(100, row.Level + (rule == null ? 1 : QuestTicketsCN.Roll(rule)));
         ulong exp = TotalExpForLevel(level), current = GetExp(row);
         if (exp <= current) return null;
         string state = WithExpAndLevel(WithInventory(root.ToJsonString(), inv), exp, level);

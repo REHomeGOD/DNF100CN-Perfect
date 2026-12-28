@@ -65,6 +65,7 @@ public sealed partial class CharStore
         // Old purchases do not retain the sale id identifying a 7/30 day
         // name card. Never discard one via the generic potion fallback.
         if (NameTagCard(item) || AvatarExpansionTarget(item)>0 || AvatarDyes.IsMaterial(item)) return null;
+        if (NativeGrowthCN.Reserved(item) || QuestTicketsCN.Find(item) != null) return null; // 有專用流程，不可被通用兜底吃掉。
         if (LevelUpTicketRange(item) != null) return null; // 升級券走專用路徑，通用兜底不吞。
         // These tools need a chosen avatar or two inputs before consumption.
         if (AvatarCraftCatalog.Tool(item) != null) return null;

@@ -9,7 +9,7 @@ namespace FreshRoot;
 
 internal static class LevelCapsuleCN
 {
-    internal sealed record Rule(int Min,int Max,int Target);
+    internal sealed record Rule(int Min,int Max,int Target,uint Jobs=0,int Branch=0);
     // [levelUpByTable] from the silver and eight golden 100CN capsules.
     // Need-material and daily-purchase rows are shop costs, never costs of consumption.
     internal static Rule? RuleFor(long item) => item switch {
@@ -17,7 +17,28 @@ internal static class LevelCapsuleCN
         490704541 => new(85,94,95),
         490707237 or 490709666 => new(1,20,95),
         490705505 or 490705633 or 490710140 or 490710655 or 490711253 => new(1,85,95),
+        // 其餘批次。說明文字比 [levelUpByTable] 嚴格時，按說明的等級範圍。
+        490702738 => new(1,10,85),
+        490703677 => new(1,10,95),
+        490704662 => new(1,20,95),
+        490703678 => new(80,90,95),
+        10314785 => new(1,94,95),
+        490703949 => new(70,94,95,1u<<0|1u<<3,5),            // 劍影、小魔女
+        490017807 or 490020132 or 490022571 or 490023260 => new(80,95,96),
+        490708220 => new(50,95,96,1u<<5),                    // 女槍手，含協戰師
+        490708329 => new(50,95,96,1u<<12),
+        490708748 => new(50,95,96,1u<<13),
+        490708886 => new(50,95,96,1u<<15),
+        490708927 => new(50,95,96,1u<<9|1u<<10),
+        490016725 or 490017380 or 490017834 or 490018009 or 490021617 => new(1,85,100),
+        490024763 => new(80,99,100),
         _=>null
+    };
+    // 10303200 依目前等級決定目標等級。
+    internal static Rule? RuleFor(long item,int level) => item!=10303200 ? RuleFor(item) : level switch {
+        <=28 => new(1,28,80), <=49 => new(29,49,81), <=55 => new(50,55,82), <=60 => new(56,60,83),
+        <=64 => new(61,64,84), <=72 => new(65,72,85), <=85 => new(73,85,86), <=87 => new(86,87,88),
+        _ => new(88,89,90)
     };
 }
 
@@ -27,7 +48,8 @@ public sealed partial class CharStore
     {
         var started=DateTimeOffset.UtcNow;
         string month=CashShopMonth(started);
-        if (LevelCapsuleCN.RuleFor(item) is not {} rule || row.Level<rule.Min || row.Level>rule.Max ||
+        if (LevelCapsuleCN.RuleFor(item,row.Level) is not {} rule || row.Level<rule.Min || row.Level>rule.Max ||
+            !CompletionTickets.JobAllowed(rule.Jobs,row.Job) || rule.Branch>0 && (GetGrowType(row)&15)!=rule.Branch ||
             !AllowedBagPosition(row,item,slot) || LockedInBag(row,slot) || branch>5 ||
             item==490710140 && !MonthlyMachineCurrent(row)) return null;
         byte grow=GetGrowType(row);
@@ -62,7 +84,7 @@ public sealed partial class GameServer
         var before=s.Selected;
         bool place=s.Phase=="Town" && s.Town==38 && s.Area==1 && s.SpecialRunKind==0 &&
             s.SpecialRunPartyId==0 && !IsAnyRaidChannel(s);
-        var rule=LevelCapsuleCN.RuleFor(item);
+        var rule=LevelCapsuleCN.RuleFor(item,before?.Level ?? 0);
         var next=valid && place && rule!=null && before!=null && CurrentPlayer(s)
             ? _store.UseLevelCapsule(before,slot,item,branch,BladeSongOpen()) : null;
         if (next==null || before==null || rule==null)
@@ -72,6 +94,8 @@ public sealed partial class GameServer
             if(rule!=null && before!=null && CurrentPlayer(s))
                 await ActivityFeedbackAsync(stream,s,!place ? "请在普通频道的赛丽亚房间使用，未消耗胶囊。" :
                     before.Level<rule.Min || before.Level>rule.Max ? $"这枚胶囊限 {rule.Min} 至 {rule.Max} 级使用，未消耗胶囊。" :
+                    !CompletionTickets.JobAllowed(rule.Jobs,before.Job) || rule.Branch>0 && (CharStore.GetGrowType(before)&15)!=rule.Branch ?
+                    "当前职业不能使用这枚胶囊，未消耗胶囊。" :
                     CharStore.GetGrowType(before)==0 && before.Job is not (9 or 10) ?
                     "请先选择转职方向，未消耗胶囊。" : "请检查物品锁定、期限和背包格，未消耗胶囊。");
             return;

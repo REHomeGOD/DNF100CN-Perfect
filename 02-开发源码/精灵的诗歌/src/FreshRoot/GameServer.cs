@@ -1111,6 +1111,10 @@ public sealed partial class GameServer
             await SendTicket507FailAsync(stream,s,slot,action);
             return;
         }
+        var ticketHere = CharStore.GetInventory(s.Selected).FirstOrDefault(i => i.Slot == slot).ItemId;
+        if (zero0 == 0 && zero1 == 0 && zero2 == 0 && zero3 == 0 &&
+            (await UseQuestTicketAsync(stream,s,slot,ticketHere,507,action) ||
+             await RefuseKeptTicketAsync(stream,s,slot,ticketHere,507,action))) return;
         if (zero0 == 0 && zero1 == 0 && zero2 == 0 && zero3 == 0 && action is not (130 or 119 or 122 or 241) &&
             CharStore.GetInventory(s.Selected).Any(i => i.Slot == slot && CompletionTickets.Protect(i.ItemId)))
         {
@@ -1896,7 +1900,7 @@ public sealed partial class GameServer
             await RedeemAvatarExpansionAsync(stream,s,slot,instance,item.ItemId,item.Count);
             return;
         }
-        if (item.ItemId!=490710140 && LevelCapsuleCN.RuleFor(item.ItemId)!=null)
+        if (item.ItemId!=490710140 && LevelCapsuleCN.RuleFor(item.ItemId,s.Selected.Level)!=null)
         {
             await UseLevelCapsuleAsync(stream,s,slot,item.ItemId,44,instance,0,BitConverter.ToUInt32(body,11)==0);
             return;
@@ -2007,6 +2011,14 @@ public sealed partial class GameServer
         {
             // These charges are paid only when the three inputs are committed by C1650.
             await SendAsync(stream,s,1,44,Packets.Fail(20),"rune-tool-dedicated44");
+            return;
+        }
+        if (NativeGrowthCN.Find(item.ItemId)!=null)
+        {
+            // 普通经验胶囊不带目标。只认本格、原编号及完整的使用请求。
+            if (body.Length!=15 || itemCode!=item.ItemId || BitConverter.ToUInt32(body,11)!=0)
+                await SendAsync(stream,s,1,44,Packets.Fail(20),"native-capsule-invalid44");
+            else await UsePrivilegeCapsuleAsync(stream,s,slot,instance,(uint)item.ItemId);
             return;
         }
         if (item.ItemId==WeddingCapsuleCN.Item &&
@@ -2154,7 +2166,9 @@ public sealed partial class GameServer
                 $"升級券 · {beforeTicket.Name} Lv{beforeTicket.Level}→Lv{afterTicket.Level}。");
             return;
         }
+        if (await UseQuestTicketAsync(stream, s, slot, item.ItemId, 44, instance, list)) return;
         if (await UseGrowthTicketAsync(stream, s, s.Selected, slot, item.ItemId, 44, instance)) return;
+        if (await RefuseKeptTicketAsync(stream, s, slot, item.ItemId, 44, instance)) return;
         if (await HandleGrowthItemUseAsync(stream,s,body)) return;
         // 490024725 is a booster. Only the existing gift transaction can open it.
         if (item.ItemId == AssaultGiftBox || (item.ItemId == AssaultPotion && !MayUseAssaultPotion(s)))

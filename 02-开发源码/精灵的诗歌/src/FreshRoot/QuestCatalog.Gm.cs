@@ -30,6 +30,11 @@ public static partial class QuestCatalog
             : (QuestName(id),"",0,0);
     internal sealed record Plan(string Token,uint[] Ids,GmQuest[] Rows);
     internal static Plan Preview(CharRow row,ActivityControl switches,bool awaken=false,uint faction=0)
+        =>Preview(row,switches,awaken,faction,null);
+    // scope 只由任務完成券使用，限制種類與等級；GM 工作台維持原範圍。
+    private static Plan Preview(CharRow row,ActivityControl switches,Func<Quest,bool> scope)
+        =>Preview(row,switches,false,0,scope);
+    private static Plan Preview(CharRow row,ActivityControl switches,bool awaken,uint faction,Func<Quest,bool>? scope)
     {
         if(faction!=0&&!FactionQuests.Handles(faction))throw new InvalidDataException("未知分支。");
         var entries=new Dictionary<uint,GmQuest>();
@@ -37,7 +42,7 @@ public static partial class QuestCatalog
         var state=row;
         for(int pass=0;pass<5;pass++)
         {
-            var stage=Compute(state,switches,awaken,faction);
+            var stage=Compute(state,switches,awaken,faction,scope);
             foreach(var entry in stage.Rows)
                 if(!entries.TryGetValue(entry.Id,out var previous)||previous.Reason!="本次完成")entries[entry.Id]=entry;
             ids.AddRange(stage.Ids);
@@ -51,7 +56,7 @@ public static partial class QuestCatalog
         string token=CharStore.GmToken(new{row.Id,row.Name,row.Level,row.StateJson,revision=switches.Read().Revision,ids,awaken,faction,day=CharStore.FatigueDay(DateTimeOffset.UtcNow)});
         return new(token,ids.Distinct().ToArray(),entries.Values.ToArray());
     }
-    private static Plan Compute(CharRow row,ActivityControl switches,bool awaken,uint faction)
+    private static Plan Compute(CharRow row,ActivityControl switches,bool awaken,uint faction,Func<Quest,bool>? scope=null)
     {
         int grow=CharStore.GetGrowType(row);
         var active=CharStore.GetAcceptedQuests(row).ToHashSet();
@@ -66,6 +71,7 @@ public static partial class QuestCatalog
         {
             var id=q.Id;
             if(done.Contains(id))return "已完成";
+            if(scope!=null&&!scope(q))return "不在这张券的范围";
             // 称号簿依赖实绩和领取记录。按等级只标完成会使尚未领取的称号永久失去入口。
             if(q.Grade=="`[title]`")return "称号簿保留实绩与领奖";
             if(row.Level<q.Min||!active.Contains(id)&&row.Level>q.Max)return "不在等级范围";

@@ -6,6 +6,7 @@ public sealed partial class CharStore {
  public (CharRow Row,long Remaining) CommitCompletionTicket(CharRow expected,int slot,long ticket,uint[] quests,int slotBit,byte? grow) {
   if(expected==null || slot<3 || quests==null || quests.Length==0 || LockedInBag(expected,slot) ||
      !CompletionTickets.Active.TryGetValue(ticket,out var rule) || expected.Level<rule.Level ||
+     !CompletionTickets.JobAllowed(rule.Jobs,expected.Job) ||
      slotBit!=rule.SlotBit || !AllowedBagPosition(expected,ticket,slot)) return(null,0);
   // The store also serves the adventure shop. Recheck the exact native route
   // here so a different handler cannot spend a ticket on the wrong objective.
