@@ -56,7 +56,10 @@ public sealed partial class CharStore
         if (AvatarCraftLocked(root,slot))
         { error="这件装扮已锁定，请先解锁。";return null; }
         error="这件装扮的附加属性无法核对，未进行分解。";
-        if (root["avatar_emblems"]!=null || root["avatar_sockets"]!=null) return null;
+        if (root["avatar_sockets"]!=null) return null;
+        var sockets=AvatarSocketRows(row);
+        int points=SocketOf(sockets,slot,item,target.Period,target.PurchasedAt) is {} inlaid ?
+            AvatarSocketsCN.DisjointPoints(inlaid.Inlaid) : 0;
         int grade=AvatarServices.DisjointGrade(row,item,target.Ability);
         if (grade==0)
         {
@@ -70,13 +73,14 @@ public sealed partial class CharStore
             tint.Period!=target.Period || tint.Started!=target.PurchasedAt)) return null;
 
         var gains=new Dictionary<uint,int>();
-        if (!EmblemRecipesCN.Disjoint(row.Job,grade,0,gains))
+        if (!EmblemRecipesCN.Disjoint(row.Job,grade,points,gains))
         { error="无法确定本职业的分解产物，未消耗装扮。";return null; }
         // Remove the exact selected row, retaining all other serialized fields
         // even if a different costume has extra metadata from an older build.
         data.RemoveAt(index);
         tints.Remove(slot);
         string next=WriteTints(PersistAvatarCapacity(root.ToJsonString(),last),tints);
+        if (sockets.Remove(slot)) next=WriteSockets(next,sockets);
         avatars.RemoveAt(index);
         if (!GetAvatarInventory(row with {StateJson=next}).SequenceEqual(avatars)) return null;
         var updated=JsonNode.Parse(next)!.AsObject();

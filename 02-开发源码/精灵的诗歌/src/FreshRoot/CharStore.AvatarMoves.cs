@@ -65,6 +65,7 @@ public sealed partial class CharStore
             if (a.ItemId > 0) bag.Add(a with { Slot = second });
             if (b.ItemId > 0) bag.Add(b with { Slot = first });
             state = ExchangeTints(state,row,first,second,first);
+            state = ExchangeSockets(state,row,first,second,first);
             state = SkillSwitchCN.Move(state,1,first,1,second);
             changed.Add(first);
             changed.Add(second);
@@ -126,6 +127,7 @@ public sealed partial class CharStore
                     details.ItemId == 0 ? now : details.PurchasedAt, 1, details.Ability));
             state = WithWornAvatars(WithEquipment(state, eq), worn);
             state = ExchangeTints(state,row,slot,WornTint+part,returnSlot);
+            state = ExchangeSockets(state,row,slot,WornTint+part,returnSlot);
             state = SkillSwitchCN.Move(state,1,slot,3,actor,returnSlot);
             var planned = row with { StateJson = state };
             if (!GetEquipment(planned).OrderBy(v => v.EquipSlot).SequenceEqual(eq.OrderBy(v => v.EquipSlot)) ||

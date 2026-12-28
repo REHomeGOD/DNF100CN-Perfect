@@ -86,6 +86,19 @@ internal static class AvatarTintRows
 {
     // All three CN100 layouts carry the same optional four-byte color data,
     // preceded by its length. Keep the original rows for undyed items.
+    private static byte[] AddSockets(byte[] bytes,int at,Dictionary<int,CharStore.AvatarSocket> sockets,int key,long item)
+    {
+        if (!sockets.TryGetValue(key,out var own) || own.Item!=item || at<0 || at+4>bytes.Length ||
+            BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(at)) != 0) return bytes;
+        byte[] data=own.Wire();
+        var result=new byte[bytes.Length+data.Length];
+        bytes.AsSpan(0,at).CopyTo(result);
+        BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(at),(uint)data.Length);
+        data.CopyTo(result,at+4);
+        bytes.AsSpan(at+4).CopyTo(result.AsSpan(at+4+data.Length));
+        return result;
+    }
+
     private static byte[] AddColor(byte[] bytes,int at,ushort color)
     {
         if (color is 0 or > 47 || at < 0 || at+4 > bytes.Length ||
@@ -100,10 +113,17 @@ internal static class AvatarTintRows
 
     // NOTI13/14 list 1: 3-byte prefix, 153-byte item, socket blob, dye
     // blob and the trailing field. Our original socket length is zero.
-    internal static byte[] Bag(byte[] bytes,Dictionary<int,CharStore.AvatarTint> tints)
+    internal static byte[] Bag(byte[] bytes,CharRow owner)=>
+        Bag(bytes,CharStore.AvatarTints(owner),CharStore.VisibleSockets(owner));
+
+    internal static byte[] Bag(byte[] bytes,Dictionary<int,CharStore.AvatarTint> tints,
+        Dictionary<int,CharStore.AvatarSocket> sockets)
     {
         if (bytes.Length!=168 || bytes[0]!=1 || BitConverter.ToUInt32(bytes,156)!=0) return bytes;
-        return AddColor(bytes,160,Visible(tints,BitConverter.ToUInt16(bytes,3),BitConverter.ToUInt32(bytes,5)));
+        int slot=BitConverter.ToUInt16(bytes,3);
+        uint item=BitConverter.ToUInt32(bytes,5);
+        // Insert the later blob first so the socket offset stays unchanged.
+        return AddSockets(AddColor(bytes,160,Visible(tints,slot,item)),156,sockets,slot,item);
     }
 
     private static ushort Visible(Dictionary<int,CharStore.AvatarTint> tints,int key,long item)
@@ -116,8 +136,9 @@ internal static class AvatarTintRows
     {
         if (part is <0 or >7 || bytes.Length!=168 || bytes[0]!=3 || BitConverter.ToUInt32(bytes,156)!=0)
             return bytes;
-        return AddColor(bytes,160,Visible(CharStore.AvatarTints(owner),CharStore.WornTint+part,
-            BitConverter.ToUInt32(bytes,5)));
+        uint item=BitConverter.ToUInt32(bytes,5);
+        return AddSockets(AddColor(bytes,160,Visible(CharStore.AvatarTints(owner),CharStore.WornTint+part,item)),
+            156,CharStore.VisibleSockets(owner),CharStore.WornTint+part,item);
     }
 
     // Apply after normal pet/aura and stat-row processing so their offsets
@@ -141,6 +162,7 @@ internal static class AvatarTintRows
     {
         var tints = CharStore.AvatarTints(row);
         if (packet.Length < 134 || packet[0] != 1) return packet;
+        var sockets = CharStore.VisibleSockets(row);
         // Mode1WithEquipment writes the eight dyeable parts first in
         // ascending order. Stop before any non-avatar or companion.
         int n = 0;
@@ -149,8 +171,10 @@ internal static class AvatarTintRows
         for (int i = n-1; i >= 0; i--)
         {
             int at = 134+i*123;
-            if (BitConverter.ToUInt32(packet,at+30) == 0)
-                packet = AddColor(packet,at+34,Visible(tints,CharStore.WornTint+packet[at],BitConverter.ToUInt32(packet,at+1)));
+            if (BitConverter.ToUInt32(packet,at+30) != 0) continue;
+            int key = CharStore.WornTint+packet[at];
+            uint item = BitConverter.ToUInt32(packet,at+1);
+            packet = AddSockets(AddColor(packet,at+34,Visible(tints,key,item)),at+30,sockets,key,item);
         }
         return packet;
     }

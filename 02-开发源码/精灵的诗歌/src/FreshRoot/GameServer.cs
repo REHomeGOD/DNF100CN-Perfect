@@ -1608,7 +1608,7 @@ public sealed partial class GameServer
 			{
 				(int, long, int, long, long, int) tuple = av.FirstOrDefault(((int Slot, long ItemId, int Period, long PurchasedAt, long Count, int Ability) a) => a.Slot == slot);
 				byte[] body3 = ((tuple.Item2 > 0) ? Packets.AvatarRow168(slot, tuple.Item2, tuple.Item3, tuple.Item4, tuple.Item6, now) : Packets.AvatarRow168(slot, 0L, 3, 0L, 0, now));
-				body3 = AvatarTintRows.Bag(body3,CharStore.AvatarTints(s.Selected));
+				body3 = AvatarTintRows.Bag(body3,s.Selected);
 				await SendAsync(stream, s, 0, 14, body3, "op19-avatar14-delta");
 			}
 		}
@@ -1645,6 +1645,7 @@ public sealed partial class GameServer
 					? Packets.WornUpdate14(wornActorSlot, wornEquipSlot, wornEq.ItemId, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected),
 						wornAvatar.ItemId > 0 ? (wornAvatar.Period, wornAvatar.PurchasedAt, wornAvatar.Ability) : null)
 					: Packets.WornUpdate14(wornActorSlot, wornEquipSlot, 0, null);
+				if (wornAvatar.ItemId > 0) worn14 = AvatarTintRows.Worn(worn14, s.Selected, wornEquipSlot);
 				await SendAsync(stream, s, 0, 14, worn14, "op19-worn14");
 				// Weapon avatar (actor 10) and the weapon (actor 12) coexist:
 				// reassert the worn weapon row after the avatar delta so the
@@ -2952,7 +2953,9 @@ public sealed partial class GameServer
             await ManualTrialHandInAsync(stream,s);
             break;
         case 1405: await ClaimAssaultGiftAsync(stream,s,true,body.Length==0);break;
+        case 201: await HandleAvatarInlayAsync(stream,s,body);break;
         case 202: await DisjointAvatarAsync(stream,s,body);break;
+        case 206: await HandleAvatarDrillAsync(stream,s,body);break;
         case 251: await TownEffect251Async(stream,s,body);break;
         case 267 or 268 or 705 or 706: await HandleItemLockAsync(stream,s,op,body);break;
         case 256: await CompoundEmblemsAsync(stream,s,body);break;
@@ -4080,7 +4083,7 @@ public sealed partial class GameServer
 					long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 					if (!grantIsNew64)
 					{
-						await SendAsync(stream, s, 0, 14, Packets.UpdateAvatar14(grantSlot64, offer64.Item, period64, grantPurchasedAt64, ability64, nowUnix), "buy-cerashop64-noti14-avatar");
+						await SendAsync(stream, s, 0, 14, AvatarTintRows.Bag(Packets.UpdateAvatar14(grantSlot64, offer64.Item, period64, grantPurchasedAt64, ability64, nowUnix), s.Selected), "buy-cerashop64-noti14-avatar");
 					}
 					else
 					{

@@ -12,7 +12,7 @@ public sealed partial class CharStore
     // Called only while a C1302 reading exists. Do not rebuild a loadout for every pickup,
     // quest counter or fatigue tick. These are the same immutable views used by GetSkills.
     private static readonly string[] BattleFields100 = [
-        "grow_type","skills",StyleKey,OtherStyleKey,"expert_job",SkillSwitchCN.Key,"equipment","worn_avatars",
+        "grow_type","skills",StyleKey,OtherStyleKey,"expert_job",SkillSwitchCN.Key,"equipment","worn_avatars",CharStore.AvatarSocketKey,
         "equipment_craft","unsealed","change_ability","pet_inventory","jade_inventory","durability"
     ];
 
@@ -116,6 +116,8 @@ public sealed partial class GameServer
         var detailKey=BattleKey100(new {
             gear=load.Gear.OrderBy(x=>x.EquipSlot).Select(x=>Detail(65536+x.EquipSlot,x.ItemId,x.EquipSlot)),
             avatars=CharStore.GetWornAvatars(row).OrderBy(x=>x.Slot).Select(x=>new{x.Slot,x.ItemId,x.Ability}),
+            emblems=CharStore.AvatarSocketRows(row).Where(x=>x.Key>=CharStore.WornTint).OrderBy(x=>x.Key)
+                .Select(x=>new{x.Key,x.Value?.Item,x.Value?.Emblems}),
             pets=load.Pets.Where(x=>x.Slot==1000 || PetArtifacts.Worn(x.Slot)).OrderBy(x=>x.Slot)
                 .Select(x=>new{x.Slot,x.Item,x.Serial,x.Level})
         });

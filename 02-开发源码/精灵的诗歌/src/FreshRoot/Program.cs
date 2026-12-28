@@ -89,6 +89,12 @@ public static class Program
 				Console.WriteLine(comboTest);
 				return comboTest.Contains(" PASS ") ? 0 : 1;
 			}
+			case "avatar-selftest":
+			{
+				string avatarTest = CharStore.AvatarSocketSelfTest();
+				Console.WriteLine(avatarTest);
+				return avatarTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "friend-selftest":
 				Console.WriteLine(GameServer.FriendSelfTest());
 				return 0;

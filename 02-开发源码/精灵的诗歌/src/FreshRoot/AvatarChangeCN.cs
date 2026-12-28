@@ -166,7 +166,7 @@ public sealed partial class GameServer
         await SendCraftChangesAsync(stream,s,before);
         var data=Packets.UpdateAvatar14(slot,costume.ItemId,costume.Period,costume.PurchasedAt,
             costume.Ability,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-        await SendAsync(stream,s,0,14,AvatarTintRows.Bag(data,CharStore.AvatarTints(saved)),"avatar-option14");
+        await SendAsync(stream,s,0,14,AvatarTintRows.Bag(data,saved),"avatar-option14");
         if (SkillSwitchCN.Has(before))await SendSwitchInventoryAsync(stream,s,"avatar-option1361");
         await ActivityFeedbackAsync(stream,s,"装扮属性已调整，消耗调整箱 ×1。请在装扮栏原位置查看。");
     }

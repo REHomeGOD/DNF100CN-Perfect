@@ -383,11 +383,12 @@ public sealed partial class GameServer
         // expansion/count header. NOTI14 can announce an item if absent locally.
         var rows=CharStore.GetAvatarInventory(s.Selected);
         var colors=CharStore.AvatarTints(s.Selected);
+        var sockets=CharStore.VisibleSockets(s.Selected);
         using var bytes=new MemoryStream();using var writer=new BinaryWriter(bytes);
         writer.Write((byte)1);writer.Write(CharStore.AvatarExtraSlots(s.Selected));writer.Write((ushort)rows.Count);
         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         foreach(var row in rows)
-            writer.Write(AvatarTintRows.Bag(Packets.AvatarRow168(row.Slot,row.ItemId,row.Period,row.PurchasedAt,row.Ability,now),colors).AsSpan(3));
+            writer.Write(AvatarTintRows.Bag(Packets.AvatarRow168(row.Slot,row.ItemId,row.Period,row.PurchasedAt,row.Ability,now),colors,sockets).AsSpan(3));
         await SendAsync(stream,s,0,13,bytes.ToArray(),"avatar-bag-snapshot");
     }
 }

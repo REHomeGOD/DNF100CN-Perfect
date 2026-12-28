@@ -115,7 +115,7 @@ public sealed partial class GameServer
             bool present=changed.ItemId>0;
             byte[] data=Packets.UpdateAvatar14(slot,changed.ItemId,present ? changed.Period : 3,
                 changed.PurchasedAt,changed.Ability,now);
-            await SendAsync(stream,s,0,14,data,"avatar-craft-bag14");
+            await SendAsync(stream,s,0,14,AvatarTintRows.Bag(data,s.Selected!),"avatar-craft-bag14");
             if (present && form==507)
                 await SendAsync(stream,s,0,916,Packets.NewAvatar916(slot,changed.ItemId,changed.Period,
                     changed.PurchasedAt,changed.Ability,now),"avatar-craft-reward916");

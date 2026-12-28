@@ -47,6 +47,8 @@ public sealed partial class CharStore
         if (avatars.Select(i=>i.Slot).Distinct().Count()!=avatars.Count ||
             root["avatar_inventory"] is not JsonArray original || original.Count!=avatars.Count) return null;
         var tints=AvatarTints(row);
+        var sockets=AvatarSocketRows(row);
+        AvatarSocket? carried=null;
         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var inputs=new List<(Outfit Item,AvatarCraftCatalog.Entry Entry)>();
         long remaining=0;
@@ -65,6 +67,14 @@ public sealed partial class CharStore
             if (tints.TryGetValue(slot,out var tint) && (tint==null || tint.Item!=selected.ItemId ||
                 tint.Period!=selected.Period || tint.Started!=selected.PurchasedAt))
             { error="选中装扮与染色记录不一致，已保留所有物品。";return null; }
+            if (sockets.TryGetValue(slot,out var inlaid) && inlaid!=null &&
+                inlaid.Owns(selected.ItemId,selected.Period,selected.PurchasedAt))
+            {
+                // 单件升级沿用孔位与徽章；多件合成会失去材料上的徽章，因此先拦下。
+                if (tool.Need!=1 && inlaid.Filled)
+                { error="选中的装扮已镶嵌徽章，不能作为合成材料。";return null; }
+                carried=inlaid;
+            }
             long duration=AvatarCraftRemaining(selected,now);
             if (duration<0) { error="装扮已过期。";return null; }
             if (tool.Need!=2 && duration!=0)
@@ -147,13 +157,15 @@ public sealed partial class CharStore
         Outfit product=(slots[0],result,period,start,1,ability);
         Outfit? extraItem=bonus==0 ? null : (slots[1],bonus,period,start,1,ability);
         avatars.RemoveAll(i=>slots.Contains(i.Slot));
-        foreach(int slot in slots) tints.Remove(slot);
+        foreach(int slot in slots) { tints.Remove(slot); sockets.Remove(slot); }
+        if (tool.Need==1 && carried!=null)
+            sockets[product.Slot]=carried with {Item=product.ItemId,Period=product.Period,Started=product.PurchasedAt};
         avatars.Add(product);
         if (extraItem is {} gift) avatars.Add(gift);
         var next=WriteReceivedItems(row,root.ToJsonString(),bag);
         if (next==null) return null;
         string state=WithAvatarInventory(PersistAvatarCapacity(next,last),avatars);
-        state=WriteTints(state,tints);
+        state=WriteSockets(WriteTints(state,tints),sockets);
         if (tool.Need==1 && part is >=0 and <8 && SkillSwitchCN.Has(row) &&
             AvatarWornSlot(first.Item.ItemId)==part &&
             AvatarOptionRules.CanWear(row,first.Item.ItemId,first.Item.Ability))
