@@ -53,6 +53,7 @@ internal static class CareerCaptions
     private static string runningName = "";
     private static string address = "";
     private static int answered;
+    private static int refused;
     private static long lastFailure = long.MinValue / 2;
 
     internal static string RecordFolder = Path.Combine(
@@ -263,9 +264,13 @@ internal static class CareerCaptions
         lock (Gate) server = address;
         try
         {
-            using var content = new StringContent(JsonSerializer.Serialize(new { key, ask, cid }), Encoding.UTF8, "application/json");
+            // 欄位名稱必須用字串寫明：專屬版會混淆程式，匿名型別的屬性名稱會被改掉。
+            using var content = new StringContent(JsonSerializer.Serialize(
+                new Dictionary<string, object> { ["key"] = key, ["ask"] = ask, ["cid"] = cid }), Encoding.UTF8, "application/json");
             using var resp = await Http.PostAsync(server + "/auth/career", content, limit);
             if ((int)resp.StatusCode >= 500) return (false, null);
+            if (!resp.IsSuccessStatusCode && Interlocked.Exchange(ref refused, 1) == 0)
+                Log(clientDir, "伺服器不接受職業狀態查詢（" + (int)resp.StatusCode + "），請重新按「啟動遊戲」登入");
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(limit));
             return resp.IsSuccessStatusCode && doc.RootElement.ValueKind == JsonValueKind.Object &&
                 doc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object
