@@ -29,7 +29,12 @@ internal static class ClientCleaner
             var runtime = new DirectoryInfo(Path.Combine(clientDir, "runtime"));
             bool hasRuntime = runtime.Exists && ((runtime.Attributes & FileAttributes.ReparsePoint) != 0
                 || runtime.EnumerateFiles("*", SearchOption.AllDirectories).Any());
-            if (logs.Count == 0 && !hasRuntime) return;
+            if (logs.Count == 0 && !hasRuntime)
+            {
+                // 只剩空的 Logs、State 等資料夾：直接移除，不影響已保留的那一份。
+                DeleteTree(runtime);
+                return;
+            }
 
             string keep = Path.Combine(clientDir, KeepFolder);
             DeleteTree(new DirectoryInfo(keep));
