@@ -35,7 +35,7 @@ bash build.sh
 `LAUNCHER_UPLOAD_DEST`（可選 `LAUNCHER_UPLOAD_KEY`）。
 
 在 Windows 上編譯插件請參考 `plugins/DnfIme/README.md`、`plugins/DnfRapid/README.md`；
-插件 DLL 需先產生在本目錄（`DnfIme.dll`、`DnfRapid.dll`、`DnfCompanion.dll`、`RapidInputHelper.exe`），
-因為登入器會把它們內嵌進去。
+插件 DLL 需先產生在本目錄（`DnfIme.dll`、`DnfRapid.dll`、`RapidInputHelper.exe`），
+因為登入器會把它們內嵌進去。`DnfCompanion.dll` 不內嵌，由 `build.sh` 放進成品的 `DnfDebug`。
 
 使用方式見 `使用說明.txt`、`插件說明.txt`。
