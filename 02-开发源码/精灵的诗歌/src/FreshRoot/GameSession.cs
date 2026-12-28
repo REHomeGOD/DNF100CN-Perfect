@@ -166,6 +166,7 @@ public sealed class GameSession
     // N2 mode1 重建角色會清掉客戶端 Buff 強化登記，置位後於本次請求尾部恢復。
     internal bool SwitchRestorePending;
     internal bool ItemLockRestorePending;
+    internal bool ComboRestorePending;
     // 已檢查過契約的存檔列；存檔列一換（獲得道具、換角、收信）就再檢查一次。
     internal CharRow ContractsCheckedRow;
 

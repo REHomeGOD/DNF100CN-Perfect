@@ -83,6 +83,12 @@ public static class Program
 			case "chat-selftest":
 				Console.WriteLine(GameServer.ChatSelfTest());
 				return 0;
+			case "combo-selftest":
+			{
+				string comboTest = GameServer.ComboSelfTest();
+				Console.WriteLine(comboTest);
+				return comboTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "friend-selftest":
 				Console.WriteLine(GameServer.FriendSelfTest());
 				return 0;

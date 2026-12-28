@@ -363,7 +363,8 @@ public sealed partial class GameServer
         // 標記後在本次請求尾部完整恢復，覆蓋進城後 ticket-state 等二次重建。
         if (cls == 0 && op == 2 && !compressed && body.Length > 27 && body[0] == 1 &&
             s.Selected is { } actor && BitConverter.ToUInt16(body, 26) == actor.Id)
-            s.SwitchRestorePending = true;
+            s.SwitchRestorePending = s.ComboRestorePending = true;
+        if (cls == 0 && op == 19 && !compressed) s.ComboRestorePending = true;
         if (cls == 0 && op == 13 && !compressed && body.Length > 5 && body[0] == 0)
             s.ItemLockRestorePending = true;
         // Progress-only updates can also drop the last active quest.
@@ -2595,6 +2596,7 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 14, Packets.ItemUpdate14A(), "town-item14a");
 		await SendAsync(stream, s, 0, 14, Packets.ItemUpdate14B(), "town-item14b");
         await SendPremiumContractsAsync(stream,s);
+        await RestoreCrystalChoiceAsync(stream,s);
 		await SendAsync(stream, s, 0, 1617, S100LogBytes.Town1617.ToArray(), "town-1617");
 		byte[] array2 = S100LogBytes.Town86.ToArray();
 		array2[1] = (byte)s.Selected.Id;
@@ -2744,6 +2746,8 @@ public sealed partial class GameServer
         if ((s.SwitchRestorePending || op is 19 or 20 or 37) && !DuelChannel(s) && s.Phase is "Town" or "Dungeon" &&
             s.Selected!=null && SkillSwitchCN.Has(s.Selected))
             await SendSwitchInventoryAsync(stream,s,"switch-restore-after-rebuild");
+        if (s.ComboRestorePending && !DuelChannel(s) && s.Phase is "Town" or "Dungeon")
+            await RestoreCombosAsync(stream, s);
         if (s.ItemLockRestorePending && s.Phase is "Town" or "Dungeon")
             await RestoreItemLocksAsync(stream,s);
         await ActivateReceivedContractsAsync(stream,s);
@@ -4105,6 +4109,14 @@ public sealed partial class GameServer
             await EditFriendsAsync(stream,s,op,body);break;
         case 1676:
             await SendFriendListAsync(stream,s);break;
+        case 798:
+            await FollowChannelAsync(stream,s,body);break;
+        case 500: case 502:
+            await HandleComboChainsAsync(stream,s,(ushort)op,body);break;
+        case 527:
+            await HandleCrystalChoiceAsync(stream,s,body);break;
+        case 48:
+            await CombatWearAsync(stream,s,body);break;
         case 94: case 315: case 324:
             await PlayerMailAsync(stream,s,op,body);break;
 		case 120:
@@ -6222,8 +6234,6 @@ public sealed partial class GameServer
             if (companionAdded && s.CompanionVisit!=null && AwakeningTrial.DeathFrame(body) && CombatDeathFrame.ActorFlag(body) && monCode!=75100 && !StoryBoss.NoReward(s,(ushort)sid))
                 RecordCompanionKill(s,remote);
 #endif
-			if(companionAdded && killedInRoom.Count==1 && !sceneRemoval)
-                await CombatWearAsync(stream,s,body);
             if(!sceneRemoval) s.Expedition?.Defeated(s);
             s.Abaddon?.NoteKill(s,sid);
             if (!sceneRemoval) s.Neo?.Defeat(s,sid);
