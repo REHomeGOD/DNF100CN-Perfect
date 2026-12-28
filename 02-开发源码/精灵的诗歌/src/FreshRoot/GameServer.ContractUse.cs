@@ -83,6 +83,29 @@ public sealed partial class GameServer
                 ? "契约 · 背包里没有可使用的契约，请检查道具锁。" : "契约 · 未能保存，契约已保留，请稍后重试。");
             return true;
         }
+        await PublishUsedContractsAsync(stream, s, saved, changed, "已生效");
+        return true;
+    }
+
+    // 原版的單個契約取得後立即生效，只有禮盒會進背包。罐子、任務、郵件等流程仍照常發放，
+    // 在該次請求的回覆全部送出後，於城鎮把背包裡的契約一次轉成帳號期限。上鎖的保留不動。
+    private async Task ActivateReceivedContractsAsync(Stream stream, GameSession s)
+    {
+        if (s.Phase != "Town" || DuelChannel(s) || !CurrentPlayer(s) || s.Selected is not { } row ||
+            ReferenceEquals(s.ContractsCheckedRow, row)) return;
+        s.ContractsCheckedRow = row;
+        if (!CharStore.GetInventory(row).Any(i => i.Count > 0 && PremiumContracts.Rules.ContainsKey(i.ItemId))) return;
+        var (saved, changed) = _store.UseBagContracts(row, all: true);
+        if (changed.Count == 0) return;
+        _log.Write($"DIAG contract-auto char={row.Id} items=[{string.Join(",", changed.Select(c => c.Item))}] ok={saved != null}");
+        if (saved == null) return;
+        await PublishUsedContractsAsync(stream, s, saved, changed, "已自动生效");
+        s.ContractsCheckedRow = s.Selected;
+    }
+
+    private async Task PublishUsedContractsAsync(Stream stream, GameSession s, CharRow saved,
+        List<(int Slot, long Item, long Left)> changed, string done)
+    {
         ApplyTicketRow(s, saved);
         foreach (var (slot, item, left) in changed)
             await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(slot, left > 0 ? item : uint.MaxValue, left,
@@ -97,7 +120,6 @@ public sealed partial class GameServer
             lines.Add(name + "剩 " + ContractSpan(Math.Max(0, expires.GetValueOrDefault(type) - now)));
         }
         string summary = string.Join("、", lines);
-        await ActivityFeedbackAsync(stream, s, "契约 · 已生效。" + summary + "。");
-        return true;
+        await ActivityFeedbackAsync(stream, s, "契约 · " + done + "。" + summary + "。");
     }
 }

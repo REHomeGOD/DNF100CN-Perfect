@@ -2726,6 +2726,7 @@ public sealed partial class GameServer
             await SendSwitchInventoryAsync(stream,s,"switch-restore-after-rebuild");
         if (s.ItemLockRestorePending && s.Phase is "Town" or "Dungeon")
             await RestoreItemLocksAsync(stream,s);
+        await ActivateReceivedContractsAsync(stream,s);
         // Explicit manual turn-ins use a town interaction. Only a committed,
         // previously accepted quest on this character can create one fact.
         // Exclude story-step resume, ordinary speech and all practice rounds.
