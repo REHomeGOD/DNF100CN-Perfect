@@ -1,0 +1,126 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Threading.Tasks;
+
+namespace FreshRoot;
+
+// 黑钻售货机（普通 NPC 80、高级 NPC 112）。DNF.exe 0x43bdb90 投币时发 C215：
+// [U32 机台编号][U32 次数，固定 1][U16 硬币所在格]，编号对应 etc/vendingmachine.lst。
+// ACK215（0x302f2c0）：[1][U16 硬币格][U32 剩余硬币][U32 奖品][U32 数量]
+// [U32 0][U32 0][U16 行数]{[U8 容器][153B row]}。各行数量是绝对值，客户端动画
+// 结束后才显示获得提示，因此紧接着发送 N14 校正背包不会重复入账。
+internal static partial class BlackDiamondVending
+{
+    internal static bool TryParse(byte[] body,out uint machine,out ushort slot)
+    {
+        machine=0;slot=0;
+        if(body==null || body.Length!=10 || BitConverter.ToUInt32(body,4)!=1) return false;
+        machine=BitConverter.ToUInt32(body,0);
+        slot=BitConverter.ToUInt16(body,8);
+        return true;
+    }
+
+    internal static Prize Pick(Machine machine,long roll)
+    {
+        foreach(var prize in machine.Prizes)
+        {
+            if(roll<prize.Weight) return prize;
+            roll-=prize.Weight;
+        }
+        throw new ArgumentOutOfRangeException(nameof(roll));
+    }
+
+    internal static int TotalWeight(Machine machine) => machine.Prizes.Sum(p=>p.Weight);
+
+    internal static byte[] Ack(ushort coinSlot,long left,Prize prize,int slot,long total)
+    {
+        var ack=new List<byte>{1};
+        Wire.PutU16(ack,coinSlot);
+        Wire.PutU32(ack,checked((uint)left));
+        Wire.PutU32(ack,prize.Item);
+        Wire.PutU32(ack,(uint)prize.Count);
+        Wire.PutU32(ack,0);
+        Wire.PutU32(ack,0);
+        Wire.PutU16(ack,1);
+        ack.Add(0);
+        ack.AddRange(Packets.UpdateItem14(slot,prize.Item,total).AsSpan(3).ToArray());
+        return ack.ToArray();
+    }
+}
+
+public sealed partial class CharStore
+{
+    internal sealed record VendingResult(CharRow Row,int Slot,long Total,long CoinLeft);
+
+    // 扣硬币和放入奖品在同一次存档完成，任何一步失败都不扣币。
+    internal VendingResult? DrawVending(CharRow row,BlackDiamondVending.Machine machine,ushort coinSlot,
+        BlackDiamondVending.Prize prize,DateTimeOffset now)
+    {
+        if(PostgresUp || row.Level<1) return null;
+        int need=machine.Cost;
+        var lines=new List<(uint,int,long,long)>();
+        // 先用客户端投入的那一格，不足时再从其他未锁定的格子补足。
+        foreach(var coin in GetInventory(row).Where(i=>i.ItemId==machine.Coin && i.Count>0)
+            .OrderBy(i=>i.Slot==coinSlot ? 0 : 1).ThenBy(i=>i.Slot))
+        {
+            if(need==0) break;
+            if(LockedInBag(row,coin.Slot)) continue;
+            long take=Math.Min(need,coin.Count);
+            lines.Add((0,coin.Slot,coin.ItemId,take));
+            need-=(int)take;
+        }
+        if(need!=0) return null;
+        var root=PrepareBagRemoval(row,lines,out var bag);
+        if(root==null) return null;
+        bool gear=EquipmentMetadata.WornSlot(prize.Item)>=0;
+        if(!PlaceInBag(row,bag,prize.Item,prize.Count,out var placed,gear:gear)) return null;
+        var state=WriteReceivedItems(row,root.ToJsonString(),bag);
+        if(state==null) return null;
+        if(gear && prize.Days>0)
+        {
+            var craft=GetCraftState(row with { StateJson=state });
+            craft[placed.Slot]=new CraftState(prize.Item,GrowthUntil:now.AddDays(prize.Days).ToUnixTimeSeconds());
+            state=WithCraftState(state,craft);
+        }
+        var next=CommitCharacterState(row,state);
+        return next==null ? null : new(next,placed.Slot,placed.Count,
+            GetInventory(next).Where(i=>i.Slot==coinSlot && i.ItemId==machine.Coin).Sum(i=>i.Count));
+    }
+}
+
+public sealed partial class GameServer
+{
+    private async Task HandleBlackDiamondVendingAsync(Stream stream,GameSession s,byte[] body)
+    {
+        var row=s.Selected;
+        BlackDiamondVending.Machine? machine=null;
+        bool ready=BlackDiamondVending.TryParse(body,out uint number,out ushort coinSlot) &&
+            BlackDiamondVending.Machines.TryGetValue(number,out machine) &&
+            row!=null && CurrentPlayer(s) && s.Phase=="Town";
+        BlackDiamondVending.Prize? prize=null;
+        CharStore.VendingResult? result=null;
+        if(ready)
+        {
+            prize=BlackDiamondVending.Pick(machine!,RandomNumberGenerator.GetInt32(BlackDiamondVending.TotalWeight(machine!)));
+            result=_store.DrawVending(row!,machine!,coinSlot,prize,DateTimeOffset.UtcNow);
+        }
+        if(result==null)
+        {
+            await SendAsync(stream,s,1,215,Packets.Fail(20),"vending-rejected215");
+            if(row!=null && CurrentPlayer(s))
+                await ActivityFeedbackAsync(stream,s,machine==null ? "这台售货机目前没有开放，硬币已保留。"
+                    : $"{machine.Name} · 请在城镇准备{machine.Cost}枚未锁定的典藏兑换币，并给背包留出空位，硬币已保留。");
+            _log.Write($"DIAG vending-rejected char={row?.Id} machine={number} slot={coinSlot} body={Convert.ToHexString(body)}");
+            return;
+        }
+        ApplyTicketRow(s,result.Row);
+        await SendAsync(stream,s,1,215,
+            BlackDiamondVending.Ack(coinSlot,result.CoinLeft,prize!,result.Slot,result.Total),"vending215");
+        await SendQuestInventoryChangesAsync(stream,s,row!,result.Row);
+        _log.Write($"DIAG vending-ok char={row!.Id} machine={number} coin={coinSlot} left={result.CoinLeft} reward={result.Slot}:{prize!.Item}x{prize.Count}");
+    }
+}

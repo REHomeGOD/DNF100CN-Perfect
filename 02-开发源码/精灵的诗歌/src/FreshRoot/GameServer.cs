@@ -3051,6 +3051,8 @@ public sealed partial class GameServer
             await HandleForgeWeaponAsync(stream,s,body);break;
         case 208:
             await HandleSewingUseAsync(stream,s,body);break;
+        case 215:
+            await HandleBlackDiamondVendingAsync(stream,s,body);break;
         case 1644: case 1736:
             await StartSpecialDungeonAsync(stream,s,remote,op,body);break;
         case 1816:
