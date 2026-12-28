@@ -95,6 +95,14 @@ public static class Program
 				Console.WriteLine(avatarTest);
 				return avatarTest.Contains(" PASS ") ? 0 : 1;
 			}
+#if CN100_SHORTCUTS
+			case "companion-selftest":
+			{
+				string companionTest = CharStore.CompanionSelfTest();
+				Console.WriteLine(companionTest);
+				return companionTest.Contains(" PASS ") ? 0 : 1;
+			}
+#endif
 			case "friend-selftest":
 				Console.WriteLine(GameServer.FriendSelfTest());
 				return 0;

@@ -7,26 +7,21 @@ namespace FreshRoot;
 
 internal static partial class CompanionGear
 {
-    // MOD progression only. The last two outfits share the native Lv100 gate.
-    // Seconds is the member's committed active combat time, never wall time.
+    // 換裝只看等級，一到門檻就穿該等級的最高檔，不需累積戰鬥時間。
+    // 最後兩檔同為 100 級，滿級直接用第 9 檔。
     private static ReadOnlySpan<int> Levels => [1,15,30,45,60,75,90,100,100];
-    private static ReadOnlySpan<int> ActiveSeconds => [0,60,180,300,420,540,720,900,3600];
 
     internal static int Tier(CompanionProgress progress)
     {
         int unlocked=1;
         while (unlocked<Levels.Length && progress.Level>=Levels[unlocked]) ++unlocked;
-        // A late recruit starts at most one ordinary set behind. Both endgame
-        // outfits still require participation by that particular companion.
-        int tier=Math.Clamp(unlocked-1,1,7);
-        while (tier<unlocked && progress.Seconds>=ActiveSeconds[tier]) ++tier;
-        return tier;
+        return unlocked;
     }
 
     internal static (int Level,int Seconds) NextThreshold(CompanionProgress progress)
     {
         int next=Tier(progress);
-        return next>=Levels.Length ? (0,0) : (Levels[next],ActiveSeconds[next]);
+        return next>=Levels.Length ? (0,0) : (Levels[next],0);
     }
 
     // Only CompanionRoster's temporary NewState row. No character lookup,

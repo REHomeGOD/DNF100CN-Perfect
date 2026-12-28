@@ -184,7 +184,7 @@ public sealed partial class GameServer
         {
             int id=team.Members[townSlot];
             var progress=team.Roster.FirstOrDefault(p=>p.Id==id);
-            if (progress==null || progress.Level<1 || progress.Level>owner.Level) return null;
+            if (progress==null || progress.Level<1 || progress.Level>CompanionRoster.LevelFor(owner.Level)) return null;
             var profile=CompanionRoster.Profile(id);
             // 换位时队号不变，仍须逐个核对 V 已登记的 N2 人物。升级和换装取本局最新进度。
             int number=trip.Numbers[townSlot];

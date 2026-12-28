@@ -140,7 +140,8 @@ public sealed partial class CharStore
         {
             var p = next < book.Known.Length && book.Known[next].Id == id
                 ? book.Known[next++] : NewCompanion(id, level);
-            all[id - 1] = p.Level >= level ? p with { Level = level, Xp = 0 } : p;
+            // 出場等級固定為主人等級加 5。存檔裡的成長等級照舊累積，不改寫。
+            all[id - 1] = p with { Level = CompanionRoster.LevelFor(level), Xp = 0 };
         }
         var team = new CompanionTeam(book.Revision, book.Members, all, book.Enabled);
         if (book.Names == null) return team;

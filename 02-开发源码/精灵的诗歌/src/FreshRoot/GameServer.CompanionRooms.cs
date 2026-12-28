@@ -84,6 +84,8 @@ public sealed partial class GameServer
             if (!CompanionMapAlias(s,s.MapId,out uint clientMap,out int firstSlot)) return packet;
             plan??=s.CompanionTrip?.Pending;
             if (plan==null || plan.NativeElite || !plan.Departure.Current(s)) return packet;
+            // 倒下的隊友只缺席當時那間房，布置下一間房時重新出場。
+            plan.Fallen.Clear();
             var live=Enumerable.Range(0,plan.Members.Length)
                 .Where(i=>!plan.Fallen.Contains(plan.Members[i])).ToArray();
             if (live.Length==0 || packet[18]+live.Length>byte.MaxValue) return packet;

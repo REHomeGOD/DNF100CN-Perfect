@@ -89,6 +89,9 @@ internal static class CompanionRoster
         _ => 3
     };
 
+    // 客戶端的 AIC 模板只做到 100 級，滿級主人的隊友也是 100 級。
+    internal static int LevelFor(int owner) => Math.Min(100, owner + 5);
+
     internal static CompanionProfile Profile(int id) =>
         id >= 1 && id <= Count ? Profiles[id - 1] : throw new ArgumentOutOfRangeException(nameof(id));
 
@@ -111,7 +114,7 @@ internal static class CompanionRoster
             owner.Id <= 0 || owner.Level is < 1 or > 100 ||
             slot < 0 || slot >= Capacity(owner.Level) ||
             actorId is <= 0 or >= ushort.MaxValue || actorId == owner.Id ||
-            progress.Id < 1 || progress.Id > Count || progress.Level < 1 || progress.Level > owner.Level ||
+            progress.Id < 1 || progress.Id > Count || progress.Level < 1 || progress.Level > LevelFor(owner.Level) ||
             progress.Xp is < 0 or >= 100 || progress.Seconds < 0 || progress.Battles < 0)
             return null;
 
