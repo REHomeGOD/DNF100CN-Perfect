@@ -59,12 +59,31 @@ internal static class CareerCaptions
     internal static string RecordFolder = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DNF100-Launcher", "games");
 
+    // us100_shortcuts.dll 一旦得知角色編號，就會在系統選單亮出「典藏內輔」「典藏AI」，並接管智能隊友，
+    // 使伺服器的「ai on」失效。它的功能要靠單機工作台，連線遊玩用不到，所以改名停用（不刪檔）。
+    // 想恢復時，把 us100_shortcuts.dll.off 改回原名即可，但下次由登入器啟動會再次停用。
+    private static void DisableShortcuts(string clientDir, string plugins)
+    {
+        string file = Path.Combine(plugins, "us100_shortcuts.dll");
+        try
+        {
+            if (!File.Exists(file)) return;
+            File.Move(file, file + ".off", true);
+            Log(clientDir, "已停用 us100_shortcuts.dll（改名為 us100_shortcuts.dll.off）");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log(clientDir, "無法停用 us100_shortcuts.dll，請先關閉所有遊戲再啟動：" + ex.Message);
+        }
+    }
+
     // 每次啟動遊戲前呼叫；失敗不影響遊戲，只是名稱仍會顯示「未定」、技能沒有效果。
     internal static void Start(string clientDir, string server)
     {
         try
         {
             string plugins = Path.Combine(clientDir, "100Plugins");
+            DisableShortcuts(clientDir, plugins);
             if (!File.Exists(Path.Combine(plugins, "us100_careers.dll"))) return;
             string name = PipeName(clientDir);
             lock (Gate)
