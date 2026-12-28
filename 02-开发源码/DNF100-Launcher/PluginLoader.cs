@@ -87,10 +87,9 @@ internal static class PluginLoader
 
     private static int SafePid(Process p) { try { return p.Id; } catch { return -1; } }
 
-    // 登入器啟動時：清理登入器所在資料夾與上次使用的遊戲資料夾。
+    // 登入器啟動時：整理登入器所在資料夾與上次使用的遊戲資料夾，只保留最近一次日誌。
     internal static void ClearOldLogsAtStartup()
     {
-        ClientCleaner.ClearLogs(Path.Combine(Program.ExeDir, Folder), true);
         ClientCleaner.Clean(Program.ExeDir);
         try
         {
