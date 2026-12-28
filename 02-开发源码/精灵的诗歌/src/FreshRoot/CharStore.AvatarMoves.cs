@@ -34,6 +34,14 @@ public sealed partial class CharStore
     internal AvatarMove? MoveAvatar(CharRow row, byte firstList, ushort first, uint firstCode,
         byte secondList, ushort second, uint secondCode, uint count)
     {
+        var plan = PlanAvatarMove(row,firstList,first,firstCode,secondList,second,secondCode,count);
+        return plan != null && CommitCharacterState(row, plan.Row.StateJson) is { } saved ? plan with { Row = saved } : null;
+    }
+
+    // 只計算結果，不寫入存檔。裝扮預設一次要搬多件，最後才整批保存。
+    private static AvatarMove? PlanAvatarMove(CharRow row, byte firstList, ushort first, uint firstCode,
+        byte secondList, ushort second, uint secondCode, uint count)
+    {
         if (count > 1 || first == ushort.MaxValue) return null;
         var bag = GetAvatarInventory(row);
         if (bag.Select(a => a.Slot).Distinct().Count() != bag.Count) return null;
@@ -139,7 +147,6 @@ public sealed partial class CharStore
         if (bag.Select(i => i.Slot).Distinct().Count() != bag.Count ||
             !GetAvatarInventory(row with { StateJson = state }).OrderBy(i => i.Slot)
                 .SequenceEqual(bag.OrderBy(i => i.Slot))) return null;
-        var saved = CommitCharacterState(row, state);
-        return saved == null ? null : new(saved, moved, (ushort)destination, firstList != secondList, changed);
+        return new(row with { StateJson = state }, moved, (ushort)destination, firstList != secondList, changed);
     }
 }

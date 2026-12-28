@@ -928,7 +928,7 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 344, S100LogBytes.Select344_2.ToArray(), "select-344-2");
 		await SendAsync(stream, s, 0, 344, S100LogBytes.Select344_3.ToArray(), "select-344-3");
 		await SendAsync(stream, s, 0, 344, S100LogBytes.Select344_4.ToArray(), "select-344-4");
-		await SendAsync(stream, s, 0, 1585, S100LogBytes.Select1585.ToArray(), "select-1585");
+		await SendAsync(stream, s, 0, 1585, CharStore.AvatarWindows1585(s.Selected), "select-1585");
 		await SendAsync(stream, s, 0, 362, S100LogBytes.Select362.ToArray(), "select-362");
 		await SendAsync(stream, s, 0, 1, ChannelOp1For(s), "select-op1-28");
 		await SendAsync(stream, s, 0, 105, new byte[1], "select-105");
@@ -1068,7 +1068,7 @@ public sealed partial class GameServer
 	{
 		if (!CurrentPlayer(s)) { _log.Write("DIAG ticket507-unauth"); return; }
 		if (body.Length != 19) { _log.Write($"DIAG ticket507-badbody len={body.Length}"); return; }
-        if (await RefuseWardrobeActionAsync(stream,s,body)) return;
+        if (await ExpandAvatarWindowAsync(stream,s,body)) return;
         if (await UseContractActionAsync(stream,s,body)) return;
         if (await UseDestinyImageAsync(stream,s,body)) return;
         if (await HandleCloneAvatarFormAsync(stream,s,body)) return;
@@ -1647,6 +1647,8 @@ public sealed partial class GameServer
 					: Packets.WornUpdate14(wornActorSlot, wornEquipSlot, 0, null);
 				if (wornAvatar.ItemId > 0) worn14 = AvatarTintRows.Worn(worn14, s.Selected, wornEquipSlot);
 				await SendAsync(stream, s, 0, 14, worn14, "op19-worn14");
+				if (outcome.AvatarBagSlotsChanged.Count > 0)
+					await SendAsync(stream, s, 0, 1587, CharStore.ActiveWindow1587(s.Selected), "avatar-current1587");
 				// Weapon avatar (actor 10) and the weapon (actor 12) coexist:
 				// reassert the worn weapon row after the avatar delta so the
 				// client keeps the weapon instance under the fashion.
@@ -1869,7 +1871,7 @@ public sealed partial class GameServer
             await UseAlicePerfumeAsync(stream,s,slot,instance,item.Count);
             return;
         }
-        if (item.ItemId==WardrobeWindowTicket)
+        if (item.ItemId==CharStore.WardrobeWindowTicket)
         {
             await RefuseWardrobeTicketAsync(stream,s,slot,body);
             return;
@@ -2955,7 +2957,7 @@ public sealed partial class GameServer
         case 1405: await ClaimAssaultGiftAsync(stream,s,true,body.Length==0);break;
         case 201: await HandleAvatarInlayAsync(stream,s,body);break;
         case 202: await DisjointAvatarAsync(stream,s,body);break;
-        case 206: await HandleAvatarDrillAsync(stream,s,body);break;
+        case 206: await RefuseAvatarDrillAsync(stream,s);break;
         case 251: await TownEffect251Async(stream,s,body);break;
         case 267 or 268 or 705 or 706: await HandleItemLockAsync(stream,s,op,body);break;
         case 256: await CompoundEmblemsAsync(stream,s,body);break;
@@ -3042,7 +3044,7 @@ public sealed partial class GameServer
         case 1940:await HandleNeoAsync(stream,s,1940,body);break;
         case 1941:await HandleNeoAsync(stream,s,1941,body);break;
         case 1942:await HandleNeoAsync(stream,s,1942,body);break;
-        case 1586:await RefuseWardrobePresetAsync(stream,s,body);break;
+        case 1585: case 1586: case 1587: await HandleAvatarWindowAsync(stream,s,op,body);break;
         case 1767:await HandleBattlePassMissionAsync(stream,s,body);break;
         case 1768:await HandleBattlePassRewardAsync(stream,s,body);break;
         case 1772:await HandleBattlePassCommunityAsync(stream,s,body);break;
@@ -3823,7 +3825,6 @@ public sealed partial class GameServer
 		}
 		case 64:
 		{
-            if(await RefuseWardrobeSaleAsync(stream,s,body))break;
             if(await HandleSewingBasketAsync(stream,s,body))break;
 			await EnsureBackpackInitAsync(stream, s);
             if (await BuyCollectionBasketAsync(stream,s,body)) break;

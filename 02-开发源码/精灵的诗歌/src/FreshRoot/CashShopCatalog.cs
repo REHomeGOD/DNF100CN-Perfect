@@ -659,6 +659,10 @@ public static class CashShopCatalog
 			new Offer(490704427L, 1L, 2590L)
 		},
 		{
+			105511u,
+			new Offer(490704493L, 1L, 1800L)
+		},
+		{
 			105522u,
 			new Offer(490704668L, 1L, 50L)
 		},
