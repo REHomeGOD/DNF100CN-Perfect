@@ -47,10 +47,7 @@ public sealed partial class GameServer
     // No award on entry, on the scenario actors, on a replay, or on C46.
     private static DungeonGroundDrop[] SanctuaryGround(GameSession s,ushort actor)
     {
-        if (s.SanctuaryRun is not {} run || !run.Active(s) || s.DungeonId<Sanctuary.Normal ||
-            s.MapId!=run.Layout.Boss || run.Furthest!=5 ||
-            !Packets.TryGetRoomMonster(s.MapId,actor,out uint code,out _,out _) ||
-            code!=Sanctuary.BossId(s.DungeonId,run.Layout.Maze) ||
+        if (s.SanctuaryRun is not {} run || s.DungeonId<Sanctuary.Normal || !run.BossActor(s,actor) ||
             s.GroundDrops.Values.Any(d=>d.Map==s.MapId && d.Item==Sanctuary.Mark)) return [];
 
         var drops=new List<DungeonGroundDrop>(2);
@@ -66,7 +63,7 @@ public sealed partial class GameServer
         }
         Add(Sanctuary.Mark,Sanctuary.Marks(run.Difficulty));
         // Independent row 2006, one bag on the hidden encounter.
-        if (code==109013890) Add(Sanctuary.MaterialBag,1);
+        if (run.Layout.Maze==1) Add(Sanctuary.MaterialBag,1);
         return drops.ToArray();
     }
 
@@ -74,7 +71,7 @@ public sealed partial class GameServer
     {
         if (!CurrentPlayer(s) || s.Selected is not {} before || s.SanctuaryRun is not {} run ||
             !run.Won(s) || !Sanctuary.ValidReward(run,drop.Item,drop.Count) ||
-            !drop.Picked && !SanctuaryOpen(run))
+            !drop.Picked && (s.PlayerDead || !SanctuaryOpen(run)))
         {
             await SendAsync(stream,s,1,43,Packets.Fail(22),"sanctuary-drop-invalid43");
             return;
@@ -93,7 +90,6 @@ public sealed partial class GameServer
             ApplyTicketRow(s,after);
             s.GroundDrops[drop.Key]=drop=drop with {Picked=true,Slot=saved.Slot};
             if (drop.Item==Sanctuary.Mark) await UpdateAdventureProgressAsync(stream,s);
-            else await SendQuestInventoryChangesAsync(stream,s,before,after);
             if (before!=after)
             {
                 await UpdateJourneyAsync(s,JourneyFact.Pickup,item:drop.Item);
@@ -104,6 +100,13 @@ public sealed partial class GameServer
         }
         await SendAsync(stream,s,1,43,new byte[]{1},"sanctuary-ground43");
         await SendAsync(stream,s,0,39,Packets.GroundPicked(drop,(ushort)before.Id,drop.Slot),"sanctuary-remove39");
+        // 拾取确认之后再刷新礼袋所在格，重发拾取时也补发一次。
+        if (drop.Item==Sanctuary.MaterialBag && s.Selected is {} now)
+        {
+            var row=CharStore.GetInventory(now).FirstOrDefault(i=>i.Slot==drop.Slot);
+            await SendAsync(stream,s,0,14,Packets.UpdateItem14(drop.Slot,row.ItemId>0?row.ItemId:uint.MaxValue,row.Count,
+                CharStore.GetUnsealed(now),CharStore.GetDurability(now)),"sanctuary-bag14");
+        }
     }
 
     private CharStore.StoryClear? SaveSanctuaryClear(GameSession s)
@@ -112,6 +115,11 @@ public sealed partial class GameServer
         EnsureCardRound(s);
         var saved=_store.CommitSanctuaryClear(s,BladeSongOpen(),OpalExpAmount(OrdinaryClearBasis(s),OpalExp(s)));
         if (saved!=null) ApplyTicketRow(s,saved.Row);
+        // 未能结算时若存档已有更新，先换用同一次入场的最新存档，下次重试不再用旧资料。
+        else if (s.Selected is {} old && _store.FindCharacter(old.Id) is {} current && current!=old &&
+            current.AccountId==s.Account &&
+            JsonNode.Parse(current.StateJson)?["sanctuary_entry"]?.GetValue<string>()==run.Token.ToString("N"))
+            ApplyTicketRow(s,current);
         return saved;
     }
 }

@@ -98,5 +98,9 @@ internal static partial class ModCareers
         path.Equals("merge/string/character.chn.str",StringComparison.OrdinalIgnoreCase) ||
         path.Equals("merge/string/skill.chn.str",StringComparison.OrdinalIgnoreCase);
 
-    internal static void Register(JsonElement root) => enabled=ReadCapabilities(root);
+    internal static void Register(JsonElement root)
+    {
+        enabled=ReadCapabilities(root);
+        release13=ReadRelease13(root,enabled);
+    }
 }

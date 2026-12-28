@@ -60,8 +60,18 @@ public static class SiroccoChallengeDungeons
     internal static void LoadRooms()
     {
         using var f = typeof(SiroccoChallengeDungeons).Assembly.GetManifestResourceStream("FreshRoot.sirocco-challenge-rooms.json")!;
-        foreach (var r in JsonSerializer.Deserialize<SpecialRoom[]>(f)!)
-            Packets.RegisterStartMapRoom(r.Id, r.X, r.Y, r.Monsters);
+        var rooms = JsonSerializer.Deserialize<SpecialRoom[]>(f)!.ToDictionary(r => r.Id);
+        // 资料中每个房间都从 402 起编号。同一张图内连续编号，避免换房后把上一房的怪物当成本房的。
+        foreach (var layout in Layouts.Value)
+        {
+            int actor = 402;
+            foreach (var place in layout.Rooms)
+            {
+                var r = rooms[place.Id];
+                foreach (var monster in r.Monsters) monster[0] = checked((ushort)actor++);
+                Packets.RegisterStartMapRoom(r.Id, r.X, r.Y, r.Monsters);
+            }
+        }
     }
 
     internal sealed record SpecialRoom(uint Id, byte X, byte Y, long[][] Monsters);

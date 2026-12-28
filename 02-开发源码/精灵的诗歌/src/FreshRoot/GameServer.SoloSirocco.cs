@@ -34,6 +34,8 @@ public sealed partial class SiroccoRun
         if (!SoloSupport || _soloMap!=id || _visit!=entry || entry==default || Phase!=2 ||
             Finished || Failed || Cleared.Contains(id) || _supportSpent || CoffinKey(id)==0 ||
             !CoffinRetryReady(id,now)) return 0;
+        // 虚弱时间在撤退前已到，按自然结束处理，不加重入等待。
+        if (MirrorSupportEnded(now,out _)) return 0;
         int seconds=SingleLane(id) ? 5 : 150;
         _coffinRetryUntil[id]=now.AddSeconds(seconds);
         return seconds;
@@ -49,6 +51,12 @@ public sealed partial class SiroccoRun
     private void ReserveSoloSupport(uint id,DateTimeOffset now)
     {
         int seconds=id switch {
+            100000236 or 100000237 or 100000348 or 100000349 => 120,
+            100000241 or 100000242 or 100000351 or 100000352 => 90,
+            100000265 or 100000266 or 100000363 or 100000364 => 60,
+            100000272 or 100000370 => 30,
+            100000274 or 100000372 => 60,
+            100000273 or 100000371 => 150,
             100000392 or 100000393 or 100000452 or 100000453 => 600,
             100000395 or 100000396 or 100000415 => 600,
             100000455 or 100000456 => 90,
@@ -197,7 +205,7 @@ public sealed partial class SiroccoRun
         uint to=Phase==1 && !InBreak ? FirstGate+15 : from+13;
         void Add(uint dungeon) {
             if (Admission.Allows(dungeon))
-                states.Add((dungeon,Cleared.Contains(dungeon)?(byte)3:FloorOpen(dungeon) && CoffinRetryReady(dungeon,now)?(byte)0:(byte)2));
+                states.Add((dungeon,PreviewEntry(dungeon,now)?(byte)0:Cleared.Contains(dungeon)?(byte)3:(byte)2));
         }
         for (uint id=from;id<=to;id++) Add(id);
         if (HardDoors && Phase==1 && !InBreak) Add(100000374);
@@ -253,6 +261,9 @@ public sealed partial class SiroccoRun
             (240,yes(offset==8 && boss)),(241,yes(offset==9 && boss)),(242,yes(offset==10 && boss))];
     }
 
+    // 真棺虚弱结束后，两张支援图要重新打，客户端的倒计时一并清掉。
+    internal bool CoffinSupportsReset => SoloDoors && _supportSpent && !Finished && CoffinKey(_soloMap)!=0;
+
     internal bool MirrorSupportEnded(DateTimeOffset now,out bool coffin)
     {
         coffin=false;
@@ -267,6 +278,8 @@ public sealed partial class SiroccoRun
                 var (_,support)=CoffinTimer(_soloMap);
                 Cleared.Remove(support-2);
                 Cleared.Remove(support);
+                _supportReopens.Remove(support-2);
+                _supportReopens.Remove(support);
             }
         }
         _supportEnd=default;
@@ -301,6 +314,10 @@ public sealed partial class GameServer
             await SendToSessionAsync(s,0,570,
                 RaidSymbols((225,0),(226,run.CoffinHp),(227,0),(228,0),(229,0)),"sirocco-coffin-end570");
             await SendToSessionAsync(s,0,583,RaidCountdown(type,timer,default,now),"sirocco-coffin-stop583");
+            if (run.CoffinSupportsReset) {
+                await SendToSessionAsync(s,0,583,RaidCountdown(2,timer-2,default,now),"sirocco-press-reset583");
+                await SendToSessionAsync(s,0,583,RaidCountdown(2,timer,default,now),"sirocco-roxy-reset583");
+            }
         }
         if (run.IsGate(s.DungeonId)) {
             await SendToSessionAsync(s,0,570,RaidSymbols((202,0),(203,0),(204,0),(205,0),(206,0)),"sirocco-gate-clear570");
@@ -333,6 +350,10 @@ public sealed partial class GameServer
     {
         if (s.Sirocco is not {SoloSupport:true} run) return false;
         if (SiroccoRun.CoffinKey(s.DungeonId)!=0) {
+            if (run.SupportEnd!=default && now>=run.SupportEnd) {
+                await CheckSiroccoSupportAsync(s,now);
+                return s.Phase=="Town";
+            }
             if (!run.CoffinReport(s.DungeonId,s.MapId,s.DungeonEnteredAt,key,value,now,out bool started)) return false;
             await SendToSessionAsync(s,0,570,RaidSymbols((key,value)),"sirocco-coffin-report570");
             if (started) await SendCoffinTimerAsync(s,run,now);

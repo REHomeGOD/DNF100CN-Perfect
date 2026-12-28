@@ -118,7 +118,7 @@ public sealed partial class CharStore
         if ((root["equipment_craft"]??=new JsonObject()) is not JsonObject records) return null;
         // Repeated draws remain possible and use the full original weight table.
         // The two native enchantment formats replace one another atomically.
-        uint title=table==0?0u:TitleBeadsCN.Roll(table);
+        uint title=table==0?0u:TitleBeadsCN.Roll(table,row);
         if (records[key.ToString()] is JsonObject old)
         {
             old[nameof(CraftState.EnchantCard)]=bead.Card;

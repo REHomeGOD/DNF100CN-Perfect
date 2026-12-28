@@ -58,11 +58,12 @@ internal static partial class Sanctuary
             Active(s) && !s.PlayerDead && !s.SettlementStarted && !s.SettlementPublished &&
             !target.Layer && target.Y==0 && target.X<Layout.Rooms.Length && Layout.Rooms[target.X]==target &&
             Math.Abs(target.X-s.Room)==1 && (target.X<=Furthest || GameServer.StoryRoomCleared(s,s.MapId));
+        internal bool BossActor(GameSession s,uint actor) =>
+            Active(s) && s.MapId==Layout.Boss && Furthest==Layout.Rooms.Length-1 && actor<=ushort.MaxValue &&
+            Packets.TryGetRoomMonster(s.MapId,(ushort)actor,out var id,out _,out _) &&
+            id==BossId(Layout.Dungeon,Layout.Maze);
         internal bool Won(GameSession s) =>
-            Active(s) && s.MapId==Layout.Boss && Furthest==5 &&
-            s.KilledByMap.TryGetValue(s.MapId,out var kills) &&
-            kills.Any(k=>k<=ushort.MaxValue && Packets.TryGetRoomMonster(s.MapId,(ushort)k,out var id,out _,out _) &&
-                id==BossId(Layout.Dungeon,Layout.Maze));
+            s.KilledByMap.TryGetValue(s.MapId,out var kills) && kills.Any(k=>BossActor(s,k));
     }
 
     // Not every actor present at the scene of a kill is a boss. The second

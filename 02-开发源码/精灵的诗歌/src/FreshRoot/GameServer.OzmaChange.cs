@@ -52,6 +52,7 @@ public sealed partial class CharStore
     internal CharRow? ConvertOzmaPatterns(CharRow before,byte[] body,out ushort slot,out uint item)
     {
         slot=0;item=0;
+        var started=DateTimeOffset.UtcNow;
         if(PostgresUp || body.Length!=12 || BitConverter.ToUInt32(body,6)!=0)return null;
         int payment=BitConverter.ToUInt16(body,10);
         const long ticket=490021213;
@@ -71,7 +72,7 @@ public sealed partial class CharStore
         uint target=(uint)RandomNumberGenerator.GetInt32(490021205,490021208);
         if(!PlaceInBag(before,bag,target,1,out var gain))return null;
         string? state=WriteReceivedItems(before,root.ToJsonString(),bag);
-        if(state==null)return null;
+        if(state==null || CrossedBagExpiry(before,started,bag))return null;
         var check=GetInventory(before with {StateJson=state});
         foreach(long id in new long[]{ticket,490021205,490021206,490021207})
             if(inv.Where(i=>i.ItemId==id).Sum(i=>i.Count)-take.Where(i=>i.Item3==id).Sum(i=>i.Item4)+
@@ -89,9 +90,11 @@ public sealed partial class GameServer
         var before=s.Selected;
         CharRow? saved=null;
         string reason="请在城镇选择奥兹玛装备和对应的变换器。";
+        // 同一帧重发时不再变换第二次。
+        bool repeat=before!=null && GoodsReplay(s,before.Id,874,body);
         ushort slot=0;
         // 0x390E96, 0x395EC6. The fields are list, slot, original item, ticket slot.
-        if(body.Length==9 && body[0]==0 && before!=null && CurrentPlayer(s) &&
+        if(!repeat && body.Length==9 && body[0]==0 && before!=null && CurrentPlayer(s) &&
            s.Phase=="Town" && s.SpecialRunKind==0 && s.SpecialRunPartyId==0)
         {
             slot=BitConverter.ToUInt16(body,1);
@@ -100,9 +103,10 @@ public sealed partial class GameServer
         if(saved==null || before==null)
         {
             await SendAsync(stream,s,1,874,Packets.Fail(22),"ozma-change-denied");
-            if(before!=null)await ActivityFeedbackAsync(stream,s,reason);
+            if(!repeat && before!=null)await ActivityFeedbackAsync(stream,s,reason);
             return;
         }
+        GoodsReplay(s,saved.Id,874,body,commit:true);
         ApplyTicketRow(s,saved);
         await SendCraftChangesAsync(stream,s,before);
         // No secondary choice window. The receiver obtains the new row by slot.
@@ -113,17 +117,20 @@ public sealed partial class GameServer
     {
         // 009BDD0B sends a 25-byte block inside the outer frame. The three
         // u16 slots start at +13. The store still accepts exactly 12 bytes.
+        var frame=body;
         if(body.Length==25)body=body[13..];
         var before=s.Selected;
+        bool repeat=before!=null && GoodsReplay(s,before.Id,1902,frame);
         ushort slot=0;uint item=0;
-        var saved=before!=null && StandardEquipmentTown(s)
+        var saved=!repeat && before!=null && StandardEquipmentTown(s)
             ? _store.ConvertOzmaPatterns(before,body,out slot,out item) : null;
         if(saved==null || before==null)
         {
             await SendAsync(stream,s,1,1902,Packets.Fail(20),"ozma-pattern-denied");
-            if(before!=null)await ActivityFeedbackAsync(stream,s,"请在普通频道城镇使用黑色大地纹样变换器，放入3个未锁定的纹样。");
+            if(!repeat && before!=null)await ActivityFeedbackAsync(stream,s,"请在普通频道城镇使用黑色大地纹样变换器，放入3个未锁定的纹样。");
             return;
         }
+        GoodsReplay(s,saved.Id,1902,frame,commit:true);
         ApplyTicketRow(s,saved);
         await SendCraftChangesAsync(stream,s,before);
         await SendAsync(stream,s,1,1902,[1,..BitConverter.GetBytes(slot),..BitConverter.GetBytes(item),3],"ozma-pattern");

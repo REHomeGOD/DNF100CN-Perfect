@@ -120,9 +120,11 @@ public static class QuestRewards
 
         if (q.Fix != null)
         {
+            bool storyGear = ModCareers.StoryGearQuest(job, branch, questId) &&
+                !q.Fix.Any(r => r.Length >= 4 && (r[2] < 0 || r[2] == job) && r[3] == branch);
             foreach (var r in q.Fix)
             {
-                if (Matches(r) && r[0] > 0 && r[1] > 0)
+                if ((Matches(r) || storyGear && ModCareers.StoryGearRow(job, r)) && r[0] > 0 && r[1] > 0)
                     items.Add((r[0], r[1]));
             }
         }
