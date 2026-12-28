@@ -1,4 +1,4 @@
-#nullable enable
+﻿#nullable enable
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -88,8 +88,8 @@ public sealed partial class GameServer
     {
         // NPC 400001420 has one shop, and only these three prices are valid.
         uint item=BitConverter.ToUInt32(body,0), qty=BitConverter.ToUInt32(body,4);
-        int price=item switch {490026352=>3,490026420=>120,490026540=>600,_=>0};
-        bool weekly=item is 490026420 or 490026540;
+        int price=item switch {490026352=>3,490026420=>120,490025596=>600,_=>0};
+        bool weekly=item is 490026420 or 490025596;
         string reason=Sanctuary.Closed(Activities) ? "圣域降临活动已关闭" :
             Sanctuary.MissingRewards(item) ? "本版缺少对应的 Lv105 装备，无法兑换此盒" :
             weekly && qty!=1 ? "该商品每周限兑一件" : "请在活动商店重新选择商品";

@@ -1,4 +1,4 @@
-#if CN100_SHORTCUTS
+﻿#if CN100_SHORTCUTS
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -12,7 +12,7 @@ public sealed partial class GameServer
     // the party members in N2, N9, the player menu, loading and room changes.
     // Only the owner has a network stream. Companions are simulated locally.
     private static bool OwnsCompanionRoster(GameSession s,CompanionFormation group) =>
-        s.IsLoopback && s.PartyId==0 && s.SpecialRunPartyId==0 &&
+        s.PartyId==0 && s.SpecialRunPartyId==0 &&
         group.PartyNumber is >0 and <9999 && s.Selected is {} owner &&
         owner.Id==group.Owner && s.Account==group.Account && owner.AccountId==s.Account &&
         group.Numbers.Length is >=1 and <=3 && group.Numbers.Length==group.Members.Length;

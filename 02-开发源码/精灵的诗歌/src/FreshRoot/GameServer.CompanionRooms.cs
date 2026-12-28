@@ -1,4 +1,4 @@
-#if CN100_SHORTCUTS
+﻿#if CN100_SHORTCUTS
 #nullable enable
 using System;
 using System.Buffers.Binary;
@@ -28,7 +28,7 @@ public sealed partial class GameServer
 
     private bool CompanionField(GameSession s) =>
         s.CompanionTrip is {} trip && trip.Current(s) &&
-        s.IsLoopback && s.Phase is "DungeonSelect" or "Dungeon" &&
+        s.Phase is "DungeonSelect" or "Dungeon" &&
         !s.Closing && !s.PlayerDead && !s.SettlementStarted && !s.SettlementPublished &&
         s.DungeonId!=0 && s.MapId!=0 && s.DungeonEnteredAt!=default && LoginChannelType(s)==22 &&
         CompanionSolo(s) && ModCatalog.CompanionRooms && CompanionMapDungeon(s) &&

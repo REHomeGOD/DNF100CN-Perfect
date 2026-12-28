@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -39,6 +39,13 @@ public sealed class GmApplication
     {
 		switch (operation)
 		{
+#if CN100_SHORTCUTS
+		case "companion-gm-online":
+		case "companion-gm-state":
+		case "companion-gm-save":
+		case "companion-gm-rename":
+			return await _game.CompanionGmAsync(operation, payload);
+#endif
 		case "pickup-broadcast-status":
             return _game.PickupBroadcastStatus();
         case "pickup-broadcast-update":

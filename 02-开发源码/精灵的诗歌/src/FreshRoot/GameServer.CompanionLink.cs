@@ -25,8 +25,8 @@ public sealed partial class GameServer
             BinaryPrimitives.ReadUInt16LittleEndian(frame[18..])!=12 ||
             frame[20]!=0 || frame[21]!=0 || frame[22]!=0 ||
             BinaryPrimitives.ReadUInt16LittleEndian(frame[23..])!=0 ||
-            sender.Party!=0 || !s.IsLoopback || s.CompanionGroup is not {} group ||
-            !OwnsCompanionRoster(s,group) || !SameRelayVisit(s,sender) || _online.Count!=1 ||
+            sender.Party!=0 || s.CompanionGroup is not {} group ||
+            !OwnsCompanionRoster(s,group) || !SameRelayVisit(s,sender) ||
             s.SpecialRunMembers!=0 || !ModCatalog.CollectionEnabled) return false;
         // The relay reader has already checked kind, size, identity and target=0.
         // N9 can reach the game before the normal N26 write has completed.

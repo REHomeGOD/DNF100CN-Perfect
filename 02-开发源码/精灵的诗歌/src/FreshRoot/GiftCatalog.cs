@@ -183,7 +183,7 @@ public static partial class GiftCatalog
     // The two attendance choices, Danjin and May choices share both flags.
     // The "epic exchange" flag concerns the Dark Soul Converter only.
     internal static bool BlockEpicExchange(long box) =>
-        box is 490022662 or 490025787 or 490026093 or 490026292 or 490026293 or ElfRewards.EpicChoice or 490025833 or 490025848 or 490025859;
+        box is 490022662 or 490025597 or 490025598 or 490025787 or 490026093 or 490026292 or 490026293 or ElfRewards.EpicChoice or 490025833 or 490025848 or 490025859;
     internal static bool GrowthBoundGear(long box) => BlockEpicExchange(box) ||
         box is 490025808 or 490025809 or 490025810 or 490025834 or 490025836 or 490025837 or
             >=490025840 and <=490025845 or 490025847;

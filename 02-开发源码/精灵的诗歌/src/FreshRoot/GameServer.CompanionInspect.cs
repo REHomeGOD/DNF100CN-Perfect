@@ -1,4 +1,4 @@
-#if CN100_SHORTCUTS
+﻿#if CN100_SHORTCUTS
 #nullable enable
 using System;
 using System.Buffers.Binary;
@@ -42,8 +42,8 @@ public sealed partial class GameServer
     {
         // 02FEE53C: login requests FF FF 02. 04693AAB: the ordinary menu
         // requests U16 actor, U8 3. Mode 7 addresses a separate indexed list.
-        if (!s.IsLoopback || s.Selected == null || s.Phase == "CharacterList" ||
-            s.PartyId != 0 || _online.Count != 1 || !ModCatalog.CollectionEnabled) return false;
+        if (s.Selected == null || s.Phase == "CharacterList" ||
+            s.PartyId != 0 || !ModCatalog.CollectionEnabled) return false;
         ushort number = body.Length >= 2 ? BinaryPrimitives.ReadUInt16LittleEndian(body) : (ushort)0;
         bool profile = body.Length >= 3 && body[2] is 3 or 7;
         if (!profile && (s.CompanionGroup is not { } current ||

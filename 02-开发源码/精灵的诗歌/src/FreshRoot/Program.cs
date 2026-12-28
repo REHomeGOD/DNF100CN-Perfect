@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -34,9 +34,10 @@ public static class Program
 			string text = args.FirstOrDefault() ?? "status";
 			AppConfig appConfig = AppConfig.Load(root, fileLog);
 			int ipArg = Array.IndexOf(args, "--game-ip");
-			if (ipArg >= 0 && args.ElementAtOrDefault(ipArg + 1) != "127.0.0.1")
-				throw new ArgumentException("本地单机版只支持 127.0.0.1");
-			appConfig.PublicAddress = IPAddress.Loopback.ToString();
+			if (ipArg >= 0 && !string.IsNullOrWhiteSpace(args.ElementAtOrDefault(ipArg + 1)))
+				appConfig.PublicAddress = args[ipArg + 1].Trim();
+			if (string.IsNullOrWhiteSpace(appConfig.PublicAddress))
+				appConfig.PublicAddress = IPAddress.Loopback.ToString();
 			switch (text)
 			{
 			case "channel-selftest":
@@ -265,7 +266,7 @@ public static class Program
 
 	private static TcpListener Listen(int port, List<TcpListener> listeners)
 	{
-		var listener = new TcpListener(IPAddress.Loopback, port);
+		var listener = new TcpListener(IPAddress.Any, port);
 		try { listener.Start(); }
 		catch (SocketException e)
 		{
@@ -299,7 +300,7 @@ public static class Program
 		}
 		TcpListener Bind(int port)
 		{
-			if (port == cfg.GamePort || port < ChannelTable.ExtraPortStart)
+			if (port == cfg.GamePort)
 				return Listen(port, listeners);
 			if (!reserved.Contains(port) && TryListen(port, out var original)) return original;
 			while (next < ChannelTable.ExtraPortLimit)
@@ -522,7 +523,7 @@ public static class Program
 	{
 		try
 		{
-			TcpListener tcpListener = new TcpListener(IPAddress.Loopback, port);
+			TcpListener tcpListener = new TcpListener(IPAddress.Any, port);
 			tcpListener.Start();
 			tcpListener.Stop();
 			return true;

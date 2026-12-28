@@ -1,4 +1,4 @@
-#if CN100_SHORTCUTS
+﻿#if CN100_SHORTCUTS
 #nullable enable
 using System;
 using System.Buffers.Binary;
@@ -26,7 +26,7 @@ public sealed partial class GameServer
     private bool TryGetCompanionTownActor(GameSession s, int number, [NotNullWhen(true)] out EliteActor? actor)
     {
         actor = null;
-        if (!s.IsLoopback || s.Closing || s.ExitHandled || s.PartyId != 0 || !CurrentPlayer(s) ||
+        if (s.Closing || s.ExitHandled || s.PartyId != 0 || !CurrentPlayer(s) ||
             !ModCatalog.CollectionEnabled || s.CompanionGroup is not { } group ||
             s.CompanionRosterNumber != group.PartyNumber || !_companionViews.TryGetValue(s, out var view) ||
             !view.Owns(s) || !view.Same(group) ||

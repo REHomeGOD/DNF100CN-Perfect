@@ -1,4 +1,4 @@
-#nullable enable
+﻿#nullable enable
 using System;
 using System.IO;
 using System.Linq;
@@ -321,6 +321,7 @@ public sealed partial class GameServer
         490025784 => "Lv100史诗袖珍罐(特殊装备)",
         490025785 => "凝视之光礼盒 (60,000)",
         490025786 => "耀银品级调整箱",
+        490025596 => "Lv100史诗自选礼盒",
         490025787 => "Lv100史诗装备自选礼盒 (武器除外)",
         490025788 => "蕴含异界气息的礼盒",
         490025789 => "变异的扭转书",

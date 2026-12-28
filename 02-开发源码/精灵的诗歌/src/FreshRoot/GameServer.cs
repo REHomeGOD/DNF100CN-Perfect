@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -2862,7 +2862,7 @@ public sealed partial class GameServer
         if (op is 7 or 42 or 43 or 72 && s.CompanionTrip!=null &&
             await HandleCompanionSettlementAsync(stream,s,remote,op,body)) return;
 #endif
-        if (op==17 && await TrySoloLessonAsync(stream,s,remote,body)) return;
+        // GB-81: duel chat commands disabled (NPC 158/323 anchors added in Script.pvf).
         if(op is 17 or 416 && body.Length!=0 && body[0] is 11 or 12 or 61 or 62 or 77)
         {
             await SendHornSpeechAsync(stream,s,op,body);
@@ -4473,19 +4473,7 @@ public sealed partial class GameServer
                     break;
                 }
 			}
-            uint meetQuest=CurrentPlayer(s) && LessonMeetPlace(s) &&
-                LessonMeetQuests.Any(q=>q!=s.LessonMeetHintQuest && s.AcceptedQuests.Contains(q))
-                ? PendingLessonMeet(s.Selected) : 0;
-            if (meetQuest!=0 && s.LessonMeetHintQuest!=meetQuest)
-            {
-                s.LessonMeetHintQuest=meetQuest;
-                await ActivityTextAsync(stream,s,LessonMeetHint(meetQuest));
-            }
-            else if (CurrentPlayer(s) && s.Selected.Level>=35 && BesideAisha(s) && s.AishaHintCharacter!=s.Selected.Id)
-            {
-                s.AishaHintCharacter=s.Selected.Id;
-                await ActivityTextAsync(stream,s,"爱莎 · 想单人对练，请在我旁边用普通聊天输入“爱莎指引”。");
-            }
+            // GB-81: obsolete NPC-missing / duel-chat hints disabled.
 			break;
 		case 745:
             await PrecheckTownAreaAsync(stream,s,body);

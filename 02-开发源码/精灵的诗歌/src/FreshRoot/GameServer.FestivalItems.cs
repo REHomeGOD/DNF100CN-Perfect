@@ -1,4 +1,4 @@
-#nullable enable
+﻿#nullable enable
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -24,7 +24,7 @@ public sealed partial class CharStore
     private static bool MayShopProduct(uint item) => FestivalTradeGoods.Prices.ContainsKey(item) || item is
         490026240 or 490026249 or 490026233 or 490026239 or 490026253 or 490026250 or 490026251 or 490026252
         or 490026302 or 490026291 or 490026294 or 490026295 or 490026296 or 490026293 or 490026292 or 490026300 or 490026301
-        or 490026352 or 490026420 or 490026540;
+        or 490026352 or 490026420 or 490025596;
 
     // Select the account amount first. Only the remaining price may come
     // from unlocked old bag stacks. Both sources share the sale's receipt.

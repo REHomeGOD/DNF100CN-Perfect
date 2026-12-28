@@ -1,4 +1,4 @@
-#if CN100_SHORTCUTS
+﻿#if CN100_SHORTCUTS
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -88,7 +88,7 @@ public sealed partial class CharStore
 public sealed partial class GameServer
 {
     private bool CompanionSolo(GameSession s) =>
-        s.IsLoopback && CurrentPlayer(s) && !_store.PostgresUp && _online.Count==1 &&
+        CurrentPlayer(s) &&
         s.PartyId==0 && s.SpecialRunKind==0 && s.SpecialRunPartyId==0 && s.SpecialRunMembers==0 &&
         s.Anton==null && !s.RaidWaiting && s.LoadedEliteParty==null &&
         s.EmpireFight==null && s.EmpireReady==null && s.SoulTournament==null &&
