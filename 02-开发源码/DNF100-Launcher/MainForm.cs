@@ -342,6 +342,7 @@ internal sealed class MainForm : Form
 
         Status("登入成功，正在啟動遊戲…");
         await Task.Run(() => ClientCleaner.Clean(clientDir));
+        await Task.Run(() => CareerCaptions.Start(clientDir));
         try
         {
             var p = Process.Start(BuildStartInfo(game, clientDir, Endpoint.Host, Endpoint.ChannelPort, account));
