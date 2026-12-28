@@ -65,8 +65,7 @@ public sealed partial class CharStore
     }
 
 
-    // C593 with two bag items is the player's own enchant service. Only
-    // base-stage cards are represented by this inventory format.
+    // C593 使用玩家选定的那一格。升级卡把本格的附魔等级转给目标装备。
     internal (CharRow? Row,uint Card,bool Applied) EnchantBagEquipment(CharRow row,int recipe,ushort a,ushort b)
     {
         if (a==b || ExpertJobs.Current(row)!=1 ||
@@ -101,7 +100,12 @@ public sealed partial class CharStore
         int part=EquipmentMetadata.WornSlot(target.ItemId);
         if (part is <11 or >23 || (rule.Slots & (1<<part))==0 || !WeaponCraftCN.AllowEnchant(target.ItemId)) return default;
         if (!EnchantCards.AllowedRarity(card.ItemId,target.ItemId)) return default;
-        var previous=GetCraftState(row).GetValueOrDefault(target.Slot)??new CraftState(target.ItemId);
+        var marks=GetCraftState(row);
+        byte cardStage=0;
+        if (marks.ContainsKey(card.Slot) &&
+            (!MonsterCardsCN.Cards.TryGetValue(card.ItemId,out var cardRule) ||
+             !CardStateValid(marks,card.Slot,card.ItemId,card.Count,cardRule,out cardStage))) return default;
+        var previous=marks.GetValueOrDefault(target.Slot)??new CraftState(target.ItemId);
         if (previous.Item!=target.ItemId || previous.EnchantCard!=0 || previous.EnchantStage!=0 || previous.TitleEnchant!=0 ||
             previous.Type>=128 || previous.GrowthUntil!=0) return default;
         int gold=GetGold(row);
@@ -127,10 +131,10 @@ public sealed partial class CharStore
         if (records[key] is JsonObject gear)
         {
             gear[nameof(CraftState.EnchantCard)]=(uint)card.ItemId;
-            gear[nameof(CraftState.EnchantStage)]=0;
+            gear[nameof(CraftState.EnchantStage)]=cardStage;
         }
         else records[key]=System.Text.Json.JsonSerializer.SerializeToNode(
-            previous with { EnchantCard=(uint)card.ItemId, EnchantStage=0 });
+            previous with { EnchantCard=(uint)card.ItemId, EnchantStage=cardStage });
         var exp=EnchantCards.Experience[rank-1];
         // 11009 asks for a successful enchant, with no card or part restriction.
         ExpertJobs.Progress(root,row,Random.Shared.Next(exp.From,exp.To+1),true);
@@ -139,7 +143,7 @@ public sealed partial class CharStore
         var planned=row with {StateJson=state};
         var changed=GetCraftState(planned).GetValueOrDefault(target.Slot);
         if (changed==null || changed.Item!=target.ItemId || changed.EnchantCard!=card.ItemId ||
-            changed.Upgrade!=previous.Upgrade || changed.Forge!=previous.Forge) return default;
+            changed.EnchantStage!=cardStage || changed.Upgrade!=previous.Upgrade || changed.Forge!=previous.Forge) return default;
         var saved=CommitCharacterState(row,state);
         return saved==null ? default : (saved,(uint)card.ItemId,true);
     }

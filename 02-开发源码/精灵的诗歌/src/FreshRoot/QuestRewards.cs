@@ -27,8 +27,9 @@ public static class QuestRewards
         foreach (var (id,level) in new[] { ("2603",47), ("2610",50), ("2613",57) })
             data.Quests.TryAdd(id,new(level,(uint)(data.ExpTable[level-1]*1030/1000),30,0,1,-1,[],[]));
         var joannExp=(uint)(data.ExpTable[39]*1010/1000);
-        data.Quests.TryAdd("11001",new(40,joannExp,10,1,0,0,[[10001558,1,-1,-1]],[]));
-        data.Quests.TryAdd("11002",new(40,joannExp,10,1,0,0,[[10000912,1,-1,-1]],[]));
+        // 两份乔安主线原文只有物品，没有 13613 的 0 0 金币行。零会另查等级金币表。
+        data.Quests.TryAdd("11001",new(40,joannExp,10,1,0,-1,[[10001558,1,-1,-1]],[]));
+        data.Quests.TryAdd("11002",new(40,joannExp,10,1,0,-1,[[10000912,1,-1,-1]],[]));
         return data;
     });
 

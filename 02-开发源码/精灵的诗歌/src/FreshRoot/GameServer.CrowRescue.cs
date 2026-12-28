@@ -32,12 +32,12 @@ public sealed partial class GameServer
 
     private async Task CompleteCrowRescueAsync(GameSession s)
     {
-        // rescueapctrigger/Action/checkclear.act excludes exactly 109012126.
-        // The CUSTOM 1 action follows the last real enemy, not a GET OUT report.
+        // A rescue needs its own controller. The invasion anchor exits through getout.act.
+        // Wait for real enemies, including any visitor, before releasing the APC.
         if(s.BlackCrow is not {} run || !AtCrowBattle(s,run) ||
            !s.KilledByMap.TryGetValue(s.MapId,out var killed))return;
         var enemies=RoomMonstersFor(s);
-        if(!enemies.Any(m=>run.IsRescueTrigger(m.Item2)) ||
+        if(!enemies.Any(m=>run.IsRescueApc(m.Item2)) ||
             enemies.Any(m=>!run.IsRescueTrigger(m.Item2) && !killed.Contains(m.Item1)))return;
         var members=CrowMembers(s,run);
         if(members.Length!=s.SpecialRunMembers || !members.Contains(s) ||

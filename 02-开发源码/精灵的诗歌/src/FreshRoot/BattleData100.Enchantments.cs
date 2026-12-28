@@ -10,6 +10,8 @@ internal static partial class BattleData100
     // Source rows and flags: FIX-0026/单人收官-1226/E/附魔/附魔伤害对照依据.tsv.
     private static void ApplyNativeEnchantments(Dictionary<long,Rule> cards)
     {
+        // 490012297 的原卡只有首级四属强各 12，仅用于原版附魔核对。
+        cards[Key(490012298,0)] = new Rule(0,[0,0,0,0,0,0,0,0,0,0,12,12,12,12,0,0,0,0,0,0,0,0,0,0,0,0,0],[]);
         cards[Key(3727,0)] = new Rule(4,[0,0,0,0,12,12,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[]);
         cards[Key(3728,0)] = new Rule(4,[0,0,0,0,0,0,12,12,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[]);
         cards[Key(10006480,0)] =

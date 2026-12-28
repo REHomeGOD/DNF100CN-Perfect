@@ -179,8 +179,13 @@ public sealed partial class GameServer
 
     private async Task DefeatGatheringAsync(Stream stream,GameSession s,byte[] body)
     {
+        // 9608 的开场没有敌人。C45 按本路线坐标下发 N29，C37 确认后才认这一格。
+        // 和帝国竞技场相同，排除物件和无归属退场，来源号不限定为登录角色号。
         if (s.Gathering is not {} run || !CurrentPlayer(s) || !run.Active(s) || s.SettlementPublished ||
-            body.Length<4 || QuestObjects.IsObjectReport(body)) return;
+            s.Room==0 || s.PendingRoom!=null ||
+            !s.LoadedRooms.TryGetValue(((byte)s.Room,0),out uint loaded) || loaded!=s.MapId ||
+            !AwakeningTrial.DeathFrame(body) || !CombatDeathFrame.ActorFlag(body) ||
+            CombatDeathFrame.UnownedExit(body)) return;
         uint id=BitConverter.ToUInt32(body,0);
         if (id>ushort.MaxValue || !TryGetRoomMonsterFor(s,(ushort)id,out uint code,out _,out _) ||
             code is <109008152 or >109008159) return;

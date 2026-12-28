@@ -81,13 +81,19 @@ public sealed partial class GameServer
         // The wood jar's free draw and paid draw have exactly the same C680 body.
         // A second callback can arrive after the server has sent the new N2134.
         var clock=CurrentPlayer(s) && s.Selected is {} owner ? Clock03(s,owner.Id) : null;
+        // 新窗口可能已从免费切换为付费，旧请求不能消耗新一笔金币。
+        if (clock!=null && GoodsReplay(s,clock.Character,680,body))
+        {
+            await SendBladeSongReplyAsync(stream,s,680,false,eventId:615);
+            await PublishJarsAsync(stream,s);
+            return;
+        }
         if (clock?.LastDanjinDraw is {} last && last.Slot==slot &&
             s.JarsShown is {} page && page.Character==clock.Character && page.Day==last.Day &&
             Environment.TickCount64-last.Tick<1500)
         {
             await SendBladeSongReplyAsync(stream,s,680,false,eventId:615);
             await PublishJarsAsync(stream,s);
-            await ActivityTextAsync(stream,s,"土罐商店 · 刚才的开罐已完成，本次未再扣币。需要再开时请稍后点击。");
             return;
         }
         JarDraw? outcome=null;
@@ -103,6 +109,7 @@ public sealed partial class GameServer
         }
         else
         {
+            if (clock!=null) GoodsReplay(s,clock.Character,680,body,true);
             if (clock!=null && s.JarsShown is {} drawn && drawn.Character==clock.Character)
                 clock.LastDanjinDraw=(slot,drawn.Day,Environment.TickCount64);
             await SendAsync(stream,s,1,680,JarReply(1,slot,checked((int)outcome.Picked.Item),

@@ -10,9 +10,10 @@ namespace FreshRoot;
 internal static class LevelCapsuleCN
 {
     internal sealed record Rule(int Min,int Max,int Target);
-    // [levelUpByTable] from the eight 100CN "宇尤的黄金成长胶囊" scripts.
+    // [levelUpByTable] from the silver and eight golden 100CN capsules.
     // Need-material and daily-purchase rows are shop costs, never costs of consumption.
     internal static Rule? RuleFor(long item) => item switch {
+        490704508 => new(1,17,85),
         490704541 => new(85,94,95),
         490707237 or 490709666 => new(1,20,95),
         490705505 or 490705633 or 490710140 or 490710655 or 490711253 => new(1,85,95),

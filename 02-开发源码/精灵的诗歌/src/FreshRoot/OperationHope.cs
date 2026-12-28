@@ -9,6 +9,67 @@ namespace FreshRoot;
 
 internal static partial class OperationHope
 {
+    // OP_Hope uses NPC slots for room controls. Keep all slots in N29, including
+    // the two G_Z/hidden controls and the four quest counters that leave by ACT.
+    private static bool Controller(int code) =>
+        code is 107002930 or 107002931 or 109006519 or 109006520 or 109006521 or 109006522;
+
+    internal static bool IsController(GameSession s,uint actor) =>
+        s.DungeonId==CharStore.HopeDungeon && Cells.TryGetValue(s.MapId,out var room) &&
+        actor>=402 && actor-402<room.Monsters.Length && Controller(room.Monsters[(int)actor-402]);
+
+    private static bool ArmsCounter(uint marker,int code) => marker switch
+    {
+        109006519 => code is 107001273 or 107001274,
+        109006520 => code is 107005222 or 107005217,
+        109006521 => code is 107005218 or 107005220 or 107005221,
+        109006522 => code is 107002893 or 107002894,
+        _ => false
+    };
+
+    private static bool HoldsCounter(uint marker,int code) => marker switch
+    {
+        109006519 => code is 107002899 or 107002897 or 107001273 or 107001274,
+        109006520 => code is 107005225 or 107005226 or 107002903 or 107005222 or 107005217,
+        109006521 => code is 107005227 or 107005228 or 107005229 or 107005218 or 107005220 or 107005221,
+        109006522 => code is 107002893 or 107002894,
+        _ => false
+    };
+
+    // QuestClearCheck ACT first sees a required enemy and waits for the
+    // specified wave to die. Its own GET OUT can be absent or arrive early.
+    internal static bool MissionWaveDefeated(GameSession s,uint actor,out uint mission,out uint marker)
+    {
+        mission=marker=0;
+        if(s.DungeonId!=CharStore.HopeDungeon || s.Hope?.Active(s)!=true ||
+           !Cells.TryGetValue(s.MapId,out var room) || !s.AcceptedQuests.Contains(room.Mission))
+            return false;
+
+        mission=room.Mission;
+        marker=mission switch
+        {
+            6171 => 109006519u,
+            6172 => 109006520u,
+            6175 => 109006521u,
+            6176 => 109006522u,
+            _ => 0u
+        };
+        if(marker==0 || !room.Monsters.Contains((int)marker) || actor<402 || actor-402>=room.Monsters.Length ||
+           !HoldsCounter(marker,room.Monsters[(int)actor-402])) return false;
+
+        s.KilledByMap.TryGetValue(s.MapId,out var dead);
+        bool armed=false;
+        for(int i=0;i<room.Monsters.Length;i++)
+        {
+            int code=room.Monsters[i];
+            if(!HoldsCounter(marker,code)) continue;
+            uint other=(uint)(402+i);
+            if(other!=actor && dead?.Contains(other)!=true) return false;
+            armed|=ArmsCounter(marker,code);
+        }
+        return armed;
+    }
+
     internal sealed class Run
     {
         internal readonly int Owner;
@@ -39,9 +100,13 @@ internal static partial class OperationHope
             return b.Paid && a.Area==b.Area && Math.Abs(a.X-b.X)+Math.Abs(a.Y-b.Y)==1;
         }
 
-        private static bool Cleared(GameSession s,uint map) =>
-            s.KilledByMap.TryGetValue(map,out var dead) &&
-            Packets.ClearedEnemyCount(map,dead)==Cells[map].Monsters.Length;
+        private static bool Cleared(GameSession s,uint map)
+        {
+            if(!Cells.TryGetValue(map,out var room) || !s.KilledByMap.TryGetValue(map,out var dead)) return false;
+            for(int i=0;i<room.Monsters.Length;i++)
+                if(!Controller(room.Monsters[i]) && !dead.Contains((uint)(402+i))) return false;
+            return true;
+        }
 
         internal CharRow? Advance(CharStore store,GameSession s,SirocoQuestChain.Room target,DateTimeOffset now)
         {

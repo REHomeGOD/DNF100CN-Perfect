@@ -173,9 +173,6 @@ public sealed partial class GameServer
             if(where!=null)lines.Add($"{PassGrantName(id)} ×{group.Sum(r=>r.Count)} 已存入{where}");
         }
         foreach(string line in lines)await ActivityTextAsync(stream,s,$"{origin} · {line}。");
-        if(lines.Count>0)
-            await ActivityTextAsync(stream,s,lines.Count==1 ? $"{origin} · {lines[0]}。"
-                : $"{origin} · {lines.Count} 项余额或专栏奖励已到账，明细见消息栏。",true);
     }
 
     private async Task MailFailuresAsync(Stream stream,GameSession s,int taken,int stale,

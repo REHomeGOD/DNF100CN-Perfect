@@ -28,25 +28,30 @@ public sealed partial class GameServer
         var held=CharStore.GetInventory(row).Where(i=>i.Slot==slot).ToArray();
         if (held.Length!=1 || held[0].Count<=0 || !CharStore.AllowedBagPosition(row,held[0].ItemId,slot) ||
             CharStore.LockedInBag(row,slot)) return;
-        var (id,name)=held[0].ItemId switch
-        {
-            10313644 => (50002,"迈向更高处II"),
-            10313645 => (50003,"神之境界"),
-            10314806 => (50004,"无尽的挑战"),
-            10315160 => (50005,"圣殿之主"),
-            10319282 => (50006,"偶然的相遇"),
-            10315778 => (20026,"冥域时空的象征"),
-            10320167 => (20028,"窥神者"),
-            _ => (0,"")
-        };
-        if (id==0 || !SkinUnlocks.Allowed(row,0,id)) return;
+        var (type,id,count,room)=ChallengeFrames.Listed(held[0].ItemId);
+        if (id<=0 || count<=0 || !Enumerable.Range(id,count).All(x=>SkinUnlocks.Allowed(row,type,x)))return;
         if (id==20026 && s.Town==38 && s.Area==1)
         {
             await ActivityFeedbackAsync(stream,s,"「冥域时空的象征」限城镇使用，请离开赛丽亚房间。道具已保留。");
             return;
         }
-        string tab=SkinUnlocks.RequestFrame(id) ? "组队申请边框" : "队伍边框";
-        await PublishSkinsAsync(stream,s,0);
+        if (!room && s.Town==38 && s.Area==1)return;
+        string tab=type switch
+        {
+            1=>"觉醒插图",2=>"伤害字体",3=>"表情",
+            _=>SkinUnlocks.RequestFrame(id) ? "组队申请边框" : "队伍边框"
+        };
+        string name=held[0].ItemId switch
+        {
+            10313644=>"迈向更高处II",10313645=>"神之境界",10314806=>"无尽的挑战",
+            10315160=>"圣殿之主",10319282=>"偶然的相遇",10315778=>"冥域时空的象征",
+            10320167=>"窥神者",10316307=>"幻影的痕迹",490018228=>"希洛克（困难）",
+            490020090=>"无形之希洛克",490021197=>"黑色混沌的伤痕",490021214=>"浸染黑色的混沌",
+            490020866=>"像素勇士",490010306=>"命运选择题",490010822=>"黄金福猪",
+            490020252=>"纳米绘画艺术",490710131=>"骑士精神",490710132=>"骑士品格",
+            490710193=>"最初的梦想",_=>tab
+        };
+        await PublishSkinsAsync(stream,s,type);
         await ActivityFeedbackAsync(stream,s,$"「{name}」已可用，请在皮肤仓库的{tab}中选择。道具已保留。");
     }
 

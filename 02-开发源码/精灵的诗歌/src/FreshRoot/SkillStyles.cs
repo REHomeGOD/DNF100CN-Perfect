@@ -117,8 +117,10 @@ public sealed partial class CharStore
         if (ownedSlot is ushort slot)
         {
             // The earlier ordinary purchase path could put item 821 in the bag.
+            var started=DateTimeOffset.UtcNow;
+            if (!AllowedBagPosition(row,821,slot)) return null;
             var removed=PrepareBagRemoval(row,[(0u,slot,821L,1L)],out var inventory);
-            if (removed==null || WriteReceivedItems(row,removed.ToJsonString(),inventory) is not {} text) return null;
+            if (removed==null || WriteDebitedInventory(row,removed,inventory,started) is not {} text) return null;
             root=JsonNode.Parse(text)!.AsObject();
         }
         else

@@ -78,8 +78,6 @@ public sealed partial class GameServer
         var state=await EnsureAuctionStateAsync();
         byte[] data=new byte[37];
         string? hint=null;
-        var clock=Clock03(s,row.Id);
-        int shownDay=-1;
         await _auctionLock.WaitAsync();
         try
         {
@@ -97,27 +95,14 @@ public sealed partial class GameServer
             Set(4,p.Proper);
             Set(6,p.Proper>=2 && old.FlowerDay<day && count<FestivalRules.Flowers.Length ? 1:0);
             Set(7,old.FlowerDay==day?p.LastStart:count);
-            shownDay=day;
-            bool first=clock.FlowerDay!=day;
-            if (count<FestivalRules.Flowers.Length && old.FlowerDay<day)
-            {
-                if (p.Proper>=2 && (first || beforeClear!=null && p.Entry!=beforeClear.Flower03.Entry))
-                    hint="今天已通关 2 次。请用想收奖励的角色回城打开花篮，已打开时请关掉再开。签到成功后奖励会寄到该角色邮箱。累计奖励请另点领取。";
-                else if (first && row.Level>=17 && p.Proper<2)
-                    hint=$"今天还需通关 {2-p.Proper} 次推荐地下城。"+(VisibleTogether(2208)?"":SoloActivityHint(row.Level));
-            }
-            if (first)
-            {
-                if (old.FlowerDay==day && p.DailyRecipient>0 && p.DailyRecipient!=row.Id)
-                    hint+=$"今天的签到奖励已寄至{OnlineMailbox(s,p.DailyRecipient)}。";
-                string due=string.Join("、",FestivalRules.Bouquets.Where((_,i)=>p.Available(i,count)).Select(g=>g.Threshold));
-                if (due.Length>0) hint+=$"第 {due} 格累计奖励可另领。";
-            }
+            // 只在本次通关刚达到条件时解释需要重新打开窗口，进城或重登只同步原活动面板。
+            if (beforeClear!=null && count<FestivalRules.Flowers.Length && old.FlowerDay<day &&
+                p.Proper>=2 && beforeClear.Flower03.At(day,count).Proper<2 && p.Entry!=beforeClear.Flower03.Entry)
+                hint="请用想收奖励的角色回城打开花篮，已打开时请关掉再开。";
         }
         finally { _auctionLock.Release(); }
         if (!CurrentPlayer(s) || s.Selected?.Id!=row.Id || !VisibleTogether(2370)) return;
         await SendAsync(stream,s,0,1198,data,"flower-progress1198");
-        clock.FlowerDay=shownDay;
         if (hint!=null) await ActivityTextAsync(stream,s,"赛丽亚的瑰丽花篮 · "+hint);
     }
 
@@ -155,7 +140,7 @@ public sealed partial class GameServer
                 reason=begin>=FestivalRules.Flowers.Length ? "已集齐 32 格，请查看未领的累积奖励。" :
                     old.FlowerDay==day ? $"今天已签到，奖励已寄至{OnlineMailbox(s,p.DailyRecipient)}。" :
                     row.Level<17 ? "请用 17 级以上的角色通关推荐地下城。" :
-                    $"今天还需通关 {2-p.Proper} 次推荐地下城。";
+                    $"今天还需通关 {2-p.Proper} 次推荐地下城。"+SoloActivityHint(row.Level);
                 return null;
             }
             bool weekend=DateOnly.FromDayNumber(day).DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;

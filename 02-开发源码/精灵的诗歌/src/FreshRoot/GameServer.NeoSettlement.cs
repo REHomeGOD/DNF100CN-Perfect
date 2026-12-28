@@ -7,7 +7,7 @@ namespace FreshRoot;
 
 public sealed partial class GameServer
 {
-    private async Task<bool> FinishNeoAsync(Stream stream,GameSession s)
+    private async Task<bool> FinishNeoAsync(Stream? stream,GameSession s)
     {
         if (!NeoUnlocked(s) || s.Selected is not {} row || s.Neo is not {} run || !s.SettlementStarted ||
             !run.Won(s)) return false;
@@ -55,6 +55,7 @@ public sealed partial class GameServer
         }
         finally { _auctionLock.Release(); }
 
+        if (stream==null) return true; // 离线只提交原凭据，不再发通知。
         if (mailed) await AlarmMailboxAsync(row.Id);
         if (s.Selected?.Id==row.Id && CurrentPlayer(s))
         {

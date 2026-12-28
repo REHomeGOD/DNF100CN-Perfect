@@ -22,13 +22,18 @@ internal static partial class PetArtifacts
     // position for a color, and no automatic destination for a first equip.
     internal static bool Wire(int slot) => slot is >=27 and <=29;
     internal static bool Worn(int slot) => Wire(slot-1000);
+    // A pet or its species can change while its artifacts stay in the same slots.
+    // Recheck 10006750..61 and the other restricted pieces on every read.
+    internal static Rule? ActiveRule(CharRow? row,PetItem? pet,PetItem item,HashSet<Color> seen) =>
+        row!=null && Worn(item.Slot) && Items.TryGetValue(item.Item,out var rule) &&
+        rule.Allows(row,pet) && seen.Add(rule.Group) ? rule : null;
+
     internal static IEnumerable<Rule> Active(CharRow row,IReadOnlyList<PetItem> pets)
     {
         var pet=pets.SingleOrDefault(p=>p.Slot==1000);
         var seen=new HashSet<Color>();
-        foreach (var item in pets.Where(p=>Worn(p.Slot)))
-            if (Items.TryGetValue(item.Item,out var rule) && rule.Allows(row,pet) && seen.Add(rule.Group))
-                yield return rule;
+        foreach (var item in pets.Where(p=>Worn(p.Slot)).OrderBy(p=>p.Slot))
+            if (ActiveRule(row,pet,item,seen) is {} rule) yield return rule;
     }
 }
 

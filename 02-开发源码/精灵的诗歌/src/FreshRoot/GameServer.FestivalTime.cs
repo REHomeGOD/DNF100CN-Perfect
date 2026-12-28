@@ -73,7 +73,7 @@ public sealed partial class GameServer
         }
         long from=Math.Max(prior.At,next.At-(tick-prior.Tick));
         var state=await EnsureAuctionStateAsync();
-        int[] delivered=[];
+        bool delivered=false;
         await _auctionLock.WaitAsync();
         try
         {
@@ -112,20 +112,11 @@ public sealed partial class GameServer
                     int goal=DanjinJourneyTable.Tasks[6].Goals[taken[6]];
                     if (JourneyValue(old,6)<goal && JourneyValue(updated,6)>=goal) MarkJourneyChange(s,row.Id);
                 }
-                if (sent)
-                    delivered=change.Added.Mails.Where(m=>m.ToCharId==row.Id).SelectMany(m=>m.Items)
-                        .Select(i=>Array.IndexOf(OnlineWelfare03.Boxes,(int)i.ItemId)).Where(n=>n>=0).ToArray();
+                delivered=sent;
                 break;
             }
         }
         finally { _auctionLock.Release(); }
-        if (delivered.Length!=0)
-        {
-            await AlarmMailboxAsync(row.Id);
-            if (s.Stream is {} stream && CurrentPlayer(s) && s.Selected?.Id==row.Id)
-                foreach (int n in delivered)
-                    await ActivityFeedbackAsync(stream,s,
-                        $"水果补给 · 在线 {(n+1)*OnlineWelfare03.Seconds/60} 分钟，{OnlineWelfare03.Names[n]} ×1 已寄至「{row.Name}」邮箱");
-        }
+        if (delivered) await AlarmMailboxAsync(row.Id);
     }
 }

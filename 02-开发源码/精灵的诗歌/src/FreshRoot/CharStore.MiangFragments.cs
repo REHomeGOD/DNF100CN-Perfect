@@ -13,6 +13,7 @@ public sealed partial class CharStore
     private static bool MoveLegacyFragments(CharRow row,ref AdventureAccount account,out string state)
     {
         state=row.StateJson;
+        var started=DateTimeOffset.UtcNow;
         var lines=new List<(uint Reason,int Slot,long TemplateId,long Count)>();
         var wallet=account.Materials;
         foreach(var p in GetInventory(row))
@@ -25,7 +26,10 @@ public sealed partial class CharStore
         }
         if(lines.Count==0)return true;
         if(PrepareBagRemoval(row,lines,out var remaining) is not {} root)return false;
-        state=WithInventory(root.ToJsonString(),remaining);
+        if(WriteDebitedInventory(row,root,remaining,started) is not {} debited ||
+           !GetInventory(row with {StateJson=debited}).OrderBy(i=>i.Slot).SequenceEqual(remaining.OrderBy(i=>i.Slot)))
+            return false;
+        state=debited;
         account=account with {Materials=wallet};
         return true;
     }

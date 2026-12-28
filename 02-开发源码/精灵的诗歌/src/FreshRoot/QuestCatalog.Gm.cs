@@ -69,7 +69,8 @@ public static partial class QuestCatalog
             // 称号簿依赖实绩和领取记录。按等级只标完成会使尚未领取的称号永久失去入口。
             if(q.Grade=="`[title]`")return "称号簿保留实绩与领奖";
             if(row.Level<q.Min||!active.Contains(id)&&row.Level>q.Max)return "不在等级范围";
-            if(Sanctuary.Quest(id)||q.Event==2646||q.Event!=0&&!events.Contains(q.Event)||q.EventOnly&&!active.Contains(id))return "活动未开放或未接取";
+            if(Sanctuary.Quest(id)||q.Event==Sanctuary.Event)return "圣域任务保留实绩与巴恩交付";
+            if(q.Event!=0&&!events.Contains(q.Event)||q.EventOnly&&!active.Contains(id))return "活动未开放或未接取";
             if(q.Grade is "\x60[invisible]\x60" or "\x60[system]\x60")return "系统标记";
             // 本版 6423 的 [reward type] 为 [awakening type] 3，正常交付用
             // AwakeningDialogue。未勾选时必须保留 12313 的卷轴和完整四步任务。

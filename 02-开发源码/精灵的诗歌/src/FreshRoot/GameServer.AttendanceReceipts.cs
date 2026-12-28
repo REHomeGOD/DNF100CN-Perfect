@@ -51,7 +51,6 @@ public sealed partial class GameServer
         {
             foreach (var group in grant.Rewards.Where(r=>r.Kind=="premium").GroupBy(r=>r.Item))
                 await ActivityTextAsync(stream,s,$"{origin} · {AttendanceNamesCN.Name(group.Key)} ×{group.Sum(r=>r.Count)} 已记入账号契约。");
-            await ActivityTextAsync(stream,s,$"王者契约礼包 · 四项账号契约各增加 {7L*grant.OpenCount} 天，详情见消息栏。",true);
         }
         if (grant.Source==490026192)
         {
@@ -65,8 +64,6 @@ public sealed partial class GameServer
             var clothes=CharStore.GetAvatarInventory(saved).Where(a=>grant.NewAvatarSlots.Contains(a.Slot)).ToArray();
             foreach(var group in clothes.GroupBy(a=>a.ItemId))
                 await ActivityTextAsync(stream,s,$"{origin} · {AttendanceNamesCN.Name(group.Key)} ×{group.Count()} 已放入装扮栏。");
-            if(clothes.Length>0)
-                await ActivityTextAsync(stream,s,$"{origin} · {clothes.Length} 件土罐装扮已放入装扮栏，明细见消息栏。",true);
         }
         if (grant.Rewards.Any(r=>r.Kind=="growth-stone"))
         {

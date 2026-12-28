@@ -135,6 +135,14 @@ internal sealed partial record TownResume
         _ => false
     };
 
+    // 地图坐标传送共享城镇表的前置、排除和任选任务。成长通路只替代匹配街区的原任务。
+    private bool MissingMapQuest(Region rule,int stage,List<uint> done) =>
+        (rule.Quest!=0 && !done.Contains(rule.Quest) && !QuestCatalog.HasRoad(stage,Town,Area,rule.Quest)) ||
+        (Town==17 && done.Contains(6359u)) ||
+        (Town==60 && !done.Contains(6201u) && !done.Contains(6212u)) ||
+        (Town==80 && Area==3 && !done.Contains(12385u) && !done.Contains(12395u)) ||
+        (Town==92 && !done.Contains(12353u) && !done.Contains(12363u));
+
     internal TownResume? PublicAuraLanding(CharRow row,int stage,out string reason,uint npc,bool byPlayer)
     {
         reason="当前目的地不可用，请重新选择。";
@@ -149,16 +157,7 @@ internal sealed partial record TownResume
             reason=$"达到 {rule.Level} 级后才能传送到这里。";
             return null;
         }
-        var done=QuestCatalog.EffectiveCompleted(row);
-        // Quest flags for acceleration are temporary and area-specific.
-        // Saint Horn, Ashy Graveyard, Chest Town and Chantri also have negative
-        // or alternative requirements which a single quest field cannot express.
-        if((rule.Quest!=0 && !done.Contains(rule.Quest) &&
-            !QuestCatalog.HasRoad(stage,Town,Area,rule.Quest)) ||
-           (Town==17 && done.Contains(6359u)) ||
-           (Town==60 && !done.Contains(6201u) && !done.Contains(6212u)) ||
-           (Town==80 && Area==3 && !done.Contains(12385u) && !done.Contains(12395u)) ||
-           (Town==92 && !done.Contains(12353u) && !done.Contains(12363u)))
+        if(MissingMapQuest(rule,stage,QuestCatalog.EffectiveCompleted(row)))
         {
             reason="请先满足目的地的剧情和通行条件。";
             return null;

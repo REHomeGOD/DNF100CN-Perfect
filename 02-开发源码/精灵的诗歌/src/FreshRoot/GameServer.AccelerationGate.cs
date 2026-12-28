@@ -75,6 +75,27 @@ public static partial class QuestCatalog
             var gate=Travel[i];
             if (ById.Value.ContainsKey((uint)gate.Road)) continue;
             bytes[4+gate.Road]=(byte)(i<stage || gate.Mirror && bytes[4+gate.Original]==1 ? 1 : 0);
+
+            // 地图的 [world] 只保留一个 [quest] 条件。已有镜像且剧情相同的图标直接使用通行位。
+            // 其余显示位只传给地图。选图 4、5、42 的图标条件与街区任务不同，
+            // 必须用原图标任务或本角色的成长阶段，不能把图标资格反写成道路、剧情或奖励。
+            var (mapQuest,icon)=gate.Road switch
+            {
+                29103=>(3159,29132),
+                29105=>(3193,29133),
+                29107=>(3254,29134),
+                29109=>(3332,29135),
+                29111=>(3449,29136),
+                29112=>(3478,29137),
+                29115=>(3554,29138),
+                29119=>(3757,29139),
+                29131=>(3883,29140),
+                29124=>(6038,29141),
+                29128=>(12126,29142),
+                _=>(0,0)
+            };
+            if(icon!=0 && !ById.Value.ContainsKey((uint)icon))
+                bytes[4+icon]=(byte)(i<stage || bytes[4+mapQuest]==1 ? 1 : 0);
         }
     }
 }

@@ -13,6 +13,50 @@ internal static class Circulation
 {
     internal static bool Is(uint dungeon) => dungeon is >= 7146 and <= 7155 or 7322;
 
+    // C16 先扣本次入场疲劳，再从同一条目的 Mazes 选择实际路线。
+    // 只认本场选择的对象和 C37 已加载的房间，重进旧迷宫不能沿用上次战果。
+    private static bool Active(GameSession s, Layout route) =>
+        Is(s.DungeonId) && s.Authed && s.Selected is {} row && row.AccountId == s.Account &&
+        s.Phase == "Dungeon" && s.DungeonEnteredAt != default && s.SpecialRunKind == 0 &&
+        s.PendingRoom == null && s.SirocoChainQuest == 0 && route.Quest == 0 &&
+        route.Dungeon == s.DungeonId && EpicQuests.DungeonEntry(s.DungeonId) is {} rule &&
+        rule.Difficulty == s.DungeonDifficulty && rule.Mazes.Any(r => ReferenceEquals(r, route)) &&
+        (uint)s.Room < (uint)route.Rooms.Length && route.Rooms[s.Room] is {} here &&
+        here.Id == s.MapId && s.LoadedRooms.TryGetValue((here.X, here.Y), out uint map) && map == here.Id;
+
+    internal static bool AcceptDeath(GameSession s, uint actor, byte[] body)
+    {
+        if (s.ActiveDungeonRoute is not {} route || !Active(s, route) ||
+            !AwakeningTrial.DeathFrame(body) || !CombatDeathFrame.ActorFlag(body) ||
+            QuestObjects.IsObjectReport(body) || actor > ushort.MaxValue) return false;
+        // 物件与无归属的首领退场不算战胜。保留本人、召唤物、队友和持续伤害的正常回报。
+        if (!CombatDeathFrame.UnownedExit(body)) return true;
+        return !Packets.BaseRoomMonsters(s.MapId).Any(m => m.Item1 == actor &&
+            Packets.RoomBossPlacement(s.MapId, m.Item1, m.Item2, m.Item4));
+    }
+
+    internal static bool Won(GameSession s)
+    {
+        if (!s.SettlementStarted || s.SettlementPublished ||
+            s.ActiveDungeonRoute is not {} route || !Active(s, route) || route.Boss != s.MapId ||
+            !SirocoQuestChain.IsEndRoom(route, s.MapId)) return false;
+        // 47 条路线均为九间直行房。末房含 311157 的敌对 APC 和 311164 的双首领两种特例。
+        bool boss = false;
+        foreach (var room in route.Rooms)
+        {
+            if (!s.LoadedRooms.TryGetValue((room.X,room.Y), out uint map) || map != room.Id ||
+                !s.KilledByMap.TryGetValue(map, out var dead)) return false;
+            var actors = Packets.BaseRoomMonsters(map);
+            if (actors.Length == 0 || actors.Length != Packets.RoomMonsterCount(map)) return false;
+            foreach (var m in actors)
+            {
+                if (!dead.Contains(m.Item1)) return false;
+                if (map == route.Boss && Packets.RoomBossPlacement(map, m.Item1, m.Item2, m.Item4)) boss = true;
+            }
+        }
+        return boss;
+    }
+
     internal static bool CanMove(GameSession s, Layout route, SirocoQuestChain.Room target)
     {
         if (s.SettlementStarted || s.SpecialRunKind != 0 || route.Dungeon != s.DungeonId) return false;
@@ -102,7 +146,7 @@ public static partial class Packets
     private static void LoadCirculationRooms(Dictionary<uint, ExtendedRoom> rooms)
     {
         static ExtendedRoom Room(uint id, byte x, int start, int level,
-            int bossIndex, int bossLevelDelta, uint[] codes, uint enemyApc = 0)
+            int bossIndex, int bossLevelDelta, uint[] codes, uint enemyApc = 0, int secondBossIndex = -1)
         {
             int count = codes.Length + (enemyApc == 0 ? 0 : 1);
             var actors = new long[count][];
@@ -110,7 +154,7 @@ public static partial class Packets
             for (int i = 0; i < codes.Length; ++i)
             {
                 int actor = enemies[i] = start + i;
-                bool isBoss = i == bossIndex;
+                bool isBoss = i == bossIndex || i == secondBossIndex;
                 actors[i] = [actor, codes[i], isBoss ? level + bossLevelDelta : level, isBoss ? 3 : 0, 0, 255];
             }
             Dictionary<int,uint>? indexes = null;
@@ -286,7 +330,8 @@ public static partial class Packets
         rooms[311161] = Room(311161, 5, 691, 70, -1, 0, [61437, 61437, 61437, 61442, 61442, 61442, 61443, 61441]);
         rooms[311162] = Room(311162, 6, 699, 70, -1, 0, [61437, 61437, 61437, 61442, 61483, 61483, 61482, 61482]);
         rooms[311163] = Room(311163, 7, 707, 70, -1, 0, [61437, 61437, 61482, 61482, 61437, 61442, 56001]);
-        rooms[311164] = Room(311164, 8, 714, 70, 0, 0, [61458, 61442, 61442, 61442, 61442, 61804, 61441, 61441]);
+        // 7150 第六条路线的终房在原摆放 0、5 各有一位首领。仍须清完本房所有敌人。
+        rooms[311164] = Room(311164, 8, 714, 70, 0, 0, [61458, 61442, 61442, 61442, 61442, 61804, 61441, 61441], secondBossIndex: 5);
         rooms[311165] = Room(311165, 2, 722, 70, -1, 0, [61216, 61216, 61216, 61216, 61006, 61006, 61006, 61216]);
         rooms[311166] = Room(311166, 3, 730, 70, -1, 0, [61005, 61005, 61006, 61006, 61005, 61005, 61005, 61005]);
         rooms[311167] = Room(311167, 4, 738, 70, -1, 0, [61216, 61216, 61216, 61216, 61009, 61009, 61009, 61009]);

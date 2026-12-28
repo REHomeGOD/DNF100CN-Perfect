@@ -20,6 +20,7 @@ public sealed partial class CharStore
         public Dictionary<long,int>? WeeklyBags { get; init; }
         public string WeeklyBagWeek { get; init; } = "";
         public Dictionary<long,string>? MonthlyCashPurchases { get; init; }
+        public bool BoughtRareVoucher { get; init; }
         public bool BoughtPandaDiscount { get; init; }
         public long QuestHelperUntil { get; init; }
         public long SevenBuffsUntil { get; init; }
@@ -29,7 +30,7 @@ public sealed partial class CharStore
         public int StaminaUsed { get; init; }
         public long FastJarUntil { get; init; }
         internal DevilService Today(string day) => string.CompareOrdinal(Day,day)<0
-            ? this with { Day=day,Repairs=0,Jars=0,JarLimit=8,SevenBuffsUsed=0,StaminaUsed=0 } : this;
+            ? this with { Day=day,BoughtRareVoucher=false,Repairs=0,Jars=0,JarLimit=8,SevenBuffsUsed=0,StaminaUsed=0 } : this;
     }
     private sealed record ServiceEdit(DevilService Terms,string State);
 

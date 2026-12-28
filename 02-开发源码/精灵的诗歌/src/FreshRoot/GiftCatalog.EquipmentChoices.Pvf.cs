@@ -5,6 +5,11 @@ public static partial class GiftCatalog
 {
     internal static ChoiceRule EquipmentChoice(long source) => source switch
     {
+        // 整组、指定套装及单选共用逐格保存。领取后 30 天的装备在 ApplyNativeChoice 记录到期时间。
+        490013849 or >=490014071 and <=490014073 or >=490704551 and <=490704553 =>
+            ChoiceRule.NoDisassembly,
+        490704550 => ChoiceRule.NoDisassembly | ChoiceRule.Attributes,
+        490703923 => ChoiceRule.NoEpicExchange,
         490023478 or 490023637 or 490023667 or 490024385 or 490024892 or 490705251 or 490709782 =>
             ChoiceRule.NoEpicExchange,
         10314701 or 10314988 or 10314998 or 10314999 or 10315000 or 10315001 or 10315002 or 10315170 or

@@ -94,6 +94,14 @@ internal static partial class ExpertJobs
         BitConverter.GetBytes(job?["exp"]?.GetValue<int>() ?? 0).CopyTo(template, expert + 1);
     }
 
+    // enchanter.exj [rarity recipe]. The six N205 card indicators take
+    // rarity ids, not level numbers, recipe numbers or consecutive indices.
+    private static readonly (int Recipe, byte Rarity)[] CardGrades =
+    [
+        (10015129,0), (10015130,1), (10015131,2),
+        (10015132,3), (10015151,4), (10159564,6)
+    ];
+
     internal static byte[] Details(CharRow? row)
     {
         var job = State(row);
@@ -105,7 +113,19 @@ internal static partial class ExpertJobs
                 .Distinct().Order().ToArray() ?? [];
             body.Add(checked((byte)recipes.Length));
             foreach (var recipe in recipes) Wire.PutU32(body, (uint)recipe);
-            if (id == 1) body.Add(0); // extra card categories
+            if (id == 1)
+            {
+                // N205: a separate byte list after the ordinary recipe ids.
+                // 02D5A319 checks this list before the client can send C593.
+                int rank = job!["level"]?.GetValue<int>() ?? 0;
+                int count = body.Count;
+                body.Add(0);
+                foreach (var (recipe, rarity) in CardGrades)
+                    if (Array.BinarySearch(recipes, recipe) >= 0 &&
+                        EnchantCards.Formulas.TryGetValue(recipe, out var rule) && rank >= rule.Learn)
+                        body.Add(rarity);
+                body[count] = checked((byte)(body.Count - count - 1));
+            }
         }
         if (id is 1 or 3)
         {

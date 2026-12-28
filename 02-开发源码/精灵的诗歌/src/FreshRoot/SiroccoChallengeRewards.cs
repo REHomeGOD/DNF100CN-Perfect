@@ -109,9 +109,12 @@ public sealed partial class CharStore
             s.SettlementStarted || s.SettlementPublished || s.PlayerDead || s.DungeonEnteredAt==default ||
             s.SiroccoChallenge is not {} run || run.CharId!=row.Id || run.CurrentDungeon!=s.DungeonId ||
             run.Expired(now) || s.MapId is <100001902 or >100001931 ||
-            SiroccoChallengeDungeons.Find(s.DungeonId)?.Rooms.Any(r=>r.Id==s.MapId)!=true ||
-            actor is <402 or >417)return null;
-        var monster=Packets.BaseRoomMonsters(s.MapId).FirstOrDefault(m=>m.Item1==actor);
+            SiroccoChallengeDungeons.Find(s.DungeonId)?.Rooms.Any(r=>r.Id==s.MapId)!=true)return null;
+        // 原表每个房间从 402 顺排。换号后仍按本房原始下标生成相同的抽取和拾取凭据。
+        var placements=Packets.BaseRoomMonsters(s.MapId);
+        int index=Array.FindIndex(placements,m=>m.Item1==actor);
+        if(index is <0 or >=16)return null;
+        var monster=placements[index];
         if(monster.Item2==0 || monster.Item5==1 || monster.Item4 is not (0 or 3))return null;
         var json=NormalizeSiroccoChallengeState(row.StateJson,now,out var state);
         if(!state.Open || state.Cleared.Length>=9 ||
@@ -119,7 +122,7 @@ public sealed partial class CharStore
         var root=JsonNode.Parse(json)!.AsObject();
         if(root[ConquestDraws] is not null and not JsonObject)return null;
         var draws=(root[ConquestDraws]??=new JsonObject()).AsObject();
-        uint key=916000u+16u*(s.MapId-100001902u)+(uint)(actor-402);
+        uint key=916000u+16u*(s.MapId-100001902u)+(uint)index;
         string id=key.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var next=row;
         ConquestDraw? draw;

@@ -36,8 +36,10 @@ internal static class JewelWatcherTable
         };
         // 斯宾塞不属于两种追击目标。药水仅加本版指定种类的基础权重，
         // 宝戒加数另算。命中、未命中共用同一张票，不能分两次抽取。
-        if (potion is {Certain:true,Dungeon:CharStore.WatcherDungeon})
-            return ticket<GmPanelRates.Scale(1_000_000,GmPanelRates.Epic,1_000_000) ? 109013261u : 0;
+        // 本版 1337 指定单人裂缝必出普利昂。随机倍率只调下方的随机遭遇。
+        if (dungeon==CharStore.WatcherDungeon && potion is
+            {Certain:true,Dungeon:CharStore.WatcherDungeon,Item:490025772 or 490025854 or 490026086})
+            return 109013261u;
         // A single slot holds one enemy. Reserve the rare encounter first
         // when both multipliers together would exceed the shared pool.
         if (GmPanelRates.Epic!=100 || GmPanelRates.Mythic!=100)

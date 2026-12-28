@@ -31,8 +31,11 @@ public sealed partial class BlackCrowRun
     public static bool IsDailyDungeon(uint id) => id is DailyRuined or DailyLosChest or DailyFear or DailyDespair;
     // 讨伐扣30点。每日首房的1点也在同一笔入场写入，不能重复扣。
     public static bool IsChargedDungeon(uint id) => id is Weekly or Guide or Squad or Solo;
-    // RescueApcTrigger leaves the scene itself. The client may never report a death for it.
-    internal bool IsRescueTrigger(uint code) => code==109012126 && IsChargedDungeon(EntryDungeon);
+    // Only RescueApcTrigger selects and releases an APC.
+    internal bool IsRescueApc(uint code) => code==109012126 && IsChargedDungeon(EntryDungeon);
+    // Both non-targeted controllers use GET OUT. The optional invader is a separate actor.
+    internal bool IsRescueTrigger(uint code) =>
+        IsRescueApc(code) || (code==109012125 && EntryDungeon is (Weekly or Solo));
 
     // N537 DUNGEON_ENTER_COUNT_INFO (6B): U32 dungeonId + U8 dailyRemaining + U8 weeklyRemaining.
     // Client 0x03059760 recognizes 100000521 and broadcasts remaining counts to all 4 shared IDs

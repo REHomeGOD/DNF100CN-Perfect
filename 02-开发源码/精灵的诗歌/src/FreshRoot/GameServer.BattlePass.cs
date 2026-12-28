@@ -99,23 +99,6 @@ public sealed partial class GameServer
             if ((first || syncCommunity) && CurrentPlayer(s) && s.Phase=="Town" && BattlePassOpen() &&
                 st.Day==BattlePassDayNow() && st.CommunityCount is >=0 and <=20 && st.CommunityClaimed<=7)
                 await SendAsync(stream,s,0,1863,BattlePassCommunityBody(st),"battlepass-community1863");
-            if (first && CurrentPlayer(s) && s.Phase=="Town" && BattlePassOpen())
-            {
-                if (st.Daily.FirstOrDefault(m=>m.Id==14 && !m.Claimed && !m.Ready) is {} contribution)
-                    await ActivityTextAsync(stream,s,$"探险记 · 公会贡献度 {contribution.Count}/150，获得公会贡献可累计。未入会也可单人通关推荐地下城，每次计 10 点。");
-                if (st.Daily.Any(m=>m.Id==19 && !m.Claimed && !m.Ready))
-                    await ActivityTextAsync(stream,s,"探险记 · 进入公会大厅也可单人完成。解锁赫顿玛尔后，从城镇走进月光酒馆即可。");
-                if (!Activities.Enabled(NeoDimensionCN.Event))
-                {
-                    bool week=st.Weekly.Any(m=>m.Id==85 && !m.Claimed && !m.Ready) &&
-                        st.Weekly.Count(m=>m.Claimed)<BattlePassCatalog.Value.WeeklyClaimLimit;
-                    bool season=st.Seasonal.Any(m=>m.Id is 86 or 87 && !m.Claimed && !m.Ready);
-                    if (week || season)
-                        await ActivityTextAsync(stream,s,"探险记 · 魂·异界尚未开启。"+
-                            (week ? "每周任务可选其他项目。" : "")+
-                            (season ? "相关赛季任务需等该活动开启后通关。" : ""));
-                }
-            }
         }
     }
 
@@ -361,7 +344,13 @@ public sealed partial class GameServer
                     (category==1 ? "本周可选择其他每周任务。" : "该项需要通关魂·异界。"));
                 return;
             }
-            await RefuseMission($"尚未完成，当前进度 {row.Count}/{mission.Required}");
+            string hint=missionId switch
+            {
+                14 => "。获得公会贡献或单人通关推荐地下城都可累计，单人每次计 10 点。",
+                19 => "。可进入公会大厅，也可在解锁赫顿玛尔后从城镇走进月光酒馆。",
+                _ => ""
+            };
+            await RefuseMission($"尚未完成，当前进度 {row.Count}/{mission.Required}{hint}");
             return;
         }
         if (category == 1 && rows.Count(r => r.Claimed) >= BattlePassCatalog.Value.WeeklyClaimLimit)
@@ -588,11 +577,12 @@ public sealed partial class GameServer
         return st;
     }
 
-    private async Task BattlePassFactAsync(Stream stream, GameSession s, int type, int count, int param = -1)
+    private async Task<bool> BattlePassFactAsync(Stream stream, GameSession s, int type, int count, int param = -1)
     {
         var st=SaveBattlePassFact(s,type,count,param);
         if (st!=null && s.Phase=="Town" && s.Selected!=null)
             await SendBattlePassProjectionAsync(stream,s,st);
+        return st!=null;
     }
     private async Task<bool> HandleBattlePassContractAsync(Stream stream,GameSession s,byte[] body){
         if(body.Length!=19||BitConverter.ToUInt32(body,7)!=44)return false;

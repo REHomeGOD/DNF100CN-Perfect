@@ -37,6 +37,33 @@ internal static partial class TitleBeadsCN
         throw new System.IO.InvalidDataException("随机称号权重不完整。");
     }
 
+    // CN100 0366468D -> 00587660 -> 04DF6570. For a worn random
+    // title only the current job's available skill earns fame. The three
+    // specific skill entries replace the ordinary level entry.
+    internal static int Fame(CharRow row,uint packed)
+    {
+        int table=(int)(packed&65535), seq=(int)(packed>>16);
+        if (table%100-1!=row.Job || !SkillRanks.TryGetValue(table,out var ranks) ||
+            seq<=0 || seq>ranks.Length || ranks[seq-1]==0) return 0;
+        int rank=ranks[seq-1], skill=System.Math.Abs(rank);
+        byte grow=CharStore.GetGrowType(row);
+        int branch=grow&15, stage=System.Math.Max(1,grow>>4);
+        if (branch>5) return 0;
+        // 038F6F38 -> 03668880 builds the eligible skill list from growth
+        // caps, including awakening-only skills. A learned rank is only
+        // relevant to the Crusader's Holy Mace switch below.
+        if (AwakeningProfiles.Maximum(row.Job,branch,stage,skill) is not >0 &&
+            SkillBranches.Get(row.Job,skill,(byte)branch) is not { GrowMax0:>0 }) return 0;
+        if (row.Job==4 && branch==1)
+        {
+            bool mace=CharStore.GetSkills(row).TryGetValue(258,out var value) && value.Level>0;
+            if (mace ? skill is 21 or 25 or 45 : skill==258) return 0;
+        }
+        if ((row.Job,skill) is (4,84) or (14,33) or (3,343))
+            return rank>0 ? 240 : 370;
+        return rank>0 ? 107 : 130;
+    }
+
     // The CN client looks up [index] then sequence. Its title branch takes
     // precedence over a fixed card. Only project values known to this build.
     internal static bool Valid(long title,uint packed)

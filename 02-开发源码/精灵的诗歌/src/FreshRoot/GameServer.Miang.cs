@@ -244,8 +244,19 @@ public sealed partial class GameServer
         {
             if (s.MiangPlacedSlot >= 0 && (srcSlot == s.MiangPlacedSlot || dstSlot == s.MiangPlacedSlot))
                 return MoveFail("placed compass locked");
+            if (GoodsReplay(s, s.Selected.Id, 19, body)) return MoveFail("compass move replay");
+            bool checkSource = JadeInventory.IsCompass(sourceItem);
+            bool checkTarget = dstSlot != ushort.MaxValue && JadeInventory.IsCompass(targetItem);
+            if (checkSource || checkTarget)
+            {
+                var items = JadeInventory.ReadCompasses(s.Selected);
+                if (checkSource && !items.Any(i => i.Slot == srcSlot && i.ItemId == sourceItem) ||
+                    checkTarget && !items.Any(i => i.Slot == dstSlot && i.ItemId == targetItem))
+                    return MoveFail("compass move selection changed");
+            }
             var res = _store.MoveCompassItem(s.Selected, srcSlot, dstSlot);
             if (res.Row == null) return MoveFail("compass move rejected");
+            GoodsReplay(s, res.Row.Id, 19, body, true);
             ApplyTicketRow(s, res.Row);
             return new MoveOutcome(true, "", res.ItemId, 1, res.DstSlot, false, false, new());
         }
@@ -273,7 +284,8 @@ public sealed partial class GameServer
         }
         // 200618_miang NPCs exposing [disjoint item] and [open visible event] 2535.
         if (s.Phase!="Town" || npcId is not (400001114 or 400001139 or 400001144 or 400001146 or 400001147) ||
-            list != 47 || toolSlot != ushort.MaxValue || count < 1 || count > 56 || body.Length != 8 + 2 * count)
+            list != 47 || toolSlot != ushort.MaxValue || count < 1 || count > 56 || body.Length != 8 + 2 * count ||
+            GoodsReplay(s,s.Selected!.Id,26,body))
         {
             await SendAsync(stream, s, 1, 26, Packets.Fail(20), "miang-disjoint-badbody");
             return;
@@ -287,6 +299,7 @@ public sealed partial class GameServer
             await SendAsync(stream, s, 1, 26, Packets.Fail(20), "miang-disjoint-rejected");
             return;
         }
+        GoodsReplay(s,committed.Row.Id,26,body,true);
         ApplyTicketRow(s, committed.Row);
         var w = new List<byte> { 1, (byte)slots.Count };
         foreach (ushort slot in slots) Wire.PutU16(w, slot);
@@ -324,7 +337,14 @@ public sealed partial class GameServer
             await SendAsync(stream,s,1,op,error,"miang-invalid-size");
             return;
         }
+        // Keep the native structure prefix when comparing successful requests.
+        var request=body;
         if (body.Length!=size) body=body[13..];
+        if (op is 1783 or 1784 or 1822 or 1823 && GoodsReplay(s,s.Selected!.Id,op,request))
+        {
+            await SendAsync(stream,s,1,op,MiangItemResultAck(4,-1),"miang-item-replay");
+            return;
+        }
         // A preview never paid the entry fee. Removing it is allowed even after the GM closes the event.
         if (!Activities.Enabled(2535) && !(op==1782 && body[0]==1))
         {
@@ -379,7 +399,7 @@ public sealed partial class GameServer
                 }
                 if (action == 2) // Enter
                 {
-                    await EnterMiangDungeonAsync(stream, s, slot);
+                    await EnterMiangDungeonAsync(stream, s, slot, request);
                     return;
                 }
                 await SendAsync(stream, s, 1, 1782, Packets.Fail(19), "miang1782-badaction");
@@ -394,6 +414,7 @@ public sealed partial class GameServer
                 int matSlot = BitConverter.ToInt32(body, 17);
                 var res = _store.CommitMiangOddCompound(s.Selected!, mode, slotA, idA, slotB, idB, matSlot);
                 if (res.Row == null) { await SendAsync(stream, s, 1, 1783, MiangItemResultAck(res.ErrorCode, -1), "miang-compound-fail"); return; }
+                GoodsReplay(s,res.Row.Id,op,request,true);
                 ApplyTicketRow(s, res.Row);
                 await SendItemMain13Async(stream, s);
                 await SendJadesAsync(stream, s);
@@ -407,6 +428,7 @@ public sealed partial class GameServer
                 int slot = BitConverter.ToInt32(body, 0), id = BitConverter.ToInt32(body, 4), matSlot = BitConverter.ToInt32(body, 8);
                 var res = _store.CommitMiangOddSeal(s.Selected!, slot, id, matSlot);
                 if (res.Row == null) { await SendAsync(stream, s, 1, 1784, MiangItemResultAck(res.ErrorCode, -1), "miang-seal-fail"); return; }
+                GoodsReplay(s,res.Row.Id,op,request,true);
                 ApplyTicketRow(s, res.Row);
                 await SendItemMain13Async(stream, s);
                 await SendJadesAsync(stream, s);
@@ -427,6 +449,7 @@ public sealed partial class GameServer
                 }
                 var res = _store.CommitMiangCompassCompound(s.Selected!, sources);
                 if (res.Row == null) { await SendAsync(stream, s, 1, 1822, MiangItemResultAck(res.ErrorCode, -1), "miang-ccomp-fail"); return; }
+                GoodsReplay(s,res.Row.Id,op,request,true);
                 ApplyTicketRow(s, res.Row);
                 await SendCompassesAsync(stream, s);
                 await SendAsync(stream, s, 1, 1822, MiangItemResultAck(0, res.ResultSlot), "miang-ccomp-ok1822");
@@ -440,6 +463,7 @@ public sealed partial class GameServer
                 if (s.MiangPlacedSlot == cSlot) { await SendAsync(stream, s, 1, 1823, MiangItemResultAck(4, -1), "miang-cfuse-locked"); return; }
                 var res = _store.CommitMiangCompassFusion(s.Selected!, cSlot, cId, oSlot);
                 if (res.Row == null) { await SendAsync(stream, s, 1, 1823, MiangItemResultAck(res.ErrorCode, -1), "miang-cfuse-fail"); return; }
+                GoodsReplay(s,res.Row.Id,op,request,true);
                 ApplyTicketRow(s, res.Row);
                 await SendJadesAsync(stream, s);
                 await SendCompassesAsync(stream, s);
@@ -464,11 +488,11 @@ public sealed partial class GameServer
         }
     }
 
-    private async Task EnterMiangDungeonAsync(Stream stream, GameSession s, int slot)
+    private async Task EnterMiangDungeonAsync(Stream stream, GameSession s, int slot, byte[] request)
     {
         if (s.Phase!="Town" || s.Selected==null || s.Selected.Id!=s.MiangPlacedOwner ||
             s.MiangPreview is not {} preview || s.MiangPlacedSlot!=slot || preview.Slot!=slot ||
-            slot<0 || slot>99 || s.MiangRun!=null)
+            slot<0 || slot>99 || s.MiangRun!=null || GoodsReplay(s,s.Selected.Id,1782,request))
         {
             await SendAsync(stream, s, 1, 1782, MiangDungeonAck(4, 2, slot), "miang-enter-not-placed");
             return;
@@ -548,6 +572,7 @@ public sealed partial class GameServer
             return;
         }
 
+        GoodsReplay(s,committedRows[0].Id,1782,request,true);
         for (int i = 0; i < members.Length; i++)
         {
             var m = members[i];

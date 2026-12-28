@@ -97,11 +97,8 @@ public sealed partial class GameServer
         }
         finally { _auctionLock.Release(); }
         if (!CurrentPlayer(s) || s.Selected?.Id!=row.Id) return;
-        foreach (var group in mailed.GroupBy(x=>x.Id))
-        {
-            await AlarmMailboxAsync(group.Key);
-            await ActivityFeedbackAsync(stream,s,$"冥域时空 · 黑色魔物阻截参与礼盒 ×{group.Count()} 已寄到{group.First().Name}的邮箱");
-        }
+        foreach (int recipient in mailed.Select(x=>x.Id).Distinct())
+            await AlarmMailboxAsync(recipient);
         if (!DarkShip(s) || s.Selected?.Id!=row.Id) return;
         int next=DarkNextFloor(book,week,row.Id);
         if (next==0) return;

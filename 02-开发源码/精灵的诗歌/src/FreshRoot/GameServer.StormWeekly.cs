@@ -115,7 +115,7 @@ public sealed partial class GameServer
         _stormEntries.Add(s,new(before.Id,s.DungeonId,s.DungeonEnteredAt));
     }
 
-    private async Task FinishStormWeekAsync(Stream stream,GameSession s)
+    private async Task FinishStormWeekAsync(Stream? stream,GameSession s)
     {
         if (!_stormEntries.TryGetValue(s,out var entry)) return;
         _stormEntries.Remove(s);
@@ -128,12 +128,12 @@ public sealed partial class GameServer
         var saved=_store.SaveStormWeek(row,StormWeek());
         if (saved==null)
         {
-            await ActivityFeedbackAsync(stream,s,"航路周挑战 · 本次进度未能保存。请回城查询“航路进度”。");
+            if (stream!=null) await ActivityFeedbackAsync(stream,s,"航路周挑战 · 本次进度未能保存。请回城查询“航路进度”。");
             return;
         }
         if (saved==row) return;
         ApplyTicketRow(s,saved);
-        await ActivityFeedbackAsync(stream,s,"航路周挑战 · 本周 1/1。回城后在普通聊天输入“航路领奖”。");
+        if (stream!=null) await ActivityFeedbackAsync(stream,s,"航路周挑战 · 本周 1/1。回城后在普通聊天输入“航路领奖”。");
     }
 
     private string StormGuide(GameSession s,CharRow row)

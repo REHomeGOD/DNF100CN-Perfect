@@ -43,7 +43,7 @@ public sealed partial class GameServer
             var previous=FestivalDay(now)==saved.Day ? saved.Previous : null;
             await SyncMayProgress03Async(stream,s,now,0,previous);
             await PublishFlower03Async(stream,s,previous);
-            await PublishWeek03Async(stream,s,previous);
+            await PublishWeek03Async(stream,s);
             await PublishSky03Async(stream,s);
         }
         await PublishJewel03Async(stream,s);

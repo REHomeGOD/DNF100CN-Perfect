@@ -134,7 +134,10 @@ public sealed partial class CharStore
             ["credited"] = new JsonObject()
         };
         var boost=allowPursuit ? PlanWatcherCharge(root,run.Layout.Dungeon,now,activities) : default;
-        var saved=CommitCharacterState(row,root.ToJsonString());
+        string state=root.ToJsonString();
+        // 追击次数每日 06 时清零。跨日时放弃本次入场草稿，门票、凝视之光和疲劳也不扣。
+        if (boost.Potion!=null && PursuitDay(now)!=PursuitDay(DateTimeOffset.UtcNow)) return null;
+        var saved=CommitCharacterState(row,state);
         if (saved!=null)
         {
             run.Pursuit=boost.Potion;

@@ -75,13 +75,11 @@ public sealed partial class CharStore
     // normal bag. Do not charge again or consume one for the wrong stage.
     internal CharRow? RedeemAvatarExpansion(CharRow row, ushort slot, long item)
     {
-        var root = JsonNode.Parse(row.StateJson)!.AsObject();
-        if (!AllowedBagPosition(row, item, slot) || LockedForCraft(root, slot) ||
-            !AdvanceAvatarBag(root, item)) return null;
-        var inv = GetInventory(row);
-        if (!ConsumeCraft(inv,slot,item,1)) return null;
-        if (!inv.Exists(i => i.Slot == slot) && !ClearBagPosition(root,row,slot,false)) return null;
-        var state = WriteReceivedItems(row, root.ToJsonString(), inv);
+        var started=DateTimeOffset.UtcNow;
+        if (!AllowedBagPosition(row,item,slot)) return null;
+        var root=PrepareBagRemoval(row,[(0u,slot,item,1L)],out var inv);
+        if (root==null || !AdvanceAvatarBag(root,item)) return null;
+        var state=WriteDebitedInventory(row,root,inv,started);
         return state == null ? null : CommitCharacterState(row, state);
     }
 

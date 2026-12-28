@@ -17,6 +17,14 @@ public sealed partial class CharStore
         // Both the 06:00 reset and voucher deadlines lie on whole seconds.
         if (first == last) return false;
         if (CrossedInventoryReset(started, ended, bag)) return true;
+        // 原来的限时装备恰在提交时过期，不能被当作新领的一件再起算。
+        if (first<last && original.StateJson.Contains("\"GrowthUntil\"",StringComparison.Ordinal))
+        {
+            var marks=GetCraftState(original);
+            foreach (var (slot,item,_) in bag)
+                if (marks.TryGetValue(slot,out var mark) && mark.Item==item &&
+                    mark.GrowthUntil>first && mark.GrowthUntil<=last) return true;
+        }
         if (first > last || !original.StateJson.Contains(AdventureExpiry, StringComparison.Ordinal))
             return false;
 

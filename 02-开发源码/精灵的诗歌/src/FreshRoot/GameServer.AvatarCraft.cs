@@ -17,6 +17,7 @@ public sealed partial class GameServer
             AvatarCraftCatalog.Tool(toolItem) is not {} tool) return null;
         if (tool.Need!=2 && (s.SpecialRunKind!=0 || s.SpecialRunPartyId!=0 || IsAnyRaidChannel(s)))
         { error="攻坚战中无法使用这件道具。";return null; }
+        if (toolItem==490710350 && !BattlePassOpen()) return null;
         if (toolItem==490025683 && !VisibleTogether(4182))
         { error="世界树活动已结束或未开启，无法使用这张活动券。";return null; }
         if (toolItem is 490026190 or 490026300 && !SupplyAvailable(s,toolItem))
@@ -33,6 +34,11 @@ public sealed partial class GameServer
         string error="请重新选择合成器和两件同部位的装扮。";
         if (body.Length==22 && s.Selected is {} row && body[20]<=1)
         {
+            if (GoodsReplay(s,row.Id,99,body))
+            {
+                await SendAsync(stream,s,1,99,Packets.Fail(17),"avatar-craft-replay99");
+                return;
+            }
             int toolSlot=BitConverter.ToUInt16(body,0);
             long tool=CharStore.GetInventory(row).FirstOrDefault(i=>i.Slot==toolSlot).ItemId;
             long chosen=BitConverter.ToUInt32(body,14);
@@ -50,6 +56,7 @@ public sealed partial class GameServer
             if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,"装扮合成未消耗。"+error);
             return;
         }
+        GoodsReplay(s,change.Row.Id,99,body,true);
         await PublishAvatarCraftAsync(stream,s,change,99);
     }
 

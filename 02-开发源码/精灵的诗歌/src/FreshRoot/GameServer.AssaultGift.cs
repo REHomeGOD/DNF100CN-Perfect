@@ -18,7 +18,7 @@ public sealed partial class GameServer
 
     private bool MayUseAssaultPotion(GameSession s) =>
         s.Phase == "Town" && Environment.TickCount64 >= s.AssaultPotionReadyAt
-        && s.AssaultPotionClears == 0 && AssaultPotionClass(s.Selected) && Activities.Enabled(320);
+        && s.AssaultPotionClears == 0 && s.JoannPotionClears == 0 && AssaultPotionClass(s.Selected) && Activities.Enabled(320);
 
     // Both normal and level-acceleration settlements spend one charge after saving.
     private bool AssaultPotionActive(GameSession s) =>
@@ -64,10 +64,9 @@ public sealed partial class GameServer
         else await SendBladeSongReplyAsync(stream,s,680,sent,eventId:320);
         if (!CurrentPlayer(s) || s.Selected is not {} row) return;
         await PublishAssaultGiftAsync(stream,s);
-        if (sent) await AlarmMailboxAsync(row.Id);
+        if (sent) { await AlarmMailboxAsync(row.Id); return; }
         await ActivityFeedbackAsync(stream,s,status switch
         {
-            DailyGiftResult.Sent => "合金战士初上阵 · AT-SO步行者的礼物 ×1 已寄到当前角色的游戏邮箱。",
             DailyGiftResult.Claimed => "本账号今天已领过 AT-SO步行者的礼物，请查看领取角色的邮箱。每天早上 6 点刷新。",
             DailyGiftResult.Location => "请回赛丽亚房间找 AT-SO步行者领取礼物。",
             DailyGiftResult.Closed => "合金战士初上阵当前未开启。",

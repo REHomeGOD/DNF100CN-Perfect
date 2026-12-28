@@ -213,11 +213,7 @@ public sealed partial class GameServer
         await SendAsync(stream,s,1,1921,accepted?Packets.Ack():Packets.Fail(20),
             accepted?"destiny-step1921":"destiny-unexpected-node1921");
         if (!accepted || recipient<=0 || !CurrentPlayer(s) || s.Selected?.Id!=recipient) return;
-        if (mail!=null)
-        {
-            await AlarmMailboxAsync(recipient);
-            await ActivityFeedbackAsync(stream,s,$"命运抉择Ⅱ · {mail} 已寄到当前角色邮箱。");
-        }
+        if (mail!=null) await AlarmMailboxAsync(recipient);
         if (relic!=0)
             await ActivityTextAsync(stream,s,"命运抉择Ⅱ · 获得 1 件活动装备，已存入账号共用栏，回城后可在活动窗口佩戴。");
     }

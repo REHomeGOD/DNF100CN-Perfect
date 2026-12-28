@@ -30,6 +30,8 @@ public sealed partial class CharStore
                 item==0 || WornSlotForEquipment(item)!=TitlePart ||
                 !TitleBook.FitsPage((key-ShelfBase(0))/256,key%256,item) || !result.TryAdd(key,item))
                 return null;
+            // 称号簿也按装备自身的截止时间读取，取下、存放均不重新起算。
+            if (GrowthGearExpired(json.RootElement,key,item)) result.Remove(key);
         }
         return result;
     }

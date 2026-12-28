@@ -46,7 +46,8 @@ public sealed partial class CharStore
         return CommitCharacterState(expected, root.ToJsonString());
     }
 
+    // N585 数票和 C658 实扣必须用同一组可用格，不能先吃低格的锁票。
     public static int GetAntonTicketCount(CharRow row)
-        => row == null ? 0 : (int)GetInventory(row)
-            .Where(i => i.ItemId == AntonRaidCatalog.TicketItemId).Sum(i => i.Count);
+        => row == null ? 0 : (int)Math.Min(int.MaxValue,
+            SpendableItemStacks(row,AntonRaidCatalog.TicketItemId).Sum(i=>i.Count));
 }

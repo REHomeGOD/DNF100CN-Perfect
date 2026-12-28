@@ -47,6 +47,7 @@ public sealed partial class CharStore
     internal CharRow? TransformDanjinEpic(CharRow before,ushort slot,ushort payment,long ticket,
         uint output,out string reason)
     {
+        var started=DateTimeOffset.UtcNow;
         reason="请选背包中的一件对应团本装备，并选择另一件指定产物。";
         var inventory=GetInventory(before);
         var gear=inventory.FirstOrDefault(p=>p.Slot==slot);
@@ -82,8 +83,8 @@ public sealed partial class CharStore
         marks[slot]=old with {Item=output,Emblems=null,Myth=option};
         state=WithCraftState(state,marks);
         var candidate=before with {StateJson=state};
-        if (GetCraftState(candidate).GetValueOrDefault(slot)!=marks[slot] ||
-            !GetInventory(candidate).Any(i=>i.Slot==slot && i.ItemId==output && i.Count==1) ||
+        if (CrossedBagExpiry(before,started,bag) || GetCraftState(candidate).GetValueOrDefault(slot)!=marks[slot] ||
+            !GetInventory(candidate).OrderBy(i=>i.Slot).SequenceEqual(bag.OrderBy(i=>i.Slot)) ||
             inventory.Where(i=>i.ItemId==ticket).Sum(i=>i.Count)-
                 bag.Where(i=>i.ItemId==ticket).Sum(i=>i.Count)!=1) return null;
         return CommitCharacterState(before,state);

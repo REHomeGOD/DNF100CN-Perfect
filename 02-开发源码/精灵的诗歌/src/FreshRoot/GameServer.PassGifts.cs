@@ -93,9 +93,6 @@ public sealed partial class GameServer
             if(gain>0)details.Add($"{PassGrantName(item)} ×{gain} 已放入{tab}");
         }
         foreach(string line in details)await ActivityTextAsync(stream,s,$"{origin} · {line}。");
-        if(details.Count!=0)
-            await ActivityTextAsync(stream,s,details.Count==1 ? $"{origin} · {details[0]}。"
-                : $"{origin} · {details.Count} 项奖励已到账，明细见消息栏。",true);
         await PublishBagReceiptAsync(stream,s,origin,prior,saved,id=>PassGrantName(id));
     }
 }

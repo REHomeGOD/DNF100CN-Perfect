@@ -18,7 +18,7 @@ public sealed partial class GameServer
         Task Reject(byte code) =>
             SendAsync(stream, s, 1, 338, Packets.Fail(code), "elf-orb-rejected338");
 
-        if (body.Length != 8 || !ElfOrbTown(s) || s.Selected is not { } before)
+        if (body.Length != 8 || !ElfOrbTown(s) || s.Selected is not { } before || GoodsReplay(s,before.Id,338,body))
         {
             await Reject(20);
             return;
@@ -49,6 +49,8 @@ public sealed partial class GameServer
             return;
         }
 
+        // The same orb can roll again. Only an exact replay shares a receipt.
+        GoodsReplay(s,before.Id,338,body,true);
         ApplyTicketRow(s, receipt.Row);
         // The result window checks the object in the returned slot before it
         // renders. Do not send a failure after the inventory transaction commits.

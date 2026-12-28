@@ -41,6 +41,19 @@ public sealed partial class CharStore
         return packet;
     }
 
+    internal static string HopeEntryProblem(CharRow row,DateTimeOffset now)
+    {
+        if (row.Level<95) return "角色需要达到 95 级。";
+        if (!HopeUnlocked(row)) return "请先在黑市完成任务《追击佧修派》。";
+        var root=JsonNode.Parse(NormalizeFatigueState(row.StateJson,now))!.AsObject();
+        var used=HopeUsage(root,now);
+        if (root.ContainsKey(HopeQueue)) return "上次翻牌尚未结算，请先领取奖励。";
+        if (used.Daily>=HopeDailyLimit) return "今天的入场次数已用完。";
+        if (used.Weekly>=HopeWeekLimit) return "本周的入场次数已用完。";
+        if (ReadCount(root,"fatigue")<GmPanelRates.Cost(HopeCost)) return $"入场至少需要 {GmPanelRates.Cost(HopeCost)} 点疲劳。";
+        return "入场状态未保存，请重新选图。";
+    }
+
     internal CharRow? EnterHope(CharRow row,Guid ticket,int maze,DateTimeOffset now)
     {
         if(!HopeUnlocked(row) || ticket==Guid.Empty || maze is <0 or >4) return null;
@@ -53,6 +66,7 @@ public sealed partial class CharStore
         root["hope_maze"]=maze;
         root["hope_area_paid"]=0;
         root.Remove("hope_settled");
+        if(DungeonCountsDay(now)!=DungeonCountsDay(DateTimeOffset.UtcNow))return null;
         return CommitCharacterState(row,root.ToJsonString());
     }
 
@@ -93,7 +107,9 @@ public sealed partial class CharStore
         var root=PrepareBagRemoval(row,[(0u,slot,item,1L)],out var remaining);
         if(root==null)return null;
         var used=HopeUsage(root,now);
-        if(used.Daily is <=0 or >HopeDailyLimit || used.Weekly is <=0 or >HopeWeekLimit)return null;
+        // 连续五日用尽 30 次后，次日无法先入场再用券。仅在周已满时放行这一次恢复。
+        if(used.Daily>HopeDailyLimit || used.Weekly is <=0 or >HopeWeekLimit ||
+            (used.Daily==0 && used.Weekly!=HopeWeekLimit))return null;
         if(HopeUseTicket(item))
         {
             // Only the five [total usable count] 2 scripts carry a
@@ -104,9 +120,12 @@ public sealed partial class CharStore
             root[key]=count+1;
             root[key+"_after"]=now.AddSeconds(10).ToUnixTimeMilliseconds();
         }
-        WriteHopeUsage(root,used.Daily-1,used.Weekly-1,now);
-        var state=WithInventory(root.ToJsonString(),remaining);
-        return GetInventory(row with {StateJson=state}).OrderBy(v=>v.Slot).SequenceEqual(remaining.OrderBy(v=>v.Slot))
-            ? CommitCharacterState(row,state) : null;
+        WriteHopeUsage(root,Math.Max(0,used.Daily-1),used.Weekly-1,now);
+        if(WriteDebitedInventory(row,root,remaining,now) is not {} state ||
+            !GetInventory(row with {StateJson=state}).OrderBy(v=>v.Slot).SequenceEqual(remaining.OrderBy(v=>v.Slot)))return null;
+        var end=DateTimeOffset.UtcNow;
+        if(DungeonCountsDay(now)!=DungeonCountsDay(end) ||
+            (item==10307551 && VoucherExpired(ReadState(row.StateJson).RootElement,slot,item,end.ToUnixTimeSeconds())))return null;
+        return CommitCharacterState(row,state);
     }
 }

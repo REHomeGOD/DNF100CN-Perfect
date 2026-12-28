@@ -123,8 +123,13 @@ internal sealed class BattleLoadout100
         // Appearance (1001) occupies slot 33. It is never a second active pet, even when it has a card.
         string reason=pet==null ? "无出战宠物" : pet.Satiety==0 ? "饱食度为零，按停用对照" : "";
         if(pet!=null)yield return BattleLine100.Create(26,pet.Item,pet.EnchantCard,pet.EnchantStage,reason);
+        var colors=new HashSet<PetArtifacts.Color>();
         foreach(var a in Pets.Where(p=>PetArtifacts.Worn(p.Slot)).OrderBy(p=>p.Slot))
-            yield return BattleLine100.Create(a.Slot-1000,a.Item,0,0,reason);
+        {
+            string hold=reason.Length!=0 || PetArtifacts.ActiveRule(Owner,pet,a,colors)!=null
+                ? reason : "宠物装备条件未满足，按停用对照";
+            yield return BattleLine100.Create(a.Slot-1000,a.Item,0,0,hold);
+        }
     }
 }
 

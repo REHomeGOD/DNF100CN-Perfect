@@ -108,14 +108,14 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,1006,data.ToArray(),"wedding-capsule-state1006");
     }
 
-    private async Task RecordWeddingCapsuleEnergyAsync(Stream stream,GameSession s)
+    private async Task RecordWeddingCapsuleEnergyAsync(Stream? stream,GameSession s)
     {
         if (s.Selected is not {} row || !s.SettlementPublished || s.DungeonEnteredAt==default ||
             !CharStore.WeddingMarried(row) || !ActivityRecommended(s,row,clear:true)) return;
         var saved=_store.ChargeWeddingCapsule(row,s.DungeonEnteredAt.UtcTicks);
         if (saved==null || saved==row) return;
         ApplyTicketRow(s,saved);
-        if (CharStore.ReadWeddingCapsule(saved) is {} book && CharStore.ReadWeddingCapsule(row)?.Energy!=book.Energy)
+        if (stream!=null && CharStore.ReadWeddingCapsule(saved) is {} book && CharStore.ReadWeddingCapsule(row)?.Energy!=book.Energy)
             await SendAsync(stream,s,0,1007,BitConverter.GetBytes(book.Energy),"wedding-capsule-energy1007");
     }
 
@@ -125,7 +125,7 @@ public sealed partial class GameServer
         {
             // Each callback reads a signed result. Nonzero suppresses its success-only fields.
             await SendAsync(stream,s,1,op,new byte[]{1,255,255,255,255},"wedding-capsule-denied");
-            if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,why);
+            if (why.Length>0 && CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,why);
         }
         if (body.Length!=0 || !WeddingAccess(s) || s.Selected is not {} row)
         {
@@ -141,7 +141,7 @@ public sealed partial class GameServer
         }
         if (GoodsReplay(s,row.Id,op,body))
         {
-            await Deny("这次胶囊操作已处理，请勿重复操作。");
+            await Deny(string.Empty);
             return;
         }
         var saved=_store.ProcessWeddingCapsule(row,op,out string reason);

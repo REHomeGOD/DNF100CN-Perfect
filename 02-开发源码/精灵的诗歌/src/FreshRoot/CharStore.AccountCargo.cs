@@ -23,14 +23,21 @@ public sealed partial class CharStore {
    if(materialCount>int.MaxValue || !ConsumeQuestItems(expected,inventory,[3037,(int)materialCount],ref wallet))return null;
   }
   var next=expected with{StateJson=WithCera(WithGold(WithInventory(expected.StateJson,inventory),checked((int)(GetGold(expected)-goldCost))),checked((int)(GetCera(expected)-ceraCost)))};
+  return CommitAccountCargo(expected,next,before,after,goldCost,ceraCost,inventory);
+ }
+ private CharRow CommitAccountCargo(CharRow expected,CharRow next,int before,int after,
+  long goldCost,long ceraCost,List<(int Slot,long ItemId,long Count)> inventory)
+ {
+  if(next.AccountId!=expected.AccountId || next.Id!=expected.Id ||
+     GetGold(next)!=GetGold(expected)-goldCost || GetCera(next)!=GetCera(expected)-ceraCost ||
+     !GetInventory(next).OrderBy(i=>i.Slot).SequenceEqual(inventory.OrderBy(i=>i.Slot)))return null;
   if(!PostgresUp)
   {
    lock(_gate)
    {
     string owner=expected.AccountId;
     bool existed=_file.AccountCargoCapacity.TryGetValue(owner,out var old);
-    if(old!=before || GetGold(next)!=GetGold(expected)-goldCost || GetCera(next)!=GetCera(expected)-ceraCost ||
-       !GetInventory(next).OrderBy(i=>i.Slot).SequenceEqual(inventory.OrderBy(i=>i.Slot))) return null;
+    if(old!=before)return null;
     _file.AccountCargoCapacity[owner]=after;
     CharRow saved=null;
     try { saved=CommitCharacterState(expected,next.StateJson);return saved; }
@@ -54,20 +61,56 @@ public sealed partial class CharStore {
 }
 public sealed partial class GameServer {
  private byte[] AccountCargo13(GameSession s)=>Packets.AccountCargoItems13(s.Selected,_store.AccountCargoSnapshot(s.Account));
+ private async System.Threading.Tasks.Task ExplainAccountCargoAsync(System.IO.Stream stream,GameSession s)
+ {
+  if(!CurrentPlayer(s)||s.Phase!="Town")return;
+  int capacity=_store.AccountCargoCapacity(s.Selected.AccountId);
+  string reason;
+  if(s.Selected.Level<60)reason="需要角色达到 60 级。";
+  else if(capacity is 16 or 24)
+  {
+   long available=CharStore.GetInventory(s.Selected)
+    .Where(i=>i.ItemId==3037 && i.Slot==CharStore.FixedCubeSlot(3037) &&
+              !CharStore.LockedInBag(s.Selected,i.Slot)).Sum(i=>i.Count);
+   reason=$"{capacity} 格升至 {capacity+8} 格需无色小晶块 4000 个，当前可用 {available} 个。";
+   if(available>=4000)reason+="本次未保存，请重新打开金库。";
+  }
+  else if(capacity>=240)reason="已达到上限 240 格。";
+  else if(capacity is 0 or 1)
+   reason=$"需要 {(capacity==0?100000:2000000)} 金币，当前有 {CharStore.GetGold(s.Selected)} 金币。";
+  else
+  {
+   int index=capacity==8?0:(capacity-24)/8;
+   reason=index>=0 && index<CharStore.AccountCargoSales.Length &&
+    CashShopCatalog.TryGet(CharStore.AccountCargoSales[index],out var sale)
+    ? $"{capacity} 格升至 {capacity+8} 格需 {sale.Cera} 点券，当前有 {CharStore.GetCera(s.Selected)} 点券。"
+    : "请重新打开金库核对当前容量。";
+  }
+  await ActivityFeedbackAsync(stream,s,"帐号金库 · "+reason);
+ }
  private async System.Threading.Tasks.Task CreateAccountCargoAsync(System.IO.Stream stream,GameSession s,byte[] body){
   var row=CurrentPlayer(s)&&s.Phase=="Town"&&body.Length==0?_store.CreateAccountCargo(s.Selected):null;
-  if(row==null){await SendAsync(stream,s,1,305,Packets.Fail(20),"account-cargo-create-rejected305");return;}
+  if(row==null){await SendAsync(stream,s,1,305,Packets.Fail(20),"account-cargo-create-rejected305");await ExplainAccountCargoAsync(stream,s);return;}
   ApplyTicketRow(s,row);await SendAsync(stream,s,1,305,new byte[]{1},"account-cargo-created305");await SendItemMain13Async(stream,s);await SendAsync(stream,s,0,13,AccountCargo13(s),"account-cargo12");
  }
  private async System.Threading.Tasks.Task UpgradeAccountCargoAsync(System.IO.Stream stream,GameSession s,byte[] body){
+  // 两个连续材料档都发空正文。用本会话的原始序号区分重送和再次点击。
+  if(CurrentPlayer(s)&&s.Phase=="Town"&&body.Length==0&&GoodsReplay(s,s.Selected.Id,306,body))
+  {
+   await SendAsync(stream,s,1,306,Packets.Fail(20),"account-cargo-upgrade-replay306");
+   await SendItemMain13Async(stream,s);
+   await SendAsync(stream,s,0,13,AccountCargo13(s),"account-cargo-replay12");
+   return;
+  }
   var row=CurrentPlayer(s)&&s.Phase=="Town"&&body.Length==0?_store.UpgradeAccountCargo(s.Selected):null;
-  if(row==null){await SendAsync(stream,s,1,306,Packets.Fail(20),"account-cargo-upgrade-rejected306");return;}
+  if(row==null){await SendAsync(stream,s,1,306,Packets.Fail(20),"account-cargo-upgrade-rejected306");await ExplainAccountCargoAsync(stream,s);return;}
+  GoodsReplay(s,row.Id,306,body,true);
   ApplyTicketRow(s,row);await SendAsync(stream,s,1,306,new byte[]{1},"account-cargo-upgraded306");await SendItemMain13Async(stream,s);await SendAsync(stream,s,0,13,AccountCargo13(s),"account-cargo12");
  }
  private async System.Threading.Tasks.Task<bool> BuyAccountCargoAsync(System.IO.Stream stream,GameSession s,uint sale,int count,CashShopCatalog.Offer offer){
   if(Array.IndexOf(CharStore.AccountCargoSales,sale)<0)return false;
   var row=CurrentPlayer(s)&&s.Phase=="Town"&&count==1?_store.BuyAccountCargo(s.Selected,sale,offer.Cera):null;
-  if(row==null){await SendAsync(stream,s,1,64,Packets.CashShopRejected(20,sale),"account-cargo-cash-rejected");return true;}
+  if(row==null){await SendAsync(stream,s,1,64,Packets.CashShopRejected(20,sale),"account-cargo-cash-rejected");await ExplainAccountCargoAsync(stream,s);return true;}
   ApplyTicketRow(s,row);await SendAsync(stream,s,1,64,Packets.CashShopPurchased(sale,1,1),"account-cargo-cash-accepted");await SendAsync(stream,s,0,53,Packets.CeraWallet53(CharStore.GetCera(row)),"account-cargo-cera");await SendAsync(stream,s,0,13,AccountCargo13(s),"account-cargo12");return true;
  }
 

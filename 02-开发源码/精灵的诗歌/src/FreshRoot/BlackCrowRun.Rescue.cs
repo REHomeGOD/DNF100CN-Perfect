@@ -31,7 +31,7 @@ public sealed partial class BlackCrowRun
         {
             bool optional=SelectRoom.Contains(map);
             if(!optional && !FixRoom.Contains(map))continue;
-            if(!Packets.BaseRoomMonsters(map).Any(m=>IsRescueTrigger(m.Item2)))continue;
+            if(!Packets.BaseRoomMonsters(map).Any(m=>IsRescueApc(m.Item2)))continue;
             if(optional)
             {
                 _roomsWithAlly[map]=Helpers.Single(h=>h.Id==Jenna);

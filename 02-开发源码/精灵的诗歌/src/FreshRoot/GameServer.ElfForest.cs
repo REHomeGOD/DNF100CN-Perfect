@@ -201,9 +201,8 @@ public sealed partial class GameServer
         if (s.Stream!=null && s.Selected?.Id==row.Id && CurrentPlayer(s))
         {
             await PublishForestAsync(s.Stream,s);
-            await ActivityFeedbackAsync(s.Stream,s,mailed>0
-                ? $"精灵之森 · {FestivalName(mailed)} ×1 已寄到邮箱"
-                : $"精灵之森 · 第{run.Stage.Index+1}关已通过。奖励次数已用完，每天6点补1次，最多3次。");
+            if (mailed<=0)
+                await ActivityFeedbackAsync(s.Stream,s,$"精灵之森 · 第{run.Stage.Index+1}关已通过。奖励次数已用完，每天6点补1次，最多3次。");
         }
         return true;
     }

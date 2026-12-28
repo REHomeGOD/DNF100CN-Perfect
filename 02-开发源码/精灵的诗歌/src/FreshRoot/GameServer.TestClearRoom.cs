@@ -42,7 +42,8 @@ public sealed partial class GameServer
             {
                 if(s.MapId!=map || s.Phase!="Dungeon") break;
                 if(party.All(p=>p.KilledByMap.TryGetValue(map,out var dead)&&dead.Contains(actor)))continue;
-                byte[] body=new byte[6];
+                // 内部 GM 与 Home 清房同用无伤害明细、原因 0 的 C39。外部来包不补长。
+                byte[] body=new byte[74];
                 BitConverter.GetBytes((uint)actor).CopyTo(body,0);
                 BitConverter.GetBytes((ushort)charId).CopyTo(body,4);
                 if(routed) await DispatchCoreAsync(s.Stream,s,"local-test-tool",39,body);

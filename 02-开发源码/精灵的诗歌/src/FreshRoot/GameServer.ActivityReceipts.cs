@@ -19,11 +19,9 @@ public sealed partial class GameServer
         return SendAsync(stream,s,0,488,body.ToArray(),shortNotice?"activity-summary488":"activity-detail488");
     }
 
-    private async Task ActivityFeedbackAsync(Stream stream,GameSession s,string text)
-    {
-        await ActivityTextAsync(stream,s,text);
-        await ActivityTextAsync(stream,s,text,shortNotice:true);
-    }
+    // 普通反馈只写本人消息栏。需要立即处理的风险由调用点单独发一次短提示。
+    private Task ActivityFeedbackAsync(Stream stream,GameSession s,string text)
+        => ActivityTextAsync(stream,s,text);
 
     // 容器和格子按实际落位显示。叠加到快捷栏时，不能告诉玩家只去消耗品栏查找。
     private static string RewardTab(int slot) => slot switch
@@ -73,8 +71,6 @@ public sealed partial class GameServer
             }
             if (line.Length>prefix.Length) await ActivityTextAsync(stream,s,line);
         }
-        string places=string.Join("、",lines.Select(i=>i.Tab).Distinct());
-        await ActivityTextAsync(stream,s,$"{source} · 共 {lines.Sum(i=>i.Amount)} 件已放入{places}，明细见消息栏",true);
     }
 
     // 本版 chn_battlepass.etc 等级表和满级礼盒。名称来自原表及原版物品索引。

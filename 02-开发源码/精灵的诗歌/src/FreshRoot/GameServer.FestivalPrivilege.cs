@@ -44,12 +44,14 @@ public sealed partial class CharStore
     // 490708240 [expPercentUp] 50, Lv95-99, next daily reset.
     internal CharRow? UsePrivilegeCapsule(CharRow row,ushort slot,uint item=490708240)
     {
+        var started=DateTimeOffset.UtcNow;
+        var capsule=NativeGrowthCN.Find(item);
         // Weekly dungeon STKs specify 10% or one level at Lv70..94.
         bool allowed=item switch {
             490708240 => row.Level is >=95 and <=99,
             490013628 or 490013635 => row.Level is >=70 and <=94,
             WeddingCapsuleCN.Item => row.Level is >=30 and <=84,
-            _ => false
+            _ => capsule!=null && row.Level>=capsule.Min && row.Level<=capsule.Max
         };
         if (!allowed || !AllowedBagPosition(row,item,slot) || LockedInBag(row,slot)) return null;
         var root=PrepareBagRemoval(row,[(0u,slot,(long)item,1L)],out var inv);
@@ -61,15 +63,21 @@ public sealed partial class CharStore
             WeddingCapsuleCN.Item => 30000UL, // [increase status type] [expUp], not a percentage
             490013635 => threshold-oldExp,
             490013628 => (threshold-TotalExpForLevel(row.Level))/10,
-            _ => (threshold-TotalExpForLevel(row.Level))/2
+            490708240 => (threshold-TotalExpForLevel(row.Level))/2,
+            _ when capsule is {Type:NativeGrowthCN.Kind.Next} => threshold-oldExp,
+            _ when capsule is {Type:NativeGrowthCN.Kind.Fixed} => (ulong)capsule.Value,
+            _ when capsule is {Type:NativeGrowthCN.Kind.Percent} =>
+                (threshold-TotalExpForLevel(row.Level))*(ulong)capsule.Value/100,
+            _ => 0UL
         };
         ulong next=Math.Min(oldExp+add,TotalExpForLevel(100));
         if (next<=oldExp) return null;
         int level=LevelForTotalExp(next);
         var state=WriteReceivedItems(row,root.ToJsonString(),inv);
-        if (state==null) return null;
+        if (state==null || CrossedBagExpiry(row,started,inv)) return null;
         lock (_gate)
         {
+            if (!GetInventory(row).Any(i=>i.Slot==slot && i.ItemId==item && i.Count>0)) return null;
             var account=AdventureData(row.AccountId);
             var change=account with {Redeemed=SumExperience(account.Redeemed,next-oldExp)};
             return CommitTeamAndCharacter(row,change,WithExpAndLevel(state,next,level),level);
@@ -100,17 +108,20 @@ public sealed partial class GameServer
     private async Task UsePrivilegeCapsuleAsync(Stream stream,GameSession s,ushort slot,uint instance,uint item)
     {
         bool wedding=item==WeddingCapsuleCN.Item;
-        string label=wedding ? "爱情成长胶囊" : item==490013635 ? "升级券" : "成长胶囊";
-        string range=wedding ? "30 至 84" : item==490708240 ? "95 至 99" : "70 至 94";
+        var capsule=NativeGrowthCN.Find(item);
+        string label=wedding ? "爱情成长胶囊" :
+            item==490013635 || capsule?.Type==NativeGrowthCN.Kind.Next ? "升级券" : "成长胶囊";
+        string range=capsule!=null ? $"{capsule.Min} 至 {capsule.Max}" :
+            wedding ? "30 至 84" : item==490708240 ? "95 至 99" : "70 至 94";
         byte[] request=wedding ? BitConverter.GetBytes(slot) : Array.Empty<byte>();
         if (wedding && s.Selected is {} owner && GoodsReplay(s,owner.Id,44,request))
         {
             await SendAsync(stream,s,1,44,Packets.Fail(20),"wedding-capsule-repeat44");
             return;
         }
-        bool weekly=item is 490013628 or 490013635;
+        int cooldown=item is 490013628 or 490013635 ? 1000 : capsule?.Cooldown ?? 0;
         int key=checked(-(int)item);
-        if (weekly && s.PotionReadyAt.TryGetValue(key,out var ready) && Environment.TickCount64<ready)
+        if (cooldown>0 && s.PotionReadyAt.TryGetValue(key,out var ready) && Environment.TickCount64<ready)
         {
             await SendAsync(stream,s,1,44,Packets.Fail(20),"weekly-capsule-cooldown44");
             return;
@@ -126,7 +137,7 @@ public sealed partial class GameServer
             return;
         }
         if (wedding) GoodsReplay(s,row.Id,44,request,true);
-        if (weekly) s.PotionReadyAt[key]=Environment.TickCount64+1000;
+        if (cooldown>0) s.PotionReadyAt[key]=Environment.TickCount64+cooldown;
         ApplyTicketRow(s,row);
         var ack=new List<byte>{1};
         Wire.PutU16(ack,slot);
@@ -138,8 +149,8 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,left>0?item:uint.MaxValue,left),
             "privilege-capsule14");
         await SendAdventureLevelAsync(stream,s);
-        if (before!=null && CurrentPlayer(s) && s.Selected?.Id==before.Id)
-            await ActivityFeedbackAsync(stream,s,$"{label} · 获得 {CharStore.GetExp(row)-CharStore.GetExp(before)} 经验，当前 {row.Level} 级。");
+        if (before!=null && CurrentPlayer(s) && s.Selected?.Id==before.Id && row.Level!=before.Level)
+            await UpdateAdventureProgressAsync(stream,s);
     }
 
     // 合同按账号保存。无合约、权益关闭和期限已过都要清掉原窗与本连接内的减免。
@@ -418,6 +429,7 @@ public sealed partial class GameServer
             if(ok && landing!=null && CurrentPlayer(s) && s.Selected?.Id==actor.Id)
             {
                 s.PrivilegeTravelReady=Environment.TickCount64+FestivalRules.TeleportCooldown*1000L;
+                s.SeriaWarpTown=0;
                 s.Town=landing.Town; s.Area=landing.Area; s.X=landing.X; s.Y=landing.Y; s.Dir=landing.Dir;
                 _log.Write($"DIAG personal-travel1633 accepted char={actor.Id} town={landing.Town} area={landing.Area} xy={landing.X},{landing.Y} via={(privilege?"privilege":"aura")}");
                 await SendAsync(stream,s,1,1633,[1,0,0,0,0,0,0,0,0],"privilege-travel1633");

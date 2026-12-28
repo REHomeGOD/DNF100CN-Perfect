@@ -65,21 +65,40 @@ public sealed partial class CharStore
         return CommitCharacterState(row, WithInventory(state.ToJsonString(), inv));
     }
 
-    // The 490025679 weekly pass covers the two Watcher dungeons, not Wisdom.
-    // Expired Thursday stock is already filtered by GetInventory.
+    // freepassitem.etc 逐项排除原表已过固定删除日的票。同一栏按原次序找第一张。
+    // 周票由 GetInventory 过滤，按天计的无限票还需核对本格的实际截止时间。
+    private static readonly long[] WisdomSinglePasses = [490014522, 490708125, 10314853];
+    private static readonly long[] WatcherSinglePasses = [490709286, PassItems.WatcherPass, 490023038];
+
+    private static bool UnlimitedWatcher(JsonObject state,int slot,long item,long now)
+    {
+        if (item==ElfRewards.WeeklyPass) return true;
+        return item is 490023670 or 490025380 or 490026291 &&
+            state[AdventureExpiry] is JsonObject dates &&
+            dates[slot.ToString()] is JsonArray { Count:2 } saved &&
+            saved[0] is JsonValue number && number.TryGetValue<long>(out long id) && id==item &&
+            saved[1] is JsonValue date && date.TryGetValue<long>(out long end) && end>now;
+    }
     private static string? PlanGuideCost(CharRow row, uint dungeon, bool privilege=false, ActivityControl? activities=null, bool ringStone=false)
     {
         if (dungeon is not (WisdomDungeon or WatcherDungeon or EndDungeon)) return null;
+        var started = DateTimeOffset.UtcNow;
         var inv = GetInventory(row);
         var state = JsonNode.Parse(row.StateJson)!.AsObject();
-        long ticket = dungeon == WisdomDungeon ? 10314853 : 490023038;
         bool Usable(int slot, long count) => slot >= 3 && count > 0 && !LockedForCraft(state, slot);
-        bool unlimited = dungeon != WisdomDungeon && inv.Any(i=>i.ItemId is ElfRewards.WeeklyPass or 490026291 &&
-            i.Count==1 && Usable(i.Slot,i.Count) && AllowedBagPosition(row,i.ItemId,i.Slot));
-        if (dungeon != WisdomDungeon && inv.Any(i=>i.ItemId==PassItems.WatcherPass &&
-            Usable(i.Slot,i.Count) && AllowedBagPosition(row,i.ItemId,i.Slot))) ticket=PassItems.WatcherPass;
-        bool pass = inv.Any(i => i.ItemId == ticket && Usable(i.Slot, i.Count) &&
-            (ticket!=PassItems.WatcherPass || AllowedBagPosition(row,i.ItemId,i.Slot)));
+        bool Ticket(int slot,long item,long count) =>
+            Usable(slot,count) && AllowedBagPosition(row,item,slot) && inv.Count(i=>i.Slot==slot)==1;
+        bool unlimited = dungeon!=WisdomDungeon && inv.Any(i => i.Count==1 &&
+            UnlimitedWatcher(state,i.Slot,i.ItemId,started.ToUnixTimeSeconds()) &&
+            Ticket(i.Slot,i.ItemId,i.Count));
+        long ticket = unlimited ? 0L : Array.Find(
+            dungeon==WisdomDungeon ? WisdomSinglePasses : WatcherSinglePasses,
+            id=>inv.Any(i=>i.ItemId==id && Ticket(i.Slot,i.ItemId,i.Count)));
+        bool pass=ticket!=0;
+        // 缺失票据时间不能按永久票放行，也不能误扣背包里的其他门票。
+        if (!unlimited && dungeon!=WisdomDungeon && !GmPanelRates.FreeTickets &&
+            inv.Any(i=>i.ItemId is 490023670 or 490025380 or 490026291 &&
+                i.Count==1 && Ticket(i.Slot,i.ItemId,i.Count))) return null;
         long left = pass ? 1 : dungeon == WisdomDungeon ? 18 : 27;
         // Season 8 [wisdom stone]. Tickets, gauge and fatigue are independent.
         if (!pass && privilege) left -= dungeon == WisdomDungeon ? 2 : 3;
@@ -111,7 +130,7 @@ public sealed partial class CharStore
             490022559=>weekly, 490025793=>flower, 490024541=>neo, _=>long.MaxValue
         };
         var payable = inv.Where(i => Usable(i.Slot, i.Count) &&
-                (pass ? i.ItemId == ticket && (ticket!=PassItems.WatcherPass || AllowedBagPosition(row,i.ItemId,i.Slot))
+            (pass ? i.ItemId == ticket && Ticket(i.Slot,i.ItemId,i.Count)
                       : Stone(i.Slot,i.ItemId)))
             .OrderBy(i => Order(i.Slot,i.ItemId))
             .ThenBy(i => i.Slot).ToArray();
@@ -121,7 +140,10 @@ public sealed partial class CharStore
             if (gauge < EndCost) return null;
             state["watcher_gauge"] = gauge - EndCost;
         }
-        if (unlimited || GmPanelRates.FreeTickets) return state.ToJsonString();
+        if (unlimited || GmPanelRates.FreeTickets)
+            return unlimited && !GmPanelRates.FreeTickets && CrossedBagExpiry(row,started,inv)
+                ? null : state.ToJsonString();
+        var originalBag=inv.ToList();
         foreach (var item in payable)
         {
             if (inv.Count(i => i.Slot == item.Slot) != 1) return null;
@@ -130,7 +152,14 @@ public sealed partial class CharStore
             if (item.Count > take) inv.Add((item.Slot, item.ItemId, item.Count - take));
             else if (!ClearBagPosition(state, row, item.Slot, false)) return null;
             left -= take;
-            if (left == 0) return WithInventory(state.ToJsonString(), inv);
+            if (left == 0)
+            {
+                if (CrossedBagExpiry(row,started,originalBag) ||
+                    WriteDebitedInventory(row,state,inv,started) is not {} paid ||
+                    !GetInventory(row with {StateJson=paid}).OrderBy(i=>i.Slot)
+                        .SequenceEqual(inv.OrderBy(i=>i.Slot))) return null;
+                return paid;
+            }
         }
         return null;
     }

@@ -56,12 +56,7 @@ public sealed partial class GameServer
         if (run.Floor!=0)
         {
             if (run.StageMailed || run.VictoryMailed)
-            {
                 await AlarmMailboxAsync(row.Id);
-                string boxes=run.StageMailed ? "阶段突破奖励礼盒 ×1" : "";
-                if (run.VictoryMailed) boxes+=(boxes.Length>0 ? "、" : "")+"黑色魔物阻截成功礼盒 ×1";
-                await ActivityFeedbackAsync(stream,s,$"庭院第{run.Floor}层 · {boxes} 已寄到邮箱");
-            }
             else await ActivityTextAsync(stream,s,$"庭院第{run.Floor}层 · 已计入贡献，本周本层礼盒已寄过");
             return;
         }

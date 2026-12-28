@@ -63,10 +63,14 @@ public sealed partial class GameServer
     {
         var ready=CurrentPlayer(s) && s.Phase=="Town" && s.SpecialRunKind==0 &&
             (op is not (1819 or 1820) || (s.Town,s.Area) is (92,0) or (93,1));
-        int key=-2000000000-op;
-        bool reroll=op is 1766 or 1818;
-        if(reroll && s.PotionReadyAt.TryGetValue(key,out var next) && next>Environment.TickCount64)ready=false;
-        var result=ready ? _store.ChangeRune(s.Selected!,op,body) : null;
+        var before=s.Selected!;
+        // 材料仍有剩余时允许在原格继续重调。只拒绝已成功提交的同角色、同序、同正文帧。
+        if(ready && GoodsReplay(s,before.Id,op,body))
+        {
+            await SendAsync(stream,s,1,op,Packets.Fail(20),"rune-workshop-replay");
+            return;
+        }
+        var result=ready ? _store.ChangeRune(before,op,body) : null;
         if(result==null)
         {
             await SendAsync(stream,s,1,op,Packets.Fail(20),"rune-workshop-rejected");
@@ -78,16 +82,27 @@ public sealed partial class GameServer
             });
             return;
         }
+        GoodsReplay(s,before.Id,op,body,true);
         ApplyTicketRow(s,result.Row);
-        if(reroll)s.PotionReadyAt[key]=Environment.TickCount64+1000;
-        await SendAsync(stream,s,0,13,TalismanInventory(result.Row),"rune-workshop46");
-        await SendItemMain13Async(stream,s);
+        if(op==1766)
+        {
+            await SendAsync(stream,s,0,13,TalismanInventory(result.Row),"rune-workshop46");
+            await SendItemMain13Async(stream,s);
+        }
+        else
+        {
+            // 重调、升级窗口关闭时凭 0x87 解除操作锁。N13 清掉登记却保留锁，
+            // 这里只更新已提交的原格和实际扣料格，回执读取的仍是更新后的背包。
+            var stone=CharStore.GetTalismanItems(result.Row).Single(t=>t.Slot==result.Destination);
+            byte[] update=[46,1,0,..TalismanRow(stone)];
+            await SendAsync(stream,s,0,14,update,"rune-workshop46-delta");
+            await SendQuestInventoryChangesAsync(stream,s,before,result.Row);
+        }
         var ack=new List<byte>{1};
         // F94A98 reads three DWORDs. F93C30 has no payload. Both upgrade forms
         // consume a slot and item ID after inspecting the updated list 46.
         if(op==1766){Wire.PutU32(ack,result.Item);Wire.PutU32(ack,(uint)result.Destination);Wire.PutU32(ack,0);}
         else if(op!=1818){Wire.PutU16(ack,(ushort)result.Destination);Wire.PutU32(ack,result.Item);}
         await SendAsync(stream,s,1,op,ack.ToArray(),"rune-workshop-ok");
-        if(reroll)s.PotionReadyAt[key]=Environment.TickCount64+1000;
     }
 }

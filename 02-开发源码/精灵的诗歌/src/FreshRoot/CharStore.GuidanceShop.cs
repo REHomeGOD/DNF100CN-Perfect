@@ -44,6 +44,8 @@ public sealed partial class CharStore
                 PrepareBagRemoval(row,take,out var bag) is not {} root ||
                 !PlaceGrant(row,ref root,bag,item,quantity,out var grant) || !IsPetTabItem(item) && LockedInBag(row,grant.Slot) ||
                 WriteReceivedItems(row,root.ToJsonString(),bag) is not {} state) return null;
+            if(item==10309050 && (CrossedBagExpiry(row,now,bag) ||
+                LimitPeriodKey("daily",now)!=LimitPeriodKey("daily",DateTimeOffset.UtcNow))) return null;
             var saved=account==null ? CommitCharacterState(row,state) :
                 CommitTeamAndCharacter(row,account,state,row.Level);
             return saved==null ? null : new(saved,grant.Slot,item,grant.Count);

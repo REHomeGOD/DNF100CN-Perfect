@@ -105,7 +105,8 @@ public sealed partial class CharStore {
   receipts[key]=true;state["dungeon_reward_receipts"]=receipts;
   if(booked<0 || (booked!=0 && booked!=songs))return null;
   if(key.StartsWith("paid-card:",StringComparison.Ordinal) && goldCost==SettlementCardRound.PaidCost &&
-      rewards.Count==1 && rewards[0].Count==1 && gold==0 && songs==0)
+      rewards.Count==1 && (rewards[0].Count==1 ||
+     rewards[0].Item==10158700 && rewards[0].Count is 2 or 3) && gold==0 && songs==0)
    return CommitWithPassFact(expected,22,1,()=>CommitCharacterState(expected,state.ToJsonString()),param:1);
   return CommitDungeonGold(expected,state.ToJsonString(),gold,songs,booked);
  }

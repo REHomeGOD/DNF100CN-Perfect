@@ -18,7 +18,15 @@ public sealed partial class GameServer
         long item=CharStore.GetInventory(before).FirstOrDefault(i=>i.Slot==slot).ItemId;
         int skin=InstantEmotes.Skin(item);
         // Leave unrelated skin items with their own handlers. A repeat on an empty slot still needs a reply.
-        if(skin==0 && item>0) return false;
+        if(skin==0 && item>0)
+        {
+            if(!ChallengeFrames.Dedicated(item) || ChallengeFrames.Limit(item)>0)return false;
+            // Only acknowledge the selected item. Never charge the old local
+            // decrement for a choice already offered by this character's UI.
+            await NotifyChallengeFrameAsync(stream,s,slot,203,
+                body[2]==0 && BitConverter.ToUInt32(body,3)==0 && BitConverter.ToUInt64(body,11)==0);
+            return true;
+        }
         string reason=skin==0 ? "表情道具所在位置已变化" : "请在城镇或赛丽亚房间使用表情道具";
         CharRow? saved=null;
         if(skin!=0 && s.Phase=="Town" && s.SpecialRunKind==0)

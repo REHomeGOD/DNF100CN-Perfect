@@ -65,36 +65,6 @@ public sealed partial class GameServer
         }
     }
 
-    // A signed slot and its cumulative bonus can have different recipients.
-    // Called under _auctionLock. Keep display suppression in this server process only.
-    private readonly Dictionary<string,(int First,int Seen)> _stampMailHints03=new(StringComparer.Ordinal);
-
-    private string? StampMailHint03(GameSession s,CharRow row,StampCard03 card)
-    {
-        int seen=_stampMailHints03.TryGetValue(row.AccountId,out var prior) && prior.First==card.First
-            ? prior.Seen : 0;
-        var byOwner=new Dictionary<int,List<string>>();
-        void Include(int[]? recipients,int slot,bool total)
-        {
-            int bit=1<<(slot+(total?FestivalRules.StampWeeks:0));
-            if ((seen&bit)!=0 || recipients?.Length!=FestivalRules.StampWeeks) return;
-            int recipient=recipients[slot];
-            if (recipient<=0 || recipient==row.Id ||
-                !s.Roster.Any(c=>c.Id==recipient && c.AccountId==row.AccountId)) return;
-            if (!byOwner.TryGetValue(recipient,out var labels)) byOwner[recipient]=labels=new();
-            labels.Add(total?$"累计 {slot+1} 格":$"第 {slot+1} 格");
-            seen|=bit;
-        }
-        for (int slot=0;slot<Math.Min(card.Stamps,FestivalRules.StampWeeks);slot++)
-            Include(card.Recipients,slot,false);
-        foreach (var bonus in FestivalRules.TotalStamps)
-            if ((card.Claimed&(1<<bonus.Threshold))!=0 && card.Stamps>=bonus.Threshold)
-                Include(card.TotalRecipients,bonus.Threshold-1,true);
-        if (byOwner.Count==0) return null;
-        _stampMailHints03[row.AccountId]=(card.First,seen);
-        return string.Join("，",byOwner.Select(p=>string.Join("、",p.Value)+"已寄至"+OnlineMailbox(s,p.Key)))+"。";
-    }
-
     private StampCard03? CurrentCard03(Festival old,int day) =>
         CardForWeek03(old,day,Activities.Read().Events.FirstOrDefault(x=>x.Id==2208)?.StartUtc);
 
@@ -104,15 +74,12 @@ public sealed partial class GameServer
         return old.Weekly03.At(week,start.HasValue?Math.Min(week,(FestivalDay(start.Value)-3)/7):week);
     }
 
-    private async Task PublishWeek03Async(Stream stream,GameSession s,Festival? beforeClear=null)
+    private async Task PublishWeek03Async(Stream stream,GameSession s)
     {
         if (!CurrentPlayer(s) || s.Selected is not {} row || row.AccountId!=s.Account ||
             _store.PostgresUp || !VisibleTogether(2208)) return;
         var state=await EnsureAuctionStateAsync();
         byte[] data;
-        string? hint=null;
-        var clock=Clock03(s,row.Id);
-        int week=-1;
         await _auctionLock.WaitAsync();
         try
         {
@@ -127,35 +94,10 @@ public sealed partial class GameServer
                 if (!CommitAuctionChange(state,change)) return;
             }
             data=card.View(eligible);
-            if (eligible && card.Live)
-            {
-                week=card.Week;
-                bool first=clock.StampWeek!=week;
-                if (card.CanStamp && (first || beforeClear!=null && beforeClear.Weekly03.Entry!=card.Entry &&
-                    !beforeClear.Weekly03.CanStamp))
-                {
-                    var next=FestivalRules.WeekStamps[card.Stamps];
-                    hint=$"第 {card.Stamps+1} 格可{(card.Signed?"补签":"签到")}，请回城领取{FestivalName(next.Item)} ×{next.Count}。";
-                }
-                else if (first && card.Stamps<FestivalRules.StampWeeks && (!card.Signed || card.Makeup))
-                {
-                    int need=card.Signed ? FestivalRules.ExtraClears : FestivalRules.WeekClears;
-                    hint=$"本周还需通关 {Math.Max(0,need-card.Proper)} 次推荐地下城可{(card.Signed?"补签":"签到")}。";
-                    hint+=SoloActivityHint(row.Level);
-                }
-                if (first)
-                {
-                    string due=string.Join("、",FestivalRules.TotalStamps.Where(card.Due).Select(g=>g.Threshold));
-                    if (due.Length>0) hint+=$"第 {due} 格累计奖励可另领。";
-                    if (StampMailHint03(s,row,card) is {} destinations) hint+=destinations;
-                }
-            }
         }
         finally { _auctionLock.Release(); }
         if (!CurrentPlayer(s) || s.Selected?.Id!=row.Id || !VisibleTogether(2208)) return;
         await SendAsync(stream,s,0,1084,data,"weekly-attendance1084");
-        clock.StampWeek=week;
-        if (hint!=null) await ActivityTextAsync(stream,s,"周周惊喜乐开怀 · "+hint);
     }
 
     private static Letter StampMail03(FestivalRules.Award prize) =>
@@ -190,6 +132,8 @@ public sealed partial class GameServer
                         $"本周还需通关 {FestivalRules.WeekClears-card.Proper} 次推荐地下城。";
                     if (card.Signed && card.Stamps>0 && !card.Makeup)
                         reason+=$"第 {card.Stamps} 格已寄至{OnlineMailbox(s,card.Recipients,card.Stamps-1)}。";
+                    else if (card.Stamps<FestivalRules.StampWeeks && (card.Makeup || card.Stamps<card.Number))
+                        reason+=SoloActivityHint(row.Level);
                     return null;
                 }
                 var gift=FestivalRules.WeekStamps[card.Stamps];

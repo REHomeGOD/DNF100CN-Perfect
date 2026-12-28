@@ -109,8 +109,8 @@ public sealed partial class GameServer
                         bid.Until=DateTimeOffset.UtcNow.AddSeconds(18);
                     }
                     await SendAsync(stream,s,0,2067,BidItem(lot.Item,lot.Cost),"raid-auction-start");
-                    await ActivityFeedbackAsync(stream,s,
-                        $"竞拍 {i+1}/{bid.Lots.Length} · {lot.Text}×1，起拍{lot.Cost}金币。可在18秒内输入“竞拍 {lot.Cost}”。");
+                    await ActivityTextAsync(stream,s,
+                        $"竞拍 {i+1}/{bid.Lots.Length} · {lot.Text}×1，起拍{lot.Cost}金币。可在18秒内输入“竞拍 {lot.Cost}”。",shortNotice:true);
                     _log.Write($"DIAG raid-auction-lot actor={bid.Actor} n={i} item={lot.Item} gold={lot.Cost} kind={lot.Kind}");
                 }
                 finally { _testCommandGate.Release(); }

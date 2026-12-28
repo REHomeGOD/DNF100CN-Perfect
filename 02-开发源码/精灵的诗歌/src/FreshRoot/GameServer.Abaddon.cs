@@ -25,8 +25,10 @@ public sealed partial class CharStore
 
     internal static AuctionEdit? DebitAbaddonTicket(CharRow row,ushort slot)
     {
+        var now=DateTimeOffset.UtcNow;
+        if(!AllowedBagPosition(row,10316420,slot)) return null;
         var root=PrepareBagRemoval(row,[(0u,slot,10316420L,1L)],out var bag);
-        if(root==null || WriteReceivedItems(row,root.ToJsonString(),bag) is not {} saved) return null;
+        if(root==null || WriteDebitedInventory(row,root,bag,now) is not {} saved) return null;
         return new(row,row with {StateJson=saved});
     }
 }
@@ -128,7 +130,7 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,1772,deep.ToArray(),"abaddon-roster1772");
     }
 
-    private async Task<bool> FinishAbaddonAsync(Stream stream,GameSession s,bool final)
+    private async Task<bool> FinishAbaddonAsync(Stream? stream,GameSession s,bool final)
     {
         if(s.Abaddon is not {} run || s.Selected is not {} row || !CurrentPlayer(s) ||
            row.Id!=run.Character || row.AccountId!=run.Account || !AbaddonCN.Is(s.DungeonId)) return false;
@@ -206,6 +208,8 @@ public sealed partial class GameServer
             if(final) run.Published=true;
         }
         finally { _auctionLock.Release(); }
+        // 离线补交仍用原局凭据，邮件已与本层的进度一起落库。
+        if(stream==null) return true;
         if(count>0)
         {
             await AlarmMailboxAsync(row.Id);
@@ -213,8 +217,6 @@ public sealed partial class GameServer
             BitConverter.GetBytes(item).CopyTo(notice,0);
             BitConverter.GetBytes(count).CopyTo(notice,4);
             await SendAsync(stream,s,0,1723,notice,"abaddon-mail1723");
-            string more=extra>0 ? $"（含礼遇 {extra} 个）" : "";
-            await ActivityTextAsync(stream,s,$"无相冥渊 · {FestivalName((int)item)} ×{count}{more} 已寄到邮箱");
         }
         if(final)
         {
@@ -243,7 +245,8 @@ public sealed partial class GameServer
                 var book=before.Abaddon.On(FestivalDay(DateTimeOffset.UtcNow));
                 if(CurrentPlayer(s) && row==s.Selected && book!=null &&
                    book.Deep.TryGetValue(row.Id,out var member) && member.Received && member.Paid &&
-                   CharStore.DebitAbaddonTicket(row,slot) is {} debit)
+                   CharStore.DebitAbaddonTicket(row,slot) is {} debit &&
+                   FestivalDay(DateTimeOffset.UtcNow)==book.Day)
                 {
                     var change=BeginAuctionChange(state);
                     var reset=member with {Paid=false,Received=false};

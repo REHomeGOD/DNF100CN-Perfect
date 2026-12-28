@@ -110,6 +110,14 @@ public sealed partial class GameServer
             return;
         }
         var before = s.Selected;
+        // C1794 只有结果值。上一局的完成帧迟到时，不能结算刚刚开始的另一局。
+        // 召唤、队员升级和秘店同样可以在余额足够时再次提交相同正文。
+        bool transaction = op is 1793 or 1794 or 1801 or 1802 or 1803 or 1804 or 1833 or 1834 or 1835;
+        if (transaction && GoodsReplay(s, before.Id, op, body))
+        {
+            await SendAsync(stream, s, 1, op, Packets.Fail(1), $"arad-repeat-{op}");
+            return;
+        }
         string reason = "";
         var v = _store.AradAction(before, op, body, code => reason = code, s.Perks.HasRoom);
         if (v == null)
@@ -135,6 +143,7 @@ public sealed partial class GameServer
             if (notice.Length != 0) await ActivityFeedbackAsync(stream,s,notice);
             return;
         }
+        if (transaction) GoodsReplay(s, before.Id, op, body, true);
         if (v.Player.StateJson != before.StateJson)
         {
             ApplyTicketRow(s, v.Player);
@@ -159,10 +168,12 @@ public sealed partial class GameServer
             AradCampaign.Resolve(r.Dungeon)?.Raid is { } raid && AradCampaign.HasSoryun(raid,r)))
             await ActivityFeedbackAsync(stream,s,"洞察之眼第三层发现疯魔索伦！本次讨伐结束后请领取隐藏奖励。");
         if (op == 1835 && s.Selected != null)
-            await ActivityFeedbackAsync(stream,s,s.Selected.StateJson.Contains(CharStore.AradMailQueue,StringComparison.Ordinal)
-                ? "讨伐奖励仍有邮件待投递。回到城镇重新打开冒险团可重试，无需再次领取。"
-                : v.Result is { Hidden:true } ? "已击败疯魔索伦，隐藏奖励与本次讨伐奖励已一同寄到当前角色的邮箱。"
-                : "讨伐奖励已寄到当前角色的邮箱，请查收冒险团邮件。");
+        {
+            if (s.Selected.StateJson.Contains(CharStore.AradMailQueue,StringComparison.Ordinal))
+                await ActivityFeedbackAsync(stream,s,"讨伐奖励仍有邮件待投递。回到城镇重新打开冒险团可重试，无需再次领取。");
+            else if (v.Result is { Hidden:true })
+                await ActivityTextAsync(stream,s,"已击败疯魔索伦，隐藏奖励已计入本次讨伐。");
+        }
         if (op is 1802 or 1836 && v.Credit > 0)
             await ActivityTextAsync(stream,s,$"队员等级奖励已到账，冒险硬币增加 {v.Credit} 枚。");
         if (op == 1805 && v.Credit > 0 && AradRoster.LoginDue(v.State,v.Today) is > 0)

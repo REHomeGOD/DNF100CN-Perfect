@@ -198,7 +198,7 @@ public sealed partial class GameServer
 
     // Frame 11 says "获得特殊奖励" for BOTH of the first two missions.
     // Frame 13 binds the current character only when a claim succeeds.
-    private async Task RecordWeeklyActionAsync(GameSession s, WeekEvent action,bool recommendedBooked=false)
+    private async Task RecordWeeklyActionAsync(GameSession s, WeekEvent action,bool recommendedBooked=false,bool notify=true)
     {
         if (_store.PostgresUp || !CurrentPlayer(s) || s.Selected is not {} row ||
             s.Account != row.AccountId || !VisibleTogether(2615)) return;
@@ -267,7 +267,7 @@ public sealed partial class GameServer
                 book.LastClear.GetValueOrDefault(row.Id)==entered)) return;
         }
         finally { _auctionLock.Release(); }
-        if (s.Stream is {} stream) await PublishWeeklyAsync(stream,s);
+        if (notify && s.Stream is {} stream) await PublishWeeklyAsync(stream,s);
     }
 
     // 1919/1920 mail strings are separate from the command number. Use

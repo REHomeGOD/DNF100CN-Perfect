@@ -34,6 +34,10 @@ internal static partial class StoryEntry
     internal static bool NoCombatExp(uint dungeon) =>
         dungeon==WeddingCN.Dungeon ||
         NeoDimensionCN.Dungeon(dungeon) ||
+        // 奥兹玛 31 图禁普通经验。超时空之战及刃影最后一张剧情图禁打怪和结算经验。
+        // 团本攻坚完成时的独立冒险团奖励仍由团本结算处理。
+        OzmaRun.IsOzmaDungeon(dungeon) || CosmoFiendWarRun.IsNormalSpaceMap(dungeon) ||
+        dungeon==100002469 ||
         dungeon is SirocoQuestChain.SecondAwakening or (>= 100000157 and <= 100000161)
             or (>= 400001003 and <= 400001016) || AeternaField(dungeon);
 
@@ -48,7 +52,7 @@ internal static partial class StoryEntry
         dungeon==SoulRushCN.Dungeon ||
         GriefTowerCN.Handles(dungeon) || // own tower table, no ordinary flip
         NeoDimensionCN.Dungeon(dungeon) ||
-        dungeon is SirocoQuestChain.SecondAwakening or 522 or CharStore.WisdomDungeon
+        dungeon is SirocoQuestChain.SecondAwakening or 522 or 100002469 or CharStore.WisdomDungeon
             or (>= 100000157 and <= 100000161) or (>= 400001010 and <= 400001016)
             || AeternaField(dungeon) || DarkDimensionCN.CourtyardId(dungeon) || WatcherDungeons.Handles(dungeon);
 

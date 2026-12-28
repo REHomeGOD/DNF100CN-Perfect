@@ -27,8 +27,10 @@ public sealed partial class GameServer
             (400002102, 400006455, 407004382) or
             (400002103, 400006452, 407004383) or
             (400002104, 400006449, 407004384);
-        // Keep both the picked and unpicked rows as the receipt for this run.
-        if (!boss || s.GroundDrops.Values.Any(d => d.Map == s.MapId && d.Item == loot.Item)) return rows;
+        // A bonus material can replace the base item. Both picked and
+        // unpicked entries count as the existing receipt for this map.
+        if (!boss || s.GroundDrops.Values.Any(d => d.Map == s.MapId &&
+            (d.Item == loot.Item || loot.Bonus.Any(b => b.Item == d.Item)))) return rows;
         ushort scene = checked((ushort)(1000 + s.GroundDrops.Count));
         void Add(long item, int count)
         {
@@ -38,14 +40,13 @@ public sealed partial class GameServer
             s.GroundDrops.Add(key, row);
             rows.Add(row);
         }
-        Add(loot.Item, loot.Quantity);
         int roll = System.Random.Shared.Next(100);
-        foreach (var bonus in loot.Bonus)
-        {
-            if (roll >= bonus.Upper) continue;
-            Add(bonus.Item, 1);
-            break;
-        }
+        var bonus = loot.Bonus.FirstOrDefault(b => roll < b.Upper);
+        // Three rune/talisman boxes have [legacy] type. Only these may
+        // accompany the base material. The other eight entries replace it.
+        bool box = bonus.Item is 490026030 or 490026029 or 490026028;
+        if (bonus.Item == 0 || box) Add(loot.Item, loot.Quantity);
+        if (bonus.Item != 0) Add(bonus.Item, 1);
         return rows;
     }
 }

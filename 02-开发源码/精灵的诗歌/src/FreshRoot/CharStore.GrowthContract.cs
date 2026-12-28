@@ -28,10 +28,12 @@ public sealed partial class CharStore
 
     // Rates are integral percent in quest data. Keep fractional percent
     // when applying the relative 20% bonus. Upper limit stays 100%.
-    private static bool WinQuestItem(int percent,bool contract,Func<int>? oldDraw,bool helper=false)
+    private static bool WinQuestItem(int percent,bool contract,Func<int>? oldDraw,bool helper=false,int hunter=0)
     {
         if (percent<=0) return false;
-        int rate=Math.Min(10000,percent*(contract?120:100));
+        // 财宝猎人的药水只加任务栏的命中率。和成长契约都相对原概率计算，
+        // 仍只抽一次，不加件数，不绕过已持有上限。
+        int rate=Math.Min(10000,Math.Min(percent,100)*((contract?120:100)+hunter));
         // CN100 [quest_helper] 100 / 70 / 30. The original formula isn't
         // published. Treat 70% as the guarantee threshold and add 30 points
         // after the growth bonus. Never convert a disabled drop to a hit.

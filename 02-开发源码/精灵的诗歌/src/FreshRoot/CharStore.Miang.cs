@@ -45,7 +45,8 @@ public sealed partial class CharStore
     internal static bool PalaceMaterial(long item) => item is 490015886 or 490015887 or 490016826 or
         >=490017334 and <=490017337 or 490706388 or 490706389 or 490706607;
 
-    internal static bool DaphneTool(long item) => item is 2749124 or FestivalSupplies.Socket or 490706392 or 490706393 or 490706394;
+    internal static bool SocketTool(long item) => item is 2749124 or 490013850 or FestivalSupplies.Socket;
+    internal static bool DaphneTool(long item) => SocketTool(item) || item is 490706392 or 490706393 or 490706394;
 
     // Previously these CN-only materials could be placed on the consumable tab.
     // Count existing accessible copies there as well, without moving locked ones.
@@ -178,6 +179,7 @@ public sealed partial class CharStore
     private static string? ChargeMiangCost(CharRow row,MiangCatalog.CraftCost cost,int preferred,out uint err)
     {
         err=4;
+        var started=DateTimeOffset.UtcNow;
         var inv=GetInventory(row);
         if(cost.Gold<0 || cost.Count<0 || inv.Any(i=>i.Count<=0) ||
            inv.Select(i=>i.Slot).Distinct().Count()!=inv.Count)return null;
@@ -198,11 +200,15 @@ public sealed partial class CharStore
             }
             if(need!=0){err=2;return null;}
             var root=PrepareBagRemoval(row,debit,out var after);
-            if(root==null)return null;
-            json=WithInventory(root.ToJsonString(),after);
+            if(root==null || WriteDebitedInventory(row,root,after,started) is not {} debited)return null;
+            json=debited;
+            inv=after;
         }
+        var paid=row with { StateJson=WithGold(json,gold-cost.Gold) };
+        if(GetGold(paid)!=gold-cost.Gold ||
+           !GetInventory(paid).OrderBy(i=>i.Slot).SequenceEqual(inv.OrderBy(i=>i.Slot)))return null;
         err=0;
-        return WithGold(json,gold-cost.Gold);
+        return paid.StateJson;
     }
 
     private static bool ValidJadeItem(JadeItem item) => item.Raw is {Length:153} &&

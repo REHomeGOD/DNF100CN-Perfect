@@ -42,7 +42,9 @@ public sealed partial class CharStore
             long count=data.EpicPieces?.GetValueOrDefault(material) ?? 0;
             if(count<1000)return null;
             var root=JsonNode.Parse(row.StateJson)!.AsObject();
+            var started=DateTimeOffset.UtcNow;
             var bag=GetInventory(row);
+            if(bag.Select(i=>i.Slot).Distinct().Count()!=bag.Count)return null;
             bool Spend(uint id,int amount)
             {
                 int slot=FixedCubeSlot(id);
@@ -50,9 +52,11 @@ public sealed partial class CharStore
                 return bag.Any(i=>i.Slot==slot) || ClearBagPosition(root,row,slot,false);
             }
             if(!Spend(10099775,recipe.Legendary) || !Spend(10158124,recipe.Epic) ||
-                !PlaceInBag(row,bag,equipment,1,out _,gear:true))return null;
+                !PlaceInBag(row,bag,equipment,1,out var product,gear:true) ||
+                !product.IsNew || LockedInBag(row,product.Slot))return null;
             var state=WriteReceivedItems(row,root.ToJsonString(),bag);
-            if(state==null)return null;
+            if(state==null || CrossedBagExpiry(row,started,bag) ||
+                !GetInventory(row with {StateJson=state}).OrderBy(i=>i.Slot).SequenceEqual(bag.OrderBy(i=>i.Slot)))return null;
             var next=new Dictionary<uint,long>(data.EpicPieces!);
             if(count==1000)next.Remove(material);
             else next[material]=count-1000;
@@ -89,23 +93,14 @@ public sealed partial class GameServer
     private async Task MakeCatalogEpicAsync(Stream stream,GameSession s,byte[] body)
     {
         var prior=s.Selected;
-        var seq=s.EpicMachineSeq;
-        s.EpicMachineSeq=null;
-        var seen=s.EpicMachineOpens;
-        while(seen.TryPeek(out var first) && s.EpicMachineFrame-first.Frame>ushort.MaxValue)
-            seen.Dequeue();
         if(prior==null || !CurrentPlayer(s) || s.Phase!="Town" || body.Length!=4 ||
-           (seq.HasValue && seen.Any(x=>x.Char==prior.Id && x.Op==780 && x.Seq==seq.Value)) ||
+           GoodsReplay(s,prior.Id,780,body) ||
            _store.MakeCatalogEpic(prior,BitConverter.ToUInt32(body)) is not {} made)
         {
             await SendAsync(stream,s,1,780,Packets.Fail(3),"epic-catalog-denied780");
             return;
         }
-        if(seq.HasValue)
-        {
-            if(seen.Count>=32)seen.Dequeue();
-            seen.Enqueue((prior.Id,780,seq.Value,s.EpicMachineFrame,body.ToArray()));
-        }
+        GoodsReplay(s,prior.Id,780,body,true);
         ApplyTicketRow(s,made);
         await SendCraftChangesAsync(stream,s,prior);
         await SendEpicPieceListAsync(stream,s);

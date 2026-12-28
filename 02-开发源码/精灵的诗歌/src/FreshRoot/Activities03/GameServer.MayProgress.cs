@@ -37,8 +37,6 @@ public sealed partial class GameServer
         bool clear=beforeClear!=null;
         var state=await EnsureAuctionStateAsync();
         JarProgress03? jarView=null;
-        string? jarHint=null;
-        var clock=Clock03(s,row.Id);
         PandaProgress03? pandaView=null;
         await _auctionLock.WaitAsync();
         try
@@ -69,13 +67,6 @@ public sealed partial class GameServer
                 if (p!=old.Jar03 && (used>0 || entering)) next=next with {Jar03=p};
                 var previous=(beforeClear??old).Jar03;
                 if (!clear && used==0 || p!=previous) jarView=p;
-                bool first=clock.FragmentHintDay!=day;
-                string due=string.Join("、",Enumerable.Range(1,4).Where(i=>p.Reward(i)>0 &&
-                    (first || previous.At(day).Reward(i)==0)).Select(i=>
-                    (i switch {1=>"每日通关",2=>"每周通关",3=>"累计疲劳",_=>"累计通关"})+$" ×{p.Reward(i)}"));
-                if (due.Length>0) jarHint=$"可领碎片 {due}。请回城点领取，奖励寄到领取角色邮箱。";
-                else if (first && row.Level>=17 && p.Today<3)
-                    jarHint=$"今日推荐图 {p.Today}/3，任务奖励需手领。地面碎片需拾取，每天最多 40 个，存入账号材料栏。";
             }
             if (next!=old)
             {
@@ -89,8 +80,6 @@ public sealed partial class GameServer
         if (jarView!=null && VisibleTogether(JarEvent03))
         {
             await SendAsync(stream,s,0,538,jarView.View(),"jar-progress538");
-            clock.FragmentHintDay=day;
-            if (jarHint!=null) await ActivityTextAsync(stream,s,"袖珍罐碎片不要扔 · "+jarHint);
         }
         if (pandaView!=null) await SendAsync(stream,s,0,2166,pandaView.View(),"panda-progress2166");
     }

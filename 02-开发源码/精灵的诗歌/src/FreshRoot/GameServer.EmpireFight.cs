@@ -179,6 +179,12 @@ public sealed partial class GameServer
                 if(run.Won(s)) s.SettlementStarted=true;
             }
             s.Kills++;
+            // This arena has a fixed empty N38. Use the same independent
+            // roll as other non-pickup maps, only on a first confirmed kill.
+            // The round's two N1390 rewards and their limits stay separate.
+            if (code!=0 && body[68+14*body[30]]!=7 && !QuestObjects.IsObjectReport(body) &&
+                !Packets.IsExtendedFriend(s.MapId,id))
+                await DirectModDropsAsync(stream,s,id);
         }
         if(!dead.Contains(id)) return;
         await SendAsync(stream,s,0,38,Packets.GroundDeath((ushort)id,0,[]),"dtt-death38");

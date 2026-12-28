@@ -86,10 +86,25 @@ public sealed partial class GameServer
             !StoryEntry.NoCombatExp(s.DungeonId) && SpecialDungeons.Find(s.DungeonId)==null;
     }
 
+    // 普通图终局和 3541 付票航程共用入场标识，只有前者可计入 20737。
+    private bool WeddingTrialWon(GameSession s) =>
+        s.WeddingEntry is {} started && s.Phase=="Dungeon" && s.SettlementStarted &&
+        started.Dungeon!=WeddingCN.Dungeon && !s.PlayerDead && s.Kills>0 &&
+        s.Selected?.Id==started.Owner && s.DungeonId==started.Dungeon &&
+        s.DungeonEnteredAt!=default && s.DungeonEnteredAt.UtcTicks==started.Entry && WeddingMap(s);
+
     private long WeddingClearEntry(GameSession s) =>
-        s.WeddingEntry is {} started && s.SettlementStarted && s.SettlementPublished &&
-        !s.PlayerDead && s.Kills>0 && s.Selected?.Id==started.Owner && s.DungeonId==started.Dungeon &&
-        s.DungeonEnteredAt.UtcTicks==started.Entry && WeddingMap(s) ? started.Entry : 0;
+        s.SettlementPublished && WeddingTrialWon(s) ? s.DungeonEnteredAt.UtcTicks : 0;
+
+    // 退场或断线时只补写 20737。不能重放整套 C46，否则可能重复结算其他目标。
+    private bool PreserveWeddingTrial(GameSession s)
+    {
+        if (!WeddingTrialWon(s)) return true;
+        var saved=_store.RecordWeddingTrial(s.Selected,s.DungeonEnteredAt.UtcTicks);
+        if (saved==null) return false;
+        if (saved!=s.Selected) ApplyTicketRow(s,saved);
+        return true;
+    }
 }
 
 public sealed partial class CharStore
@@ -110,6 +125,12 @@ public sealed partial class CharStore
         counts["20737"]=old+1;
         root["wedding_entry"]=entry;
         return root.ToJsonString();
+    }
+
+    internal CharRow RecordWeddingTrial(CharRow row,long entry)
+    {
+        var state=PlanWeddingClear(row,row.StateJson,entry);
+        return state==row.StateJson ? row : CommitCharacterState(row,state);
     }
 
     // itemshop/chn_father.shp 1208, NPC 20013. Item 10002610 costs

@@ -7,18 +7,29 @@ public sealed partial class CharStore {
  // Generic item consume, modeled on SpendWisdomStones (CharStore.Revival.cs).
  // Returns the saved row, or null when the character lacks the item or the
  // save lost the optimistic-concurrency race.
+ private static (int Slot,long ItemId,long Count)[] SpendableItemStacks(CharRow row,long itemId) {
+  var inv=GetInventory(row);
+  var root=JsonNode.Parse(row.StateJson)!.AsObject();
+  return inv.Where(i=>i.ItemId==itemId && i.Count>0 && i.Slot is >=3 and <=ushort.MaxValue &&
+      FindUniqueBagSlot(inv,i.Slot)>=0 && !LockedForCraft(root,i.Slot)).OrderBy(i=>i.Slot).ToArray();
+ }
+
  public CharRow SpendItem(CharRow expected, long itemId, long count) {
-  var inv = GetInventory(expected);
-  if (inv.Where(i => i.ItemId == itemId).Sum(i => i.Count) < count) return null;
-  long left = count;
-  foreach (var item in inv.Where(i => i.ItemId == itemId).OrderBy(i => i.Slot).ToArray()) {
-   var take = Math.Min(left, item.Count);
-   inv.Remove(item);
-   if (item.Count > take) inv.Add((item.Slot, item.ItemId, item.Count - take));
-   left -= take;
-   if (left == 0) break;
+  if(expected==null || itemId<=0 || count<=0) return null;
+  var started=DateTimeOffset.UtcNow;
+  var lines=new System.Collections.Generic.List<(uint Reason,int Slot,long TemplateId,long Count)>();
+  foreach(var item in SpendableItemStacks(expected,itemId)) {
+   long take=Math.Min(count,item.Count);
+   lines.Add((0,item.Slot,itemId,take));
+   count-=take;
+   if(count==0) break;
   }
-  return CommitCharacterState(expected, WithInventory(expected.StateJson, inv));
+  if(count!=0) return null;
+  var root=PrepareBagRemoval(expected,lines,out var remaining);
+  if(root==null || WriteDebitedInventory(expected,root,remaining,started) is not {} state) return null;
+  var after=expected with { StateJson=state };
+  if(!GetInventory(after).OrderBy(i=>i.Slot).SequenceEqual(remaining.OrderBy(i=>i.Slot))) return null;
+  return CommitCharacterState(expected,state);
  }
  // Ozma raid entry: daily entry +1 (cap 1/day, wiki). Returns the saved row,
  // or null when the save lost the race; granted=false means the daily entry
