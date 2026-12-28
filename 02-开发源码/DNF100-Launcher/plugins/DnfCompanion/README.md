@@ -18,5 +18,5 @@
 ## 編譯（mingw-w64）
 
 ```bash
-x86_64-w64-mingw32-g++ -shared -O2 -static -o DnfCompanion.dll DnfCompanion.cpp DnfCompanion.def -luser32
+x86_64-w64-mingw32-g++ -shared -O2 -static -o DnfCompanion.dll DnfCompanion.cpp DnfCompanion.def
 ```
