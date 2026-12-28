@@ -111,8 +111,9 @@ public sealed partial class GameServer
         }
         var mode1 = TownUserInfo549For(target);
         var pet = PetInventory.Read(target.Selected).SingleOrDefault(x => x.Slot == 1000);
+        var wornStones = CharStore.GetWornTalismans(target.Selected);
         var runeItems = CharStore.GetTalismanItems(target.Selected)
-            .Where(i => i.Slot >= 320 && i.Slot <= 328 && i.Item > 0).ToArray();
+            .Where(i => i.Slot >= 320 && i.Slot <= 328 && i.Item > 0 && CharStore.VisibleStone(i,wornStones)).ToArray();
         int runeCount = runeItems.Length == 0 ? 0 : runeItems.Max(i => i.Slot) - 319;
         var mode3 = Mode3FromMode1(mode1, NativeAdventureLevelFor(target), pet?.Level ?? 0,
             target.Selected.Level > 1, Mode1SkillsFor(target).Count, runeCount);

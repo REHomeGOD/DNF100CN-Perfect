@@ -47,6 +47,8 @@ internal sealed record GuildPurification(Dictionary<uint,int> Cleared,Dictionary
 }
 internal sealed record GuildDungeonVisit(int Character,int Guild,Guid Ticket,SirocoQuestChain.Layout Route)
 {
+    // 首领房已核实、但击杀包仍在发送的怪物。此刻断线时补记，不能丢掉最后一击。
+    internal uint? PendingBossRoomActor { get; set; }
     internal bool Matches(GameSession s) => s.Selected is {} row && row.Id==Character &&
         row.AccountId==s.Account && s.GuildVisit==this && s.Phase=="Dungeon" && !s.PlayerDead &&
         s.DungeonId==Route.Dungeon && s.ActiveDungeonRoute==Route &&
@@ -232,6 +234,28 @@ public sealed partial class GameServer
         visit=new(row.Id,view.Group.Id,Guid.NewGuid(),route);
         return "";
     }
+    private bool GuildDungeonWon(GameSession s) =>
+        s.PartyId==0 && CurrentPlayer(s) && s.GuildVisit is {} visit && visit.Matches(s) && GuildDungeonCN.Won(s);
+
+    // 断线离场时没有连接可写，只保存通关、贡献和礼袋。背包满时走原有的邮件补发。
+    private void PreserveGuildClearOnClose(GameSession s)
+    {
+        if(s.SettlementPublished || s.PartyId!=0 || !CurrentPlayer(s) || s.GuildVisit is not {} visit ||
+            !visit.Matches(s) || s.MapId!=visit.Route.Boss)return;
+        if(visit.PendingBossRoomActor is {} last)
+        {
+            if(!s.KilledByMap.TryGetValue(s.MapId,out var dead))s.KilledByMap[s.MapId]=dead=new();
+            dead.Add(last);
+        }
+        int count=Packets.RoomMonsterCount(s.MapId);
+        if(!GuildDungeonWon(s) || count<=0 || !s.KilledByMap.TryGetValue(s.MapId,out var killed) ||
+            Packets.ClearedEnemyCount(s.MapId,killed)<count)return;
+        s.SettlementStarted=true;
+        var result=_store.ClearGuildDungeon(s,DateTimeOffset.UtcNow);
+        if(result==null)_log.Write($"guild-clear-close-pending char={s.Selected?.Id} dungeon={s.DungeonId}");
+        else if(result.Row!=s.Selected)ApplyTicketRow(s,result.Row);
+    }
+
     private async Task<bool> FinishGuildDungeonAsync(Stream stream,GameSession s)
     {
         if(s.Selected is not {} row || _store.ClearGuildDungeon(s,DateTimeOffset.UtcNow) is not {} result)return false;

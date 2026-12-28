@@ -95,7 +95,7 @@ internal static class ModCatalog
             >=490985061 and <=490985072 or >=490985081 and <=490985084 or >=490985091 and <=490985094 or
             >=490985101 and <=490985104 or >=490985111 and <=490985114 or
             >=490985121 and <=490985124 or >=490985131 and <=490985134 ||
-        LegacyGiftPacks.Protected(id);
+        LegacyGiftPacks.Protected(id) || ModCareers.TalismanBoxReserved(id);
 
     // 本次合并的货币按独立作品登记，未登记时不给买卖或掉落权限。
     internal static ModRules.Coin? Coin(long item) =>
@@ -108,6 +108,7 @@ internal static class ModCatalog
     // 未启用时不让留存盒按普通杂物出售。旧版本及独立作者的在售商品保留原规则。
     internal static bool ProtectedCoinGift(long item)
     {
+        if(ModCareers.TalismanBoxReserved(item)) return true;
         if(item is >=490985081 and <=490985084 or >=490985091 and <=490985094 or
             >=490985101 and <=490985104 or >=490985111 and <=490985114 or
             >=490985121 and <=490985124 or >=490985131 and <=490985134)

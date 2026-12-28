@@ -68,6 +68,7 @@ public sealed partial class CharStore
         if (LevelUpTicketRange(item) != null) return null; // 升級券走專用路徑，通用兜底不吞。
         // These tools need a chosen avatar or two inputs before consumption.
         if (AvatarCraftCatalog.Tool(item) != null) return null;
+        if (OzmaChange.RandomTool(item) || OzmaChange.ReservedTool(item) || EpicChoiceCN.ChoiceTool(item) || item is 490021213 or EpicChoiceCN.Reincarnation) return null;
         // C25 consumes a drawing and three fragments. Crystals pay only for the drawing.
         if (item is >=10092904 and <=10092912) return null;
         // 10093788: the nested pack and its 25 drawings are never ordinary potions.

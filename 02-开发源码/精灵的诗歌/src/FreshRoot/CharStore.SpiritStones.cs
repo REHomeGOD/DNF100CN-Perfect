@@ -30,6 +30,7 @@ public sealed partial class CharStore
         >=490019631 and <=490019634 => 1000,
         >=490019763 and <=490019766 or 490019769 => 1000,
         _ when AeternaCN.OutfitBox(item) => 1,
+        _ when ModCareers.PlatinumItem(item) => 1000,
         _ when GoldAmplificationBook(item) || FestivalSupplies.QuickPotion(item) => 1,
         >=490008888 and <=490008890 or 490026070 or 490026071 or >=490026086 and <=490026092
             or 490026151 or 490026152 => 1000,

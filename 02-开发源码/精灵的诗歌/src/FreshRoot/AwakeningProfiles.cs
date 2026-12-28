@@ -21,6 +21,7 @@ public static class AwakeningProfiles {
   var profiles=Profiles(job,branch);
   int stage=profiles.Where(p=>p.Skills.Any(s=>s[0]==skill)).Select(p=>p.Stage).DefaultIfEmpty(0).Min();
   foreach(var p in profiles)for(int i=0;i<p.Selectable.Length&&i<2;i++)if(p.Selectable[i]==skill&&skill>0)stage=stage==0?i+1:Math.Min(stage,i+1);
+  if(job==5 && branch==5 && (skill is 435 or 436) && ModCareers.Release13(5))stage=Math.Max(stage,2);
   return stage;
  }
  // Each terminal carries [awakening type]. Quest numbers are not chronological.

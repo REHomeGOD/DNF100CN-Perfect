@@ -105,6 +105,7 @@ internal static partial class AradRoster
         int value=0;
         foreach(var stone in talismans.Where(t=>t.Slot is >=34 and <=36).DistinctBy(t=>t.Slot))
         {
+            if (CharStore.ParkedStone(stone)) continue;
             if (RuneBook.Find(stone.Item) is not {Family:>0} entry || !entry.CanWear(row) ||
                 stone.Sockets is not {Length:3} || stone.Sockets.Any(c=>c is <1 or >5) ||
                 stone.Sockets.Distinct().Count()!=3 || !skills.Add(entry.Skill))
@@ -117,6 +118,7 @@ internal static partial class AradRoster
             var used=new HashSet<(int Skill,int Camp)>();
             foreach(var rune in runes.Where(t=>t.Slot>=first && t.Slot<first+3).DistinctBy(t=>t.Slot))
             {
+                if (CharStore.ParkedStone(rune)) continue;
                 if (RuneBook.Find(rune.Item) is not {Family:0} info || !info.CanWear(row) ||
                     !used.Add((info.Skill,info.Camp))) { missing=true; continue; }
                 value+=6*Math.Clamp(info.Rarity+1,1,4);

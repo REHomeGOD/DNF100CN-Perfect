@@ -20,8 +20,9 @@ public sealed partial class GameServer {
  }
  private static byte[] InjectTalismansAndRunesIntoMode1(byte[] packet,CharRow? row){
   if(row==null||packet.Length<139)return packet;
-  var talismans=CharStore.GetWornTalismans(row).Where(t=>t.Slot>=34&&t.Slot<=36&&t.Item>0).OrderBy(t=>t.Slot).ToArray();
-  var runes=CharStore.GetTalismanItems(row).Where(i=>i.Slot>=320&&i.Slot<=328&&i.Item>0).ToArray();
+  var worn=CharStore.GetWornTalismans(row);
+  var talismans=worn.Where(t=>t.Slot>=34&&t.Slot<=36&&t.Item>0&&!CharStore.ParkedStone(t)).OrderBy(t=>t.Slot).ToArray();
+  var runes=CharStore.GetTalismanItems(row).Where(i=>i.Slot>=320&&i.Slot<=328&&i.Item>0&&CharStore.VisibleStone(i,worn)).ToArray();
   if(talismans.Length==0&&runes.Length==0)return packet;
   int offset=134;
   int existingCount=packet[133];
@@ -56,7 +57,7 @@ public sealed partial class GameServer {
   result[133]=(byte)(existingCount+talismans.Length);
   return result;
  }
- private static byte[] TalismanInventory(CharRow row){var items=CharStore.GetTalismanItems(row);var data=new List<byte>{46};Wire.PutU16(data,(ushort)items.Count);foreach(var item in items.OrderBy(i=>i.Slot))data.AddRange(TalismanRow(item));return data.ToArray();}
+ private static byte[] TalismanInventory(CharRow row){var worn=CharStore.GetWornTalismans(row);var items=CharStore.GetTalismanItems(row).Where(i=>CharStore.VisibleStone(i,worn)).ToList();var data=new List<byte>{46};Wire.PutU16(data,(ushort)items.Count);foreach(var item in items.OrderBy(i=>i.Slot))data.AddRange(TalismanRow(item));return data.ToArray();}
  private async Task HandleGuideTalismanBoxAsync(Stream stream,GameSession s,byte[] body){
   if(!CurrentPlayer(s)||s.Phase!="Town"||body.Length!=4||BitConverter.ToUInt16(body,0)>1){await SendAsync(stream,s,1,27,Packets.Fail(1),"talisman-box-rejected27");return;}
   ushort sourceSlot=BitConverter.ToUInt16(body,2);
@@ -183,7 +184,7 @@ public sealed partial class GameServer {
   if(dstList==46&&(srcList==3||srcList==17)&&srcSlot>=34&&srcSlot<=36)return true;
   return false;
  }
- private static byte[] TalismanWorn14(CharStore.TalismanItem worn){var data=new List<byte>{3};Wire.PutU16(data,1);data.AddRange(TalismanRow(worn));return data.ToArray();}
+ private static byte[] TalismanWorn14(CharStore.TalismanItem worn){if(CharStore.ParkedStone(worn))return TalismanWorn14Empty(worn.Slot);var data=new List<byte>{3};Wire.PutU16(data,1);data.AddRange(TalismanRow(worn));return data.ToArray();}
  private static byte[] TalismanWorn14Empty(int wornSlot){var data=new List<byte>{3};Wire.PutU16(data,1);var row=new byte[153];BitConverter.GetBytes((ushort)wornSlot).CopyTo(row,0);BitConverter.GetBytes(0xFFFFFFFFu).CopyTo(row,2);BitConverter.GetBytes(0u).CopyTo(row,6);data.AddRange(row);return data.ToArray();}
  private MoveOutcome MoveTalisman(GameSession s,byte from,ushort source,uint first,
      byte to,ushort target,uint second,uint count)

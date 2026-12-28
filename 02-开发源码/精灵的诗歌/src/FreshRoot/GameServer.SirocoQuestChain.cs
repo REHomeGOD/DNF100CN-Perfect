@@ -186,7 +186,9 @@ public sealed partial class GameServer {
   if(row==null){await SendAsync(stream,s,1,33,Packets.Fail(7),"siroco-range-rejected33");return;}
   ApplyTicketRow(s,row);var ack=new List<byte>{1};Wire.PutU16(ack,(ushort)quest);Wire.PutU32(ack,0);
   await SendAsync(stream,s,1,33,ack.ToArray(),"siroco-range33");
-  await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row,s.AcceptedQuests),row),"siroco-range561");
+  // 这两步没有交付人物，到达后直接完成剧情步骤，任务列表用完成后的存档。
+  if(quest is 3759 or 3832)await FinishStoryEventAsync(stream,s,quest);
+  await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"siroco-range561");
  }
  private async Task<bool> HandleSirocoChainMoveAsync(Stream stream,GameSession s,byte[] body){
   var layout=s.ActiveDungeonRoute;if(layout==null||layout.Dungeon!=s.DungeonId)return false;
@@ -203,6 +205,10 @@ public sealed partial class GameServer {
   if(storyWon && (body[10]==0 || SirocoQuestChain.FinalBossLayer(layout,s.MapId))){
     _log.Write($"DIAG chain-move45-after-win quest={layout.Quest} dungeon={s.DungeonId} map={s.MapId} layer={body[10]}");
     await SendAsync(stream,s,1,45,Packets.Fail(4),"chain-move-denied45");return true;
+  }
+  // 过场最后一层会重发换层，不能再绕回战斗层。照样回失败，让客户端解除等待。
+  if(storyWon && ((layout.Quest,s.MapId) is (3984,76989) or (3991,77038))){
+    await SendAsync(stream,s,1,45,Packets.Fail(4),"chain-move-repeat45");return true;
   }
   if(StoryScene.For(layout.Quest) is {} ending) {
    if(ending.Terminal>0 && (s.SettlementStarted||s.SettlementPublished||s.PlayerDead))return true;
@@ -221,7 +227,12 @@ public sealed partial class GameServer {
    }
    transition=(byte)(target.Layer?1:2);
   }
-  else target=layout.Rooms.FirstOrDefault(r=>r.X==x&&r.Y==y&&!r.Layer);
+  else {
+   target=layout.Rooms.FirstOrDefault(r=>r.X==x&&r.Y==y&&!r.Layer);
+   // 从同一格的叠层回到底层也是换层，不是过门。
+   if(target!=null && layout.Quest>0 && layout.Quest==s.SirocoChainQuest &&
+      SirocoQuestChain.CurrentRoom(layout,s) is {Layer:true} over && over.X==x && over.Y==y)transition=2;
+  }
   if(target==null || (target.Id==s.MapId &&
      !SirocoQuestChain.SameMapWarp(layout,SirocoQuestChain.CurrentRoom(layout,s),target))){
     _log.Write($"DIAG chain-move45-rejected quest={layout.Quest} dungeon={s.DungeonId} map={s.MapId} to={x},{y}");

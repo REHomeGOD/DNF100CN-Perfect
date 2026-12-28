@@ -57,9 +57,15 @@ public sealed partial class CharStore {
  }
  public CharRow SortTalismanInventory(CharRow expected,uint order){
   if(expected==null||order!=0)return null;
-  var bag=GetTalismanItems(expected);var result=bag.Where(i=>i.Slot>=320).ToList();
-  foreach(var group in new[]{bag.Where(i=>i.Slot<80).OrderBy(i=>i.Item),bag.Where(i=>i.Slot>=80&&i.Slot<320).OrderBy(i=>i.Item)}){
-   int at=group.Any()&&group.First().Slot>=80?80:0;foreach(var item in group)result.Add(item with{Slot=at++});
+  var bag=GetTalismanItems(expected);var result=bag.Where(i=>i.Slot>=320||ParkedStone(i)).ToList();
+  var held=result.Select(i=>i.Slot).ToHashSet();
+  foreach(var (first,end) in new[]{(0,80),(80,320)}){
+   int at=first;
+   foreach(var item in bag.Where(i=>i.Slot>=first&&i.Slot<end&&!held.Contains(i.Slot)).OrderBy(i=>i.Item)){
+    while(held.Contains(at))at++;
+    if(at>=end)return null;
+    result.Add(item with{Slot=at++});
+   }
   }
   return CommitTalismanMove(expected,result,GetWornTalismans(expected));
  }

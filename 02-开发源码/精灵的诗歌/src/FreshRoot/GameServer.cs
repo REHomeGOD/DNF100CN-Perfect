@@ -704,6 +704,7 @@ public sealed partial class GameServer
         WriteAccelerationLimit(array, s);
         WriteScenePerks(array,s.Perks);
         array[103]=(byte)(FestivalDiscount(s) ? 1 : 0); // N2 mode 0, profile +0x62 (personal entitlement)
+        WriteOzmaPatternSummary(array,s.Selected);
         WriteBeastSummary(array,s,dungeon:false);
         SkinStorage.WriteAppearance(array,s.Selected);
         array=WriteSceneGuild(array,s);
@@ -740,6 +741,7 @@ public sealed partial class GameServer
         WriteAccelerationLimit(array, s);
         WriteScenePerks(array,s.Perks);
         array[103]=(byte)(FestivalDiscount(s) ? 1 : 0); // N2 mode 0, profile +0x62 (personal entitlement)
+        WriteOzmaPatternSummary(array,s.Selected);
         WriteBeastSummary(array,s,dungeon:true);
         SkinStorage.WriteAppearance(array,s.Selected);
         array=WriteSceneGuild(array,s);
@@ -1078,6 +1080,7 @@ public sealed partial class GameServer
         Task<bool> joust507=Task.FromResult(false);
         UseJoustSupply03(stream,s,507,body,ref joust507);
         if (await joust507) return;
+        if (await TryOzmaPatternAsync(stream,s,body)) return;
         if (await HandleGrowthItemActionAsync(stream,s,body)) return;
         if(await HandleBattlePassContractAsync(stream,s,body))return;
         if (await HandleStoryBookActionAsync(stream,s,body)) return;
@@ -2225,6 +2228,7 @@ public sealed partial class GameServer
                 : "请在普通城镇或赛丽亚房间，使用背包里未锁定的材质转换器。");
             return;
         }
+        if (await TryOpenRaidConverterAsync(stream,s,item.ItemId,slot,body)) return;
         bool portableForge=WeaponCraftCN.Furnace(item.ItemId);
         if (portableForge && !PortableForgeReady(s,item.ItemId,slot))
         {
@@ -2919,6 +2923,7 @@ public sealed partial class GameServer
         case 1421: await SetSwitchAsync(stream,s,body);break;
         case 874: await HandleOzmaChangeAsync(stream,s,body);break;
         case 1902: await HandleOzmaPatternsAsync(stream,s,body);break;
+        case 1847: await HandleSirocoSetConverterAsync(stream,s,body);break;
         case 1903: await HandleOzmaCompoundAsync(stream,s,body);break;
         case 1901: await HandleBidAsync(stream,s,body);break;
         case 17 when LocalBid(s,body,out int offerRaid):
@@ -3700,6 +3705,16 @@ public sealed partial class GameServer
 			break;
 		}
 		case 7:
+            // 已打赢但尚未保存的公会副本和圣域，选角前先补一次结算。
+            if ((s.GuildVisit!=null || s.SanctuaryRun!=null) && CurrentPlayer(s) && PendingClearOnExit(s))
+            {
+                await DispatchCoreAsync(stream,s,remote,46,Array.Empty<byte>());
+                if (!s.SettlementPublished)
+                {
+                    await SendAsync(stream,s,1,7,Packets.Fail(20),"clear-save-pending7");
+                    break;
+                }
+            }
             s.WeddingRun=null;
 #if CN100_SHORTCUTS
             await EndCompanionPartyAsync(stream,s);
@@ -4244,6 +4259,8 @@ public sealed partial class GameServer
                 await ActivityFeedbackAsync(stream,s,"单人对练 · "+LessonHint(s.Selected,noti));
             if (noti==2941 && !alreadyAccepted31)
                 await ActivityFeedbackAsync(stream,s,"冒险传说 · 从中央公园往下走，去魔界集结地找休亚。");
+            if (!alreadyAccepted31 && Sanctuary.Quest(noti) && s.AcceptedQuests.Contains(noti))
+                await ActivityTextAsync(stream,s,SanctuaryObjectiveHint(s.Selected,noti));
             if (!alreadyAccepted31 && RaidMissionGuide(noti) is {Length:>0} routeTip)
                 await ActivityFeedbackAsync(stream,s,routeTip);
             if (noti==SiroccoTrials.Parent && PendingTrialHandIn(s)!=0)
@@ -4545,12 +4562,8 @@ public sealed partial class GameServer
                     s.Town = prevTown; s.Area = prevArea; s.X = prevX; s.Y = prevY; s.Dir = prevDir;
                     await ActivityFeedbackAsync(stream,s,expeditionReason);
                 }
-                if (s.Town==Sanctuary.Town && (s.Area>2 || !SanctuaryAccess(s)))
+                if (SanctuaryAreaDenial(s,s.Town,s.Area) is {} sanctuaryGate)
                 {
-                    string sanctuaryGate=!Activities.Enabled(Sanctuary.Event) ? "圣域活动未开启" :
-                        s.Selected.Level<100 ? "角色达到100级后可参与" :
-                        !CharStore.GetCompletedQuests(s.Selected).Contains(17000u) ? "请先完成巴恩的引导任务" :
-                        "请从普通频道的圣域入口进入";
                     if (prevTown==Sanctuary.Town)
                     {
                         s.Town=38; s.Area=1; s.X=450; s.Y=234; s.Dir=5;
@@ -4730,7 +4743,9 @@ public sealed partial class GameServer
                 await DenyRubyEntry03Async(stream,s,rubyFrom72,"ruby-stale16");
                 break;
             }
-            if (s.Phase!="Town" && !(op==16 && ConquestNext(s,BitConverter.ToUInt32(body,0))) && !(op==16 && LukeNormal.Continuing(s) &&
+            var guideRetry=op==16 ? PendingGuideRetry(stream,s) : null;
+            if (guideRetry!=null && !CanContinueGuide(guideRetry,body)) break;
+            if (guideRetry==null && s.Phase!="Town" && !(op==16 && ConquestNext(s,BitConverter.ToUInt32(body,0))) && !(op==16 && LukeNormal.Continuing(s) &&
                 LukeNormal.At(s.Selected,LukeNormal.Now).Next==BitConverter.ToUInt32(body,0)))
             {
                 if (priorRuby==null || !RubyFloor03.Managed(BitConverter.ToUInt32(body,0))) break;
@@ -4992,7 +5007,7 @@ public sealed partial class GameServer
                 break;
             }
             string sanctuaryReason="圣域活动状态已变更，请重新选图";
-            var sanctuary=Sanctuary.Handles(trialDungeon) ? SelectSanctuary(s,trialDungeon,body[4],out sanctuaryReason) : null;
+            var sanctuary=Sanctuary.Handles(trialDungeon) ? SelectSanctuary(s,trialDungeon,body[4],out sanctuaryReason,guideRetry!=null) : null;
             if (Sanctuary.Handles(trialDungeon) && sanctuary==null)
             {
                 await SendAsync(stream,s,1,16,Packets.Fail(20),"sanctuary-entry-denied16");
@@ -5217,7 +5232,7 @@ public sealed partial class GameServer
 
 			// DIAG fix-exit-return: remember the town spot before entering, so
 			// op42 can send the player back to the pre-entry position.
-            if (priorRuby==null || s.Phase=="Town")
+            if (guideRetry==null && (priorRuby==null || s.Phase=="Town"))
             {
                 RememberPublicTown(s);
                 s.PreDungeonTown = s.Town;
@@ -5386,6 +5401,7 @@ public sealed partial class GameServer
             if(entryBefore!=entryAfter){
                 entryQuestsChanged=!CharStore.GetAcceptedQuests(entryAfter).SequenceEqual(s.AcceptedQuests);
                 ApplyTicketRow(s,entryAfter);
+                await CommitGuideRetryAsync(stream,s,guideRetry);
                 // PrepareQuestDungeon already consumed these items. Publish its final slots once.
                 if (griefEntry!=null || wisdomEntry || expeditionEntry!=null || watcher != null || entryRule is { Cost.Length: > 0 })
                     await SendQuestInventoryChangesAsync(stream, s, entryBefore, entryAfter);
@@ -5951,15 +5967,17 @@ public sealed partial class GameServer
                 if (credited != s.Selected) ApplyTicketRow(s, credited);
                 if (CharStore.WatcherGauge(credited)!=oldGauge) await PublishWatcherTeamAsync(stream,s);
             }
+            bool sanctuaryExit=false;
             if (Sanctuary.Handles(s.DungeonId) && (s.SanctuaryRun is not {} holyRun ||
                 !CurrentPlayer(s) || !holyRun.Active(s) || !SanctuaryOpen(holyRun) ||
-                s.PlayerDead || s.SettlementStarted)) break;
+                s.PlayerDead || s.SettlementStarted || s.SettlementPublished ||
+                !holyRun.AcceptActor(s,sid,body,out sanctuaryExit))) break;
             // RescueApcTrigger.mob -> rescueapc.act: GET OUT, NO EXP/DROP/GOLD.
             // Retain the room's removal record only. A rescue is not a kill.
             bool crowRescueExit=s.SpecialRunKind==11 && s.BlackCrow is {} rescueRun &&
                 rescueRun.EntryDungeon==s.DungeonId &&
                 TryGetRoomMonsterFor(s,(ushort)sid,out var rescueCode,out _,out _) && rescueRun.IsRescueTrigger(rescueCode);
-            bool sceneRemoval=crowRescueExit || StoryBoss.NoReward(s,sid) ||
+            bool sceneRemoval=crowRescueExit || sanctuaryExit || StoryBoss.NoReward(s,sid) ||
                 (s.Land!=null && LostLandCN.Team(s.MapId,sid)==0) ||
                 ((s.DarkRun!=null || s.SanctuaryRun!=null || KurunCN.Is(s.DungeonId)) && Packets.IsExtendedFriend(s.MapId,sid)) ||
                 (s.ActiveDungeonRoute is { Quest: > 0 } storyRoute && storyRoute.Quest == s.SirocoChainQuest &&
@@ -6135,6 +6153,9 @@ public sealed partial class GameServer
                     loot.AddRange(await BrokenJarDrop03Async(s,(ushort)sid));
                 if (!sceneRemoval && loot.Count<byte.MaxValue)
                     loot.AddRange(await RollDustAsync(s,(ushort)sid));
+                if (!sceneRemoval && s.PartyId==0 && s.GuildVisit is {} pendingGuild &&
+                    pendingGuild.Route.Boss==s.MapId && pendingGuild.Matches(s) && !CombatDeathFrame.UnownedExit(body))
+                    pendingGuild.PendingBossRoomActor=sid;
 				await SendAsync(stream, s, 0, 38, EnemyGround(s,modEnemy,(ushort)sid, 0, loot),
 					loot.Count == 0 ? "die-monster38" : "story-ground38");
 			}
@@ -6178,6 +6199,7 @@ public sealed partial class GameServer
 				s.KilledByMap[s.MapId] = killedInRoom;
 			}
 			bool companionAdded=killedInRoom.Add(sid);
+            if (s.GuildVisit is {} guildKill) guildKill.PendingBossRoomActor=null;
 #if CN100_SHORTCUTS
             if (companionAdded && s.CompanionVisit!=null && AwakeningTrial.DeathFrame(body) && CombatDeathFrame.ActorFlag(body) && monCode!=75100 && !StoryBoss.NoReward(s,(ushort)sid))
                 RecordCompanionKill(s,remote);
@@ -6308,6 +6330,11 @@ public sealed partial class GameServer
 		}
 		case 45:
 		{
+            if (SiroccoChallengeDungeons.IsChallengeDungeon(s.DungeonId) && !CanMoveConquest(s,body))
+            {
+                await SendAsync(stream,s,1,45,Packets.Fail(20),"conquest-room-denied45");
+                break;
+            }
             if (s.Altar!=null) { await MoveAltarAsync(stream,s,body); break; }
             if (s.SoulRush!=null) { await MoveSoulRushAsync(stream,s,body); break; }
             if (s.Grave!=null) { await MoveGraveAsync(stream,s,body); break; }
@@ -6868,7 +6895,7 @@ public sealed partial class GameServer
             // C70 opens a fresh native card layout; restore this viewer from the full round.
             s.CardRound!.PublishedFree.Remove(s);s.CardRound.PublishedPaid.Remove(s);
             await SendAsync(stream,s,1,70,BuildCardLayout(s),"settle-party-layout70");
-            await SendAsync(stream,s,0,261,new byte[]{(s.DungeonId==100000151u||WatcherDungeons.Handles(s.DungeonId))?(byte)(CanRetryWisdom(s)?9:1):s.SpecialRunKind is 5 or 7 or 8 or 9 or 10 or 11 or 12?(byte)1:(byte)(GmPanelRates.FreeFatigue || CharStore.GetFatigue(s.Selected)>0?9:1)},"settle-options261");
+            await SendAsync(stream,s,0,261,new byte[]{(s.DungeonId==100000151u||WatcherDungeons.Handles(s.DungeonId))?(byte)(CanRetryWisdom(s)?9:1):Sanctuary.Handles(s.DungeonId)?(byte)(SanctuaryRetryDenial(s)==null?9:1):s.SpecialRunKind is 5 or 7 or 8 or 9 or 10 or 11 or 12?(byte)1:(byte)(GmPanelRates.FreeFatigue || CharStore.GetFatigue(s.Selected)>0?9:1)},"settle-options261");
             if(s.CardRound!.FreeOwners.Count>0||s.CardRound.PaidOwners.Count>0)await SendCardOwnersAsync(stream,s);
 			break;
         case 71:
@@ -6914,6 +6941,12 @@ public sealed partial class GameServer
             s.InteractionTraceCounts.TryGetValue(72,out int choiceTrace);if(choiceTrace<12){s.InteractionTraceCounts[72]=choiceTrace+1;_log.Write($"DIAG settlement-choice char={s.Selected?.Id} body={Convert.ToHexString(body)} published={s.SettlementPublished} card={s.FreeCardClaimed}");}
             bool savedRaidReturn=s.SettlementPublished && s.Phase=="Dungeon" &&
                 CharStore.UsesSavedRaidCard(s) && CharStore.RaidCardSaved(s.Selected,s.DungeonEnteredAt);
+            if (Sanctuary.Handles(s.DungeonId) && s.Phase=="Dungeon" && s.SettlementPublished &&
+                body.Length is 2 or 3 && body[0] is 1 or 2 && body[1]==0)
+            {
+                await RetrySanctuaryAsync(stream,s,remote,body);
+                break;
+            }
             if(s.SettlementPublished && s.CardLayoutReady && s.Phase=="Dungeon" && !s.FreeCardClaimed) {
                 if(await ClaimFreeCardAsync(stream,s,"continue",linkPaid:true)) await SendCardOwnersAsync(stream,s);
                 else if(!savedRaidReturn) {
@@ -6954,6 +6987,9 @@ public sealed partial class GameServer
 		case 117:
 		{
             if (s.DungeonId==WeddingCN.Dungeon && !WeddingVoyageBossCheck(s,body)) break;
+            if (Sanctuary.Handles(s.DungeonId) && (body.Length<4 || !CurrentPlayer(s) ||
+                s.SanctuaryRun is not {} holyBoss || !SanctuaryOpen(holyBoss) ||
+                !holyBoss.BossActor(s,BitConverter.ToUInt16(body,2)))) break;
             if (s.SoulRush!=null || s.Dazzle!=null || s.Grave!=null || s.Land!=null) break;
             if (ElfForest.Find(s.DungeonId) != null && s.ForestRun is not { Won:true, Paid:true }) break;
             if (s.SoulTournament != null) break;
@@ -7082,7 +7118,15 @@ public sealed partial class GameServer
             }
             if (RubyFloor03.Managed(s.DungeonId)) { s.ActiveDungeonRoute=null; s.GroundDrops.Clear(); }
             s.WatcherRun = null;
-            s.SanctuaryRun = null;
+            if (s.SanctuaryRun!=null)
+            {
+                // 活动结束或资格变化后不能停在圣域，改回赛丽亚旅馆。
+                if (s.Town==Sanctuary.Town && !SanctuaryAccess(s))
+                {
+                    s.Town=exitTown=38; s.Area=exitArea=1; s.X=exitX=450; s.Y=exitY=234; s.Dir=exitDir=5;
+                }
+                s.SanctuaryRun=null; s.ActiveDungeonRoute=null; s.GroundDrops.Clear();
+            }
             s.SiroccoChallenge=null;
             bool leftDark=s.DarkRun!=null;
             if (s.EmpireFight!=null) { s.EmpireFight=null; s.ActiveDungeonRoute=null; s.GroundDrops.Clear(); }

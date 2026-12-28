@@ -62,12 +62,22 @@ internal static class RuneBook
     }
     private static readonly Lazy<Index> Data=new(()=>new Index());
     internal static int Branch(CharRow row) => row.Job is 9 or 10 ? 0 : CharStore.GetGrowType(row)&15;
-    internal static Entry? Find(long item) => Data.Value.Entries.GetValueOrDefault(item);
+    internal static Entry? Find(long item) => Data.Value.Entries.GetValueOrDefault(item) ?? ModCareers.TalismanEntry(item);
     // 10317434 is the actual group-5 award. Both scripts have
     // [rune random box] 2 0, minimum level 1, all jobs, no cooldown.
     internal static Chest? Box(long item) =>
         // 魔界大战挑战的符文原石 [rune random box] 1 6，使用本版已登记的家族和权重。
-        item==10315231 ? new Chest(1,6,65535,1,0,false,-1,true) :
+        item switch
+        {
+            10315231 => new Chest(1,6,65535,1,0,false,-1,true),
+            // 1.3 补登记的原石，家族和权重在本版表中已有。
+            10315232 => new Chest(0,7,65535,1,0,false,-1,true),
+            10318783 => new Chest(1,7,65535,1,0,false,-1,true),
+            10318784 => new Chest(0,9,65535,1,0,false,-1,true),
+            10318785 => new Chest(2,1,65535,1,0,false,-1,true),
+            490017619 => new Chest(0,3,65535,1,100,true,-1,true),
+            _ => null
+        } ??
         Data.Value.Boxes.GetValueOrDefault(item switch
         {
             10317434 => 10317420,
@@ -80,6 +90,7 @@ internal static class RuneBook
     // runebook.etc maps items per skill. Keep the original organization on rune upgrades.
     internal static Entry? UpgradeOf(Entry source)
     {
+        if(ModCareers.NextCareerItem(source) is {} career)return career;
         int family=source.Family==1 ? 2 : 0;
         if (!(source is {Family:1,Rarity:3} or {Family:0,Rarity:2}) ||
             !Data.Value.Pools.TryGetValue((family,3),out var targets))return null;
@@ -93,7 +104,7 @@ internal static class RuneBook
         }
         return result;
     }
-    internal static Entry? Draw(int family,int rarity,int job,int grow,int own,bool allowAny,Random random)
+    internal static Entry? Draw(int family,int rarity,int job,int grow,int own,bool allowAny,Random random,bool career=false)
     {
         if(!Data.Value.Pools.TryGetValue((family,rarity),out var pool))return null;
         var all=pool.All;
@@ -102,7 +113,8 @@ internal static class RuneBook
         bool local=random.Next(10000)<own;
         var positions=pool.Positions(job,grow);
         int count=local ? positions.Length : all.Length-positions.Length;
-        if(count==0)return null;
+        // 原表没有两职业第五转职的条目，抽到本职业时改用 1.3 的护石和符文。
+        if(count==0)return local && career ? ModCareers.DrawCareerItem(job,family,rarity,random) : null;
         int index=random.Next(count);
         if(local)return all[positions[index]];
 
@@ -126,7 +138,7 @@ internal static class RuneBook
             if(roll>=0)continue;
             bool special=box.FixedJob>=0;
             return Draw(box.Family,choice.Weights[i],special?box.FixedJob:row.Job,special?5:Branch(row),
-                choice.Own,box.AnyJob,random);
+                choice.Own,box.AnyJob,random,!special && ModCareers.MayOpenTalisman(row,row.Job));
         }
         return null;
     }

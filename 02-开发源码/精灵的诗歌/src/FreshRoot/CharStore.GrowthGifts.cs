@@ -51,7 +51,8 @@ public sealed partial class CharStore
             foreach(var r in plan.Rewards)
             {
                 if(r.Kind!="growth-stone" || r.Count!=1 || RuneBook.Find(r.Item) is not { } info ||
-                   rule.Own && !info.Own(expected))return null;
+                   rule.Own && !info.Own(expected) ||
+                   rule.FifthJob!=0 && !ModCareers.QuestStoneFor(rule.FifthJob,info))return null;
                 var item=plan.Source==490025860 ? GrowthStone(bag,info.Item,false) : NewStone(bag,info.Item,info.Family==0);
                 if(item==null)return null;
                 bag.Add(item);

@@ -29,7 +29,7 @@ public static class PastQuests
         // Exact historical match for ordinary story entries. Northmyre
         // has its own class-wide scripts after the first awakening.
         bool Target(int[] t)=>t.Length==3&&t[0]==row.Job&&(t[1]<0||t[1]==(CharStore.GetGrowType(row)&15))&&(t[2]<0||t[2]==(CharStore.GetGrowType(row)>>4));
-        return (q.Targets.Length==0||q.Targets.Any(Target))&&!q.NonTargets.Any(Target)&&(q.Job==""||q.Job=="all"||(row.Job>=0&&row.Job<Jobs.Length&&q.Job==Jobs[row.Job]))&&(q.Grow<0||q.Grow==(CharStore.GetGrowType(row)&15))&&(q.Awakening<0||q.Awakening==(CharStore.GetGrowType(row)>>4));
+        return (q.Targets.Length==0||q.Targets.Any(Target)||ModCareers.AddedQuestTarget(row.Job,CharStore.GetGrowType(row)&15,q.Id))&&!q.NonTargets.Any(Target)&&(q.Job==""||q.Job=="all"||(row.Job>=0&&row.Job<Jobs.Length&&q.Job==Jobs[row.Job]))&&(q.Grow<0||q.Grow==(CharStore.GetGrowType(row)&15))&&(q.Awakening<0||q.Awakening==(CharStore.GetGrowType(row)>>4));
     }
     private static bool MatchesForPlay(Definition q, CharRow row) =>
         QuestCatalog.NorthmyreChoice(q.Id) ? QuestCatalog.CharacterEligible(row,q.Id) : CharacterMatches(q,row);

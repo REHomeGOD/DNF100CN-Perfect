@@ -69,6 +69,11 @@ internal static partial class ModCareers
         return result & ready;
     }
 
+    // 1.3 把这些任务开放给两职业，任务表的对象栏没有列出第五转职。
+    internal static bool AddedQuestTarget(int job,int branch,uint id) =>
+        (id==20743 || job==14 && (id is 12373 or >=12384 and <=12391)) &&
+        branch==5 && Release13(job) && SkillBranches.HasBranch(job,branch);
+
     // 主线奖励表没有两职业第五转职的装备行，借用同类护甲的现成一行。
     internal static bool StoryGearQuest(int job,int branch,uint id) => branch==5 && Release13(job) && id is
         3145 or 3149 or 3151 or 3170 or 3178 or 3189 or 3198 or 3202 or 3206 or 3230 or

@@ -129,6 +129,9 @@ public static class QuestRewards
             }
         }
 
+        if (questId == 6405 && items.Count == 0 && ModCareers.QuestTalisman(row) is > 0 and var careerBox)
+            items.Add((careerBox, 1));
+
         if (q.Sel != null && q.Sel.Length > 0)
         {
             var candidates = q.Sel.Where(Matches).ToArray();

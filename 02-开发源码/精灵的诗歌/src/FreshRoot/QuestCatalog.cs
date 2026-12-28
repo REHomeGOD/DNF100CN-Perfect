@@ -152,7 +152,7 @@ public static partial class QuestCatalog
                 20 => ExpertJobs.Eligible(row,q.Id),
                 _ => q.Chain<2 || q.Chain-2==stage
             })
-            &&(q.Targets==null||q.Targets.Length==0||q.Targets.Any(Target))
+            &&(q.Targets==null||q.Targets.Length==0||q.Targets.Any(Target)||ModCareers.AddedQuestTarget(row.Job,grow&15,q.Id))
             &&!(q.NonTargets??Array.Empty<int[]>()).Any(Target);
     }
 

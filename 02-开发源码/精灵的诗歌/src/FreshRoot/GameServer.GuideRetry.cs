@@ -17,6 +17,7 @@ public sealed partial class GameServer
         internal readonly byte[] Request = request;
         internal readonly DateTimeOffset PreviousEntry = session.DungeonEnteredAt;
         internal readonly int Character = session.Selected!.Id;
+        internal readonly Sanctuary.Run? SanctuaryFrom = session.SanctuaryRun;
         internal bool Committed { get; set; } internal bool Denied, Closed;
     }
 
@@ -34,14 +35,27 @@ public sealed partial class GameServer
             s.SpecialRunKind == 0 && s.Selected?.Id == retry.Character &&
             s.DungeonEnteredAt == retry.PreviousEntry && s.DungeonId == BitConverter.ToUInt32(body, 0) &&
             s.DungeonDifficulty == body[4] &&
-            (s.DungeonId == CharStore.WisdomDungeon || WatcherDungeons.Handles(s.DungeonId));
+            (s.DungeonId == CharStore.WisdomDungeon || WatcherDungeons.Handles(s.DungeonId) ||
+             retry.SanctuaryFrom is { } run && run == s.SanctuaryRun && Sanctuary.Handles(s.DungeonId) &&
+             s.FreeCardClaimed && run.Won(s));
     }
 
     private Task RejectGuideRetryAsync(GuideRetry retry)
     {
         if (retry.Denied) return Task.CompletedTask;
         retry.Denied = true;
-        return SendAsync(retry.Connection, retry.Session, 1, 72, [0, 22, 0, 0], "wisdom-retry-rejected72");
+        return SendAsync(retry.Connection, retry.Session, 1, 72, [0, 22, 0, 0],
+            retry.SanctuaryFrom != null ? "sanctuary-retry-rejected72" : "wisdom-retry-rejected72");
+    }
+
+    // 新场次已扣次数和疲劳后才告诉客户端离开结算页。
+    private async Task CommitGuideRetryAsync(Stream stream, GameSession s, GuideRetry? retry)
+    {
+        if (retry == null || retry.Committed) return;
+        retry.Committed = true;
+        string kind = retry.SanctuaryFrom != null ? "sanctuary" : "wisdom";
+        await SendAsync(stream, s, 1, 72, [1, 1, 0], kind + "-retry72");
+        await SendAsync(stream, s, 0, 27, new byte[47], kind + "-retry-selector27");
     }
 
     private async Task RetryGuideAsync(Stream stream, GameSession s, string remote)

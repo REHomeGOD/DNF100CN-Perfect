@@ -102,5 +102,7 @@ internal static partial class ModCareers
     {
         enabled=ReadCapabilities(root);
         release13=ReadRelease13(root,enabled);
+        goods=ReadGoods(root,release13);
+        talismanFiles=release13!=0 && ReadTalismans(root);
     }
 }

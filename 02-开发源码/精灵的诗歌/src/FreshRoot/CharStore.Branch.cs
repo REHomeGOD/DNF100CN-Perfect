@@ -129,7 +129,10 @@ public static class SkillBranches
         // An awakening-only table has no unawakened ranks. Max is not a branch allowance.
         else if(stage==0 && data.Growth.Length==0 && AwakeningProfiles.Maximum(job,branch,1,id).HasValue)cap=0;
         if(stage<AwakeningProfiles.RequiredStage(job,branch,id))cap=0;
-        if(!awakeMax.HasValue&&required>=50&&stage<(required>=95?3:required>=75?2:1)&&data.Growth.Any(v=>v==0))cap=0;
+        // 1.3 协战师的三个技能有自己的开放等级，不按觉醒阶段锁定。
+        bool combat13=job==5&&branch==5&&ModCareers.Release13(5)&&((id,required,cap) is (431,60,1) or (433,70,40) or (438,95,1));
+        if(!combat13&&!awakeMax.HasValue&&required>=50&&stage<(required>=95?3:required>=75?2:1)&&data.Growth.Any(v=>v==0)
+            &&(data.Tp.Length==0||!TpTraining.HasBaseRank(job,branch,id)))cap=0;
         return new(data.Tp.Length>0?data.Tp:data.Cost.Length>0?data.Cost:new[]{0},required,data.Interval.FirstOrDefault(),cap,data.Prereq,data.Tp.Length>0,data.Active);
     }
 }

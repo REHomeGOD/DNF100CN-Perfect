@@ -161,6 +161,8 @@ public sealed partial class GameServer
             var now=DateTimeOffset.UtcNow;
             long source=body.Length>=2 ? previous.FirstOrDefault(i=>i.Slot==BitConverter.ToUInt16(body,0)).ItemId : 0;
             plan=GiftCatalog.Build(s.Selected,body,opcode,now.ToUnixTimeSeconds(),JarGuidanceEnd(source,now));
+            if(plan.Source==490710903 && s.Phase!="Town" && plan.Rewards.Any(r=>ModCareers.PlatinumItem(r.Item)))
+                throw new InvalidDataException("请回城后再打开白金徽章礼盒。");
         }
         catch(Exception ex) when(ex is InvalidDataException or ArgumentException or OverflowException or FormatException or InvalidOperationException)
         {

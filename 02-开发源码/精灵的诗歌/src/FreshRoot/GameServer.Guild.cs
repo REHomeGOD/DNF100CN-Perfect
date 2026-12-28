@@ -217,8 +217,11 @@ public sealed partial class GameServer
             }
             else valid=body.Length==6||body.Length==8&&body[6]==0&&body[7]==0;
         }
-        var result=valid&&CurrentPlayer(s)?_store.GuildDo(before,GuildAction.Use,DateTimeOffset.UtcNow,
-            value:code,quantity:choice,position:slot):new GuildReply(false,"请在城镇逐个开启礼盒。",before);
+        // 同一帧重发时不再开第二次，也不重复提示。
+        bool repeat=valid&&GoodsReplay(s,before.Id,op,body);
+        var result=valid&&!repeat&&CurrentPlayer(s)?_store.GuildDo(before,GuildAction.Use,DateTimeOffset.UtcNow,
+            value:code,quantity:choice,position:slot):new GuildReply(false,repeat?"":"请在城镇逐个开启礼盒。",before);
+        if(result.Ok)GoodsReplay(s,before.Id,op,body,commit:true);
         byte[] response;
         if(!result.Ok)response=op==44?Packets.Fail(20):Packets.CeraPackageFailed510(4);
         else if(op==44)
@@ -228,7 +231,7 @@ public sealed partial class GameServer
         else response=GiftCatalog.Opened(new(slot,code,[],[],[new(result.Reward,result.Amount,"etc")],[]));
         await SendAsync(stream,s,1,op,response,"guild-use");
         await GuildInventoryAsync(stream,s,before,result);
-        await ActivityFeedbackAsync(stream,s,result.Message);
+        if(result.Message.Length!=0)await ActivityFeedbackAsync(stream,s,result.Message);
     }
     private async Task GuildShopAsync(Stream stream,GameSession s,byte[] body)
     {
@@ -246,13 +249,16 @@ public sealed partial class GameServer
         await GuildInventoryAsync(stream,s,before,result);
         await ActivityFeedbackAsync(stream,s,result.Message);
     }
-    private async Task GuildCommandAsync(Stream stream,GameSession s,ushort op,GuildAction action,string text="",int value=0)
+    private async Task GuildCommandAsync(Stream stream,GameSession s,ushort op,GuildAction action,string text="",int value=0,byte[]? donation=null)
     {
         var before=s.Selected!;
         var now=DateTimeOffset.UtcNow;
+        // 捐款按聊天帧防重送，同一句指令重发不会再扣一次金币。
+        if(donation!=null&&GoodsReplay(s,before.Id,op,donation))return;
         var prior=_store.GuildFor(before,now);
         string guildName=prior?.Group.Name??"";
         var result=_store.GuildDo(before,action,now,text,value);
+        if(result.Ok&&donation!=null)GoodsReplay(s,before.Id,op,donation,commit:true);
         if(op!=17)
         {
             byte[] reply=!result.Ok?Packets.Fail(106):
@@ -405,7 +411,7 @@ public sealed partial class GameServer
         if(action==GuildAction.Speech&&GuildCN.Line(arg,120)&&_store.GuildFor(row,now)!=null)
             await Tell($"[公会] {row.Name}  {arg}");
         int.TryParse(arg,out int number);
-        await GuildCommandAsync(stream,s,17,action.Value,arg,number);
+        await GuildCommandAsync(stream,s,17,action.Value,arg,number,action==GuildAction.Donate?body:null);
         return true;
     }
 

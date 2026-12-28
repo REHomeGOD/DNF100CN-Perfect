@@ -21,7 +21,7 @@ public sealed partial class GameServer {
    var admission=PrepareRaid(party,false,now);
    if(admission==null){await SendAsync(stream,s,1,ackOp,Packets.Fail(20),"ozma-start-ticket-or-quota");return true;}
    var run = new OzmaRun((uint)s.Selected.Id, now) {Admission=admission};
-   run.RegisterGauges();
+   run.RegisterGauges(party.Select(p=>p.Selected!));
    if(s.PartyId==0) s.PartyId=_parties.Join(0,s.Account,(uint)s.Selected.Id).PartyId;
    RaidTitleProgress.Begin(run, s, party);
    for (int i = 0; i < party.Length; i++) {

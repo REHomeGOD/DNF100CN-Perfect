@@ -104,12 +104,19 @@ public sealed partial class GameServer
                 s.DestroyedQuestObjects[(s.MapId,id)] = 1;
             return true;
         }
-        if (!CombatDeathFrame.ActorFlag(body) || id > ushort.MaxValue) return true;
+        if (body.Length < 47 || !CombatDeathFrame.ActorFlag(body) || id > ushort.MaxValue) return true;
         var actor = Packets.BaseRoomMonsters(s.MapId).FirstOrDefault(m => m.Item1 == id);
-        if (actor.Item2 == 0) return true;
+        // 首领被场景收走而没有击杀者时不算通关。
+        if (actor.Item2 == 0 || actor.Item4 == 3 && CombatDeathFrame.UnownedExit(body) &&
+            (body.Length == 70 || AwakeningTrial.DeathFrame(body))) return true;
         // Both dummies have no attack AI and self-destruct in Proc.act.
         // They stay in the native actor vector, but never earn kill rewards.
-        if ((s.MapId,actor.Item2) is not ((33933,63758) or (33982,70704) or (33984,70704)))
+        // 33952 的 417 号只在机关 74030 毁掉后由场景收走，33971 的 71103 同为场景物。
+        bool sceneActor = s.DungeonId == 8505 && s.MapId == 33952 && id == 417 && actor.Item2 == 65716 &&
+            s.DestroyedQuestObjects.ContainsKey((33952u,74030u)) &&
+            AwakeningTrial.DeathFrame(body) && CombatDeathFrame.UnownedExit(body);
+        if (!sceneActor && (s.MapId,actor.Item2) is not
+            ((33933,63758) or (33971,71103) or (33982,70704) or (33984,70704)))
             return false;
         if (!s.KilledByMap.TryGetValue(s.MapId,out var dead))
             s.KilledByMap[s.MapId] = dead = new();

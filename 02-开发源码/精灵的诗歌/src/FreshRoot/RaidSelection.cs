@@ -30,7 +30,7 @@ public sealed partial class OzmaRun
         lock (_gauges)
         {
             return _gauges.TryGetValue(character,out var gauge) &&
-                (_sanityPhase==2 ? gauge.Value : _sanityLimit)>=ThroneEnterSanity;
+                (_sanityPhase==2 ? gauge.Value : SanityCap(gauge))>=ThroneEnterSanity;
         }
     }
 }

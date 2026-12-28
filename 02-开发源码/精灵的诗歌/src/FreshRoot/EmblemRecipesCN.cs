@@ -30,12 +30,16 @@ internal static partial class EmblemRecipesCN
     internal static string Name(uint id) => id==Fragments ? "劣化的徽章碎片" :
         Source.Value.Names.GetValueOrDefault(id) ?? $"徽章 {id}";
 
+    // 1.3 两职业的白金徽章与本版白金同级，可以一起合成。
+    private static int GradeOf(Rules rules,uint id) =>
+        rules.Grades.TryGetValue(id,out int grade) ? grade : ModCareers.PlatinumItem(id) ? 4 : 0;
+
     internal static bool Compound(int job,uint[] materials,Dictionary<uint,int> results)
     {
         var rules=Source.Value;
         if (materials.Length is <2 or >5 ||
-            !rules.Grades.TryGetValue(materials[0],out int grade) ||
-            !materials.All(i=>rules.Grades.GetValueOrDefault(i)==grade) ||
+            GradeOf(rules,materials[0]) is not (>0 and var grade) ||
+            !materials.All(i=>GradeOf(rules,i)==grade) ||
             !rules.Recipes.TryGetValue(grade,out var formulas) ||
             materials.Length>formulas.Length+1) return false;
         return Roll(job,formulas[materials.Length-2],results);

@@ -186,6 +186,7 @@ public sealed partial class CharStore
         var reward = QuestRewards.Resolve(row, id, choice);
         if (!reward.HasValue) return null;
         var (exp, coins, items) = reward.Value;
+        if (id is 6405 or 8714 && !ModCareers.TalismanHandIn(row,id,handIn,costs,items)) return null;
         // CN100 [sub reward] names the manual. Pay once at the regular
         // hand-in, so giving up and repeating a fight cannot duplicate it.
         if (id==2674 && !items.Any(x=>x.Item==10158452))

@@ -39,6 +39,7 @@ public static partial class GiftCatalog
         if(name=="equipment-kinds")FixedPackageAvatars.RestoreKinds(result);
         foreach(var entry in name=="equipment-kinds" ? ModCatalog.Data.Kinds : ModCatalog.Data.Gifts)
             result.TryAdd(entry.Key,entry.Value);
+        if(name=="gift-resources")ModCareers.AddTalismanGifts(result);
         return result;
     }
     internal const long PureBloodAura=401590142;
@@ -226,6 +227,8 @@ public static partial class GiftCatalog
         if(source.ItemId==ElfRewards.WeeklyBox && inventory.Any(i=>i.ItemId==ElfRewards.WeeklyPass))
             throw new InvalidDataException("物品栏中只能持有一张无尽之裂缝注视者通行证。");
         var runeBox=RuneGifts.Box(source.ItemId);
+        if(runeBox is {FifthJob:>0} && (opcode!=160 || !CharStore.AllowedBagPosition(row,source.ItemId,slot)))
+            throw new InvalidDataException("请从背包内打开本职业未鉴定的护石。");
         if(runeBox!=null && !runeBox.Allowed(row))
             throw new InvalidDataException("当前职业不能使用该护石或符文礼盒。");
         if(!GrowingRelic.Allowed(source.ItemId,row.Job))
@@ -264,7 +267,7 @@ public static partial class GiftCatalog
             if(body.Length<6 || BitConverter.ToUInt32(body,2)!=1)throw new InvalidDataException("Gift opens must be one complete transaction");
             if(type.StartsWith("`[booster selection]`"))
             {
-                ReadSelection(text,body,rewards,source.ItemId);
+                ReadSelection(row,text,body,rewards,source.ItemId);
                 if(source.ItemId is >=10304540 and <=10304544)
                     CharStore.CheckArenaDrawingBox(row,slot,source.ItemId,rewards.Single().Item);
             }
@@ -472,17 +475,26 @@ public static partial class GiftCatalog
         }
         return new(slot,source.ItemId,inventory,avatars,rewards,added){Pets=pets,StoneEnd=stoneEnd};
     }
-    private static void ReadSelection(string text,byte[] body,List<Reward> rewards,long source)
+    private static void ReadSelection(CharRow row,string text,byte[] body,List<Reward> rewards,long source)
     {
         if(body.Length<14 || body.Length>2305 || body[^1]!=0)throw new InvalidDataException("Incomplete gift selection");
         var categories=Categories(text);
-        string chosen=null;
-        foreach(Match block in categories)
+        string FindCategory(int job,int branch)
         {
-            var header=Regex.Match(block.Groups[1].Value,@"^\s*(\d+)\s+(\d+)\s+");
-            if(header.Success && int.Parse(header.Groups[1].Value)==body[6] && int.Parse(header.Groups[2].Value)==body[7])
-            {if(chosen!=null)throw new InvalidDataException("Ambiguous gift category");chosen=block.Groups[1].Value[header.Length..];}
+            string found=null;
+            foreach(Match block in categories)
+            {
+                var header=Regex.Match(block.Groups[1].Value,@"^\s*(\d+)\s+(\d+)\s+");
+                if(header.Success && int.Parse(header.Groups[1].Value)==job && int.Parse(header.Groups[2].Value)==branch)
+                {if(found!=null)throw new InvalidDataException("Ambiguous gift category");found=block.Groups[1].Value[header.Length..];}
+            }
+            return found;
         }
+        string chosen=FindCategory(body[6],body[7]);
+        // 分类为职业 5 或 9、第五转职，原礼盒这一栏没有内容。
+        if(string.IsNullOrWhiteSpace(chosen) && body[7]==4 && ((row.Job,body[6]) is (5,5) or (14,9)))
+            chosen=(ModCareers.GrowthOption(row,source) is {} lent ? FindCategory(lent.Job,lent.Branch) : null) ??
+                ModCareers.PlatinumSelection(row,source) ?? chosen;
         if(chosen==null && source==490026346 && categories.Count==1)
             chosen=Regex.Replace(categories[0].Groups[1].Value,@"^\s*\d+\s+\d+\s+","");
         if(chosen==null)throw new InvalidDataException("Gift category or color is not in the resource");

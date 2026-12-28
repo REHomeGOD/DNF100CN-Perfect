@@ -141,6 +141,24 @@ public sealed partial class GameServer
                 }
                 catch (Exception ex) { _log.Write($"ruby-close {ex}"); }
             }
+            if (session.GuildVisit != null)
+            {
+                try { PreserveGuildClearOnClose(session); }
+                catch (Exception ex) { _log.Write($"guild-close {ex}"); }
+            }
+            if (session.SanctuaryRun is {} holyRun && !session.SettlementPublished && CurrentPlayer(session))
+            {
+                try
+                {
+                    if (holyRun.Won(session) && SanctuaryOpen(holyRun))
+                    {
+                        session.SettlementStarted=true;
+                        if (SaveSanctuaryClear(session) != null) session.SettlementPublished=true;
+                        else _log.Write($"sanctuary-clear-close-pending char={session.Selected?.Id}");
+                    }
+                }
+                catch (Exception ex) { _log.Write($"sanctuary-close {ex}"); }
+            }
             try { RememberPublicTown(session); }
             catch (Exception ex) { _log.Write($"town-resume-close {ex}"); }
             try { await RecordFestivalTimeAsync(session,leaving:true); }

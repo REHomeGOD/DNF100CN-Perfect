@@ -14,9 +14,18 @@ internal static class RuneGifts
 {
     internal sealed record Rule(int Mask,int Delay,bool Own,int Count,Dictionary<int,int> Groups,int[] Pools)
     {
-        internal bool Allowed(CharRow row) => row.Job is >=0 and <16 && (Mask&(1<<row.Job))!=0;
+        // 1.3 两职业的未鉴定护石。不为 0 时只认该职业的第五转职。
+        internal int FifthJob { get; init; }
+        internal bool Allowed(CharRow row) => row.Job is >=0 and <16 && (Mask&(1<<row.Job))!=0 &&
+            (FifthJob==0 || ModCareers.MayOpenTalisman(row,FifthJob));
         internal void Draw(CharRow row,List<GiftCatalog.Reward> rewards)
         {
+            if(FifthJob!=0)
+            {
+                if(!Allowed(row))throw new InvalidDataException("未鉴定的护石与当前职业或等级不符。");
+                rewards.Add(new(ModCareers.DrawQuestStone(FifthJob),1,"growth-stone"));
+                return;
+            }
             if(Groups.Count!=0)
             {
                 // Branch 0 has its own pool in the source, never fall back to
@@ -37,7 +46,7 @@ internal static class RuneGifts
         using var input=new GZipStream(file,CompressionMode.Decompress);
         return JsonSerializer.Deserialize<Catalog>(input) ?? throw new InvalidDataException("护石与符文礼包表为空。");
     });
-    internal static Rule? Box(long item) => Data.Value.Boxes.GetValueOrDefault(item);
+    internal static Rule? Box(long item) => Data.Value.Boxes.GetValueOrDefault(item) ?? ModCareers.TalismanRule(item);
     internal static bool Daily(long item) => item is >=490705571 and <=490705575 or >=490708186 and <=490708191;
     private static GiftCatalog.Reward Pick(int number)
     {

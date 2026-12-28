@@ -70,7 +70,8 @@ public sealed partial class CharStore {
   {
    bool upgraded=RandomNumberGenerator.GetInt32(10000)<rule.Upgrade;
    int rarity=rule.Rarity+(upgraded?1:0);
-   var entry=RuneBook.Draw(rule.Family,rarity,expected.Job,grow,rule.Own,false,Random.Shared);
+   var entry=RuneBook.Draw(rule.Family,rarity,expected.Job,grow,rule.Own,false,Random.Shared,
+       ModCareers.MayOpenTalisman(expected,expected.Job));
    if(entry==null)return default;
    var result=NewStone(bag,entry.Item,rule.Family==0);
    if(result==null)return default;

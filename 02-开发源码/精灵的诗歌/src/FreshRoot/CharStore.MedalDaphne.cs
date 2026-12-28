@@ -12,6 +12,7 @@ public static class MedalDaphne {
   if(ModCatalog.Data.Flags is {} flags)
    foreach(var (id,flag) in flags)catalog.Flags.TryAdd(id,flag.Restricted);
   EmblemColorsCN.Include(catalog.Emblems);
+  ModCareers.AddPlatinumSockets(catalog.Emblems);
   return catalog;
  });
  // A damaged legacy field must not abort the whole town inventory or appearance packet.

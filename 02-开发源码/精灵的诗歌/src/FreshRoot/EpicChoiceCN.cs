@@ -9,7 +9,9 @@ namespace FreshRoot;
 
 internal static partial class EpicChoiceCN
 {
-    internal const long Siroco=490026070, Ozma=490026071;
+    internal const long Siroco=490026070, Ozma=490026071, Chalice=490024593, Reincarnation=490021300;
+    internal static bool ChoiceTool(long item) => item is Siroco or Ozma or Chalice;
+    internal static bool SirocoInput(long item) => item is >0 and <=uint.MaxValue && SirocoMaterials.Contains((uint)item);
     internal sealed record Product(string Name,int RandomGroup);
 
     // CraftState.Myth already stores the five native custom-ability bytes.
@@ -34,7 +36,7 @@ internal static partial class EpicChoiceCN
         if (input is <=0 or >uint.MaxValue || output==input) return null;
         if (ticket==Siroco && SirocoMaterials.Contains((uint)input) &&
             SirocoRewards.TryGetValue(output,out var siroco)) return siroco;
-        if (ticket==Ozma && OzmaMaterials.Contains((uint)input) &&
+        if (ticket is Ozma or Chalice && OzmaMaterials.Contains((uint)input) &&
             OzmaRewards.TryGetValue(output,out var ozma)) return ozma;
         return null;
     }
@@ -75,7 +77,7 @@ public sealed partial class CharStore
         // The dark converter restriction and the metamon flag are distinct.
         // An Ozma raid drop can carry NoEpicExchange without being a metamon.
         var marks=GetCraftState(before with {StateJson=state});
-        var option=ticket==EpicChoiceCN.Ozma ? EpicChoiceCN.OzmaOption(output,true) : "";
+        var option=ticket is EpicChoiceCN.Ozma or EpicChoiceCN.Chalice ? EpicChoiceCN.OzmaOption(output,true) : "";
         if (option==null) return null;
         marks[slot]=old with {Item=output,Emblems=null,Myth=option};
         state=WithCraftState(state,marks);
@@ -96,20 +98,22 @@ public sealed partial class GameServer
     private async Task ChooseDanjinEpicAsync(Stream stream,GameSession s,byte[] body)
     {
         const ushort op=1937;
+        var frame=body;
         if (body.Length==22) body=body[13..];
-        string reason="请在土罐商店开放时回到普通城镇，选择背包中的装备和变换器。";
+        string reason="请在普通城镇选择背包中的装备和变换器。";
         var before=s.Selected;
+        bool repeat=before!=null && GoodsReplay(s,before.Id,op,frame);
         CharRow? saved=null;
         EpicChoiceCN.Product? product=null;
         ushort slot=0;
-        if (body.Length==9 && body[0]==0 && before!=null && StandardEquipmentTown(s))
+        if (!repeat && body.Length==9 && body[0]==0 && before!=null && StandardEquipmentTown(s))
         {
             slot=BitConverter.ToUInt16(body,1);
             ushort payment=BitConverter.ToUInt16(body,3);
             uint output=BitConverter.ToUInt32(body,5);
             var bag=CharStore.GetInventory(before);
             long ticket=bag.FirstOrDefault(i=>i.Slot==payment).ItemId;
-            if (ticket is EpicChoiceCN.Siroco or EpicChoiceCN.Ozma && PortableEquipmentReady(s,ticket,payment))
+            if (EpicChoiceCN.ChoiceTool(ticket) && RaidConverterReady(s,ticket,payment))
             {
                 product=EpicChoiceCN.Resolve(ticket,bag.FirstOrDefault(i=>i.Slot==slot).ItemId,output);
                 reason="请检查原装备和目标是否属于这张变换器的范围，且与原件不同。";
@@ -125,14 +129,15 @@ public sealed partial class GameServer
         {
             BitConverter.GetBytes(19).CopyTo(ack,1);
             await SendAsync(stream,s,1,op,ack,"danjin-choice-rejected1937");
-            if (before!=null) await ActivityFeedbackAsync(stream,s,reason+" 原装备和变换器已保留。");
+            if (!repeat && before!=null) await ActivityFeedbackAsync(stream,s,reason+" 原装备和变换器已保留。");
             return;
         }
+        GoodsReplay(s,saved.Id,op,frame,commit:true);
         ApplyTicketRow(s,saved);
         await SendCraftChangesAsync(stream,s,before!);
         BitConverter.GetBytes(slot).CopyTo(ack,6);
         await SendAsync(stream,s,1,op,ack,"danjin-choice1937");
         string suffix=product.RandomGroup>0 ? "，随机属性为最高档" : "";
-        await ActivityFeedbackAsync(stream,s,$"土罐商店 · 已消耗 1 个变换器，{product.Name} ×1 已放入装备栏原位置{suffix}。");
+        await ActivityFeedbackAsync(stream,s,$"装备变换 · 已消耗 1 个变换器，{product.Name} ×1 已放入装备栏原位置{suffix}。");
     }
 }

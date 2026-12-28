@@ -13,6 +13,7 @@ public sealed partial class OzmaRun
     private sealed class Gauge
     {
         internal int Value=SanityStart;
+        internal int PatternBonus;
         internal bool Camp;
         internal DateTimeOffset Since;
         internal bool Accelerated;
@@ -24,11 +25,22 @@ public sealed partial class OzmaRun
     private int _sanityPhase=1;
     internal readonly SemaphoreSlim SanityDelivery=new(1,1);
 
-    internal void RegisterGauges()
+    // 黑色大地纹样「毁灭」每阶提高理智上限。只看开团时的刻印，中途不变。
+    internal void RegisterGauges(IEnumerable<CharRow> participants)
     {
+        var rows=participants.ToArray();
         lock (_gauges)
-            foreach (var member in Admission.Members) _gauges.TryAdd(member.Id,new Gauge());
+            foreach (var member in Admission.Members)
+            {
+                var row=rows.FirstOrDefault(p=>p.Id==member.Id && p.AccountId==member.Item2);
+                _gauges.TryAdd(member.Id,new Gauge
+                {
+                    PatternBonus=CharStore.OzmaPatternStages(row)[0] switch {1=>30,2=>50,3=>70,_=>0}
+                });
+            }
     }
+
+    private int SanityCap(Gauge g) => _sanityLimit+g.PatternBonus;
 
     private bool GuideHealing => Admission.Paid==490021190;
 
@@ -40,7 +52,7 @@ public sealed partial class OzmaRun
         _sanityPhase=2;
         foreach (var g in _gauges.Values)
         {
-            g.Value=_sanityLimit;
+            g.Value=SanityCap(g);
             g.Since=now;
         }
         return true;
@@ -75,7 +87,7 @@ public sealed partial class OzmaRun
         lock (_gauges)
         {
             if (!_gauges.TryGetValue(character,out var g) || g.Camp ||
-                entry==default || entry!=g.LastLoad || value>_sanityLimit || value==g.Value) return false;
+                entry==default || entry!=g.LastLoad || value>SanityCap(g) || value==g.Value) return false;
             // C1898 是已变化的余量，允许合并数次受击。营地、复活及阶段恢复由服务端处理。
             // 内心地图归零后客户端完成自我挑战回到 50，不能用普通上报任意加点。
             if (value>g.Value && !(g.Value==0 && value==50)) return false;
@@ -148,9 +160,9 @@ public sealed partial class OzmaRun
             if (intervals==0) return changed;
             long bonus=Math.Clamp((_healingUntil-g.Since).Ticks/step,0,intervals);
             g.Since=g.Since.AddTicks(intervals*step);
-            if (g.Value>=_sanityLimit) return changed;
+            if (g.Value>=SanityCap(g)) return changed;
             int points=GuideHealing?10:5;
-            g.Value=(int)Math.Min(_sanityLimit,g.Value+(intervals+bonus)*points);
+            g.Value=(int)Math.Min(SanityCap(g),g.Value+(intervals+bonus)*points);
             used=accelerate;
             return true;
         }
@@ -166,7 +178,7 @@ public sealed partial class OzmaRun
             {
                 Wire.PutU32(bytes,unchecked((ushort)member.Id));
                 Wire.PutU32(bytes,(uint)_gauges[member.Id].Value);
-                Wire.PutU32(bytes,(uint)_sanityLimit);
+                Wire.PutU32(bytes,(uint)SanityCap(_gauges[member.Id]));
                 // 末位布尔标志的业务意义尚未核实，不借它触发死亡或强制离场。
                 bytes.Add(0);
             }

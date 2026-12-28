@@ -80,14 +80,17 @@ public sealed partial class GameServer
         bool valid=body.Length==19&&body[2]==0&&BitConverter.ToUInt32(body,3)==0&&
             BitConverter.ToUInt32(body,11)==0&&BitConverter.ToUInt32(body,15)==0&&GuildCN.ScrollDungeon(item)!=0;
         var now=DateTimeOffset.UtcNow;
-        var result=valid?_store.GuildDo(row,GuildAction.Use,now,value:(int)item,position:slot,run:s)
-            :new GuildReply(false,"请重新选择公会地下城净化卷轴。",row);
+        // 同一帧重发时不再消耗第二张，也不重复提示。
+        bool repeat=valid&&GoodsReplay(s,row.Id,507,body);
+        var result=valid&&!repeat?_store.GuildDo(row,GuildAction.Use,now,value:(int)item,position:slot,run:s)
+            :new GuildReply(false,repeat?"":"请重新选择公会地下城净化卷轴。",row);
         if(!result.Ok)
         {
             await SendTicket507FailAsync(stream,s,slot,GuildCN.PurificationAction);
-            await ActivityFeedbackAsync(stream,s,result.Message);
+            if(result.Message.Length>0)await ActivityFeedbackAsync(stream,s,result.Message);
             return true;
         }
+        GoodsReplay(s,row.Id,507,body,commit:true);
         ApplyTicketRow(s,result.Row);
         // CN100 looks up the item and the old gauge while handling action 167.
         // Send the acknowledgement before changing the slot and the six-gate snapshot.

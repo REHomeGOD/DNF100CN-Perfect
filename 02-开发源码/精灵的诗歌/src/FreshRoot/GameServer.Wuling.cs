@@ -33,6 +33,7 @@ public sealed partial class GameServer
         bool valid=body.Length==17 && body[16]==3 && CurrentPlayer(s) && s.Phase=="Town";
         string? denial=valid ? WeddingAreaDenial(s,BitConverter.ToUInt32(body,0),body[4]) ??
             EmpireArenaAreaDenial(s,BitConverter.ToUInt32(body,0),body[4]) ??
+            (s.Town!=Sanctuary.Town ? SanctuaryAreaDenial(s,BitConverter.ToUInt32(body,0),body[4]) : null) ??
             WulingAreaDenial(s.Selected!,BitConverter.ToUInt32(body,0),body[4]) : null;
         // A confirmed type-3 transfer to Elvengard is an explicit destination.
         if (valid && denial==null && s.InLoginRoom && BitConverter.ToUInt32(body,0)==38 && body[4]==0)

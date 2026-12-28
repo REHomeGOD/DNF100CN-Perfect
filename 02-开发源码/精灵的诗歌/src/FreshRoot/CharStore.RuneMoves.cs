@@ -16,6 +16,13 @@ public sealed partial class CharStore
         _ => false
     };
 
+    // 1.3 作品停用后，两职业的护石和符文留在原格：不显示、不能移动，重新启用即恢复。
+    internal static bool ParkedStone(TalismanItem t) =>
+        ModCareers.CareerStoneId(t.Item) && !ModCareers.CareerTalismanActive(t.Item);
+
+    internal static bool VisibleStone(TalismanItem t,List<TalismanItem> worn) => !ParkedStone(t) &&
+        (t.Slot<320 || !worn.Any(w=>w.Slot==34+(t.Slot-320)/3 && ParkedStone(w)));
+
     private static bool SameRune(TalismanItem? a,TalismanItem? b) =>
         a==b || a!=null && b!=null && a.Item==b.Item &&
         (a.Sockets??[]).SequenceEqual(b.Sockets??[]);
@@ -59,8 +66,21 @@ public sealed partial class CharStore
         var equipped=GetWornTalismans(expected);
         static bool Unique(List<TalismanItem> list)=>list.Select(t=>t.Slot).Distinct().Count()==list.Count;
         if(!Unique(old) || !Unique(equipped) || !Unique(bag) || !Unique(worn) ||
-           bag.Any(t=>!InRuneBag(t)) || worn.Any(t=>t.Slot is <34 or >36 || !IsTalisman(t.Item)) ||
+           bag.Any(t=>ParkedStone(t) ? !SameRune(t,old.FirstOrDefault(x=>x.Slot==t.Slot)) : !InRuneBag(t)) ||
+           worn.Any(t=>t.Slot is <34 or >36 || (ParkedStone(t)
+               ? !SameRune(t,equipped.FirstOrDefault(x=>x.Slot==t.Slot)) : !IsTalisman(t.Item))) ||
            !StoneCopies(old.Concat(equipped)).SequenceEqual(StoneCopies(bag.Concat(worn))))return null;
+        // 有停用护石或符文的一组必须整组不动。
+        for(int group=0;group<3;group++)
+        {
+            int body=34+group,first=320+3*group;
+            var parent=equipped.FirstOrDefault(t=>t.Slot==body);
+            if((parent==null || !ParkedStone(parent)) &&
+               !old.Any(t=>t.Slot>=first && t.Slot<first+3 && ParkedStone(t)))continue;
+            if(!SameRune(parent,worn.FirstOrDefault(t=>t.Slot==body)) ||
+               Enumerable.Range(first,3).Any(n=>!SameRune(old.FirstOrDefault(t=>t.Slot==n),bag.FirstOrDefault(t=>t.Slot==n))))
+                return null;
+        }
         foreach(var stone in worn)
             if(!SameRune(stone,equipped.FirstOrDefault(t=>t.Slot==stone.Slot)) &&
                !MayWearStone(expected,worn,stone))return null;
@@ -90,7 +110,7 @@ public sealed partial class CharStore
         var outgoing=worn.FirstOrDefault(t=>t.Slot==body);
         var first=takingOff?outgoing:incoming;
         var second=takingOff?incoming:outgoing;
-        if(first==null || first.Item!=sourceCode ||
+        if(first==null || ParkedStone(first) || second!=null && ParkedStone(second) || first.Item!=sourceCode ||
            (!automatic && (second?.Item??0)!=(targetCode==uint.MaxValue?0:targetCode)))return null;
         if(incoming!=null)bag.Remove(incoming);
         if(outgoing!=null)worn.Remove(outgoing);
@@ -119,11 +139,12 @@ public sealed partial class CharStore
         if(source is <0 or >328 || target==source)return null;
         var bag=GetTalismanItems(row);
         var first=bag.FirstOrDefault(t=>t.Slot==source);
-        if(first==null || firstCode.HasValue && firstCode.Value!=first.Item)return null;
+        if(first==null || ParkedStone(first) || firstCode.HasValue && firstCode.Value!=first.Item)return null;
         bool automatic=target==ushort.MaxValue;
         if(automatic)target=FirstFreeSlot(bag.Select(t=>t.Slot).ToHashSet(),source<80?0:80,source<80?79:319);
         if(target is <0 or >328 || (target<80)!=(source<80))return null;
         var second=bag.FirstOrDefault(t=>t.Slot==target);
+        if(second!=null && ParkedStone(second))return null;
         if(!automatic && secondCode.HasValue && (second?.Item??0)!=(secondCode==uint.MaxValue?0:secondCode.Value))return null;
         bag.Remove(first);
         if(second!=null)

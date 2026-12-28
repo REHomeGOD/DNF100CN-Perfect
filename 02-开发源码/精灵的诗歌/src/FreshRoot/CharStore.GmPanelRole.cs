@@ -45,7 +45,7 @@ public sealed partial class CharStore
         tp=AvailableTp(row),tpBonus=PanelBonus(row,"gm_tp"),fatigue=GetFatigue(row),limit=GetFatigueLimit(row),
         expert=ExpertJobs.Current(row),rank=ExpertJobs.State(row)?["level"]?.GetValue<int>()??0,
         maxRank=ExpertJobs.PanelLimit(row.Level),contracts=PremiumExpirations(row.AccountId),
-        stones=GetTalismanItems(row).Select(t=>new{t.Item,t.Slot}).ToArray()
+        stones=GetTalismanItems(row).Where(t=>VisibleStone(t,GetWornTalismans(row))).Select(t=>new{t.Item,t.Slot}).ToArray()
     };
 
     private object PanelProfileWrite(CharRow row,JsonElement edit)

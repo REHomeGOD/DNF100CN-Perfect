@@ -5,7 +5,7 @@ namespace FreshRoot;
 
 // Source: 10325816, 10325828..32 and 10325843. All output weights are 2000.
 // The first ticket preserves the part and armor type. Each row is one pool.
-internal static class OzmaChange
+internal static partial class OzmaChange
 {
     private static readonly uint[][] PerMaterial =
     [
@@ -31,6 +31,7 @@ internal static class OzmaChange
     internal static uint[] Pool(long ticket,long item)
     {
         if(item is <=0 or >uint.MaxValue)return [];
+        if(SirocoTool(ticket))return SirocoPool(ticket,(uint)item);
         var row=PerMaterial.FirstOrDefault(r=>r.Contains((uint)item));
         if(row==null)return [];
         return ticket switch

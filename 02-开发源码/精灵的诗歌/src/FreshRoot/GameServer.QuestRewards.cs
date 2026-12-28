@@ -45,6 +45,9 @@ public sealed partial class GameServer
             await SendAsync(stream, s, 1, 34, Packets.Fail(7), "quest-session-rejected34");
             if (Sanctuary.Quest(id) && Sanctuary.Closed(Activities) && CurrentPlayer(s))
                 await ActivityFeedbackAsync(stream,s,Sanctuary.ClosedNotice);
+            else if (Sanctuary.Quest(id) && CurrentPlayer(s))
+                await ActivityFeedbackAsync(stream,s,CharStore.QuestRemaining(before,id)!=0 && s.AcceptedQuests.Contains(id)
+                    ? SanctuaryObjectiveHint(before,id) : SanctuaryContactHint(s,id));
             return;
         }
         if (id is 20737 or 20738 && (!CurrentPlayer(s) || !AtWeddingPriest(s) || before.Level<30 ||

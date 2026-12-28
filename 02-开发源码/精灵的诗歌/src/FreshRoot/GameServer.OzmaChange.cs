@@ -15,28 +15,36 @@ public sealed partial class CharStore
     internal CharRow? ConvertOzmaPiece(CharRow before,int slot,uint item,int payment,out string reason)
     {
         reason="请核对装备和变换器的格子。";
+        var started=DateTimeOffset.UtcNow;
         var inv=GetInventory(before);
         long ticket=inv.FirstOrDefault(i=>i.Slot==payment).ItemId;
         var pool=OzmaChange.Pool(ticket,item);
-        if(PostgresUp || slot==payment || pool.Length==0 || !AllowedBagPosition(before,ticket,payment) ||
+        if(PostgresUp || before.Level<1 || slot==payment || pool.Length==0 || !AllowedBagPosition(before,ticket,payment) ||
+            !AllowedBagPosition(before,item,slot) ||
             !inv.Contains((slot,item,1L)))return null;
-        reason="请选择未登记、未融合的奥兹玛装备，百变怪和特殊装备不可转换。";
+        reason="请选择未登记、未融合的可变换装备，百变怪和限时装备不可转换。";
         var support=SkillSwitchCN.Read(before);
-        if(!CompoundSource(before,slot,item,imported:true) || support==null ||
-           support.Parts.Any(p=>p.List==0 && p.Slot==slot))return null;
+        bool ozma=OzmaChange.OzmaTool(ticket);
+        var old=GetCraftState(before).GetValueOrDefault(slot)??new CraftState(item);
+        if(support==null || support.Parts.Any(p=>p.List==0 && p.Slot==slot) ||
+           (ozma ? !CompoundSource(before,slot,item,imported:true) : !PlainConverterSource(before,slot,ticket,old)))return null;
         reason="装备或变换器已锁定，或物品已经发生变化。";
         var root=PrepareBagRemoval(before,[(0u,slot,item,1L),(0u,payment,ticket,1L)],out var bag);
         if(root==null)return null;
-        uint output=pool[RandomNumberGenerator.GetInt32(pool.Length)];
-        string? opt=EpicChoiceCN.OzmaOption(OzmaChange.Basic(output),true);
+        uint output=OzmaChange.Draw(ticket,pool);
+        string? opt=ozma ? EpicChoiceCN.OzmaOption(OzmaChange.Basic(output),true) : "";
         reason="无法保存变换结果，原装备和变换器已保留。";
-        if(opt==null || !AllowedBagPosition(before,output,slot))return null;
+        if(output==0 || opt==null || !AllowedBagPosition(before,output,slot))return null;
         bag.Add((slot,output,1L));
         string? state=WriteReceivedItems(before,root.ToJsonString(),bag);
-        if(state==null)return null;
+        if(state==null || CrossedBagExpiry(before,started,bag) ||
+            CrossedBagExpiry(before,started,[(payment,ticket,1L)]))return null;
+        if(output==item && RepairCatalog.MaxDurability((int)output) is >0 and var full)
+            state=WithDurability(state,slot,full);
         var marks=GetCraftState(before with {StateJson=state});
-        var old=GetCraftState(before).GetValueOrDefault(slot)??new CraftState(item);
-        var next=old with {Item=output,Emblems=null,Myth=opt};
+        var next=OzmaChange.ResetWork(ticket)
+            ? new CraftState(output,NoDisassembly:old.NoDisassembly,NoEpicExchange:old.NoEpicExchange)
+            : old with {Item=output,Emblems=null,Myth=opt};
         marks[slot]=next;
         state=WithCraftState(state,marks);
         var check=before with {StateJson=state};
@@ -45,6 +53,20 @@ public sealed partial class CharStore
             inv.Where(i=>i.ItemId==ticket).Sum(i=>i.Count)-after.Where(i=>i.ItemId==ticket).Sum(i=>i.Count)!=1)
             return null;
         return CommitCharacterState(before,state);
+    }
+
+    // 希洛克与史诗变换器不要求随机能力，但不能抹掉融合、限时或徽章等无法退还的内容。
+    private static bool PlainConverterSource(CharRow row,int slot,long ticket,CraftState old)
+    {
+        var inv=GetInventory(row).FirstOrDefault(i=>i.Slot==slot);
+        if(old.Item!=inv.ItemId || old.PurifiedSoul || old.PrivilegeLease!=0 || old.Inherited || old.GrowthUntil!=0 ||
+            old.Fusion!=null || !string.IsNullOrEmpty(old.Myth) || !string.IsNullOrEmpty(old.Gems) ||
+            GetChangeAbility(row).ContainsKey(slot) || GetUnsealed(row).ContainsKey(slot) ||
+            PcRoomRental.IsRental(old.Item) || PrivilegeRentals.Contains(old.Item) ||
+            ticket==490708136 && old.NoEpicExchange)return false;
+        return OzmaChange.ResetWork(ticket) || old.Type==0 && old.Value==0 && old.Upgrade==0 && old.Forge==0 &&
+            old.EnchantCard==0 && old.EnchantStage==0 && old.Emblems is not { Length:>0 } &&
+            old.Reinforce11==0 && old.Reinforce12==0;
     }
 
     // C1902. Three units can be taken from one or more real stacks. Repeated
@@ -89,7 +111,7 @@ public sealed partial class GameServer
     {
         var before=s.Selected;
         CharRow? saved=null;
-        string reason="请在城镇选择奥兹玛装备和对应的变换器。";
+        string reason="请在普通城镇选择原装备和对应的变换器。";
         // 同一帧重发时不再变换第二次。
         bool repeat=before!=null && GoodsReplay(s,before.Id,874,body);
         ushort slot=0;
