@@ -25,6 +25,8 @@ public sealed partial class GameServer
         Task activity=Task.CompletedTask;
         RecordActivity03Clear(stream,s,recommended,ref activity);
         await activity;
+        if (!recommendedBooked && ActivityRecommended(s,s.Selected,clear:true))
+            await RecordMockBattleProperClearAsync(stream,s);
     }
 
     private async Task<int> EventFatigueAsync(Stream? stream,GameSession s,CharRow before,DateTimeOffset began,

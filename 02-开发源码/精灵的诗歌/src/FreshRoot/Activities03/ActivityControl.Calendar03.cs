@@ -27,5 +27,8 @@ public sealed partial class ActivityControl
             Append(2484,[1]);
         if (active.Contains((ushort)2370))
             Append(2370,[2,.. FestivalRules.Bouquets.Select(x=>x.Threshold)]);
+        // 阿拉德谋略战第二季 (#2532): 0x140cc6ee0 从 params[1] 读取体力上限 (50)，params[2] 读取恢复间隔 (1800s)。
+        if (active.Contains(MonsterMockBattleCN.Event))
+            Append(MonsterMockBattleCN.Event,[0,MonsterMockBattleCN.MaxActionPoint,MonsterMockBattleCN.ActionPointRecoverSeconds]);
     }
 }

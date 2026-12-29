@@ -1,0 +1,55 @@
+#PVF_File
+
+[name]
+{8=`<8::chn_MonsterColosseum_Nolan_name>`}	
+[field name]
+{8=`<8::chn_MonsterColosseum_Nolan_name>`}	
+[small face]
+`Map/Npc/NpcFace_cn.img`
+44	
+[big face]
+`Map/Npc/NpcFace03.img`
+30	
+[popup face]
+`Map/Npc/NpcFace_cn.img`
+44	
+[field animation]
+`Animation/GContents/20201029_MonsterColosseum_Season2/season2_npc_nor.ani`
+
+[look around]
+0	
+[is role direct action]
+0	
+[role]
+`[item shop]`
+400000132	`[open monster mock battle]`
+1094	
+[/role]
+
+[balloon message]
+{8=`<8::chn_MonsterColosseum2_Nolan_bloon_01>`}	7000	3000	{8=`<8::chn_MonsterColosseum2_Nolan_bloon_02>`}	7000	3000	
+[/balloon message]
+
+[dialog]
+0	1	10000	-1	0	0	{8=`<8::chn_MonsterColosseum2_Nolan_dialog_01>`}	
+[/dialog]
+
+[dialog]
+1	1	10000	-1	0	0	{8=`<8::chn_MonsterColosseum2_Nolan_dialog_02>`}	
+[/dialog]
+
+[field wav]
+``
+
+[popup wav]
+`R_NPC_NOLAN_TK_02`
+``
+
+[hide at town]
+81	48	59	48	67	68	57	19	20	83	
+[/hide at town]
+
+[open visible event]
+2532	
+[default npc visible]
+0	

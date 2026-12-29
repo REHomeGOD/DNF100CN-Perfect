@@ -1,0 +1,56 @@
+#PVF_File
+
+[name]
+{8=`<13::chn_name_490018809>`}	
+[explain]
+{8=`<13::chn_explain_490018809>`}	
+[flavor text]
+{8=`<13::chn_flavor_text_490018809>`}	
+[grade]
+1	
+[rarity]
+6	
+[usable job]
+`[all]`	
+[/usable job]
+
+[attach type]
+`[account]`	
+[minimum level]
+1	
+[icon]
+`Item/stackable/consumption.img`	363	
+[icon mark]
+`Item/IconMark.img`	34	
+[stackable type]
+`[booster selection]`	0	
+[move wav]
+`BONE_TOUCH`	
+[booster category num]
+0	
+[booster selection num]
+1	
+[booster select category]
+0	0	
+[equipment]
+490706338	1	490706339	1	490706340	1	490706341	1	490706342	1	490706343	1	490706344	1	490706345	1	490706346	1	490706347	1	490706348	1	490706349	1	490706350	1	490706351	1	490706352	1	490706353	1	490706354	1	490706355	1	490706356	1	490706357	1	490706358	1	490706359	1	490706360	1	490706361	1	490706362	1	490706363	1	490706364	1	490706365	1	490706366	1	490706367	1	490706368	1	490706369	1	490706370	1	490706371	1	490706372	1	490706373	1	490706374	1	490706375	1	490706376	1	490706377	1	
+[/equipment]
+
+[/booster select category]
+
+[action usable place]
+`[seria room]`	`[village]`	
+[/action usable place]
+
+[purchase limit]
+`account`	`accumulate`	1	
+[/purchase limit]
+
+[need material]
+490017797	500	
+[/need material]
+
+[item category]
+`event`	
+[/item category]
+

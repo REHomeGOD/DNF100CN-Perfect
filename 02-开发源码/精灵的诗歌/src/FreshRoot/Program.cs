@@ -103,6 +103,12 @@ public static class Program
 				return companionTest.Contains(" PASS ") ? 0 : 1;
 			}
 #endif
+			case "mock-battle-selftest":
+			{
+				string mockTest = GameServer.MockBattleSelfTest();
+				Console.WriteLine(mockTest);
+				return mockTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "vending-selftest":
 			{
 				string vendingTest = CharStore.VendingSelfTest();

@@ -10841,6 +10841,7 @@ public static partial class Packets
         LoadSpecialDungeonRooms();
         LoadGrowthDungeonRooms();
         LoadElfForestRooms();
+        LoadMockBattleRooms();
         LoadAccelerationRooms();
         LoadTutorialRooms();
         ValidateChesterRooms();

@@ -8,7 +8,8 @@ internal readonly record struct FestivalMaterials(
     int Amethyst, int Diamond, int DanjinCoin,
     int PixelPieces=0, int AnniversarySeals=0, int ChaosSeals=0,
     int PandaCoin=0, int BambooCoin=0, int JarFragment=0, int SanctuaryMark=0, int DestinyOwned=0,
-    int WorldTreeFruit=0,int NeoEssence=0,int NeoFragments=0,int DimensionCrystals=0)
+    int WorldTreeFruit=0,int NeoEssence=0,int NeoFragments=0,int DimensionCrystals=0,
+    int MmbSeal=0, int MmbTicket1=0, int MmbTicket2=0, int MmbTicket3=0, int MmbTicket4=0, int MmbTicket5=0, int MmbCoinItem=0)
 {
     internal static readonly int[] Ids = [
         490025698, 490025741, 490025742, 490025743, 490025744,
@@ -18,12 +19,15 @@ internal readonly record struct FestivalMaterials(
         490023195, 490023196, 490023197, 490023198, 490023199, 490023200,
         490023201, 490023202, 490023203, 490023204, 490023205, 490023206,
         490023207, 490023208, 490023209, 490023210, 490023211, 490023212,
-        ForestFestival.Fruit, NeoDimensionCN.Essence, NeoDimensionCN.Fragment, 490710480
+        ForestFestival.Fruit, NeoDimensionCN.Essence, NeoDimensionCN.Fragment, 490710480,
+        490018798, 490018567, 490018568, 490018569, 490018570, 490018571, 490018662
     ];
+    internal static bool IsMmbShared(long id) =>
+        id is >= 490018567 and <= 490018571 or 490018662 or 490018798;
     internal static bool Shared(long id) =>
         id is 490025698 or >=490025741 and <=490025746 or 490025758 or 490026073
         or 490020712 or 490022037 or 490023498 or 490026238 or 490026239 or 490026290 or 490026303 or ForestFestival.Fruit ||
-        DestinyRelics.Token(id) || NeoDimensionCN.Currency(id) || id == 490710480;
+        DestinyRelics.Token(id) || NeoDimensionCN.Currency(id) || id == 490710480 || IsMmbShared(id);
 
     internal int Count(long id) => id switch
     {
@@ -37,6 +41,13 @@ internal readonly record struct FestivalMaterials(
         NeoDimensionCN.Essence => NeoEssence,
         NeoDimensionCN.Fragment => NeoFragments,
         490710480 => DimensionCrystals,
+        490018798 => MmbSeal,
+        490018567 => MmbTicket1,
+        490018568 => MmbTicket2,
+        490018569 => MmbTicket3,
+        490018570 => MmbTicket4,
+        490018571 => MmbTicket5,
+        490018662 => MmbCoinItem,
         _ when DestinyRelics.Token(id) => (DestinyOwned&DestinyRelics.Flag(id))==0 ? 0 : 1,
         _ => 0
     };
@@ -85,6 +96,13 @@ internal readonly record struct FestivalMaterials(
             NeoDimensionCN.Essence => this with { NeoEssence=value },
             NeoDimensionCN.Fragment => this with { NeoFragments=value },
             490710480 => this with { DimensionCrystals=value },
+            490018798 => this with { MmbSeal=value },
+            490018567 => this with { MmbTicket1=value },
+            490018568 => this with { MmbTicket2=value },
+            490018569 => this with { MmbTicket3=value },
+            490018570 => this with { MmbTicket4=value },
+            490018571 => this with { MmbTicket5=value },
+            490018662 => this with { MmbCoinItem=value },
             _ => this
         };
         return true;

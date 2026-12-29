@@ -105,6 +105,10 @@ template<class Engine> struct Graphics {
         if (!camera) return false;
         // Leave scripted zoom transitions to the game.
         if (!Read<BYTE>(manager + 0x30) && Read<float>(camera + 0x120) != 1.0f) return false;
+        // Monster Mock Battle Season 2 (2532): all 76 fixed-camera arenas are authored for 850x600.
+        // Keep native canvas while [g_MMB + 0x1818] != 0 so artwork stays unstretched/unseamed.
+        const auto mmb = Read<uintptr_t>(image + 0x08D44DA8);
+        if (mmb && Read<BYTE>(mmb + 0x1818) != 0) return false;
         v.room = Engine::FindRoom(image,camera);
         if (!v.room) return false;
         v.roomW = Engine::Width(image,v.room);

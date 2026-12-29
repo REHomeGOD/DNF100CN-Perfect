@@ -1,0 +1,48 @@
+#PVF_File
+[name]
+{8=`<13::chn_name_490018815>`}	
+[explain]
+{8=`<13::chn_explain_490018815>`}	
+[flavor text]
+{8=`<13::chn_flavor_text_490018815>`}	
+[grade]
+1	
+[rarity]
+3	
+[usable job]
+`[all]`	
+[/usable job]
+[attach type]
+`[account]`	
+[minimum level]
+1	
+[icon]
+`Item/stackable/cash_2.img`	3	
+[icon mark]
+`Item/IconMark.img`	34	
+[stackable type]
+`[booster selection]`	0	
+[move wav]
+`PAPER_TOUCH`	
+[booster category num]
+0	
+[booster selection num]
+1	
+[booster select category]
+0	0	
+[etc]
+490018944	1	490018945	1	490018814	1	
+[/etc]
+[/booster select category]
+[action usable place]
+`[village]`	`[seria room]`	
+[/action usable place]
+[item category]
+`event`	
+[/item category]
+[purchase limit]
+`account`	`weekly`	1	
+[/purchase limit]
+[need material]
+490018798	20	
+[/need material]

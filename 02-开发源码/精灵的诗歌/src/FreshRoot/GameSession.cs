@@ -54,6 +54,10 @@ public sealed class GameSession
     internal readonly List<(byte Type,int Id)> RecentSkins=new();
     internal (int Character,int Slot,int Fingerprint,long At)? LastExpeditionSpeech;
     internal NeoDimensionCN.Run Neo;
+    internal MonsterMockBattleCN.Run? MockBattle;
+    internal MockOpponent[]? MockBattleCandidates;
+    internal MockOpponent? MockBattleSearchedOpponent;
+    internal MockOpponent? MockBattleRankOpponent;
     internal Guid RevelationEntry;
     internal long BastetToken;
     internal Guid EkernEntry;

@@ -17,7 +17,7 @@ public sealed partial class GameServer
     // 保持服务器原地图号，地图别名只在最后的下行副本中出现。
     // 整局不适用的玩法在出发时就排除。单独的剧情房在每次进房时检查。
     private static bool CompanionMapDungeon(GameSession s) =>
-        s.GoldenDream==null && s.GrowthRun==null && s.AccelerationRun==null &&
+        s.GoldenDream==null && s.MockBattle==null && s.GrowthRun==null && s.AccelerationRun==null &&
         s.ForestRun==null && s.Altar==null && s.SoulRush==null && s.Grave==null &&
         s.Land==null && s.Dazzle==null && s.WatcherRun==null && s.DarkRun==null &&
         s.Oculus==null && s.Evildom==null && s.BlackCrow==null && s.Exile==null &&

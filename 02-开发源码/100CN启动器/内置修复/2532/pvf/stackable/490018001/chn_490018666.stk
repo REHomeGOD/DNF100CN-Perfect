@@ -1,0 +1,39 @@
+#PVF_File
+
+[name]
+{8=`<13::chn_name_490018666>`}	
+[explain]
+{8=`<13::chn_explain_490018666>`}	
+[flavor text]
+{8=`<13::chn_flavor_text_490018666>`}	
+[grade]
+1	
+[rarity]
+2	
+[usable job]
+`[all]`	
+[/usable job]
+
+[attach type]
+`[account]`	
+[minimum level]
+1	
+[icon]
+`item/avatar/swordman/sm_aura.img`	98	
+[icon mark]
+`Item/IconMark.img`	34	
+[stackable type]
+`[booster]`	0	
+[move wav]
+`IRON_TOUCH`	
+[booster info]
+[equipment]
+1	413590009	10000	1	
+[/equipment]
+
+[/booster info]
+
+[item category]
+`event`	
+[/item category]
+

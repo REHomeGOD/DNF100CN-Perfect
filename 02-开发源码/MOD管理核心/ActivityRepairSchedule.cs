@@ -131,6 +131,7 @@ internal sealed partial class ModManager
             Merchant(2557,400001263,655,182,"left");
             Merchant(2557,400001262,655,182,"left");
             Merchant(2557,400001249,655,182,"left");
+            Merchant(2532,400001107,678,352,"left");
             if (additions.Length>0)
                 files[gate03]=ScriptUtf803.GetBytes(gateText.Insert(closing,additions.ToString()));
         }

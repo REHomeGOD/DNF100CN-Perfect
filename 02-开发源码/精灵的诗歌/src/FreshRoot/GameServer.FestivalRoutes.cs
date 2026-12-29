@@ -108,6 +108,11 @@ public sealed partial class GameServer
                 await BuySanctuaryAsync(stream,s,body);
                 return;
             }
+            if (MonsterMockBattleCN.IsShop(BitConverter.ToUInt32(body,8),BitConverter.ToUInt32(body,12)))
+            {
+                await BuyMockBattleShopAsync(stream,s,body);
+                return;
+            }
             Task<bool> request=Task.FromResult(false);
             BuyActivity03(stream,s,body,ref request);
             if (await request) return;
@@ -131,5 +136,6 @@ public sealed partial class GameServer
         if (CurrentPlayer(s) && s.Phase=="Town") EnterActivity03(stream,s,ref task);
         await task;
         if (s.Phase=="Town") await PublishDestinyAsync(stream,s);
+        if (s.Phase=="Town") await PublishMockBattleAsync(stream,s);
     }
 }

@@ -1,0 +1,44 @@
+#PVF_File
+[name]
+{8=`<13::chn_name_490018889>`}	
+[explain]
+{8=`<13::chn_explain_490018889>`}	
+[flavor text]
+{8=`<13::chn_flavor_text_490018889>`}	
+[grade]
+1	
+[rarity]
+2	
+[usable job]
+`[all]`	
+[/usable job]
+[attach type]
+`[account]`	
+[minimum level]
+1	
+[cool time]
+1000	
+[icon]
+`Item/stackable/consumption.img`	317	
+[icon mark]
+`item/IconMark.img`	34	
+[field image]
+`Item/FieldImage.img`	24	
+[stackable type]
+`[etc]`	0	
+[item group name]
+`potion`	
+[move wav]
+`BOOK_TOUCH`	
+[action type]
+`[equipment purify]`	
+[/action type]
+[action usable place]
+`[village]`	`[seria room]`	
+[/action usable place]
+[purchase limit]
+`account`	`accumulate`	1	
+[/purchase limit]
+[need material]
+490018798	60	
+[/need material]

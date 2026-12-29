@@ -20,6 +20,7 @@ public sealed partial class CharStore
         // Explicit server-side credit, separate from every debit. Only the
         // four original May currencies can be credited by this receipt.
         internal (long Item,int Amount)? FestivalGrant { get; init; }
+        internal (long Item,int Amount)[]? FestivalGrants { get; init; }
     }
 
     // Prepare the gold, points and the exact inventory change against one character revision.
@@ -108,7 +109,8 @@ public sealed partial class CharStore
                 next.AdventureAccounts=new(_file.AdventureAccounts);
             foreach(var edit in edits)
             {
-                if (edit.FestivalGrant.HasValue && !edit.FestivalCost.HasValue) return false;
+                bool hasGrant = edit.FestivalGrant.HasValue || (edit.FestivalGrants is { Length: > 0 });
+                if (hasGrant && !edit.FestivalCost.HasValue) return false;
                 int index=next.Characters.FindIndex(c=>c.Id==edit.Before.Id);
                 if(index<0 || next.Characters[index]!=edit.Before ||
                    (edit.After with { StateJson=edit.Before.StateJson })!=edit.Before)return false;
@@ -121,11 +123,19 @@ public sealed partial class CharStore
                     if (edit.FestivalGrant is {} grant)
                     {
                         if (grant.Amount<=0 || (grant.Item is not (490026238 or 490026239 or 490026290 or 490026303 or NeoDimensionCN.Fragment) &&
-                    !(grant.Amount==1 && DestinyRelics.Token(grant.Item))) ||
-                            !cost.After.Change(grant.Item,-grant.Amount,out debited)) return false;
+                    !(grant.Amount==1 && DestinyRelics.Token(grant.Item)) && !FestivalMaterials.IsMmbShared(grant.Item)) ||
+                            !debited.Change(grant.Item,-grant.Amount,out debited)) return false;
+                    }
+                    if (edit.FestivalGrants is { Length: > 0 } grants)
+                    {
+                        foreach (var g in grants)
+                        {
+                            if (g.Amount<=0 || !FestivalMaterials.IsMmbShared(g.Item) ||
+                                !debited.Change(g.Item,-g.Amount,out debited)) return false;
+                        }
                     }
                     if (cost.Before!=debited ? !FestivalMaterials.IsSpend(cost.Before,debited)
-                        : !edit.FestivalGrant.HasValue) return false;
+                        : !hasGrant) return false;
                     next.AdventureAccounts[account]=data with {
                         Materials=data.Materials with { Festival=cost.After }
                     };

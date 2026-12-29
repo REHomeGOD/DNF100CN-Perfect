@@ -1087,6 +1087,7 @@ public sealed partial class GameServer
         if (await HandleStoryBookActionAsync(stream,s,body)) return;
         if (await HandleCapsuleAction193Async(stream,s,body)) return;
         if (await HandleWatcherBoxActionAsync(stream,s,body)) return;
+        if (await HandleMockBattlePotion507Async(stream, s, body)) return;
 		int off = 0;
 		ushort slot = Wire.ReadU16(body, ref off);
 		byte zero0 = body[off++];
@@ -2056,6 +2057,8 @@ public sealed partial class GameServer
             await UseForestSpiceAsync(stream,s,slot,instance);
             return;
         }
+        if (await TryUseMockBattleItemAsync(stream, s, slot, item.ItemId, body))
+            return;
         if (CharStore.SpecialTicket(item.ItemId))
         {
             long effect=ActivityResetCN.Effect(item.ItemId);
@@ -2673,7 +2676,7 @@ public sealed partial class GameServer
         string phaseBefore=s.Phase;
         // C21 / C680 等会在成功回执时更新本地计数。记录交易前的共享余额，
         // 在对应回执之后用已提交的绝对值收尾，包括已耗尽的最后一个材料。
-        FestivalMaterials? walletBefore = op is 21 or 44 or 95 or 680 or 681 && CurrentPlayer(s)
+        FestivalMaterials? walletBefore = op is 21 or 33 or 39 or 44 or 46 or 95 or 160 or 510 or 680 or 681 or 1760 && CurrentPlayer(s)
             ? _store.AdventureMaterials(s.Account).Festival : null;
         if (op is 4 or 7) { s.SeriaEntryTown=0; s.SeriaDoorSentUntil=0; }
         if (op == 7) s.SeriaWarpTown=0;
@@ -2739,7 +2742,7 @@ public sealed partial class GameServer
         if(!DuelChannel(s)) await SyncAdventureAfterCommandAsync(stream, s, before, op);
         if (walletBefore is {} prior && CurrentPlayer(s) && s.Selected.Id==before.Id &&
             _store.AdventureMaterials(s.Account) is {} balance && balance.Festival!=prior &&
-            (s.AdventureOwner!=s.Selected.Id || op is 21 or 680 or 681 || balance!=s.Adventure.Materials))
+            (s.AdventureOwner!=s.Selected.Id || op is 21 or 33 or 39 or 46 or 160 or 510 or 680 or 681 or 1760 || balance!=s.Adventure.Materials))
             { await SendAsync(stream,s,0,13,Packets.AradInventory(balance),"festival-settled44-13"); await SendAsync(stream,s,0,13,Packets.CommonInventory45(balance),"festival-settled45-13"); }
         if (op!=1421 && before!=null && s.Selected?.Id==before.Id && s.Phase=="Town" && !DuelChannel(s) &&
             before.StateJson!=s.Selected.StateJson && SkillSwitchCN.Has(before))
@@ -3185,6 +3188,8 @@ public sealed partial class GameServer
             await SelectSkinAsync(stream,s,body);break;
         case 1584:
             await TakeDazzlementAsync(stream,s,body);break;
+        case 1760:
+            await HandleMonsterMockBattleAsync(stream,s,body);break;
 		case 1542:
 		case 1629:
             await HandlePcRoomRewardAsync(stream, s, op);
@@ -5062,6 +5067,14 @@ public sealed partial class GameServer
                 }
                 break;
             }
+            var mockWorld = MonsterMockBattleCN.FindWorldByDungeon(trialDungeon);
+            var mockRun = mockWorld == null ? null : await BeginMockBattleAsync(s, mockWorld, body);
+            if (mockWorld != null && mockRun == null)
+            {
+                await SendAsync(stream,s,1,16,Packets.Fail(20),"mmb-entry-denied16");
+                if (CurrentPlayer(s)) await PublishMockBattleAsync(stream,s);
+                break;
+            }
             // The prologue DGN has its own minimum (95). Quest 8720 itself
             // still requires level 100. This map does not use a compass.
             if (trialDungeon == MiangPrologue && CurrentPlayer(s) && !Activities.Enabled(2535))
@@ -5237,6 +5250,7 @@ public sealed partial class GameServer
                 SirocoQuestChain.FirstAwakening => (byte)0,
                 SirocoQuestChain.SecondAwakening or 120 or 121 or 123 or 124 => (byte)2,
                 _ when storyDoor is { FixedDifficulty: >= 0 } => checked((byte)storyDoor.FixedDifficulty),
+                _ when mockRun != null => (byte)1,
                 _ => acceleration?.Difficulty ?? body[4]
             };
 			_log.Write($"DIAG dungeon-difficulty id={s.Selected?.Id} difficulty={s.DungeonDifficulty}");
@@ -5247,7 +5261,7 @@ public sealed partial class GameServer
             if (pit!=null) s.DungeonId=pit.Dungeon;
             if (ruby03!=null) s.DungeonId=ruby03.Route.Dungeon;
             uint requestedDungeon=s.DungeonId;
-            if (forest == null && destiny==null) s.DungeonId=EnlightenmentScene.Destination(s.Selected,requestedDungeon);
+            if (forest == null && destiny==null && mockRun == null) s.DungeonId=EnlightenmentScene.Destination(s.Selected,requestedDungeon);
             // 流放者山脉: 必须先 op1816 建战役 (SpecialRunKind==7), 再按解锁链选图.
             // 黑鸦之境: 单人 (拦截未建 run 的队伍) 在这里建 run + 扣费; 已有 run 的
             // 队伍由 RouteSpecialPartyAsync 在 fan-out 前建好, 这里只校验.
@@ -5366,7 +5380,7 @@ public sealed partial class GameServer
             }
             if(dazzleEntry!=null) s.DungeonId=dazzleEntry.Floor.Dungeon;
             var landEntry=trialDungeon==LostLandCN.Dungeon ? new LostLandCN.Run(s.Selected) : null;
-            var entryRule=guildEntry==null && rushEntry==null && griefEntry==null && empireEntry==null && gatheringEntry==null && expeditionEntry==null && landEntry==null && graveEntry==null && dazzleEntry==null && neoEntry==null && pitEntry==null && ruby03==null && destiny==null && darkEntry==null && sanctuary==null && forest == null && growth == null && acceleration == null ? EpicQuests.DungeonEntry(s.DungeonId) : null;
+            var entryRule=guildEntry==null && rushEntry==null && griefEntry==null && empireEntry==null && gatheringEntry==null && expeditionEntry==null && landEntry==null && graveEntry==null && dazzleEntry==null && neoEntry==null && pitEntry==null && ruby03==null && destiny==null && darkEntry==null && sanctuary==null && forest == null && mockRun == null && growth == null && acceleration == null ? EpicQuests.DungeonEntry(s.DungeonId) : null;
             if (altarEntry!=null) entryRule=altarEntry.Entry();
             if (ordinaryPrey) entryRule=OrdinaryPrey.Entry(s.DungeonId);
             if (tournament is { PublicMatch:true }) entryRule=tournament.CompetitionEntry();
@@ -5388,7 +5402,7 @@ public sealed partial class GameServer
                     allowPursuit:s.PartyId==0 && WatcherRoomReady(watcher.Layout.Boss))
                 : sanctuary != null ? (SanctuaryOpen(sanctuary) ? _store.EnterSanctuary(entryBefore,sanctuary,DateTimeOffset.UtcNow,out sanctuaryReason) : null)
                 : acceleration != null ? _store.EnterLevelAcceleration(entryBefore, acceleration)
-                : destiny!=null || growth != null || forest != null ? entryBefore : entryBefore!=null && s.Account==entryBefore.AccountId
+                : destiny!=null || growth != null || forest != null || mockRun != null ? entryBefore : entryBefore!=null && s.Account==entryBefore.AccountId
                 ? _store.PrepareQuestDungeon(entryBefore,s.DungeonId,
                     entryRule is { Difficulty: >=0 } ? entryRule.Difficulty : s.DungeonDifficulty, entryRule, Activities, FestivalDiscount(s),ringStone,
                     hiddenAssault:s.AssaultPick is {Hidden:true} pick && pick.Mission==s.DungeonId) : null;
@@ -5466,7 +5480,7 @@ public sealed partial class GameServer
 				}
 			}
 			s.WisdomBossMap=s.DungeonId==100000151u?new uint[]{100000222u,100000491u,100000492u,100000493u}[Random.Shared.Next(4)]:0u;
-            var sirocoLayout=destiny==null && forest == null && growth == null && acceleration == null
+            var sirocoLayout=destiny==null && forest == null && mockRun == null && growth == null && acceleration == null
                 ? sanctumRoute ?? SirocoQuestChain.ForDungeon(s.DungeonId,s.AcceptedQuests,s.Selected) : null;
             if(entryRule!=null){
                 // Match the committed row used by PrepareQuestDungeon, including on-entry missions.
@@ -5524,7 +5538,7 @@ public sealed partial class GameServer
             // Ordinary party: reuse the layout of the member already inside
             // (the leader) instead of resolving story/random mazes per member.
             if (hope==null && watcher==null && sanctuary==null && gatheringEntry==null &&
-                darkEntry==null && growth==null && acceleration==null && forest==null &&
+                darkEntry==null && growth==null && acceleration==null && forest==null && mockRun==null &&
                 destiny==null && tournament==null && ruby03==null && expeditionEntry==null &&
                 landEntry==null && graveEntry==null && dazzleEntry==null && rushEntry==null &&
                 altarEntry==null && !revelation && s.Neo==null && s.Abaddon==null && s.Grief==null &&
@@ -5537,6 +5551,7 @@ public sealed partial class GameServer
             if (watcher!=null) PrepareWatcherGuest(s,watcher);
             s.GrowthRun=growth;
             s.ForestRun=forest;
+            s.MockBattle=mockRun;
             s.AccelerationRun=acceleration == null ? null : new LevelAcceleration.Run(entryAfter.Id, acceleration);
             s.SoulTournament=tournament;
             s.SirocoChainQuest=sirocoLayout?.Quest??0;
@@ -5544,7 +5559,7 @@ public sealed partial class GameServer
                 !s.AcceptedQuests.Contains(s.SirocoChainQuest) &&
                 !(EpicQuests.ParentOf(s.SirocoChainQuest) is >0 and var storyParent && s.AcceptedQuests.Contains(storyParent)))
                 s.SirocoChainQuest=0; // borrowed leader route: rooms shared, quest credit is not
-            s.MapId = destiny!=null ? DestinyBoard.StartMap : forest?.Stage.Start ?? acceleration?.Start ?? growth?.Path.Start.Map ?? tournament?.Rules.Map ?? (s.SpecialRunKind==6&&s.Oculus!=null?s.Oculus.EntryMap:s.SpecialRunKind==11&&s.BlackCrow!=null?(s.BlackCrow.LastMapId!=0?s.BlackCrow.LastMapId:s.BlackCrow.FirstMap):s.SpecialRunKind==12&&s.CosmoFiend!=null?s.CosmoFiend.Layout(s.DungeonId).First:sirocoLayout?.First??Packets.DungeonFirstRoom(s.DungeonId));
+            s.MapId = mockRun!=null ? mockRun.World.MapId : destiny!=null ? DestinyBoard.StartMap : forest?.Stage.Start ?? acceleration?.Start ?? growth?.Path.Start.Map ?? tournament?.Rules.Map ?? (s.SpecialRunKind==6&&s.Oculus!=null?s.Oculus.EntryMap:s.SpecialRunKind==11&&s.BlackCrow!=null?(s.BlackCrow.LastMapId!=0?s.BlackCrow.LastMapId:s.BlackCrow.FirstMap):s.SpecialRunKind==12&&s.CosmoFiend!=null?s.CosmoFiend.Layout(s.DungeonId).First:sirocoLayout?.First??Packets.DungeonFirstRoom(s.DungeonId));
             var randomSirocco=s.SpecialRunKind==10 ? s.Sirocco?.PrepareRandom(s.DungeonId) : null;
             if (randomSirocco!=null) s.MapId=randomSirocco.Start.Id;
             if(rushEntry!=null) s.MapId=rushEntry.MapId;
@@ -5664,7 +5679,15 @@ public sealed partial class GameServer
             if(landEntry!=null) { dungeonInfo28[8]=9; dungeonInfo28[9]=0; }
             if(rushEntry!=null) { dungeonInfo28[8]=6; dungeonInfo28[9]=6; }
             if(EnlightenmentScene.IsCurrent(s))dungeonInfo28[7]=1; // PVF maze1, not the old initial cinematic.
+            if (mockRun != null) { dungeonInfo28[7] = 0; dungeonInfo28[8] = 0; dungeonInfo28[9] = 1; }
 			_log.Write($"DIAG fix-minimap-boss28 dungeon={s.DungeonId} bossX={dungeonInfo28[8]} bossY={dungeonInfo28[9]}");
+            // 谋略战第二季(2532): 必须在 N28/N29 切换加载场景前置发 N1813，令客户端 0x140cbb9e0 置位 [g_MMB+0x1818]=1
+            // 从而加载谋略战专属木门读条图（0x140cbe760）而非普通副本螺旋楼梯加载图。
+            if (mockRun != null && !mockRun.SpawnPacketSent)
+            {
+                mockRun.SpawnPacketSent = true;
+                await SendAsync(stream, s, 0, 1813, MonsterMockBattleCN.BuildNoti1813(mockRun.Spawns), "mmb-spawn1813");
+            }
 			await SendAsync(stream, s, 0, 28, dungeonInfo28, "dungeon-info28");
             await ClassicHellEntryNoticeAsync(stream, s);
             if(s.SpecialRunKind==11) await PublishCrowRescuesAsync(stream,s);
@@ -5699,6 +5722,7 @@ public sealed partial class GameServer
             if (s.Land is {} loadingLand && (!CurrentPlayer(s) || !loadingLand.Matches(s) ||
                 !CharStore.HasLandEntry(s.Selected,loadingLand))) break;
             if (s.DungeonId==DestinyCN.Dungeon) { await LoadDestinyAsync(stream,s); break; }
+            if (s.MockBattle != null) { await LoadMockBattleAsync(stream, s); break; }
             if (ElfForest.Find(s.DungeonId) != null)
             {
                 if (s.ForestRun is not {} loading || !loading.Matches(s) || !CurrentPlayer(s) ||
@@ -5820,7 +5844,7 @@ public sealed partial class GameServer
                 s.PotionReadyAt.Clear();s.RaidTitles?.Death(s);await PublishPlayerLifeAsync(s);await PartyDoorMemberDiedAsync(s);}
             break;
         case 41:
-            if (s.EmpireFight is { Defeated:3 } || s.Grave!=null || s.ForestRun != null || s.DungeonId==DestinyCN.Dungeon)
+            if (s.EmpireFight is { Defeated:3 } || s.Grave!=null || s.ForestRun != null || s.MockBattle != null || s.DungeonId==DestinyCN.Dungeon)
             {
                 await SendAsync(stream,s,1,41,Packets.Fail(20),"event-no-revive41");
                 break;
@@ -5840,6 +5864,7 @@ public sealed partial class GameServer
 #if CN100_SHORTCUTS
             if (s.CompanionTrip!=null && await HandleCompanionDeathAsync(stream,s,body)) break;
 #endif
+            if (s.MockBattle != null) { await MockBattleDeathAsync(stream, s, body); break; }
             if (s.DungeonId==WeddingCN.Dungeon)
             {
                 if (!CurrentPlayer(s) || s.WeddingRun is not {} flight || !flight.InRoom(s)) break;
@@ -6371,6 +6396,7 @@ public sealed partial class GameServer
             if (s.SoulRush!=null) { await MoveSoulRushAsync(stream,s,body); break; }
             if (s.Grave!=null) { await MoveGraveAsync(stream,s,body); break; }
             if (s.Land!=null) { await MoveLandAsync(stream,s,body); break; }
+            if (s.MockBattle != null) break; // single arena room
             if (s.DungeonId==WeddingCN.Dungeon)
             {
                 // Rebuilding the only BB cell loses the 54140/54141 objects
@@ -6580,6 +6606,7 @@ public sealed partial class GameServer
             if (s.Altar!=null) { await FinishAltarAsync(stream,s,body); break; }
             if (s.SoulRush!=null) { await SoulRushClockAsync(stream,s); break; }
             if (s.Grave!=null) break; // C1893, no ordinary cards.
+            if (s.MockBattle != null) { await FinishMockBattleAsync(stream, s, body); break; }
             if (s.Dazzle!=null) { await DazzleResultAsync(stream,s); break; }
             if (s.Land!=null) { await FinishLandAsync(stream,s); break; }
             if (s.DungeonId==DestinyCN.Dungeon) break; // C1894 alone displays this activity's results
@@ -6932,16 +6959,16 @@ public sealed partial class GameServer
 			break;
         case 71:
             if (s.SoulRush!=null) break;
-            if (s.ForestRun != null) break;
+            if (s.ForestRun != null || s.MockBattle != null) break;
             if (RubyFloor03.Managed(s.DungeonId) || s.MiangRun!=null || s.SoulTournament != null || s.GrowthRun != null || s.AccelerationRun != null || s.DungeonId==CharStore.RevelationDungeon) break;
             await SelectSettlementCardAsync(stream,s,body);
             break;
 		case 72:
-            if(s.SoulRush!=null || s.Dazzle!=null || s.Grave!=null || s.Land!=null)
+            if(s.SoulRush!=null || s.Dazzle!=null || s.Grave!=null || s.Land!=null || s.MockBattle!=null)
             {
                 if(body.Length is not (2 or 3) || body[0] is not (1 or 2) || body[1]>3 ||
                    (body[0]==2 && (body.Length!=3 || body[2]!=1))) break;
-                await SendAsync(stream,s,1,72,[1,body[0],body[1]],s.Land!=null?"land-exit72":"grave-exit72");
+                await SendAsync(stream,s,1,72,[1,body[0],body[1]],s.MockBattle!=null?"mmb-exit72":s.Land!=null?"land-exit72":"grave-exit72");
                 if(body[0]==2) break;
                 goto case 42;
             }
@@ -7022,7 +7049,7 @@ public sealed partial class GameServer
             if (Sanctuary.Handles(s.DungeonId) && (body.Length<4 || !CurrentPlayer(s) ||
                 s.SanctuaryRun is not {} holyBoss || !SanctuaryOpen(holyBoss) ||
                 !holyBoss.BossActor(s,BitConverter.ToUInt16(body,2)))) break;
-            if (s.SoulRush!=null || s.Dazzle!=null || s.Grave!=null || s.Land!=null) break;
+            if (s.SoulRush!=null || s.Dazzle!=null || s.Grave!=null || s.Land!=null || s.MockBattle!=null) break;
             if (ElfForest.Find(s.DungeonId) != null && s.ForestRun is not { Won:true, Paid:true }) break;
             if (s.SoulTournament != null) break;
             // The cinematic terminal, not a premature client boss check, proves this story clear.
@@ -7052,6 +7079,7 @@ public sealed partial class GameServer
             if (s.DungeonId==WeddingCN.Dungeon &&
                 (!InWeddingVoyage(s) || op==42 && body.Length!=0)) break;
             bool leavingDestiny=s.DungeonId==DestinyCN.Dungeon;
+            bool leavingMockBattle=s.MockBattle!=null;
             if(s.SoulRush!=null) await SoulRushClockAsync(stream,s);
             if(s.Land is {} departingLand && !await PayLandChestsAsync(stream,s,departingLand))
             {
@@ -7064,7 +7092,7 @@ public sealed partial class GameServer
                 await ActivityFeedbackAsync(stream,s,"冥灵之塔 · 已保存通关奖励，请重试回城投递。");
                 break;
             }
-            bool retreat=s.EmpireFight==null && !leavingDestiny && s.SoulRush==null && s.Expedition==null && s.Dazzle==null && s.Grave==null && s.Land==null && s.Abaddon==null && RetreatBeforeClear(s);
+            bool retreat=s.EmpireFight==null && !leavingDestiny && !leavingMockBattle && s.SoulRush==null && s.Expedition==null && s.Dazzle==null && s.Grave==null && s.Land==null && s.Abaddon==null && RetreatBeforeClear(s);
             if (s.Abaddon is { Source.Deep:false, Depth:>0 } && !s.SettlementStarted &&
                 !s.SettlementPublished && !await FinishAbaddonAsync(stream,s,false))
             {
@@ -7078,7 +7106,7 @@ public sealed partial class GameServer
                 await FinishAltarAsync(stream,s,[]);
                 if (!s.SettlementPublished) break;
             }
-            if (!leavingDestiny && s.SoulRush==null && s.Altar==null && s.Grave==null && s.Land==null && (PendingClearOnExit(s) || ConquestExit(s)))
+            if (!leavingDestiny && !leavingMockBattle && s.SoulRush==null && s.Altar==null && s.Grave==null && s.Land==null && (PendingClearOnExit(s) || ConquestExit(s)))
             {
                 if (s.EmpireFight!=null)
                     await PublishEmpireArenaAsync(stream,s,[],exiting:true);
@@ -7093,7 +7121,7 @@ public sealed partial class GameServer
             }
 			// fix-card-autoflip-exit: 离开结算界面（回城）时，没翻的免费牌不能丢。
 			// 10 秒超时自动翻只在 Phase=="Dungeon" 时触发；这里 Phase 一变成 Town 就再也不会触发。
-			if (!leavingDestiny && s.SoulRush==null && s.Altar==null && s.Grave==null && s.Land==null && s.ForestRun == null && s.GrowthRun == null && s.AccelerationRun == null && s.DungeonId!=CharStore.RevelationDungeon) await ClaimFreeCardOnExitAsync(stream,s,"exit");
+			if (!leavingDestiny && !leavingMockBattle && s.SoulRush==null && s.Altar==null && s.Grave==null && s.Land==null && s.ForestRun == null && s.GrowthRun == null && s.AccelerationRun == null && s.DungeonId!=CharStore.RevelationDungeon) await ClaimFreeCardOnExitAsync(stream,s,"exit");
 			await TryIssueDamagedCompassMailAsync(s);
 			if (TutorialCatalog.IsTutorial(s.DungeonId))
 			{
@@ -7184,7 +7212,7 @@ public sealed partial class GameServer
             if(s.Hope!=null){s.Hope=null;s.ActiveDungeonRoute=null;}
             s.PotionReadyAt.Clear();
             s.PendingStoryObject=null;
-            if (!leavingDestiny && s.ForestRun == null && s.Phase == "Dungeon" && s.DungeonId != 0 && !TutorialCatalog.IsTutorial(s.DungeonId) &&
+            if (!leavingDestiny && !leavingMockBattle && s.ForestRun == null && s.Phase == "Dungeon" && s.DungeonId != 0 && !TutorialCatalog.IsTutorial(s.DungeonId) &&
                 CurrentPlayer(s) && _store.RecordTitleReturn(s.Selected) is { } titleReturn)
                 ApplyTicketRow(s, titleReturn);
 #if CN100_SHORTCUTS
@@ -7254,6 +7282,17 @@ public sealed partial class GameServer
                     await SendAsync(stream,s,0,13,Packets.AradInventory(_store.AdventureMaterials(s.Selected.AccountId)),
                         "destiny-account13");
                     await PublishDestinyAsync(stream,s);
+                }
+            }
+            if (leavingMockBattle)
+            {
+                if (s.MockBattle is { Settled: false } forfeitRun && forfeitRun.World.Type is "pvp" or "rank pvp")
+                    await SettleMockBattleAsync(stream, s, forfeitRun, won: false);
+                s.MockBattle = null;
+                if (CurrentPlayer(s))
+                {
+                    await SendAsync(stream, s, 0, 13, Packets.CommonInventory45(_store.AdventureMaterials(s.Selected.AccountId)), "mmb-return45-13");
+                    await PublishMockBattleAsync(stream, s);
                 }
             }
             if (s.ForestRun != null)
