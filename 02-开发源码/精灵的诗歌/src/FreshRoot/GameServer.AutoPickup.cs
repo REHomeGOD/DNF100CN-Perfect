@@ -133,11 +133,80 @@ public sealed partial class GameServer
                         d.Item == r.Item && d.Map == s.MapId && AutoPickupEligible(d.Item))
             .Select(r => r.Key).Distinct().ToArray();
         if (targets.Length == 0) return;
+        // 等掉落物件在客戶端落地再發移除/入包，避免同幀生成又移除留殘影。
+        // 只登記到期時間：在此等待會佔住全服共用的 _testCommandGate，
+        // 連殺時每隻怪都讓所有玩家的封包多排隊 350ms。
+        long due = Environment.TickCount64 + AutoPickupDelayMs;
+        bool start;
+        lock (s.AutoPickupQueue)
+        {
+            foreach (uint key in targets) s.AutoPickupQueue.TryAdd(key, due);
+            start = !s.AutoPickupWorker;
+            s.AutoPickupWorker = true;
+            _autoPickupPending[s] = 0;
+        }
+        if (!start) return;
+        // 不繼承命令上下文，背景撿取必須自行取得 _testCommandGate。
+        using (System.Threading.ExecutionContext.SuppressFlow())
+            _ = Task.Run(() => AutoPickupWorkerAsync(s));
+    }
+
+    private const int AutoPickupDelayMs = 350;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<GameSession, byte> _autoPickupPending = new();
+
+    // 這些請求不換房、不結算、不離場，不必提前撿取。
+    internal static bool AutoPickupMayWait(ushort op) =>
+        op is 33 or 35 or 37 or 38 or 39 or 409 or 585 or 623 or 1270 or 1426 or 1715 or 1959;
+
+    internal static uint[] TakeAutoPickup(Dictionary<uint, long> queue, long now)
+    {
+        lock (queue)
+        {
+            var keys = queue.Where(p => p.Value <= now).Select(p => p.Key).ToArray();
+            foreach (uint key in keys) queue.Remove(key);
+            return keys;
+        }
+    }
+
+    private async Task AutoPickupWorkerAsync(GameSession s)
+    {
+        while (true)
+        {
+            long wait;
+            lock (s.AutoPickupQueue)
+            {
+                if (s.AutoPickupQueue.Count == 0)
+                {
+                    s.AutoPickupWorker = false;
+                    _autoPickupPending.TryRemove(s, out _);
+                    return;
+                }
+                wait = s.AutoPickupQueue.Values.Min() - Environment.TickCount64;
+            }
+            if (wait > 0) await Task.Delay((int)wait);
+            await _testCommandGate.WaitAsync();
+            _testCommandContext.Value = true;
+            try { await PickQueuedAsync(s, TakeAutoPickup(s.AutoPickupQueue, Environment.TickCount64)); }
+            catch (Exception ex) { _log.Write($"DIAG auto-pickup-failed char={s.Selected?.Id} {ex.GetType().Name}: {ex.Message}"); }
+            finally { _testCommandContext.Value = false; _testCommandGate.Release(); }
+        }
+    }
+
+    // 呼叫端已持有 _testCommandGate。換房等請求前先撿完，隊友的掉落一併處理。
+    private async Task FlushAutoPickupAsync(GameSession s, ushort op)
+    {
+        if (_autoPickupPending.IsEmpty || AutoPickupMayWait(op)) return;
+        foreach (var member in _autoPickupPending.Keys)
+            if (member == s || s.PartyId != 0 && member.PartyId == s.PartyId)
+                await PickQueuedAsync(member, TakeAutoPickup(member.AutoPickupQueue, long.MaxValue));
+    }
+
+    private async Task PickQueuedAsync(GameSession s, uint[] targets)
+    {
+        if (targets.Length == 0 || s.Stream is not { } stream) return;
         s.AutoPickupBusy = true;
         try
         {
-            // 等掉落物件在客戶端落地再發移除/入包，避免同幀生成又移除留殘影。
-            await Task.Delay(350);
             foreach (uint key in targets)
             {
                 if (s.Phase != "Dungeon" || s.Stream != stream || s.Selected == null ||
@@ -174,6 +243,11 @@ public sealed partial class GameServer
     {
         var checks = new List<(string Name, bool Ok)>();
         void Check(string name, bool ok) => checks.Add((name, ok));
+        var queue = new Dictionary<uint, long> { [1] = 100, [2] = 200, [3] = 300 };
+        Check("queue-due", TakeAutoPickup(queue, 200).Order().SequenceEqual(new uint[] { 1, 2 }) && queue.Count == 1);
+        Check("queue-flush", TakeAutoPickup(queue, long.MaxValue).SequenceEqual(new uint[] { 3 }) && queue.Count == 0);
+        Check("kill-waits", AutoPickupMayWait(39));
+        Check("room-change-flushes", new ushort[] { 16, 29, 36, 45, 72, 132 }.All(op => !AutoPickupMayWait(op)));
         Check("gold", AutoPickupEligible(0));
         Check("white-gear", AutoPickupEligible(10018));   // rarity 0 可穿戴
         Check("blue-gear", AutoPickupEligible(10019));    // rarity 1

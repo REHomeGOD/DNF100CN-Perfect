@@ -25,6 +25,7 @@ public sealed partial class GameServer
         _testCommandContext.Value = true;
         try
         {
+            await FlushAutoPickupAsync(session, op);
             await RefreshDailyFatigueAsync(stream, session);
             TracePlayerInteraction(session, op, body);
             await ReconcileTicketProjectionAsync(stream, session, op);
