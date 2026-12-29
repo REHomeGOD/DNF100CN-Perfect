@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 namespace FreshRoot;
 
@@ -34,6 +35,17 @@ public sealed partial class GameServer
         if (from<0 || to<0 || SpecialRoomAt(s,x,y).MapId!=rooms[to].Id) return false;
         if (from==to) return true; // 同格重发沿用原应答，不推进房间。
         return Math.Abs(to-from)==1 && Math.Abs(rooms[from].X-x)+Math.Abs(rooms[from].Y-y)==1 &&
-            RoomClearedFor(s);
+            SiroccoDoorCleared(s);
+    }
+
+    // 引导、小队的 100001532 里，109012079 会在门将 109011991 消失时自行销毁，不是第二只要击杀的敌人。
+    private bool SiroccoDoorCleared(GameSession s)
+    {
+        if (s.SpecialRunKind!=SiroccoDungeons.Kind || s.DungeonId is not (100000387 or 100000447) ||
+            s.MapId!=100001532) return RoomClearedFor(s);
+        var actors=RoomMonstersFor(s);
+        return s.KilledByMap.TryGetValue(s.MapId,out var dead) &&
+            actors.Any(m=>m.Item2==109011991 && dead.Contains(m.Item1)) &&
+            actors.All(m=>m.Item2==109012079 || dead.Contains(m.Item1));
     }
 }

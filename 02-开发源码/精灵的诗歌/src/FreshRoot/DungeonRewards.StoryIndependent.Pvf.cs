@@ -355,6 +355,22 @@ public static partial class DungeonRewards
 
     // CN100 independent_drop.etc #241 and #242, source type 1. These four
     // [ai character] positions are on the monster team in the original MAPs.
+    // 单段普通深渊的敌方 APC 中，只有这五种在 independent_drop.etc 有独立直掉。
+    internal static void AppendHellApcItem(List<(long Item, long Count)> loot, uint apc, int difficulty)
+    {
+        StoryItem item = apc switch
+        {
+            10626 => new(104030237,100,150,200,266,266),
+            15605 => new(106040194,50,75,100,133,133),
+            30003 => new(109000201,100,150,200,266,266),
+            30410 => new(109040093,50,75,100,133,133),
+            10414 => new(31170,50,75,100,133,133),
+            _ => default
+        };
+        if (item.Rate(difficulty) is > 0 and var rate && Random.Shared.Next(1_000_000) < rate)
+            loot.Add((item.Id,1));
+    }
+
     internal static void AppendApcItems(List<(long Item, long Count)> loot, uint map,
         uint apc, int difficulty, Random random)
     {

@@ -2928,6 +2928,7 @@ public sealed partial class GameServer
 	{
         await MaybeAutomaticCardAsync(stream,s,DateTimeOffset.UtcNow);
         if(await HandleOculusMovieAsync(stream,s,remote,op,body))return;
+        if (op is 15 or 16 && await HandleSoloRaidLinkAsync(stream,s,remote,op,body)) return;
         if(await RouteSpecialPartyAsync(stream,s,remote,op,body))return;
         if(await RouteOrdinaryPartyAsync(stream,s,remote,op,body))return;
         if (await TryGuildAsync(stream,s,op,body)) return;
@@ -3080,6 +3081,7 @@ public sealed partial class GameServer
                 await SendAsync(stream,s,1,op,Packets.Fail(1),"event-claim-rejected"+op);
             break;
         }
+        case 520 when s.DungeonId==7191:await SummonTimeRiftAsync(stream,s,body);break;
         case 520 when s.DungeonId==WeddingCN.Dungeon:await WeddingSummonAsync(stream,s,body);break;
         case 520 when s.Land!=null:await LandSummonAsync(stream,s,body);break;
         case 1892:case 1893:await EndGraveAsync(stream,s,remote,body,op==1893);break;
@@ -3759,7 +3761,8 @@ public sealed partial class GameServer
             else if(IsSpecialChannel(s,114))BitConverter.GetBytes(59u).CopyTo(array5,215);
             else if(IsSpecialChannel(s,113))BitConverter.GetBytes(83u).CopyTo(array5,215);
             else if(IsSpecialChannel(s,109))BitConverter.GetBytes(98u).CopyTo(array5,215);
-            else if(s.Selected!=null && LoginChannelType(s)==22)BitConverter.GetBytes(s.Town).CopyTo(array5,215);
+            // 启示之夜、云上长安、安徒恩先收到城镇 0 会落点异常，用上面算好的入城位置填写。
+            else if(s.Selected!=null && (LoginChannelType(s)==22 || RevelationChannel(s) || IsSpecialChannel(s,108) || IsAntonChannel(s)))BitConverter.GetBytes(s.Town).CopyTo(array5,215);
 
 			_log.Write($"DIAG select-ack246 id={noti} created={num34} char={s.Selected?.Id} name={s.Selected?.Name}");
             array5 = SelectPerks(array5,s.Perks);
@@ -3808,6 +3811,7 @@ public sealed partial class GameServer
                 }
             }
             s.WeddingRun=null;
+            s.RiftVisit=null;s.MetroRift=null;s.HellPillar=null;
 #if CN100_SHORTCUTS
             await EndCompanionPartyAsync(stream,s);
             await DismissCompanionGroupAsync(s);
@@ -3849,6 +3853,7 @@ public sealed partial class GameServer
             s.SoulTournament=null;
             s.DestroyedQuestObjects.Clear(); s.PowerObjectStamps.Clear(); s.ClassicHellRequested=false;
             s.PendingStoryObject = null;
+            s.PendingStoryDummy=null;
             s.StoryCinematicQuest = 0;
             if(s.SpecialRunKind==6&&s.Oculus!=null)foreach(var group in s.Oculus.Killed.GroupBy(k=>k.Map))s.KilledByMap[group.Key]=group.Select(k=>k.Actor).ToHashSet();s.SettlementStarted=false;
 			s.Selected = null;
@@ -4780,6 +4785,8 @@ public sealed partial class GameServer
                 await GuildDungeonInfoAsync(stream,s);
             }
             await SyncSkyCastleGateAsync(stream,s);
+            if(s.Town is 30 or 31 && s.Area==2) await SendMetroRiftCountsAsync(stream,s);
+            if(s.Town==107) await SendBastetCountAsync(stream,s);
             await SyncStoryGateAsync(stream,s);
             if(s.Town==35 && s.Area==1) await PublishEkernCountsAsync(stream,s);
             if(s.Town==38 && s.Area==5) await PublishAltarEntriesAsync(stream,s);
@@ -5239,6 +5246,35 @@ public sealed partial class GameServer
                 if(CurrentPlayer(s) && !string.IsNullOrEmpty(riftReason)) await ActivityFeedbackAsync(stream,s,riftReason);
                 break;
             }
+            MetroRiftCN metroRift=null;
+            if (trialDungeon==MetroRiftCN.Dungeon)
+            {
+                string metroReason = !CurrentPlayer(s) || s.Phase!="Town" || s.SpecialRunKind!=0 ||
+                    s.SpecialRunPartyId!=0 || _store.PostgresUp || IsAnyRaidChannel(s) || body.Length!=25 ||
+                    StoryEntry.At(s.Town,s.Area)?.Id!=39 ? "请从地铁中心的入口重新选择。"
+                    : s.Selected.Level<90 ? "需要 90 级。"
+                    : !QuestCatalog.EffectiveCompleted(s.Selected).Contains(MetroRiftCN.Quest) ? "请先完成地铁中心的前置任务。"
+                    : CharStore.MetroRiftLeft(s.Selected,DateTimeOffset.UtcNow)==0 ? "本角色今日 3 次入场机会已用完。" : null;
+                if (metroReason!=null)
+                {
+                    await SendAsync(stream,s,1,16,Packets.Fail(20),"metro-rift-gate16");
+                    if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,"魔界裂缝 · "+metroReason);
+                    break;
+                }
+                metroRift=new MetroRiftCN(s.Selected,s.PartyId==0);
+            }
+            // 选图时勾选普通深渊（C16[7]=1）。资格不符直接拒绝，不回落到扣疲劳的普通路线。
+            EpicQuests.Entry harlemHell=null; string harlemReason="";
+            if (s.SpecialRunKind==0 && op==16 && metroRift==null && timeRift==null &&
+                (!Packets.TryHarlemHell(s,trialDungeon,body,out harlemHell,out harlemReason) ||
+                 harlemHell!=null && (!CurrentPlayer(s) || _parties.Members(s.PartyId).Count>1)))
+            {
+                await SendAsync(stream,s,1,16,Packets.Fail(20),"harlem-hell-denied16");
+                if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,
+                    harlemHell!=null ? "普通深渊派对目前仅支持单人入场。"
+                    : harlemReason.Length!=0 ? harlemReason : "普通深渊派对暂时无法进入，请重新选图。");
+                break;
+            }
             bool wisdomEntry = trialDungeon == CharStore.WisdomDungeon;
             if (wisdomEntry && (!CurrentPlayer(s) || !CharStore.CanEnterWisdom(s.Selected, body[4], FestivalDiscount(s),Activities,ringStone)))
             {
@@ -5449,6 +5485,34 @@ public sealed partial class GameServer
             var entryRule=guildEntry==null && rushEntry==null && griefEntry==null && empireEntry==null && gatheringEntry==null && expeditionEntry==null && landEntry==null && graveEntry==null && dazzleEntry==null && neoEntry==null && pitEntry==null && ruby03==null && destiny==null && darkEntry==null && sanctuary==null && forest == null && mockRun == null && growth == null && acceleration == null ? EpicQuests.DungeonEntry(s.DungeonId) : null;
             if (altarEntry!=null) entryRule=altarEntry.Entry();
             if (ordinaryPrey) entryRule=OrdinaryPrey.Entry(s.DungeonId);
+            if (timeRift!=null || metroRift!=null || harlemHell!=null)
+            {
+                var chosenEntry=timeRift ?? metroRift?.Entry ?? harlemHell;
+                if (entryRule!=null || s.DungeonId!=chosenEntry.Dungeon)
+                {
+                    s.DungeonId=beforeDazzleDungeon;
+                    s.DungeonDifficulty=beforeDazzleDifficulty;
+                    await SendAsync(stream,s,1,16,Packets.Fail(20),"rift-route-conflict16");
+                    break;
+                }
+                entryRule=chosenEntry;
+            }
+            // 没有任何房间资料的图会让玩家进空房。扣费前就拒绝，不扣疲劳和门票。
+            if (s.SpecialRunKind==0 && entryRule==null && guildEntry==null && rushEntry==null && griefEntry==null &&
+                empireEntry==null && gatheringEntry==null && expeditionEntry==null && landEntry==null &&
+                graveEntry==null && dazzleEntry==null && neoEntry==null && pitEntry==null && darkEntry==null &&
+                dreamEntry==null && altarEntry==null && ruby03==null && hope==null && watcher==null &&
+                sanctuary==null && acceleration==null && destiny==null && growth==null && forest==null &&
+                mockRun==null && tournament==null && bladeLayout==null && !bastet && !revelation && !weddingTrip &&
+                !wisdomEntry && NoRoomData(s))
+            {
+                _log.Write($"DIAG dungeon-no-rooms id={s.Selected?.Id} dungeon={s.DungeonId}");
+                s.DungeonId=beforeDazzleDungeon;
+                s.DungeonDifficulty=beforeDazzleDifficulty;
+                await SendAsync(stream,s,1,16,Packets.Fail(20),"dungeon-no-rooms16");
+                if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,"本地下城尚未开放（缺少房间资料），本次未扣除疲劳值和门票。");
+                break;
+            }
             if (tournament is { PublicMatch:true }) entryRule=tournament.CompetitionEntry();
             var entryBefore=s.Selected;
             var revelationId=revelation ? Guid.NewGuid() : Guid.Empty;
@@ -5471,8 +5535,21 @@ public sealed partial class GameServer
                 : destiny!=null || growth != null || forest != null || mockRun != null ? entryBefore : entryBefore!=null && s.Account==entryBefore.AccountId
                 ? _store.PrepareQuestDungeon(entryBefore,s.DungeonId,
                     entryRule is { Difficulty: >=0 } ? entryRule.Difficulty : s.DungeonDifficulty, entryRule, Activities, FestivalDiscount(s),ringStone,
-                    hiddenAssault:s.AssaultPick is {Hidden:true} pick && pick.Mission==s.DungeonId) : null;
+                    hiddenAssault:s.AssaultPick is {Hidden:true} pick && pick.Mission==s.DungeonId,
+                    metroRift:metroRift,manualHell:harlemHell!=null) : null;
             if(entryAfter==null){
+                if (timeRift!=null || metroRift!=null || harlemHell!=null)
+                {
+                    s.DungeonId=beforeDazzleDungeon;
+                    s.DungeonDifficulty=beforeDazzleDifficulty;
+                    await SendAsync(stream,s,1,16,Packets.Fail(20),"rift-cost16");
+                    await ActivityFeedbackAsync(stream,s,
+                        harlemHell!=null ? $"普通深渊派对 · 需要 {harlemHell.Cost[1]} 张深渊派对邀请函或通行证，请检查背包锁定和疲劳值。"
+                        : metroRift!=null ? "魔界裂缝 · 入场材料或疲劳值不足，请检查背包锁定。"
+                        : "时空裂缝 · 入场未能保存，请检查门票和疲劳值后重新选图。");
+                    if (metroRift!=null) await SendMetroRiftCountsAsync(stream,s);
+                    break;
+                }
                 if(expeditionEntry!=null)
                 {
                     s.DungeonId=0;
@@ -5546,7 +5623,9 @@ public sealed partial class GameServer
 				}
 			}
 			s.WisdomBossMap=s.DungeonId==100000151u?new uint[]{100000222u,100000491u,100000492u,100000493u}[Random.Shared.Next(4)]:0u;
-            var sirocoLayout=destiny==null && forest == null && mockRun == null && growth == null && acceleration == null
+            // 5346 同时挂着剧情 8666～8668。付票的超时空漩涡单人场必须沿用本场房间，不能接到剧情路线。
+            bool paidFiendSolo=s.SpecialRunKind==12 && CosmoFiendWarRun.IsSoloMap(s.DungeonId);
+            var sirocoLayout=!paidFiendSolo && destiny==null && forest == null && mockRun == null && growth == null && acceleration == null
                 ? sanctumRoute ?? SirocoQuestChain.ForDungeon(s.DungeonId,s.AcceptedQuests,s.Selected) : null;
             if(entryRule!=null){
                 // Match the committed row used by PrepareQuestDungeon, including on-entry missions.
@@ -5575,7 +5654,7 @@ public sealed partial class GameServer
             if (s.Neo!=null) sirocoLayout=s.Neo.Layout;
             if (s.Abaddon!=null) sirocoLayout=s.Abaddon.Route;
             if (s.SpecialRunKind == 0 && sirocoLayout == null)
-                sirocoLayout = KurunCN.Find(s.DungeonId) ?? StormLane.Find(s.DungeonId) ?? SelectPalaceOrMine(s);
+                sirocoLayout = KurunCN.Find(s.DungeonId) ?? StormLane.Find(s.DungeonId) ?? NativeRooms.Find(s.DungeonId) ?? SelectPalaceOrMine(s);
             var bastetRoute=bastet ? ChooseBastetLayout() : null;
             long bastetToken=bastet ? _store.EnterBastet(entryBefore,DateTimeOffset.UtcNow) : 0;
             if(bastet && bastetToken==0)
@@ -5588,7 +5667,7 @@ public sealed partial class GameServer
             if (dreamEntry!=null) sirocoLayout=dreamEntry.Route;
             s.BastetToken=bastetToken;
             if (bastet) sirocoLayout=bastetRoute;
-            s.RiftVisit=timeRift==null ? null : new TimeRiftVisit(s,timeRift.Mazes[0]);
+            s.MetroRift=metroRift;
             s.GuildVisit=guildEntry;
             if (guildEntry!=null) sirocoLayout=guildEntry.Route;
             s.Hope=hope;
@@ -5641,8 +5720,9 @@ public sealed partial class GameServer
 			s.PickedDrops.Clear();
 			s.RoomKills.Clear();
 			s.KilledByMap.Clear(); s.LoadedRooms.Clear(); s.PendingRoom = null;
-            s.DestroyedQuestObjects.Clear(); s.PowerObjectStamps.Clear(); s.ClassicHellRequested=false;
+            s.DestroyedQuestObjects.Clear(); s.PowerObjectStamps.Clear(); if (harlemHell!=null) s.ClassicHellRequested=false;
             s.PendingStoryObject = null;
+            s.PendingStoryDummy=null;
             s.StoryCinematicQuest = 0;
             if (s.SpecialRunKind==6 && s.Oculus is {} resumedEye)
             {
@@ -5665,6 +5745,10 @@ public sealed partial class GameServer
             s.FreeCardIndex=s.PaidCardIndex=-1;s.CardRound=null;
             ClearPreviousCards(s);
 			s.DungeonEnteredAt = DateTimeOffset.UtcNow;
+            s.RaidMapOpen=s.SpecialRunKind is 8 or 9 or 10 or 12;
+            // 两者都绑定本次入场时间和路线，必须在时间写入之后建立。
+            s.RiftVisit=timeRift==null ? null : new TimeRiftVisit(s,timeRift.Mazes[0]);
+            s.HellPillar=harlemHell==null ? null : ManualHellPillar.Open(s,harlemHell.Mazes[0]);
             StartStormWeek(s,entryBefore);
             expeditionEntry?.Begin();
             BeginDestiny(s,destiny);
@@ -5723,6 +5807,7 @@ public sealed partial class GameServer
 			byte[] dungeonInfo28 = Packets.DungeonInfo(s.DungeonId, s.DungeonDifficulty);
             SirocoQuestChain.ApplyDungeonInfo(dungeonInfo28,sirocoLayout);
             SpecialDungeons.ApplyInfo(dungeonInfo28,s.DungeonId);
+            if (harlemHell!=null) Packets.ApplyHarlemHell(dungeonInfo28,harlemHell);
             if (randomSirocco!=null)
             {
                 dungeonInfo28[8]=randomSirocco.Boss.X;
@@ -5755,6 +5840,7 @@ public sealed partial class GameServer
                 await SendAsync(stream, s, 0, 1813, MonsterMockBattleCN.BuildNoti1813(mockRun.Spawns), "mmb-spawn1813");
             }
 			await SendAsync(stream, s, 0, 28, dungeonInfo28, "dungeon-info28");
+            if (metroRift!=null) await SendMetroRiftCountsAsync(stream,s);
             await ClassicHellEntryNoticeAsync(stream, s);
             if(s.SpecialRunKind==11) await PublishCrowRescuesAsync(stream,s);
             if(s.DungeonId==100000151u)await SendAsync(stream,s,0,1774,new byte[]{s.WisdomRewardPlan!.NativeType,s.WisdomRewardPlan.PillarType},"wisdom-pillar-prepared1774");
@@ -5897,6 +5983,7 @@ public sealed partial class GameServer
                     await SendAsync(stream,s,0,31,new byte[1],"zero-enemy-clear31");
                 }
             }
+            if (s.PendingStoryDummy!=null) await ResumeStoryDummyAsync(stream,s,remote);
 			break;
 		}
 		case 40:
@@ -5985,6 +6072,7 @@ public sealed partial class GameServer
             if(await HandleSirocoStoryDeathAsync(stream,s,body))break;
             if(await HandleStorySceneActorAsync(stream,s,body))break;
             if (HoldStoryObject(s,body)) break;
+            if (HoldStoryDummy(s,body)) break;
 			if (s.Phase != "Dungeon" || body.Length < 4) break;
 			int off16 = 0;
 			uint sid = Wire.ReadU32(body, ref off16);
@@ -6042,6 +6130,30 @@ public sealed partial class GameServer
 					await SendAsync(stream,s,0,38,Packets.GroundDeath((ushort)sid,0,[]),"death-ignored-echo38");
 				break;
 			}
+            if (ManualHellPillar.Phase(s.MapId,sid)!=0 && s.HellPillar?.CanDefeat(s,sid,body)!=true) break;
+            if (s.MetroRift!=null && s.DungeonId==MetroRiftCN.Dungeon)
+            {
+                if (!CurrentPlayer(s) || !MetroRiftCN.OnRoute(s)) break;
+                if (MetroRiftCN.ScriptExit(s,sid,body))
+                {
+                    await SendAsync(stream,s,0,38,Packets.GroundDeath((ushort)sid,0,[]),"metro-rift-script-exit38");
+                    break;
+                }
+                if (!MetroRiftCN.AcceptDeath(s,sid,body)) break;
+            }
+            if (TimeRifts.Is(s.DungeonId))
+            {
+                if (!CurrentPlayer(s) || !TimeRifts.OnRoute(s)) break;
+                if (s.RiftVisit.ScriptedExit(s,sid,body))
+                {
+                    await SendAsync(stream,s,0,38,Packets.GroundDeath((ushort)sid,0,[]),"rift-scripted-exit38");
+                    break;
+                }
+                if (!AwakeningTrial.DeathFrame(body)) break;
+                if (!s.RiftVisit.IsSummoned(s,sid,body) && !TimeRifts.CanDefeat(s,sid,body)) break;
+            }
+            if (s.BastetToken>0 && s.DungeonId==WeeklyRift.Dungeon &&
+                (!CurrentPlayer(s) || !BastetActive(s) || s.SettlementStarted || s.PlayerDead)) break;
             // 死亡先確認、結算後做：普通副本已驗證本房活怪，先回空N38
             // 讓屍體立刻消失，任務/經驗/掉落記帳在後面照常跑，
             // 掉落仍由原N38帶出。特殊副本守衛多，不在此搶先。
@@ -6241,6 +6353,8 @@ public sealed partial class GameServer
                 await SendAsync(stream,s,0,38,EnemyGround(s,modEnemy,(ushort)sid,0,RollRubyStone03(s,(ushort)sid)),"ruby-ground38");
             else if (WatcherDungeons.Handles(s.DungeonId))
                 await SendAsync(stream,s,0,38,EnemyGround(s,modEnemy,(ushort)sid,0,WatcherDungeons.GroundDrops(s,(ushort)sid)),"watcher-ground38");
+            else if (s.BastetToken>0 && s.DungeonId==WeeklyRift.Dungeon)
+                await SendAsync(stream,s,0,38,EnemyGround(s,modEnemy,(ushort)sid,0,BastetGround(s,monCode)),"bastet-ground38");
             else if (s.AccelerationRun != null || s.DungeonId==CharStore.RevelationDungeon)
                 await SendAsync(stream,s,0,38,EnemyGround(s,modEnemy,(ushort)sid,0,Array.Empty<DungeonGroundDrop>()),"level-acc-ground38");
             else if (s.GrowthRun != null)
@@ -6367,6 +6481,7 @@ public sealed partial class GameServer
                 : RubyFloor03.Managed(s.DungeonId) ? RubyFloor03.Find(s)?.Won(s)==true
                 : GuildDungeonCN.Is(s.DungeonId) ? s.GuildVisit?.Matches(s)==true && GuildDungeonCN.Won(s)
                 : TimeRifts.Is(s.DungeonId) ? TimeRifts.Won(s)
+                : s.DungeonId==MetroRiftCN.Dungeon && s.MetroRift!=null ? MetroRiftCN.Won(s)
                 : s.DungeonId==WeeklyRift.Dungeon ? BastetActive(s) && WeeklyRift.Won(s)
                 : AbaddonCN.Is(s.DungeonId) ? s.Abaddon?.Won(s)==true
                 : s.Expedition!=null ? s.Expedition.Won(s)
@@ -6386,16 +6501,22 @@ public sealed partial class GameServer
                 : s.SpecialRunKind is 5 or 7 or 8 or 9 or 10 ? SpecialDungeons.Find(s.DungeonId)?.Boss==s.MapId
                 : Packets.IsBossRoom(s.MapId) || BladeSongDungeons.IsBossRoom(s.DungeonId,s.MapId)))
 			{
-				int roomCount=(s.Expedition!=null || s.MiangRun!=null || RubyFloor03.Managed(s.DungeonId) ||
+				// 单人付票场与剧情 8666 共用 59929：本场下发的首领是 402，剧情表记的是 413，
+				// 用剧情表清点永远不会清完。改用本场实际下发的敌人。
+				bool fiendSoloRoom=s.SpecialRunKind==12 && CosmoFiendWarRun.IsSoloMap(s.DungeonId) && storyLayout==null;
+				int roomCount=(fiendSoloRoom || s.Expedition!=null || s.MiangRun!=null || RubyFloor03.Managed(s.DungeonId) ||
                     SiroccoRandom.Current(s)!=null) ? RoomMonstersFor(s).Length : Packets.RoomMonsterCount(s.MapId);
-                if (roomCount > 0 && (RubyFloor03.Managed(s.DungeonId) ? RubyFloor03.Find(s)?.Won(s)==true :
+                if (roomCount > 0 && (TimeRifts.Is(s.DungeonId) ? TimeRifts.Won(s) :
+                    s.DungeonId==MetroRiftCN.Dungeon && s.MetroRift!=null ? MetroRiftCN.Won(s) :
+                    s.DungeonId==WeeklyRift.Dungeon && s.BastetToken>0 ? WeeklyRift.Won(s) :
+                    RubyFloor03.Managed(s.DungeonId) ? RubyFloor03.Find(s)?.Won(s)==true :
                     s.MiangRun!=null ? s.MiangRun.Won(s) :
                     s.Expedition!=null ? s.Expedition.Won(s) :
                     s.Neo!=null ? s.Neo.Won(s) :
                     s.SanctuaryRun!=null ? s.SanctuaryRun.Won(s) :
                     s.SpecialRunKind==9 || OrdinaryPrey.OnRoute(s) ? PreyBossDefeated(s) :
                     s.SpecialRunKind==8 && IsOzmaMechanismRoom(s) ? OzmaMechanismDefeated(s,killedInRoom) :
-                    SiroccoRandom.Current(s)!=null ? RoomClearedFor(s) :
+                    fiendSoloRoom || SiroccoRandom.Current(s)!=null ? RoomClearedFor(s) :
                     Ekern.Is(s.DungeonId) ? Ekern.Won(s) :
                     storyLayout is { Quest: > 0 } ? StoryRoomCleared(s,s.MapId) :
                     Packets.ClearedEnemyCount(s.MapId,killedInRoom) >= roomCount) &&
@@ -6728,6 +6849,9 @@ public sealed partial class GameServer
             if (RubyFloor03.Managed(s.DungeonId) && !SaveRubyClear03(s)) break;
             if (GriefTowerCN.Handles(s.DungeonId) && !await FinishGriefAsync(stream,s)) break;
             if (GuildDungeonCN.Is(s.DungeonId) && !await FinishGuildDungeonAsync(stream,s)) break;
+            if (TimeRifts.Is(s.DungeonId) && (!CurrentPlayer(s) || !TimeRifts.Won(s))) break;
+            if (s.MetroRift!=null && s.DungeonId==MetroRiftCN.Dungeon && (!CurrentPlayer(s) || !MetroRiftCN.Won(s))) break;
+            if (s.BastetToken>0 && s.DungeonId==WeeklyRift.Dungeon && (!BastetActive(s) || !WeeklyRift.Won(s))) break;
             if (AbaddonCN.Is(s.DungeonId) && !await FinishAbaddonAsync(stream,s,true)) break;
             if (NeoDimensionCN.Dungeon(s.DungeonId) && !await FinishNeoAsync(stream,s)) break;
             if (SiroccoChallengeDungeons.IsChallengeDungeon(s.DungeonId) &&
@@ -7147,6 +7271,11 @@ public sealed partial class GameServer
 		{
             if (s.DungeonId==WeddingCN.Dungeon &&
                 (!InWeddingVoyage(s) || op==42 && body.Length!=0)) break;
+            if (TimeRifts.OnRoute(s) && !await EnsureTimeRiftStoneSavedAsync(stream,s))
+            {
+                await SendAsync(stream,s,1,42,Packets.Fail(20),"rift-object-pending42");
+                break;
+            }
             bool leavingDestiny=s.DungeonId==DestinyCN.Dungeon;
             bool leavingMockBattle=s.MockBattle!=null;
             if(s.SoulRush!=null) await SoulRushClockAsync(stream,s);
@@ -7279,8 +7408,12 @@ public sealed partial class GameServer
             }
             if(s.GuildVisit!=null){s.GuildVisit=null;s.ActiveDungeonRoute=null;}
             if(s.Hope!=null){s.Hope=null;s.ActiveDungeonRoute=null;}
+            if(s.RiftVisit!=null){s.RiftVisit=null;s.ActiveDungeonRoute=null;}
+            if(s.MetroRift!=null){s.MetroRift=null;s.ActiveDungeonRoute=null;}
+            if(s.HellPillar!=null){s.HellPillar=null;s.ActiveDungeonRoute=null;}
             s.PotionReadyAt.Clear();
             s.PendingStoryObject=null;
+            s.PendingStoryDummy=null;
             if (!leavingDestiny && !leavingMockBattle && s.ForestRun == null && s.Phase == "Dungeon" && s.DungeonId != 0 && !TutorialCatalog.IsTutorial(s.DungeonId) &&
                 CurrentPlayer(s) && _store.RecordTitleReturn(s.Selected) is { } titleReturn)
                 ApplyTicketRow(s, titleReturn);

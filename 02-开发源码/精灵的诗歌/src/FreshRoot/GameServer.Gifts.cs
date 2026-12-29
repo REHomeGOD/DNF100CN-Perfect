@@ -97,8 +97,12 @@ public sealed partial class GameServer
                     if(!CurrentPlayer(s)||s.Phase!="Town"||!VisibleTogether(GoldenDust.Event)||times is <1 or >100 ||
                         held<(long)times*GoldenDust.Cost(item))
                     {
-                        await SendAsync(stream,s,1,opcode,Packets.CeraPackageFailed510(4),"golden-dust-cost");
-                        await ActivityFeedbackAsync(stream,s,$"黄金之沙 · 请在活动开启时回城使用，每次消耗 {GoldenDust.Cost(item)} 个同类材料。本次未扣材料。");
+                        // 错误码 4 是「物品栏空间不足」，这里从不是背包满，改用一般拒绝并写明原因。
+                        await SendAsync(stream,s,1,opcode,Packets.CeraPackageFailed510(2),"golden-dust-cost");
+                        long need=(long)Math.Max(1u,times)*GoldenDust.Cost(item);
+                        await ActivityFeedbackAsync(stream,s,held<need
+                            ? $"材料不够，无法开启。需要 {need} 个，目前 {held} 个，本次未扣材料。"
+                            : "黄金之沙 · 请在活动开启时回城使用，单次最多开启 100 次。本次未扣材料。");
                         return;
                     }
                 }

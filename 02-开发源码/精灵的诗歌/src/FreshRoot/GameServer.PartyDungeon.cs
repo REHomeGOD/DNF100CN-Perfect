@@ -338,6 +338,8 @@ public sealed partial class GameServer
         if (s.PartyId == 0 || s.SuppressPartyAutoLeave || !CurrentPlayer(s) || s.Phase != "Town") return;
         if (s.SpecialRunKind != 0 || s.SpecialRunPartyId != 0 || s.MiangRun != null ||
             DuelChannel(s) || IsAnyRaidChannel(s)) return;
+        // 队伍流程代发的包已经持有 _partyGate（不可重入），离队由该流程自己处理。
+        if (_specialDispatch.Value == s) return;
         await _partyGate.WaitAsync();
         try
         {

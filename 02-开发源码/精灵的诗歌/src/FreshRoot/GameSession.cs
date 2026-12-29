@@ -26,6 +26,8 @@ public sealed class GameSession
 	// return while teammates are still in the dungeon does auto-leave.
 	internal bool SuppressPartyAutoLeave;
     internal TimeRiftVisit RiftVisit;
+    internal MetroRiftCN MetroRift;
+    internal ManualHellPillar HellPillar;
     internal SoulTournament SoulTournament;
     internal int AishaHintCharacter;
     internal uint LessonMeetHintQuest;
@@ -324,6 +326,7 @@ public sealed class GameSession
     // C16 classic-hell option (Field7=1) on the current entry request.
     internal bool ClassicHellRequested;
     internal QuestObjects.EarlyReport PendingStoryObject;
+    internal StoryDummy.EarlyDeath PendingStoryDummy;
     internal uint StoryCinematicQuest;
 
 	public bool Op31Sent;

@@ -730,6 +730,7 @@ internal static class StoryRouteDoors
         else if (layered) grid = LayeredDoors[key];
         else if (Packets.ManualHellGrid(route) is {} manual) grid=manual;
         else if (HeavenTrialRoutes.Doors(route) is {} trial) grid=trial;
+        else if (NativeRooms.Doors(route) is {} native) grid=native;
         else if (!Doors.TryGetValue(key, out grid)) return true;
         // Ordinary party, borrowed leader route: entry zeroes the borrower's
         // SirocoChainQuest so the story quest is not credited, but the route

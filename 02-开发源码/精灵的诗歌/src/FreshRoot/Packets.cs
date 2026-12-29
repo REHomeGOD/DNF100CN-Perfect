@@ -10641,7 +10641,7 @@ public static partial class Packets
 			[32235u] = (0, 4, new (ushort, uint, byte, byte, byte, byte)[0] { }),  // d213 map/anton_new/strongleg_lower_292101799.map
 			[32236u] = (0, 0, new (ushort, uint, byte, byte, byte, byte)[1]
 			{
-				(402, 64062u, 130, 0, 0, 255)
+				(402, 64062u, 130, 3, 0, 255)
 			}),  // d213 map/anton_new/strongleg_lower_292101795.map
 			[32230u] = (0, 1, new (ushort, uint, byte, byte, byte, byte)[1]
 			{
@@ -10673,7 +10673,7 @@ public static partial class Packets
 			[32255u] = (0, 4, new (ushort, uint, byte, byte, byte, byte)[0] { }),  // d215 map/anton_new/strongleg_lower_292101799.map
 			[32256u] = (0, 0, new (ushort, uint, byte, byte, byte, byte)[1]
 			{
-				(402, 64062u, 130, 0, 0, 255)
+				(402, 64062u, 130, 3, 0, 255)
 			}),  // d215 map/anton_new/strongleg_lower_292101795.map
 			[32250u] = (0, 1, new (ushort, uint, byte, byte, byte, byte)[1]
 			{
@@ -10844,6 +10844,8 @@ public static partial class Packets
         LoadMockBattleRooms();
         LoadAccelerationRooms();
         LoadTutorialRooms();
+        // 封印门的房间沿用普通图资料，必须最后分配出场号。
+        LoadHarlemHellRooms();
         ValidateChesterRooms();
 		Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 	}
@@ -12032,7 +12034,7 @@ public static partial class Packets
 	// cleared room stays empty when the player walks back into it.
 	public static byte[] StartMap(uint mapId, uint seed, HashSet<uint>? excludeActors, byte wisdomType = 0, (ushort,uint,byte,byte,byte,byte)[]? placements=null,
         (ushort Actor,uint Code,byte Level,ushort Anchor)? visitor=null,uint? watcherPlacement=null,uint? raidBossPlacement=null,
-        bool hellFlag=false,(byte ObjectIndex,uint ObjectKey,uint ItemId,uint StackCount)[]? extraItems=null)
+        byte manualDifficulty=2,bool hellFlag=false,(byte ObjectIndex,uint ObjectKey,uint ItemId,uint StackCount)[]? extraItems=null)
 	{
 		List<byte> list = new List<byte>();
 		(byte, byte, (ushort, uint, byte, byte, byte, byte)[]) tuple = ((byte, byte, (ushort, uint, byte, byte, byte, byte)[]))(StartMapRooms.TryGetValue(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) value) ? (((int, int, (ushort, uint, byte, byte, byte, byte)[]))value) : (0, 0, Array.Empty<(ushort, uint, byte, byte, byte, byte)>()));
@@ -12040,7 +12042,7 @@ public static partial class Packets
 		PutU8(list, tuple.Item2);
 		PutU8(list, 0);
 		Wire.PutU32(list, seed);
-		PutU8(list, 2);
+		PutU8(list, manualDifficulty);
 		PutU8(list, 0);
 		Wire.PutU32(list, 1u);
 		PutU8(list, 1);
@@ -12068,7 +12070,9 @@ public static partial class Packets
 		for (int i = 0; i < monsters.Length; i++)
 		{
 			ushort triggerActor=watcherPlacement.HasValue && visitor is {} link && monsters[i].Item1==link.Actor ? link.Anchor : monsters[i].Item1;
-			ushort phase=WisdomPhase(mapId,triggerActor);
+			// 封印门的敌人由柱子分段放出：阶段号、触发标记和敌方阵营 100 都要写进房间包。
+			ushort manualPhase=ManualHellPillar.Phase(mapId,triggerActor);
+			ushort phase=manualPhase!=0?manualPhase:WisdomPhase(mapId,triggerActor);
 			Wire.PutU16(list, phase);
 			// APC 和普通怪物由客户端分表索引。重进房间时仍使用原始序号。
 			var actor = monsters[i];
@@ -12088,11 +12092,11 @@ public static partial class Packets
 			Wire.PutU16(list, monsters[i].Item1);
 			Wire.PutU32(list, wisdomType==6&&phase==3?109010633u:monsters[i].Item2);
 			PutU8(list, monsters[i].Item3);
-			PutU8(list, phase!=0?(byte)0:monsters[i].Item4);
+			PutU8(list, phase!=0&&manualPhase==0?(byte)0:monsters[i].Item4);
 			PutU8(list, 0);
-			PutU8(list, monsters[i].Item5);
+			PutU8(list, manualPhase!=0?(byte)1:monsters[i].Item5);
 			PutU8(list, monsters[i].Item6);
-			Wire.PutU32(list, NativeMonsterTeam(mapId,triggerActor));
+			Wire.PutU32(list, manualPhase!=0?100u:NativeMonsterTeam(mapId,triggerActor));
 			PutU8(list, phase==0&&IsExtendedFriend(mapId,monsters[i].Item1)?(byte)1:(byte)0);
 		}
 		// Tail: extra item count + 21B rows binding ground items to a

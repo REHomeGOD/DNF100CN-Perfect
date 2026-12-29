@@ -164,7 +164,7 @@ public sealed partial class GameServer
     private static bool IsStoryDropRoom(GameSession s) =>
         s.SpecialRunKind == 0 && s.MiangRun == null && s.SiroccoChallenge == null
         && !Sanctuary.Handles(s.DungeonId) && !StormLane.Is(s.DungeonId) && s.DungeonId is not (100000151u or SirocoQuestChain.SecondAwakening) && !TutorialCatalog.IsTutorial(s.DungeonId)
-        && (TimeRifts.OnRoute(s) || StoryDungeonIds.Value.Contains(s.DungeonId) || s.SirocoChainQuest != 0 ||
+        && (TimeRifts.OnRoute(s) || MetroRiftCN.OnRoute(s) || NativeRooms.Find(s.DungeonId) != null || StoryDungeonIds.Value.Contains(s.DungeonId) || s.SirocoChainQuest != 0 ||
             Circulation.Is(s.DungeonId) && s.ActiveDungeonRoute?.Dungeon == s.DungeonId);
 
     // Wire type 5 is an AI character, not a monster grade. Use the grade
@@ -174,6 +174,8 @@ public sealed partial class GameServer
     private static int StoryDropGrade(uint map, ushort actor, uint code, byte wireType) =>
         wireType != 5 ? wireType : (map, actor, code) switch
     {
+        // [hellparty] 的敌方 APC 不是领主，不能回落到首领倍率。
+        _ when ManualHellPillar.Phase(map,actor)!=0 => 0,
         (35904, 438, 25004) => 0,
         (35904, 439, 12002) => 0,
         (35908, 469, 25505) => 0,
@@ -375,6 +377,9 @@ public sealed partial class GameServer
                 DungeonRewards.AppendStoryStones(loot,s.DungeonId,s.SirocoChainQuest,s.MapId,
                     actor,mob.Item2,s.DungeonDifficulty,Random.Shared);
             }
+            else if (s.HellPillar is { Difficulty: 2 } gate && gate.InRoom(s,s.MapId) &&
+                     ManualHellPillar.Phase(s.MapId,actor)!=0)
+                DungeonRewards.AppendHellApcItem(loot,mob.Item2,s.DungeonDifficulty);
             else if (s.DungeonId is 89 or 7150)
                 DungeonRewards.AppendApcItems(loot,s.MapId,mob.Item2,s.DungeonDifficulty,Random.Shared);
             DungeonRewards.AppendStoryBooks(loot,s.MapId,mob.Item2,mob.Item4 == 5,Random.Shared);

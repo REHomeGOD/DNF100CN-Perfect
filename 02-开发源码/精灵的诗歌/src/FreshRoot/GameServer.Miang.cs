@@ -622,6 +622,7 @@ public sealed partial class GameServer
             m.PendingRoom=null;
             m.DestroyedQuestObjects.Clear();
             m.PendingStoryObject=null;
+            m.PendingStoryDummy=null;
             m.StoryCinematicQuest=0;
             instances[i].Begin(m);
             m.GroundDrops.Clear();

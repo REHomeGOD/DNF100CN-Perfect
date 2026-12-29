@@ -179,6 +179,7 @@ public sealed partial class GameServer {
  }
  private static void LeaveClassicRaidMap(GameSession p){
   if(p.Selected==null)return;
+  p.RaidMapOpen=false;
   if(p.SpecialRunKind==9)p.Prey?.Leave((uint)p.Selected.Id);
   if(p.SpecialRunKind==12) {
    p.CosmoFiend?.Leave((uint)p.Selected.Id);
@@ -270,7 +271,15 @@ public sealed partial class GameServer {
     p.PreDungeonTown=p.Town;p.PreDungeonArea=p.Area;p.PreDungeonX=p.X;p.PreDungeonY=p.Y;p.PreDungeonDir=p.Dir;
     p.SpecialRunPartyId=0;p.SpecialRunKind=0;p.SpecialRunMembers=0;p.Evildom=null;p.Oculus=null;p.Ozma=null;p.Prey=null;p.Sirocco=null;p.CosmoFiend=null;p.Exile=null;p.BlackCrow=null;p.ChannelEntryAreaPending=true;
    }
-   foreach(var p in party){await SpecialDispatchAsync(p,remote,42,body);p.DungeonId=0;p.MapId=0;p.AutoCardDue=default;p.PlayerDead=false;await SendDungeonCountsAsync(p.Stream,p);}
+   // 此处仍持有 _partyGate。C42 回城后的自动离队也要这把锁，不先抑制就会等到自己，全服组队、换线一起卡死。
+   foreach(var p in party){
+    p.SuppressPartyAutoLeave=true;
+    try{await SpecialDispatchAsync(p,remote,42,body);}finally{p.SuppressPartyAutoLeave=false;}
+    p.DungeonId=0;p.MapId=0;p.AutoCardDue=default;p.PlayerDead=false;await SendDungeonCountsAsync(p.Stream,p);
+   }
+   // 单人周常自建的一人队不留在城镇，否则会挡住换线。
+   if(party.Length==1&&s.PartyId!=0&&!IsAnyRaidChannel(s)&&!DuelChannel(s)&&_parties.Members(s.PartyId).Count==1)
+    await RemoveFromPartyLockedAsync(s,"special-abandon-alone");
    // C1735 放弃的是战局，招募中的攻坚队仍可刷新、重新查票或主动退出。
    if(s.Anton is {} raid && IsModernRaidChannel(s) && raid.State==AntonState.Fighting &&
       RaidSessions(s).All(m=>m.SpecialRunKind==0))

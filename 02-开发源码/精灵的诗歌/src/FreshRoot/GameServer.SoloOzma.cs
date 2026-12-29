@@ -10,6 +10,14 @@ public sealed partial class GameServer
 {
     private bool OzmaDoorCleared(GameSession s)
     {
+        // 普通区域的终点有脚本占位物 407002036，不算敌人，也不能挡住选图。
+        if (s.SpecialRunKind==8 && s.Ozma is {SoloNormal:true,Phase:1} &&
+            OzmaAreaDestination(s.DungeonId,s.MapId)!=null)
+        {
+            s.KilledByMap.TryGetValue(s.MapId,out var defeats);
+            var actors=RoomMonstersFor(s);
+            return actors.Length>0 && actors.All(m=>m.Item2==407002036 || defeats?.Contains(m.Item1)==true);
+        }
         // 艾罗雷诺前两房另有友军、动作对象，只核对房中的圣痕敌人。
         if (s.DungeonId!=100000608 || s.MapId is not (100002933 or 100002934)) return RoomClearedFor(s);
         s.KilledByMap.TryGetValue(s.MapId,out var killed);
@@ -68,7 +76,9 @@ public sealed partial class GameServer
                 if (s.DungeonId==KhazanDungeon && s.MapId==KhazanRoom)
                     await SendToSessionAsync(s,0,570,RaidSymbols((59,0),(207,1),(210,1)),"ozma-solo-khazan-lock570");
                 if (OzmaAreaDestination(s.DungeonId,s.MapId) is {} target)
-                    await ActivityFeedbackAsync(s.Stream!,s,$"这里通往{target}。若已开放，可撤退回营后直接选图进入。");
+                    await ActivityFeedbackAsync(s.Stream!,s,run.PreviewEntry(target.Dungeon,now)
+                        ? $"这里通往{target.Name}。清房后选择该地下城，也可撤退回营再选图。"
+                        : $"{target.Name}尚未开放，请按攻坚地图提示完成前置战斗。");
                 await SendToSessionAsync(s,0,570,RaidSymbols((201,(uint)run.ChaosLevel),
                     (211,run.Cleared.Contains(100000595u)?1u:0u),(212,run.Cleared.Contains(100000600u)?1u:0u),
                     (213,run.Cleared.Contains(100000606u)?1u:0u)),"ozma-solo-chaos570");

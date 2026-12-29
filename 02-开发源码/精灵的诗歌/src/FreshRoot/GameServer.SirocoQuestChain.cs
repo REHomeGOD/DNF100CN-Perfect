@@ -43,8 +43,10 @@ public sealed partial class GameServer {
         back[15] = byte.MaxValue;
         return back;
     }
+    // 从 70137 走回来时要重播 414，它负责送出第一次换层。沿用旧房间会漏掉这个一次性动作。
+    bool restartScene = (s.SirocoChainQuest,s.DungeonId,s.MapId) is (3265,154,70138);
     var cell = (packet[0], packet[1]);
-    if (!s.LoadedRooms.TryGetValue(cell, out uint loaded) || loaded != s.MapId)
+    if (restartScene || !s.LoadedRooms.TryGetValue(cell, out uint loaded) || loaded != s.MapId)
     {
         s.PendingRoom = (packet[0], packet[1], s.MapId);
         return packet;
@@ -78,6 +80,8 @@ public sealed partial class GameServer {
    return actors.Length == Packets.RoomMonsterCount(map) && actors.Length != 0 &&
           s.KilledByMap.TryGetValue(map, out var dead) && actors.All(a => dead.Contains(a.Item1));
   }
+  // 普通深渊打柱是可选战斗。只认封印门原有的敌人，柱内击杀不能代替清房。
+  if (s.HellPillar is {} pillar && pillar.Matches(s,map)) return pillar.Cleared(s);
   int count=Packets.RoomMonsterCount(map);
   return count==0 || (s.KilledByMap.TryGetValue(map,out var kills)
       && Packets.ClearedEnemyCount(map,kills)>=count);
@@ -263,6 +267,14 @@ public sealed partial class GameServer {
      (s.DarkRun is not {} dark || !DarkActive(s,dark) || !dark.CanMove(s,target))){
     await SendAsync(stream,s,1,45,Packets.Fail(20),"dark-room-denied45");return true;
   }
+  if(TimeRifts.Is(s.DungeonId) && (!TimeRifts.OnRoute(s) || s.PlayerDead ||
+     !TimeRifts.CanMove(s,layout,target) || !s.RiftVisit.MayLeave(s) ||
+     !await EnsureTimeRiftStoneSavedAsync(stream,s))){
+    await SendAsync(stream,s,1,45,Packets.Fail(20),"rift-denied45");return true;
+  }
+  if(s.DungeonId==WeeklyRift.Dungeon && s.BastetToken>0 && (!BastetActive(s) || !WeeklyRift.CanMove(s,target))){
+    await SendAsync(stream,s,1,45,Packets.Fail(20),"bastet-room-denied45");return true;
+  }
   if(layout.Quest==0 && PalaceAndMines.Is(s.DungeonId) && !PalaceAndMines.CanMove(s,layout,target)){
     await SendAsync(stream,s,1,45,Packets.Fail(20),"palace-or-mine-room-denied45");return true;
   }
@@ -336,15 +348,27 @@ public sealed partial class GameServer {
   if(WatcherDungeons.Handles(s.DungeonId) && (WatcherGuestPending(s) || !WatcherDungeons.CanMove(s,target))){
     await SendAsync(stream,s,1,45,Packets.Fail(20),"watcher-room-denied45");return true;
   }
+  if(layout is {Quest:3265,Dungeon:154} && target.Id==70138){
+    // 414/427/428 只会往前换层，同格倒退一律拒绝。从入口走回来则重置中间两层的演员。
+    if(s.MapId!=70137){
+      await SendAsync(stream,s,1,45,Packets.Fail(20),"story-transfer-rewind45");return true;
+    }
+    if(s.LoadedRooms.ContainsKey((target.X,target.Y)))
+      foreach(uint map in new uint[]{70138,70172,70173})s.KilledByMap.Remove(map);
+  }
   s.MapId=target.Id;s.Room=Array.IndexOf(layout.Rooms,target);s.RoomKills.Clear();
   // 結算可能早於最後一次劇情換層，N29 與 C37 之間的 C46 或直接回城仍屬於這場通關。
   if(!storyWon || !SirocoQuestChain.IsEndRoom(layout,target.Id))s.Phase="DungeonSelect";
   s.KilledByMap.TryGetValue(target.Id,out var killed);
-  var packet=GuildDungeonCN.Is(s.DungeonId) ? GuildDungeonCN.Map(s,target.Id,killed) : s.Expedition is {} expedition ? expedition.Map(s) : ruby03!=null ? ruby03.Map(target.Id,killed) : WatcherDungeons.Handles(s.DungeonId) ? WatcherRoomWithGuest(s,target.Id,killed) :
+  var packet=GuildDungeonCN.Is(s.DungeonId) ? GuildDungeonCN.Map(s,target.Id,killed) :
+    s.DungeonId==WeeklyRift.Dungeon && s.BastetToken>0 ? WeeklyRift.Map(s,killed) : s.Expedition is {} expedition ? expedition.Map(s) : ruby03!=null ? ruby03.Map(target.Id,killed) : WatcherDungeons.Handles(s.DungeonId) ? WatcherRoomWithGuest(s,target.Id,killed) :
     layout.Quest==0 && transition==0 && s.DungeonId is (100000180u or 100000181u)
       ? await AssembleKnightVisitorAsync(s,target.Id,killed,()=>Packets.StartMap(target.Id,523124044u,killed))
+      : s.HellPillar is {} manualPillar && manualPillar.InRoom(s,target.Id)
+      ? Packets.StartMap(target.Id,523124044u,killed,placements:manualPillar.Actors,manualDifficulty:manualPillar.Difficulty)
       : Packets.StartMap(target.Id,523124044u,killed);
-  if(EmpireArenaCN.Dungeon(layout.Dungeon) || layout.Dungeon==GatheringRun.Dungeon || layout.Quest!=0 || DarkDimensionCN.Selectable(layout.Dungeon) || StormLane.Is(layout.Dungeon) || PalaceAndMines.Is(layout.Dungeon)){packet[0]=target.X;packet[1]=target.Y;}
+  if(EmpireArenaCN.Dungeon(layout.Dungeon) || layout.Dungeon==GatheringRun.Dungeon || layout.Quest!=0 || DarkDimensionCN.Selectable(layout.Dungeon) || StormLane.Is(layout.Dungeon) || PalaceAndMines.Is(layout.Dungeon) ||
+     (layout.Dungeon==77 && Packets.ManualHellGrid(layout)!=null)){packet[0]=target.X;packet[1]=target.Y;}
   packet[2]=transition;
   await SendAsync(stream,s,1,45,new byte[]{1},"siroco-chain-move45");await SendAsync(stream,s,0,29,RoomVisitPacket(s,packet),"siroco-chain-map29");return true;
  }

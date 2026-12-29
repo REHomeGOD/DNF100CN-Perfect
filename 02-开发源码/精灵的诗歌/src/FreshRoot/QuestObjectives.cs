@@ -281,7 +281,8 @@ public sealed partial class CharStore
     // Entry requirements and the accepted quests share one saved character
     // update. A failed check or a changed character therefore costs nothing.
     internal CharRow PrepareQuestDungeon(CharRow row, uint dungeon, int difficulty, EpicQuests.Entry rule,
-        ActivityControl activities, bool privilege=false, bool ringStone=false, bool hiddenAssault=false)
+        ActivityControl activities, bool privilege=false, bool ringStone=false, bool hiddenAssault=false,
+        MetroRiftCN metroRift=null, bool manualHell=false)
     {
         if (row == null) return null;
         var now = DateTimeOffset.UtcNow;
@@ -289,6 +290,12 @@ public sealed partial class CharStore
         var current = row with { StateJson = state };
         if (rule != null && (current.Level < rule.Min ||
             (JsonNode.Parse(state)!["fatigue"]?.GetValue<int>() ?? 0) < GmPanelRates.Cost(rule.Fatigue))) return null;
+        // 裂缝和深渊必须带着本次抽定的路线进来，缺任何一项都不扣费。
+        if (TimeRifts.Is(dungeon) && (rule==null || rule.Dungeon!=dungeon || rule.Difficulty!=difficulty ||
+            rule.Mazes.Length!=1 || !TimeRifts.Ready(rule.Mazes[0]))) return null;
+        if ((dungeon==MetroRiftCN.Dungeon) != (metroRift!=null) || metroRift!=null &&
+            (metroRift.Character!=row.Id || !ReferenceEquals(rule,metroRift.Entry))) return null;
+        if (manualHell && rule==null) return null;
         if (LukeNormal.Is(dungeon) && (rule==null || rule.Dungeon!=dungeon || difficulty!=2 ||
             !QuestCatalog.EffectiveCompleted(current).Contains(4872u) ||
             LukeNormal.At(current,LukeNormal.Now).Next!=dungeon)) return null;
@@ -329,11 +336,14 @@ public sealed partial class CharStore
             {
                 var inventory = GetInventory(row);
                 int gold = GetGold(row);
-                int[] entryCost = HarlemEntryCost(row,dungeon,inventory,rule.Cost);
+                int[] entryCost = manualHell ? ManualHellPrice(current,dungeon,rule)
+                    : metroRift!=null ? PassOrMaterial(current,rule.Cost,MetroPasses)
+                    : HarlemEntryCost(row,dungeon,inventory,rule.Cost);
                 if (!ConsumeQuestItems(row, inventory, entryCost, ref gold)) return null;
                 state = WithInventory(state, inventory);
                 if (gold != GetGold(row)) state = WithGold(state, gold);
             }
+            if (metroRift!=null && (state=SpendMetroRiftEntry(state,metroRift,now))==null) return null;
             state = ChargeFatigueInState(state, rule.Fatigue, now).State;
         }
         if (pending.Count > 0)

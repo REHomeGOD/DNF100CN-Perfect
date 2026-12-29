@@ -10,7 +10,10 @@ public sealed partial class GameServer {
    ? Packets.BaseRoomMonsters(map).Select(m=>(m.Item1,m.Item2,(byte)130,m.Item4,m.Item5,m.Item6)).ToArray() : null;
  private (ushort,uint,byte,byte,byte,byte)[] RoomMonstersFor(GameSession s)
  {
+  if (s.RiftVisit is {} visit && visit.InPillarRoom(s)) return visit.Actors;
+  if (s.HellPillar is {} pillar && pillar.InRoom(s,s.MapId)) return pillar.Actors;
   if (GuildDungeonCN.Is(s.DungeonId)) return GuildDungeonCN.Monsters(s,s.MapId);
+  if (s.DungeonId==WeeklyRift.Dungeon && s.BastetToken>0) return WeeklyRift.Placements(s);
   if (s.Expedition is {} expedition && expedition.Matches(s)) return expedition.Placements(s.MapId);
   if (s.Grave is {} grave && grave.Matches(s)) return grave.Actors;
   if (s.Land is {} land && land.Matches(s)) return land.Actors;
@@ -32,11 +35,14 @@ public sealed partial class GameServer {
  private byte[] StartMapFor(GameSession s,uint map,HashSet<uint>? dead,byte wisdomType=0)
  {
   if (GuildDungeonCN.Is(s.DungeonId)) return GuildDungeonCN.Map(s,map,dead);
+  if (s.DungeonId==WeeklyRift.Dungeon && s.BastetToken>0 && map==s.MapId) return WeeklyRift.Map(s,dead);
   if (s.Expedition is {} expedition && expedition.Matches(s) && map==s.MapId) return expedition.Map(s);
   if (s.Grave is {} grave && map==s.MapId && grave.Matches(s)) return grave.Map();
   if (s.Land is {} land && map==s.MapId && land.Matches(s)) return land.Map(s);
   if (s.SpecialRunKind==6) s.Oculus?.PrepareRoom(map);
   if (dead==null) s.KilledByMap.TryGetValue(map,out dead);
+  if (s.HellPillar is {} pillar && pillar.InRoom(s,map))
+   return Packets.StartMap(map,523124044u,dead,placements:pillar.Actors,manualDifficulty:pillar.Difficulty);
   if (RubyFloor03.Find(s) is {} ruby && ruby.Actors.ContainsKey(map)) return ruby.Map(map,dead);
   var custom=s.MiangRun!=null && s.MiangRun.RoomMonsters.TryGetValue(s.Room,out var mm)
       ? mm : s.SpecialRunKind==6 && s.Oculus!=null ? s.Oculus.Monsters(map) :
