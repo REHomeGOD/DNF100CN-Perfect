@@ -19,11 +19,34 @@ public sealed partial class GameServer
         _=>0
     };
 
+    // 客户端有两种果汁窗。NPC 打开的窗口发送 [322][配方][杯数] 共 12 字节，
+    // 阳光彩虹窗在末尾多一个失败数，共 16 字节。
+    private static (int Recipe,int Count,int Failed) SummerJuiceRequest03(byte[] body)=>body.Length switch
+    {
+        12=>(BitConverter.ToInt32(body,4),BitConverter.ToInt32(body,8),0),
+        16=>(BitConverter.ToInt32(body,4),BitConverter.ToInt32(body,8),BitConverter.ToInt32(body,12)),
+        _=>(0,0,-1)
+    };
+
+    internal static void SummerJuiceSelfTest03()
+    {
+        static byte[] Body(params int[] v)
+        {
+            var bytes=new byte[v.Length*4];
+            Buffer.BlockCopy(v,0,bytes,0,bytes.Length);
+            return bytes;
+        }
+        if (SummerJuiceRequest03(Body(322,111,5))!=(111,5,0) ||
+            SummerJuiceRequest03(Body(322,30,2,0))!=(30,2,0) ||
+            SummerJuiceRequest03(Body(322,30,2,1)).Failed!=1 ||
+            SummerJuiceRequest03(Body(322,111)).Failed!=-1 ||
+            SummerDrink03(111)!=490008900 || SummerDrink03(999)!=0)
+            throw new Exception("summer juice request");
+    }
+
     private async Task<bool> MakeSummerDrink03Async(Stream stream,GameSession s,byte[] body,bool nativeWindow=true)
     {
-        int recipe=body.Length==16 ? BitConverter.ToInt32(body,4) : 0;
-        int count=body.Length==16 ? BitConverter.ToInt32(body,8) : 0;
-        int failed=body.Length==16 ? BitConverter.ToInt32(body,12) : -1;
+        var (recipe,count,failed)=SummerJuiceRequest03(body);
         int drink=SummerDrink03(recipe);
         int owner=s.Selected?.Id??0;
         if (owner>0 && GoodsReplay(s,owner,680,body))

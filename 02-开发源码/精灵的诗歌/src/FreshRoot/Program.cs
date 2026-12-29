@@ -137,6 +137,7 @@ public static class Program
 				Console.WriteLine(GameServer.AnnouncementSelfTest());
 				return 0;
 			case "consumable-selftest":
+				GameServer.SummerJuiceSelfTest03();
 			{
 				string consumableTest = GameServer.ConsumableSelfTest();
 				Console.WriteLine(consumableTest);
