@@ -146,12 +146,22 @@ public sealed partial class GameServer
             Buffer.BlockCopy(body,4,fields,0,body.Length-4);
             if (op==680 && fields is [int tab,int slot])
             {
-                if (tab==1) ok=await ClaimPixelBoss03Async(stream,s,rev,slot);
+                // 同一领主可积存多份讨伐奖励，一次点击只使用一份。
+                if (tab==1 && !GoodsReplay(s,player.Id,op,body))
+                {
+                    ok=await ClaimPixelBoss03Async(stream,s,rev,slot);
+                    if (ok) GoodsReplay(s,player.Id,op,body,true);
+                }
                 else if (tab is 2 or 3)
                     ok=await ClaimSideMissionAsync(stream,s,601,day,tab==2,slot);
             }
             else if (op==681)
             {
+                // 仅对会改变建造、仓库、产物、英雄实绩或消耗的操作留凭据。
+                // 10、12、13、14 等走位、入城和生命状态通知保持原处理。
+                bool track=fields[0] is >=1 and <=9 or 11 or >=15 and <=18;
+                if (track && GoodsReplay(s,player.Id,op,body))
+                    return await ReplyActivity03Async(stream,s,601,body,false,"pixel-replay");
                 switch (fields)
                 {
                     case [14,1]:
@@ -217,6 +227,7 @@ public sealed partial class GameServer
                         ok=await DownPixel03Async(stream,s,rev,down);
                         break;
                 }
+                if (track && ok) GoodsReplay(s,player.Id,op,body,true);
             }
             if (ok && !roomNotice && op==681 && market.NextVisitor==0)
                 market.NextVisitor=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+10;

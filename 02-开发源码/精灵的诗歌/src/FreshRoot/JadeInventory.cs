@@ -151,6 +151,64 @@ public static class JadeInventory
         return copy;
     }
 
+    // N2 mode 1 (03369019 -> 030504FB) clears the actor's entire odd map,
+    // even when N13/47 just populated the local inventory. 0305050F..0599
+    // then reads [count:u8][slot:u8, item:u32, odd:16] after the runes.
+    // Insert before pet/talisman/appearance expansion. The rune writer
+    // moves this whole block along with the name tag and skills.
+    internal static byte[] Actor(byte[] packet, CharRow row, int skillCount)
+    {
+        var rows = ActorRows(row);
+        if (rows[0] == 0 || packet.Length < 134 || packet[0] != 1) return packet;
+
+        int tail = 134;
+        for (int i = 0; i < packet[133]; i++)
+        {
+            int size = Packets.Mode1BaseRowLength(packet.AsSpan(tail));
+            if (size == 0) return packet;
+            tail += size;
+        }
+        if (skillCount is < 0 or > 255 || packet.Length != tail + 26 + 1 + 3 * skillCount + 22 ||
+            packet[tail + 26] != skillCount || packet[tail + 4] != 0 || packet[tail + 5] != 0)
+            return packet;
+        int at = tail + 5;
+        var result = new byte[packet.Length + rows.Length - 1];
+        packet.AsSpan(0, at).CopyTo(result);
+        rows.CopyTo(result, at);
+        packet.AsSpan(at + 1).CopyTo(result.AsSpan(at + rows.Length));
+        return result;
+    }
+
+    // N1382 (035C4D16) uses the same equipment reader as N2. Only include
+    // the projected character's own worn cells, never the party owner's bag.
+    internal static byte[] ActorRows(CharRow row)
+    {
+        if (!row.StateJson.Contains("\"jade_inventory\"", StringComparison.Ordinal)) return [0];
+        const int stride = 1 + 4 + 16;
+        Span<byte> entries = stackalloc byte[1 + 9 * stride];
+        int count = 0;
+        var catalog = MiangCatalog.Current;
+        var worn = Read(row).Where(x => x.Slot is >= 200 and <= 208)
+            .GroupBy(x => x.Slot).Where(g => g.Count() == 1).Select(g => g.First())
+            .OrderBy(x => x.Slot);
+        foreach (var item in worn)
+        {
+            if (item.Raw is not { Length: 153 } raw || raw[13] != 0 ||
+                BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(2)) != item.ItemId ||
+                catalog.FindOdd(item.ItemId) is not {} odd || !CanWearOdd(odd, item.Slot) ||
+                !catalog.CompleteOdd(raw)) continue;
+            // The same signed rolls and shared client types as N13/47. The client
+            // recalculates after restoring each entry. Never add them to base stats.
+            var wire = ClientRow(item.ItemId, raw);
+            var entry = entries.Slice(1 + count++ * stride, stride);
+            entry[0] = (byte)item.Slot;
+            wire.AsSpan(2, 4).CopyTo(entry[1..]);
+            wire.AsSpan(128, 16).CopyTo(entry[5..]);
+        }
+        entries[0] = (byte)count;
+        return entries[..(1 + count * stride)].ToArray();
+    }
+
     public static byte[] CompassBag(CharRow row)
     {
         using var ms = new MemoryStream();

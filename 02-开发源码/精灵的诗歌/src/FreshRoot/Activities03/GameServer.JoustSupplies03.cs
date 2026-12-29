@@ -75,7 +75,7 @@ public sealed partial class GameServer
                 (!s.PotionReadyAt.TryGetValue((int)item,out long ready) || tick>=ready))
             {
                 string why=!VisibleTogether(2365) ? "活动未开启" :
-                    firework && s.Town==38 && s.Area==1 ? "请走出赛丽亚房间，在城镇使用爆竹" :
+                    firework && SeriaItemRoom(s.Town,s.Area) ? "请走出赛丽亚房间，在城镇使用爆竹" :
                     !ModCatalog.HasRepair("2365") || !ModCatalog.HasRepair("joust-lancelot") || firework && !KnightPrizeReady03()
                         ? "本次启动的马战资料不完整" : "请核对道具锁、可用地点和消耗品栏空位";
                 await ActivityFeedbackAsync(stream,s,$"骑士大竞猜 · {why}，本次未消耗{FestivalName(item)}。");

@@ -21,7 +21,7 @@ public sealed partial class CharStore
     }
 
     internal static bool SeparateCopies(long item) => item > 0 &&
-        (CategoryRange(item).Start == 9 || item is HopeShops.GoldenBox or NeoDimensionCN.CareerBook ||
+        (CategoryRange(item).Start == 9 || RestoredNativeStacks.Find(item) is {Limit:1} || RestoredEquipmentCN.Charm(item) || item is HopeShops.GoldenBox or NeoDimensionCN.CareerBook ||
             SpecialSingle(item) || AeternaCN.OutfitBox(item) || ExpertJobs.IsTool(item) ||
             CompletionTickets.Single(item) || AdventureRules.Product(item) != null);
 
@@ -32,6 +32,9 @@ public sealed partial class CharStore
                 GetInventory(row).Any(i=>i.Slot==slot && i.ItemId==item);
         var range = BagRange(row, item);
         if (slot is >= 3 and <= 8) return range.Start is 65 or 9;
+        // 恢复原栏位前已领到消耗品栏的旧件仍可在原格使用、移动或合并。
+        if (range.Start != 65 && slot is >= 65 and <= 120 && RestoredNativeStacks.Find(item) is {Tab: not 65} &&
+            GetInventory(row).Any(i=>i.Slot==slot && i.ItemId==item)) return true;
         return slot >= range.Start && slot <= range.End;
     }
 
@@ -116,9 +119,34 @@ public sealed partial class CharStore
             ExpertJobs.CraftBeads.Contains(item) || FatiguePotions.Handles(item) || item is 10320043 or 10325843) return null;
         RegularPotions.Items.TryGetValue(item, out var potion);
         potion ??= ExpertSupplies.Rule(item);
+        // 这批券由强化、增幅、锻造或装扮事务扣件，没有处理时原格保留。
+        if (potion==null && RestoredNativeStacks.Dedicated(item)) return null;
         if (potion != null && (row.Level < potion.Level || !AllowedBagPosition(row,item,slot))) return null;
         return RemoveBagItems(row,[(0u,slot,item,1L)],potion,timers);
     }
+
+    // 本版 STK 按 [action type] 复读，含无中文名称的旧券和已截止项目。
+    // 不授予资格、不改期限，也不改变 C507 的分派。
+    private static bool UnservedQuestTicket(long item) => item is
+        // [achievement quest clear]
+        10090489 or 10157748 or
+        // [all quest clear]
+        10319239 or
+        // [any quest clear]
+        10157473 or 10157747 or 10162216 or 10314766 or 10314767 or 10314768 or
+        10315786 or 10318856 or 10318857 or 10318858 or 10319250 or 10319643 or
+        10319644 or 10319645 or 10319646 or 10320947 or 10320948 or 10320949 or
+        490011014 or 490016225 or
+        // [assist quest clear]
+        10148215 or
+        // [epic quest clear]
+        10162215 or 10301407 or 10301408 or 10301409 or
+        // [first awaken clear]
+        10101880 or 10150752 or 10150811 or 10151464 or 10303920 or
+        // [quest clear]
+        10090158 or 10149718 or
+        // [second awaken clear]
+        10150753 or 10150812 or 10151465 or 10314765 or 10318837 or 10320950;
 
     // Plans only. Callers discard the local list on failure and write the
     // entire transaction once, including the price, receipt or source box.
@@ -130,6 +158,8 @@ public sealed partial class CharStore
         if (item is <= 0 or >= uint.MaxValue || count <= 0 || count > StackCapacity(item) ||
             IsRune(item) || IsTalisman(item)) return false;
         var range = BagRange(row,item);
+        if (range.Start==289) gear=false; // 发奖来源的装备标记不能覆盖实际徽章栏。
+        if (RestoredEquipmentCN.Charm(item)) gear=false;
         if (gear) range = (9,40 + GetExpansionExtraSlots(row));
         if (emblem) range = (289,344);
         bool single = gear || SeparateCopies(item);

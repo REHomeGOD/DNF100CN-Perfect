@@ -118,7 +118,9 @@ internal sealed partial class BloodAltar
         Wire.PutU16(packet,checked((ushort)Active.Count));
         foreach (var enemy in Active.Values)
         {
-            packet.Add(enemy.Index);
+            // N210 每行首字节是祭坛怪类别，和 PVF 刷怪行号无关。客户端 048D512C
+            // 写入 +5C88，0396AA79 仅对 0x13 走正常 C255 死亡队列。0..18 是特殊效果。
+            packet.Add(0x13);
             Wire.PutU16(packet,enemy.Actor);
             Wire.PutU32(packet,enemy.Code);
             packet.Add(enemy.Kind);
@@ -134,15 +136,18 @@ internal sealed partial class BloodAltar
 
     internal Enemy[] Deaths(byte[] body)
     {
-        if (body.Length<3 || body.Length!=1+2*body[0] || body[0]>Active.Count) return [];
+        if (body.Length<3 || body.Length!=1+2*body[0] || Active.Count==0) return [];
         var seen=new HashSet<ushort>();
-        var batch=new Enemy[body[0]];
-        for (int i=0;i<batch.Length;i++)
+        var batch=new List<Enemy>(body[0]);
+        for (int i=0;i<body[0];i++)
         {
             ushort actor=BitConverter.ToUInt16(body,1+2*i);
-            if (!seen.Add(actor) || !Active.TryGetValue(actor,out batch[i])) return [];
+            // 本趟连续发号且不复用。允许已确认的旧号随另一批抵达，不重复记账。
+            // 未出场的编号依然整组拒绝。C39 和客户端报来的模板号都不能推进祭坛。
+            if (actor<=400 || actor>nextActor) return [];
+            if (seen.Add(actor) && Active.TryGetValue(actor,out var enemy)) batch.Add(enemy);
         }
-        return batch;
+        return batch.ToArray();
     }
 
     internal void Advance()

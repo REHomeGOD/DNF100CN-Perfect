@@ -46,6 +46,8 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="equipment-price.json.gz" />
+    <EmbeddedResource Include="restored-native-stacks.json.gz" LogicalName="FreshRoot.restored-native-stacks.json.gz" />
+    <EmbeddedResource Include="restored-native-pools.json.gz" LogicalName="FreshRoot.restored-native-pools.json.gz" />
     <EmbeddedResource Include="avatar-sockets-cn.json.gz" LogicalName="FreshRoot.avatar-sockets-cn.json.gz" />
     <EmbeddedResource Include="collection-roles-cn.json.gz" LogicalName="FreshRoot.collection-roles-cn.json.gz" />
   </ItemGroup>

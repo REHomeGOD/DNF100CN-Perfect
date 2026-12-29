@@ -53,7 +53,7 @@ public sealed partial class GameServer
             quantity>0 && quantity<=int.MaxValue/price.Amount &&
             await FestivalOperationAsync(stream,s,activity,(row,old,day)=>
             {
-                if (row!=before || row.Level<1 || s.Town!=38 || s.Area!=1) return null;
+                if (row!=before || row.Level<1 || !InnEventNpc(s.Town,s.Area,npc)) return null;
                 if (activity==2365)
                 {
                     // 新购支援晶体需要完整的参与礼。已有晶体和爆竹仍可兑换可用的原版礼盒。
@@ -97,7 +97,7 @@ public sealed partial class GameServer
             else
             {
                 string why=!VisibleTogether(2365) ? "活动未开启" :
-                    s.Town!=38 || s.Area!=1 ? "请回到赛丽亚房间找艾莉亚" :
+                    !InnEventNpc(s.Town,s.Area,npc) ? "请回到赛丽亚房间找艾莉亚" :
                     !ModCatalog.HasRepair("2365") || item is 490009181 or 490009182 && !KnightPrizeReady03()
                         ? "本次启动的马战资料不完整" :
                     FestivalTradeGoods.Prices.TryGetValue(item,out var cost) && SideOffers03.TryGetValue(item,out var goods) &&

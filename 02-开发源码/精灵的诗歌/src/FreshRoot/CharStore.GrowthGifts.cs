@@ -119,9 +119,11 @@ public sealed partial class CharStore
     }
 
     // 同版 [stat change duration] 与冷却长度一致。防虚弱、解除虚弱共用现有保护到期时间。
-    // 有固定过期日期的旧活动物品 490010243、490700369 不作为当前药剂。
+    // 490010243 是一次性十分钟药剂。490700369 为可重复使用的三十分钟药剂。
     internal static int RestGuardMinutes(long item) => item switch
     {
+        490010243 => 10,
+        490700369 => 30,
         490006925 or 490008441 or 490701705 => 10,
         10005909 or 10087825 or 490000113 or 490002486 or 490003267 or 490005699 or 490007912 => 30,
         490007908 or 490007910 => 60,
@@ -201,6 +203,7 @@ public sealed partial class CharStore
         else
         {
             if(!FatiguePotions.Available.TryGetValue(item,out var rule) ||
+                RestoredNativeStacks.Fatigue(item) is {} extra && !extra.Actor.Allows(row) ||
                 row.Level<rule.MinLevel || row.Level>rule.MaxLevel ||
                 (rule.Below>0 && left>=rule.Below))return false;
             if((root["fatigue_potions"] ??= new JsonObject()) is not JsonObject uses)return false;

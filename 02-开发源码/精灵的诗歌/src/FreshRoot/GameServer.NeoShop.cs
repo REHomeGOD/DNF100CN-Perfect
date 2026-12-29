@@ -39,7 +39,7 @@ internal static partial class NeoDimensionCN
         return (uint)(400000221+n);
     }
     internal static bool AtCaptain(GameSession s,bool ship) => s.Phase=="Town" &&
-        s.Town==(ship ? Town : 38u) && s.Area==1 &&
+        (ship ? s.Town==Town && s.Area==1 : GameServer.InnEventNpc(s.Town,s.Area,400001346)) &&
         Math.Abs((long)s.X-(ship ? 1449 : InnX))<=190 &&
         Math.Abs((long)s.Y-(ship ? 161 : InnY))<=110;
 }

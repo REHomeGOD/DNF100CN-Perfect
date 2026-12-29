@@ -48,7 +48,8 @@ public static partial class Packets
             // Keep the count and every variable-length row before its tail.
             int end = dressed.Length - (template.Length - 479);
             packet.AddRange(dressed.AsSpan(133, end - 133).ToArray());
-            packet.AddRange(new byte[6]); // DWORD and two optional list counts
+            packet.AddRange(new byte[5]); // 克隆称号与符文数量
+            packet.AddRange(JadeInventory.ActorRows(row));
             Wire.PutU16(packet, 0);
 
             packet.Add((byte)skills.Length);

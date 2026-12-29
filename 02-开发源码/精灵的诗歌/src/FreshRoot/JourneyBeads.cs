@@ -144,6 +144,14 @@ public sealed partial class CharStore
 
 public sealed partial class GameServer
 {
+    // [seria room] checks the map, not the visibility of Dana or another NPC.
+    // 30 areas import Gate_Seria.map. Five take their own room with NPCs 2/32/22.
+    internal static bool SeriaItemRoom(uint town,uint area) => (town,area) is
+        (1 or 2 or 3 or 4 or 5 or 17 or 19 or 20 or 21 or 22 or 30 or 31,0) or
+        (32 or 47 or 57 or 59 or 60 or 65 or 67 or 68 or 70 or 81 or 83 or 85,0) or
+        (93 or 94 or 98 or 117 or 126 or 129 or 138,0) or
+        (18 or 38 or 123,1) or (14,3);
+
     private async Task<bool> TryJourneyBeadAsync(Stream stream,GameSession s,byte[] body)
     {
         if (body.Length!=10 || body[0]!=0 || s.Selected is not {} row) return false;

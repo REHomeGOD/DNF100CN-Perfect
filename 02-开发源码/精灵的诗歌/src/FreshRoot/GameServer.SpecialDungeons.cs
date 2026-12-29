@@ -75,6 +75,18 @@ public sealed partial class GameServer {
    await CheckSiroccoSupportAsync(s,DateTimeOffset.UtcNow);
    if (op==39 && s.Phase=="Town") return true;
   }
+  // 单人中途房与末房也共用角色号。先确认本房加载和演员帧，防止误算清房、营救和增幅。
+  // 两类 GET OUT 触发器、已击杀重发、多人分发和末房专用规则沿用原处理。
+  if(_specialDispatch.Value!=s && op==39 && s.SpecialRunKind==11 && s.SpecialRunMembers==1 &&
+     s.BlackCrow is {} middle && middle.EntryDungeon==s.DungeonId && s.MapId!=middle.BossMap &&
+     remote is not ("local-shortcut" or "local-test-tool") && body.Length>=4){
+   uint actor=BitConverter.ToUInt32(body,0);
+   if(actor<=ushort.MaxValue && !(s.KilledByMap.TryGetValue(s.MapId,out var known) && known.Contains(actor)) &&
+      TryGetRoomMonsterFor(s,(ushort)actor,out var resident,out _,out _) && !middle.IsRescueTrigger(resident) &&
+      (s.Phase!="Dungeon" || s.SpecialPeerReadyMap!=s.MapId || s.PendingRoom!=null ||
+       !AwakeningTrial.DeathFrame(body) || !CombatDeathFrame.ActorFlag(body) ||
+       QuestObjects.IsObjectReport(body)))return true;
+  }
   if (_specialDispatch.Value!=s && op==1546 && s.SpecialRunKind==12)
    return await SoloPlanetReportAsync(s,body);
   if (_specialDispatch.Value!=s && op==39 && s.SpecialRunKind is 10 or 12 && WaitForSoloBossScript(s,body)) return true;

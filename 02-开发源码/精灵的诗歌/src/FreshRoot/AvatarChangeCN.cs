@@ -35,13 +35,35 @@ internal static partial class AvatarChangeCN
         return true;
     }
 
+    // C64 先核实装扮本身的选项。原表允许交易，购买者不是穿戴者时不加职业限制。
+    internal static bool CashOption(long item,int option)
+    {
+        if (option is <0 or >=255) return false;
+        if (Rules.Value.TryGetValue(item,out var group))
+        {
+            if (group.Options.Contains(option)) return true;
+            if (group.Part!=3) return false;
+            // 沿用旧客户端未显式选择时登录归一的合法默认值。
+            if (option==0 && group.Options.Contains(AvatarOptionRules.Repair(item,0))) return true;
+            return false;
+        }
+        // 本版装扮报价中表外的 240 款皮肤各有 0、1 两项，56 款武器无可选项。
+        // 另 704 款普通上衣只声明外部能力组，保留原购买路径。
+        return GiftCatalog.AvatarSlot(item) switch
+        {
+            8 => option is 0 or 1,
+            10 => option==0,
+            _ => true
+        };
+    }
+
     // [avatar select ability change] 2,1 also accepts normal outfits.
     internal static int Tool(long ticket)=>ticket switch
     {
         2660834 or 490019056 or 490707646=>2,
         2660452 or 490016131 or 490019055 or 490707647=>3,
         490706391 or 490707648=>4,
-        _=>0
+        _=>RestoredNativeStacks.AvatarTool(ticket)
     };
 
     internal static bool Allowed(CharRow row,long ticket,long avatar,int option,out string reason)

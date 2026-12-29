@@ -99,15 +99,20 @@ public sealed partial class CharStore
     // mirrormelt_epic_12 and _12_02 both end with NPC 2. A main-quest
     // click may carry 3458 while 3473 is still the visible objective.
     // Prepare the exchange with the ordinary child rules, then save once.
+    internal static bool AlbertHandInReady(CharRow before)
+    {
+        if (before is not { Level: >=56 }) return false;
+        var active=GetAcceptedQuests(before);
+        var done=GetCompletedQuests(before);
+        return active.Contains(3458u) && active.Contains(3473u) && !done.Contains(3458u) &&
+            done.Contains(3472u) && EpicQuests.NextStep(3458,done)==3473 &&
+            EpicQuests.ParentOf(3473)==3458 && QuestCatalog.RequirementsMet(before,3458) &&
+            QuestRemaining(before,3473)==0;
+    }
     internal QuestCompletion FinishAlbertWithFragments(CharRow before, ushort choice, out int missing)
     {
         missing = 0;
-        var done = GetCompletedQuests(before);
-        if (before.Level < 56 || !GetAcceptedQuests(before).Contains(3458u) ||
-            !QuestCatalog.RequirementsMet(before,3458) || !done.Contains(3472u) ||
-            done.Contains(3458u) || EpicQuests.NextStep(3458,done) != 3473 ||
-            EpicQuests.ParentOf(3473) != 3458 || QuestRemaining(before,3473) != 0)
-            return null;
+        if (!AlbertHandInReady(before)) return null;
         var staged = PlanAndCommitQuest(before,3473,ushort.MaxValue,out missing,stageFragments:true);
         if (staged == null) return null;
         return PlanAndCommitQuest(staged.Row,3458,choice,out missing,handIn:true,fragmentBase:before);

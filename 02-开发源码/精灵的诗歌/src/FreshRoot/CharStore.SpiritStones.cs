@@ -53,7 +53,7 @@ public sealed partial class CharStore
         _ when ExpertSupplies.LimitThousand(item) => 1000,
         _ when PassItems.Limit(item) is > 0 and var cap => cap,
         _ when ModCatalog.Data.StackLimits.TryGetValue(item,out int capacity) && capacity is >0 and <=65535 => capacity,
-        _ => ChallengeFrames.Limit(item)
+        _ => ChallengeFrames.Limit(item) is > 0 and var framed ? framed : RestoredNativeStacks.Find(item)?.Limit ?? 0
     };
 
     private static long StackCapacity(long item) => item switch

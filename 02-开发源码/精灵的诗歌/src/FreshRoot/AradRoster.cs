@@ -195,7 +195,7 @@ internal static partial class AradRoster
             else if (id>data[offset+1]) left=mid+1;
             else return data[offset+2];
         }
-        return 0;
+        return RestoredEquipmentCN.Find(id) is { Slot:>=11 } gear ? gear.Fame : 0;
     }
 
     internal static bool HeroChanged(CharRow before,CharRow after)

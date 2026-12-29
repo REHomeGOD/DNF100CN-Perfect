@@ -42,6 +42,24 @@ public sealed partial class GameServer
         public Dictionary<uint,int> DestinyPurchases { get; init; }=new();
     }
 
+    // Common/(r)Gate_Seria.map 与各人物的 [hide at town]。35 个道具房间中，
+    // 47、68、123、126、138 不引入公用人物，129 使用自己的 [NPC] 段。
+    // 仅验证当前人物的地图位置。账号、频道、活动、等级、任务、商店和距离另由原入口检查。
+    internal static bool InnEventNpc(uint town,uint area,uint npc)
+    {
+        if (!SeriaItemRoom(town,area) || town is 47 or 68 or 123 or 126 or 129 or 138) return false;
+        return npc switch
+        {
+            20472 or 20325 or 400001218 => true,
+            400001346 or >=400001398 and <=400001401 =>
+                town is not (57 or 59 or 67 or 81 or 83 or 85 or 93 or 94 or 98),
+            100001455 or 400001417 or 400001390 or 400001412 or 400001285 or
+            400001249 or 400001262 or 400001263 =>
+                town is not (19 or 32 or 57 or 59 or 65 or 67 or 81 or 83 or 85 or 93 or 94 or 98),
+            _ => false
+        };
+    }
+
     private bool DestinyInTown(GameSession s) =>
         !_store.PostgresUp && CurrentPlayer(s) && s.Phase=="Town" &&
         s.Selected is {Level:>=1} && s.SpecialRunKind==0 && s.SpecialRunPartyId==0 &&
@@ -57,7 +75,7 @@ public sealed partial class GameServer
             !QuestCatalog.RequirementsMet(row,id)) return false;
         return id switch
         {
-            8884 => DestinyCN.AtInn(s),
+            8884 => InnEventNpc(s.Town,s.Area,DestinyCN.Inn),
             8885 or 8886 => DestinyCN.AtChapel(s) && QuestCatalog.EffectiveCompleted(row).Contains(8884u),
             _ => false
         };
@@ -76,14 +94,14 @@ public sealed partial class GameServer
             s.Town=38; s.Area=1; s.X=450; s.Y=234; s.Dir=5;
             return;
         }
-        if (open && s.Area==0 && (inside || previousTown==38 && previousArea==1)) return;
+        if (open && s.Area==0 && (inside || InnEventNpc(previousTown,previousArea,DestinyCN.Inn))) return;
         s.Town=previousTown; s.Area=previousArea; s.X=previousX; s.Y=previousY; s.Dir=previousDir;
     }
 
     private bool DestinyMerchant(GameSession s,uint shop,uint npc) =>
         DestinyInTown(s) && ((shop,npc) switch
         {
-            (DestinyCN.InnShop,DestinyCN.Inn) => DestinyCN.AtInn(s) &&
+            (DestinyCN.InnShop,DestinyCN.Inn) => InnEventNpc(s.Town,s.Area,npc) &&
                 Math.Abs((long)s.X-834)<=180 && Math.Abs((long)s.Y-321)<=100,
             (DestinyCN.ChapelShop,DestinyCN.Chapel) => DestinyCN.AtChapel(s) && DestinyAccess(s) &&
                 Math.Abs((long)s.X-264)<=180 && Math.Abs((long)s.Y-215)<=100,

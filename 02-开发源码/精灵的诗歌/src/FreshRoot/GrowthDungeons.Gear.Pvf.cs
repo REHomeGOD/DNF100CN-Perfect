@@ -487,6 +487,9 @@ internal static partial class AradRoster
     private static readonly System.Collections.Generic.Dictionary<uint, (int Slot, int[] Values)> GrowthCardFame = new()
     {
         // CN100 [enchant index] -> [fame table], by actual card stage. 0 = equipment, 17 = title.
+        [490709562] = (0, [168]), [490709563] = (0, [168]), [490709564] = (0, [168]),
+        [490709565] = (0, [168]), [490709566] = (0, [168]), [490709567] = (0, [168]),
+        [10310047] = (0, [86]), [10312112] = (0, [56]), [10312120] = (0, [69]), [10312116] = (0, [86]),
         [490003872] = (0, [56]),
         [490003873] = (0, [56]),
         [490003874] = (0, [56]),

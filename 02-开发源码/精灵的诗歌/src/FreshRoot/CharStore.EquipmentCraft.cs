@@ -3,7 +3,7 @@ using System;using System.Linq;using System.Collections.Generic;using System.Tex
 namespace FreshRoot;
 public static class EquipmentCraftCatalog {
  public sealed record Config(Dictionary<long,int[]> Books,Dictionary<long,int> Purify,Dictionary<long,int[]> Tickets,float[][] Rows,float[] Type,float[] Rarity,float[] Rarity100,float[] Cost,float[] Cost100,float[] Bonus);
- public static readonly Lazy<Config> Data=new(()=>{using var f=typeof(EquipmentCraftCatalog).Assembly.GetManifestResourceStream("FreshRoot.equipment-craft.json.gz")!;using var z=new GZipStream(f,CompressionMode.Decompress);return JsonSerializer.Deserialize<Config>(z)!;});
+ public static readonly Lazy<Config> Data=new(()=>{using var f=typeof(EquipmentCraftCatalog).Assembly.GetManifestResourceStream("FreshRoot.equipment-craft.json.gz")!;using var z=new GZipStream(f,CompressionMode.Decompress);var data=JsonSerializer.Deserialize<Config>(z)!;RestoredNativeStacks.AddAmplification(data.Tickets);return data;});
 }
 public sealed partial class CharStore {
  public sealed record CraftState(long Item,int Type=0,int Value=0,int Upgrade=0,uint Quality=0,string Myth="",string Gems="",uint[]? Emblems=null,uint EnchantCard=0,byte EnchantStage=0,
@@ -192,6 +192,7 @@ public sealed partial class CharStore {
 
   int slot=EquipmentMetadata.WornSlot(targetItem);
   if (slot is <11 or 17 or >23 || EquipmentMetadata.Level(targetItem) is <1 or >100 ||
+      RestoredNativeStacks.Craft(source.ItemId) is {} restored && EquipmentMetadata.Level(targetItem)<restored.Low ||
       EquipmentMetadata.Rarity(targetItem) is <0 or >7) return null;
   int key=targetSlot;
   if (list==3)

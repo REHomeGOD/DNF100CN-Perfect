@@ -78,7 +78,7 @@ public sealed partial class CharStore
         >=490708182 and <=490708184 => 15,
         490710163 => 30,
         _ when AeternaCN.OutfitBox(item) => 30,
-        _ => 0
+        _ => RestoredNativeStacks.Find(item)?.Days ?? 0
     };
 
     internal static bool TimedTicketBox(long item) =>

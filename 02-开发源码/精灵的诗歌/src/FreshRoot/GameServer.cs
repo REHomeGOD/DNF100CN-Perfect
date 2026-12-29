@@ -399,6 +399,9 @@ public sealed partial class GameServer
             else
                 s.FatigueNoticeSent = true;
         }
+        // 换区、换房及本人死亡或复活时，旧场景的猫头鹰不能继续提供金库。
+        if (cls == 0 && (op is 23 or 29 || op == 32 && !compressed && body.Length == 4 &&
+            BitConverter.ToUInt16(body, 0) == s.Selected?.Id)) s.OwlCargo = null;
         // N2 mode1 重建本角色會清掉客戶端 Buff 強化登記（技能選擇保留、部位丟失）；
         // 標記後在本次請求尾部完整恢復，覆蓋進城後 ticket-state 等二次重建。
         if (cls == 0 && op == 2 && !compressed && body.Length > 27 && body[0] == 1 &&
@@ -817,6 +820,7 @@ public sealed partial class GameServer
         ApplyTownRest(s,array);
         WriteActorNameTag(array,list.Count,s.Selected);
         FillUserChannel(array, s);
+        if(s.Selected!=null)array=JadeInventory.Actor(array,s.Selected,list.Count);
 		if(s.Selected!=null){array=PetInventory.Actor(array,s.Selected,battle.Pets);array=InjectTalismansAndRunesIntoMode1(array,s.Selected);}
         if(s.Selected!=null)array=AvatarTintRows.Actor(array,s.Selected);
         ushort num2 = (ushort)(s.Selected?.Id ?? 0);
@@ -869,6 +873,7 @@ public sealed partial class GameServer
         ApplyTownRest(s,array);
         WriteActorNameTag(array,list.Count,s.Selected);
         FillUserChannel(array, s);
+        if(s.Selected!=null)array=JadeInventory.Actor(array,s.Selected,list.Count);
 		if(s.Selected!=null){array=PetInventory.Actor(array,s.Selected,battle.Pets);array=InjectTalismansAndRunesIntoMode1(array,s.Selected);}
         if(s.Selected!=null)array=AvatarTintRows.Actor(array,s.Selected);
         ushort num2 = (ushort)(s.Selected?.Id ?? 0);
@@ -1048,6 +1053,7 @@ public sealed partial class GameServer
         // The room already exists after readiness. Refresh appearance without
         // sending area23/areausers24 again, which rebuild the local actor.
         await SendAsync(stream, session, 0, 2, UserInfo637For(session, 2), "initial-avatar-summary");
+        await SendJadesAsync(stream,session);
         await SendAsync(stream, session, 0, 2, TownUserInfo549For(session), "initial-avatar-details");
         await SendAvatarInventoryAsync(stream, session);
         await SendPetsAsync(stream,session);
@@ -1071,13 +1077,13 @@ public sealed partial class GameServer
 			await EnsureLevel100MailAsync(s);
 			// Same beamsword-mastery order as the town burst: skills first.
 			await SendAsync(stream, s, 0, 19, SkillPacketFor(s), "town-skill19-lazy-early");
+            await SendJadesAsync(stream,s);
 			await SendAsync(stream, s, 0, 2, TownUserInfo549For(s), "town-userinfo549-lazy");
 			uint gold = (uint)Math.Max(0, CharStore.GetGold(s.Selected));
 			List<(int Slot, long ItemId, long Count)> inv = CharStore.GetInventory(s.Selected);
 			ushort extra = CharStore.GetExpansionExtraSlots(s.Selected);
 			await SendAsync(stream, s, 0, 13, Packets.ItemMain13Town(gold, inv, extra, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected)), "town-item13-main-lazy");
 			await SendQuickbarReconcileAsync(stream, s);
-            await SendJadesAsync(stream,s);
 			s.BackpackInitSent = true;
 			_log.Write($"DIAG backpack-init-lazy id={s.Selected?.Id} op2=dynamic op13 count={2 + inv.Count + ((!inv.Any(((int Slot, long ItemId, long Count) i) => i.ItemId == 8474)) ? 1 : 0)} gold={gold} extraSlots={extra} op19 sp={AvailableSp(s, s.Selected.Level)}");
 		}
@@ -1967,7 +1973,8 @@ public sealed partial class GameServer
             return;
         }
         if (item.ItemId is ElfRewards.ResearchItem or 490026072 && await UseElfSupplyAsync(stream,s,body,action:false)) return;
-        if (ReservedTownEffect(item.ItemId))
+        // 2011 鞭炮仍由普通道具入口处理。本版说明限定城镇，保留旅馆内使用。
+        if (ReservedTownEffect(item.ItemId) || item.ItemId==2680718 && s.Phase!="Town")
         {
             await SendAsync(stream,s,1,44,Packets.Fail(20),"town-effect-wrong-use44");
             await ActivityFeedbackAsync(stream,s,"该道具不能当普通消耗品使用，未扣除道具。");
@@ -2004,8 +2011,8 @@ public sealed partial class GameServer
             EquipmentAdjustments.MythBox(item.ItemId) || PurgatoryOptions.Blessing(item.ItemId))
         {
             if (s.Phase!="Town" || CharStore.LockedInBag(s.Selected,slot) ||
-                item.ItemId==ForestFestival.Background && (!InForestShopTown(s) || DestinyCN.AtInn(s)) ||
-                item.ItemId==DestinyCN.DestinyImageVoucher && (!DestinyInTown(s) || DestinyCN.AtInn(s)) ||
+                item.ItemId==ForestFestival.Background && (!InForestShopTown(s) || SeriaItemRoom(s.Town,s.Area)) ||
+                item.ItemId==DestinyCN.DestinyImageVoucher && (!DestinyInTown(s) || SeriaItemRoom(s.Town,s.Area)) ||
                 !CharStore.AllowedBagPosition(s.Selected,item.ItemId,slot) ||
                 ((MythConversion.Supports(item.ItemId) || PurgatoryOptions.Blessing(item.ItemId)) &&
                     !PurgatoryTown(s)))
@@ -2296,6 +2303,12 @@ public sealed partial class GameServer
             return;
         }
         if (await TryOpenRaidConverterAsync(stream,s,item.ItemId,slot,body)) return;
+        bool fixedForge=WeaponCraftCN.ForgeTicket(item.ItemId)!=null;
+        if (fixedForge && !ForgeTicketReady(s,item.ItemId,slot))
+        {
+            await SendAsync(stream,s,1,44,Packets.Fail(20),"forge-ticket-denied44");
+            return;
+        }
         bool portableForge=WeaponCraftCN.Furnace(item.ItemId);
         if (portableForge && !PortableForgeReady(s,item.ItemId,slot))
         {
@@ -2327,7 +2340,7 @@ public sealed partial class GameServer
             await SendAsync(stream,s,1,44,Packets.Fail(20),"dye-window-rejected44");
             return;
         }
-        bool adjustment = portableForge || item.ItemId==490710301 || AvatarDyes.IsMaterial(item.ItemId) || portableUpgrade || portableAmplifier || item.ItemId == CharStore.SewingMachine || CharStore.DaphneTool(item.ItemId) || HopeShops.Conversion(item.ItemId) || CharStore.RepairTool(item.ItemId) ||
+        bool adjustment = portableForge || fixedForge || item.ItemId==490710301 || AvatarDyes.IsMaterial(item.ItemId) || portableUpgrade || portableAmplifier || item.ItemId == CharStore.SewingMachine || CharStore.DaphneTool(item.ItemId) || HopeShops.Conversion(item.ItemId) || CharStore.RepairTool(item.ItemId) ||
             portableInherit || portableTexture || avatarBox || item.ItemId is 490026233 or 490026250 or 490026300 ||
             CharStore.AuraRemovalScroll(item.ItemId) || ReinforcementTickets.Active.ContainsKey(item.ItemId) ||
             EquipmentCraftCatalog.Data.Value.Tickets.ContainsKey(item.ItemId) ||
@@ -2584,7 +2597,8 @@ public sealed partial class GameServer
 		await SendMasteryIfChangedAsync(stream, s, force: true);
 		await SendAsync(stream, s, 0, 13, Packets.ItemHead13(), "town-item13-head");
 		await SendAsync(stream, s, 0, 1437, S100LogBytes.Town1437.ToArray(), "town-1437");
-		await SendAsync(stream, s, 0, 13, Packets.ItemContainer13(47u), "town-item13-c47");
+        // N2 模式 1 按格查找本人的辟邪玉，先交付 47 栏实物。
+		await SendAsync(stream, s, 0, 13, s.Selected==null ? Packets.ItemContainer13(47u) : JadeInventory.Bag(s.Selected), "town-item13-c47");
         // 穿戴有技能要求的光剑时，先同步实际已学技能，避免首轮校验请求卸剑。
         bool earlySkills=s.Selected is {} equipped && CharStore.WearsLearnedLightSword(equipped);
         if (earlySkills)
@@ -2620,7 +2634,6 @@ public sealed partial class GameServer
 				await SendAsync(stream, s, 0, 14, TalismanWorn14(wt), "town-talisman-worn14");
 			}
 		}
-		await SendJadesAsync(stream, s);
 		await SendCompassesAsync(stream, s);
 		ushort num = (ushort)(((object)s.Selected == null) ? 8 : CharStore.GetCargoCapacity(s.Selected));
         await SendAsync(stream,s,0,13,Packets.PersonalCargo13(s.Selected),"town-item13-c2");
@@ -2647,7 +2660,7 @@ public sealed partial class GameServer
 		if(s.SpecialRunKind==7&&s.Exile!=null)await SendExileProgressAsync(stream,s);
 		await SendAsync(stream, s, 0, 14, Packets.ItemUpdate14A(), "town-item14a");
 		await SendAsync(stream, s, 0, 14, Packets.ItemUpdate14B(), "town-item14b");
-        await SendPremiumContractsAsync(stream,s);
+        await SendPremiumContractsAsync(stream,s,entering:true);
         await RestoreCrystalChoiceAsync(stream,s);
 		await SendAsync(stream, s, 0, 1617, S100LogBytes.Town1617.ToArray(), "town-1617");
 		byte[] array2 = S100LogBytes.Town86.ToArray();
@@ -2811,8 +2824,9 @@ public sealed partial class GameServer
             CharStore.GetCompletedQuests(s.Selected).Except(CharStore.GetCompletedQuests(before))
                 .Any(q=>(q is 12374 or 20737 or 20738 or >=8737 and <=8743 || SoulTournament.Lesson(q)) &&
                     CharStore.GetAcceptedQuests(before).Contains(q));
-        if (townHandIn || op is 19 or 34 or 507 || (op == 44 && before?.Id == s.Selected?.Id && before != null &&
-            CharStore.GetEquipSlotStat(before) != CharStore.GetEquipSlotStat(s.Selected)) ||
+        if (townHandIn || op is 19 or 34 or 507 || (before != null && before.Id == s.Selected?.Id && !ReferenceEquals(before,s.Selected) &&
+            (CharStore.GetEquipSlotStat(before) != CharStore.GetEquipSlotStat(s.Selected) ||
+             CharStore.GetGrowType(before) != CharStore.GetGrowType(s.Selected))) ||
             (before is { Level: < 100 } && s.Selected?.Level >= 100))
             await UpdateBladeSongTownMissionsAsync(stream,s,before,townHandIn ? (ushort)34 : op);
         if(before==null||s.Selected?.Id!=before.Id||!CurrentPlayer(s)||!BattlePassOpen()||op is 1767 or 1768 or 1772)return;
@@ -2920,7 +2934,7 @@ public sealed partial class GameServer
         if (op is 4 or 36 or 37) _terraniumWindows.Remove(s);
         if (s.ExpertStall is {} stall && (op is 4 or 36 or 37 || s.Phase!="Town" ||
             s.Selected?.Id!=stall.Owner || s.Town!=stall.Town || s.Area!=stall.Area))
-            s.ExpertStall=null;
+            await CloseExpertStallAsync(stream,s);
         if (op is 21 or 707 or 885 && await TryTerraniumAsync(stream,s,op,body)) return;
         if (op==17 && await TryEarringTradeAsync(stream,s,body)) return;
         if (op==17 && await TryAnnouncementChatAsync(stream,s,body)) return;
@@ -4508,12 +4522,18 @@ public sealed partial class GameServer
               }
               break;
             }
+            if (quest==3458 && body.Length==6 && body[4]==0 && body[5]==0 &&
+                s.Phase=="Town" && NpcQuestSession(s,3473) && CharStore.AlbertHandInReady(s.Selected))
+            {
+                await SendAsync(stream,s,1,33,[1,body[2],body[3],0,0,0,0],"albert-fragments-ready33");
+                break;
+            }
             if (body.Length==6 && body[4]==0 && body[5]==0 &&
                 await ResumeStoryEventAsync(stream,s,quest))
             {
                 var stepAck=new List<byte>{1};
                 Wire.PutU16(stepAck,quest);
-                Wire.PutU32(stepAck,CharStore.QuestRemaining(s.Selected,quest));
+                Wire.PutU32(stepAck,Packets.QuestCounter(s.Selected,quest));
                 await SendAsync(stream,s,1,33,stepAck.ToArray(),"story-parent-resumed33");
                 break;
             }
@@ -4535,7 +4555,7 @@ public sealed partial class GameServer
             if (body.Length < 4) { await SendAsync(stream,s,1,34,Packets.Fail(7),"quest-short34"); break; }
             ushort id = BitConverter.ToUInt16(body, 2);
             ushort choice = body.Length >= 6 ? BitConverter.ToUInt16(body, 4) : ushort.MaxValue;
-            if (await ResumeStoryEventAsync(stream,s,id) && CharStore.QuestRemaining(s.Selected,id)!=0)
+            if (await ResumeStoryEventAsync(stream,s,id) && Packets.QuestCounter(s.Selected,id)!=0)
             {
                 await SendAsync(stream,s,1,34,Packets.Fail(7),"story-next-step34");
                 await ActivityTextAsync(stream,s,"上一项剧情目标已保存，请按更新后的任务栏完成下一步。");
@@ -5809,6 +5829,7 @@ public sealed partial class GameServer
             s.Abaddon?.Loaded(s);
             s.Land?.Load();
             s.Neo?.Loaded(s);
+            s.Expedition?.Loaded(s);
 			if (s.Selected != null && s.SpecialRunKind == SiroccoDungeons.Kind &&
 			    s.Sirocco is { } challengeRun && SiroccoDungeons.IsRaidDungeon(s.DungeonId))
 			{
@@ -5968,7 +5989,8 @@ public sealed partial class GameServer
 			int off16 = 0;
 			uint sid = Wire.ReadU32(body, ref off16);
             if(AeternaStory.Linked(s.DungeonId)!=null &&
-                (!CurrentPlayer(s) || QuestObjects.IsObjectReport(body) || s.Expedition?.CanDefeat(s,sid)!=true)) break;
+                (!CurrentPlayer(s) || !AwakeningTrial.DeathFrame(body) || !CombatDeathFrame.ActorFlag(body) ||
+                 QuestObjects.IsObjectReport(body) || s.Expedition?.CanDefeat(s,sid)!=true)) break;
             if (RubyFloor03.Managed(s.DungeonId) && !RubyDeathAllowed03(s))
             {
                 if (s.SettlementStarted && sid<=ushort.MaxValue && RubyFloor03.Find(s)?.Won(s)==true &&
@@ -5995,7 +6017,8 @@ public sealed partial class GameServer
             if (GuildDungeonCN.Is(s.DungeonId) && (!CurrentPlayer(s) || s.SettlementStarted || s.GuildVisit?.Matches(s)!=true || await HandleGuildDungeonReportAsync(stream,s,body))) break;
             if (AbaddonCN.Is(s.DungeonId) && (!CurrentPlayer(s) || s.Abaddon?.Ready(s)!=true)) break;
             if (NeoDimensionCN.Dungeon(s.DungeonId) && (!NeoUnlocked(s) || s.Neo?.Ready(s)!=true ||
-                s.SettlementStarted || s.Neo.Monster(s,sid)==0)) break;
+                s.SettlementStarted || s.Neo.Monster(s,sid)==0 || !AwakeningTrial.DeathFrame(body) || !CombatDeathFrame.ActorFlag(body) ||
+                 QuestObjects.IsObjectReport(body))) break;
             if (DarkDimensionCN.Selectable(s.DungeonId) && (s.DarkRun is not {} darkFight ||
                 !DarkActive(s,darkFight) || s.PlayerDead || s.SettlementStarted)) break;
             if(s.MiangRun is {} miangFight && (!CurrentPlayer(s) || s.SettlementStarted || !miangFight.Active(s)))break;
@@ -7539,6 +7562,9 @@ public sealed partial class GameServer
             break;
         case 100:
             await RenamePetAsync(stream,s,body);
+            break;
+        case 102:
+            await HatchPetAsync(stream,s,body);
             break;
 		case 105:
 			await SendAsync(stream, s, 0, 9, NativePartyInfo(s), "party-info9");

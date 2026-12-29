@@ -342,6 +342,8 @@ public sealed partial class CharStore
                 if (i == 0) grant = (slot,1,true);
             }
             state = WithAvatarInventory(state,items);
+            if (!GetAvatarInventory(row with {StateJson=state}).OrderBy(p=>p.Slot)
+                    .SequenceEqual(items.OrderBy(p=>p.Slot))) return null;
         }
         else if (IsPetTabItem(offer.Item))
         {

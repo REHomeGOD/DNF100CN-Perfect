@@ -43,6 +43,11 @@ internal static partial class AeternaCN
         internal readonly SirocoQuestChain.Layout Layout;
         private readonly (ushort Actor,uint Code,byte Level,byte Kind,byte Special,byte Sub)[] _terminal;
         private long _deadline;
+        private uint _readyMap;
+        internal void Loaded(GameSession s)
+        {
+            if (Active(s)) _readyMap=s.MapId;
+        }
         private bool _cleared;
         internal bool Warned;
 
@@ -97,12 +102,14 @@ internal static partial class AeternaCN
         {
             var cell=SirocoQuestChain.CurrentRoom(Layout,s);
             s.KilledByMap.TryGetValue(s.MapId,out var dead);
+            // 永恒大陆 N29 重建房间，不共用剧情格缓存。只在本人 C37 后受理新房实敌。
+            _readyMap=0;
             var data=Packets.StartMap(s.MapId,523124044u,dead,placements:Placements(s.MapId));
             data[0]=cell.X; data[1]=cell.Y;
             return data;
         }
 
-        internal bool CanDefeat(GameSession s,uint actor) => Active(s) && s.MapId==Route.Final &&
+        internal bool CanDefeat(GameSession s,uint actor) => Active(s) && _readyMap==s.MapId && s.MapId==Route.Final &&
             _terminal.Any(e=>e.Actor==actor) &&
             (!s.KilledByMap.TryGetValue(s.MapId,out var killed) || !killed.Contains(actor));
 

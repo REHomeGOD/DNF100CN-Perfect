@@ -98,7 +98,7 @@ public sealed partial class GameServer {
      return [..packet.AsSpan(0,17), ..PremiumList(entries), ..packet.AsSpan(27)];
  }
 
- private async Task SendPremiumContractsAsync(Stream stream,GameSession s)
+ private async Task SendPremiumContractsAsync(Stream stream,GameSession s,bool entering=false)
  {
      if(s.Selected==null || s.Account==null) return;
      long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -116,6 +116,9 @@ public sealed partial class GameServer {
      }
      await SendPcClaimStateAsync(stream,s,_store.PcDay(s.Account,DateTimeOffset.UtcNow));
      await SendAsync(stream,s,0,1740,new byte[]{s.Perks.Epic?(byte)1:(byte)0},"pcroom-rental1740");
+     if(!entering && s.Phase=="Town" && active.Any(p=>p.Key==27) && s.Selected?.Level>=100 &&
+        AwakeningSp.Enabled(s.Selected) && AwakeningSp.AutoRanks(s.Selected.Job,CharStore.GetGrowType(s.Selected),s.Selected.Level).Count>0)
+         await SendLevelUpSkillsAsync(stream,s);
  }
  private async Task SendPcClaimStateAsync(Stream stream,GameSession s,CharStore.PcClaimDay receipt)
  {

@@ -48,8 +48,12 @@ public sealed partial class GameServer {
    await Reject("请重新选择奇迹线团。","sewing-use-invalid-slots208");return;
   }
  var before=s.Selected;
+ if(GoodsReplay(s,before.Id,208,body)){
+  await Reject("这次制作已经处理，请查看背包。","sewing-replay208");return;
+ }
  var result=_store.OpenSewing(before,source,action==0?key:-1,out var error);
   if(result.Row==null){await Reject(error,"sewing-use-no-material208");return;}
+  GoodsReplay(s,before.Id,208,body,true);
   ApplyTicketRow(s,result.Row);var ack=new System.Collections.Generic.List<byte>{1,action,0};Wire.PutU16(ack,source);Wire.PutU16(ack,key);Wire.PutU16(ack,1);
   if(result.Kind==1){var av=CharStore.GetAvatarInventory(result.Row).Single(i=>i.Slot==result.Slot);ack.AddRange(Packets.AvatarRow168(av.Slot,av.ItemId,av.Period,av.PurchasedAt,av.Ability,DateTimeOffset.UtcNow.ToUnixTimeSeconds()).Skip(3).Take(153));}
   else ack.AddRange(Packets.UpdateItem14(result.Slot,result.Item,1).Skip(3));

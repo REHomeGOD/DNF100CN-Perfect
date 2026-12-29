@@ -129,7 +129,7 @@ public sealed partial class GameServer
         bool valid=action==LearnRosterImage && body[2]==0 && BitConverter.ToUInt32(body,3)==0 &&
             BitConverter.ToUInt32(body,11)==0 && BitConverter.ToUInt32(body,15)==0;
         CharStore.AuctionEdit? saved=null;
-        bool Allowed()=>!DestinyCN.AtInn(s) && (forest ? InForestShopTown(s) :
+        bool Allowed()=>!SeriaItemRoom(s.Town,s.Area) && (forest ? InForestShopTown(s) :
             item==DestinyCN.DestinyImageVoucher && DestinyInTown(s));
         if (valid && Allowed())
         {

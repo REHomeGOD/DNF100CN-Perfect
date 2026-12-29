@@ -6,6 +6,7 @@ public static class AvatarOptionRules {
   using var f=typeof(AvatarOptionRules).Assembly.GetManifestResourceStream("FreshRoot.avatar-option-rules.json")!;
   var rules=JsonSerializer.Deserialize<Dictionary<long,Rule>>(f)!;
   FixedPackageAvatars.AddLegacyAccessories(rules);
+  RestoredEquipmentCN.AddAvatars(rules);
   foreach(var (id,jobs) in MayRewardsCN.PandaJobs)rules.TryAdd(id,new Rule(jobs,Array.Empty<int>()));
   foreach(var outfit in AeternaCN.Outfits)
    foreach(int id in outfit.Items) rules.TryAdd(id,new Rule(outfit.Jobs,Array.Empty<int>()));

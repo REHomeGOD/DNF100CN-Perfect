@@ -10,6 +10,8 @@ namespace FreshRoot;
 public sealed partial class MiangRunState
 {
     public Guid Admission { get; }
+    internal int EntrySlot { get; init; } = -1;
+    internal DateTimeOffset LastProfile { get; set; }
     public MiangCatalog.CompassDef Compass { get; }
     public MiangCatalog.FloorDef Floor { get; }
     public MiangCatalog.DungeonTemplate Template { get; }
@@ -490,6 +492,24 @@ public sealed partial class GameServer
 
     private async Task EnterMiangDungeonAsync(Stream stream, GameSession s, int slot, byte[] request)
     {
+        // 放票预览在扣票时已清除。首房未收到 C37 时，重试只同步同一张票的同一个实例。
+        // 同帧重发、快速连点或已进场的迟到请求只解除按钮等待，不重复开图或结算。
+        if (s.MiangRun is {} pending && s.Selected is {} owner && slot>=0 && slot==pending.EntrySlot &&
+            s.Phase is "DungeonSelect" or "Dungeon" && owner.Id==pending.OwnerCharId &&
+            s.Account==pending.OwnerAccount && s.DungeonId==pending.Compass.DungeonId &&
+            CharStore.MiangAdmitted(owner,pending.Admission,pending.Compass.DungeonId))
+        {
+            await SendAsync(stream,s,1,1782,MiangDungeonAck(0,2,slot),"miang-enter-ack-repeat1782");
+            if (s.Phase=="DungeonSelect" && s.Room==0 && s.MapId==pending.Template.Rooms[0].MapId &&
+                s.Kills==0 && !s.PlayerDead && !s.SettlementStarted && !pending.Cleared &&
+                !GoodsReplay(s,owner.Id,1782,request) &&
+                DateTimeOffset.UtcNow-pending.LastProfile>=TimeSpan.FromSeconds(1))
+            {
+                await SendMiangEntryAsync(stream,s,pending);
+                _log.Write($"DIAG miang-entry-resync dungeon={s.DungeonId} floor={pending.Compass.Floor}");
+            }
+            return;
+        }
         if (s.Phase!="Town" || s.Selected==null || s.Selected.Id!=s.MiangPlacedOwner ||
             s.MiangPreview is not {} preview || s.MiangPlacedSlot!=slot || preview.Slot!=slot ||
             slot<0 || slot>99 || s.MiangRun!=null || GoodsReplay(s,s.Selected.Id,1782,request))
@@ -548,10 +568,9 @@ public sealed partial class GameServer
         var now=DateTimeOffset.UtcNow;
         int seed = Random.Shared.Next(1, int.MaxValue);
         var token=Guid.NewGuid();
-        var instances=members.Select(_=>new MiangRunState(def,compass.Raw,s.Selected!.Id,s.Account!,seed,token)).ToArray();
+        var instances=members.Select(_=>new MiangRunState(def,compass.Raw,s.Selected!.Id,s.Account!,seed,token){EntrySlot=slot}).ToArray();
         var run=instances[0];
         uint firstMap = (uint)run.Template.Rooms[0].MapId;
-        byte[] info1926 = run.BuildDungeonInfo1926();
         var beforeEntry = members.Select(p => p.Selected!).ToArray();
         var (committedRows,error)=_store.EnterMiangParty(beforeEntry,preview,run.Admission,now);
         if(committedRows==null)
@@ -599,6 +618,11 @@ public sealed partial class GameServer
             m.PickedDrops.Clear();
             m.RoomKills.Clear();
             m.KilledByMap.Clear();
+            m.LoadedRooms.Clear();
+            m.PendingRoom=null;
+            m.DestroyedQuestObjects.Clear();
+            m.PendingStoryObject=null;
+            m.StoryCinematicQuest=0;
             instances[i].Begin(m);
             m.GroundDrops.Clear();
             m.PlayerDead = false;
@@ -618,45 +642,35 @@ public sealed partial class GameServer
         for(int i=0;i<members.Length;i++)
         {
             var m=members[i];
-            var ms=m.Stream!;
+            var ms=i==0 ? stream : m.Stream!;
+            if (i==0)
+                await SendAsync(ms,m,1,1782,MiangDungeonAck(0,2,slot),"miang-enter-ok1782");
             await EventFatigueAsync(ms,m,beforeEntry[i],now);
-            await SendAsync(ms, m, 0, 27, new byte[47], "miang-enter-selector27");
-            await SendCompassesAsync(ms, m);
-            await SendAsync(ms, m, 0, 1927, MiangEnterableCompass1927(null), "miang-enter-clear1927");
-            await SendAsync(ms, m, 0, 9, members.Length > 1 ? NativePartyInfo(m, refresh: true) : S100LogBytes.DungeonOp9.ToArray(), "miang-dgn-op9");
-            await SendAsync(ms, m, 0, 5, S100LogBytes.DungeonOp5.ToArray(), "miang-dgn-op5");
-            await SendAsync(ms, m, 0, 105, new byte[1], "miang-dgn-105");
-            await SendAsync(ms, m, 0, 2, DungeonUserInfo637For(m), "miang-dgn-userinfo637");
-            await SendAsync(ms, m, 0, 13, Packets.ItemHead13(), "miang-dgn-item13-head");
-            await SendAsync(ms, m, 0, 1437, S100LogBytes.Town1437.ToArray(), "miang-dgn-1437");
-            await SendJadesAsync(ms, m);
-            await SendAsync(ms, m, 0, 2, DungeonUserInfo549For(m), "miang-dgn-userinfo549");
-            uint gold = (uint)Math.Max(0, CharStore.GetGold(m.Selected!));
-            var inv = CharStore.GetInventory(m.Selected!);
-            ushort extra = CharStore.GetExpansionExtraSlots(m.Selected!);
-            await SendAsync(ms, m, 0, 13, Packets.ItemMain13(gold, inv, extra, CharStore.GetUnsealed(m.Selected!), CharStore.GetDurability(m.Selected!)), "miang-dgn-item13-main");
-            await SendPetsAsync(ms, m);
-            await SendAsync(ms, m, 0, 13, Packets.ItemContainer13(31u), "miang-dgn-c31");
-            await SendAsync(ms, m, 0, 13, MedalInventory(m.Selected!), "miang-dgn-c38");
-            await SendAsync(ms, m, 0, 13, TalismanInventory(m.Selected!), "miang-dgn-c46");
-            // Refresh only worn talismans after list 46, as on normal dungeon entry.
-            foreach (var stone in CharStore.GetWornTalismans(m.Selected!))
-                await SendAsync(ms, m, 0, 14, TalismanWorn14(stone), "miang-talisman-worn14");
-            await SyncJewelWorn03Async(ms,m);
-            await SendCompassesAsync(ms, m);
-
-            byte[] info28 = Packets.DungeonInfo(m.DungeonId, m.DungeonDifficulty);
-            info28[7] = run.Maze;
-            info28[8] = (byte)run.Template.BossX;
-            info28[9] = (byte)run.Template.BossY;
-            await SendAsync(ms, m, 0, 28, info28, "miang-dgn-info28");
-            await SendAsync(ms, m, 0, 1926, info1926, "miang-dgn-info1926");
-            await SendAsync(ms, m, 0, 29, StartMapFor(m, firstMap, null), "miang-dgn-startmap29");
-            m.Phase = "Dungeon";
-            if (i == 0)
-                await SendAsync(ms, m, 1, 1782, MiangDungeonAck(0, 2, slot), "miang-enter-ok1782");
+            await SendMiangEntryAsync(ms,m,instances[i]);
         }
         _log.Write($"DIAG miang-enter-ok char={s.Selected!.Id} dungeon={def.DungeonId} floor={def.Floor} party={def.Party} members={members.Length} special={def.Special} damaged={def.Damaged}");
+    }
+
+    private async Task SendMiangEntryAsync(Stream stream,GameSession m,MiangRunState run)
+    {
+        run.LastProfile=DateTimeOffset.UtcNow;
+        await SendAsync(stream,m,0,1927,MiangEnterableCompass1927(null),"miang-enter-clear1927");
+        // 与其它直入副本共用选图确认、队伍、实际图号和角色资料。C1782 负责扣票，
+        // 这里只发选图结果，不能再次执行 C16 业务。加载完毕由 C37 转入 Dungeon。
+        await SendAsync(stream,m,0,27,new byte[47],"miang-enter-selector27");
+        await SendAsync(stream,m,0,9,NativePartyInfo(m,refresh:m.PartyId!=0),"miang-dgn-op9");
+        int id=m.Selected!.Id;
+        await SendAsync(stream,m,1,16,Packets.Ack(3,(byte)id,(byte)(id>>8)),"miang-select16");
+        await SendEntryProfileAsync(stream,m);
+        byte[] info28=Packets.DungeonInfo(m.DungeonId,m.DungeonDifficulty);
+        info28[7]=run.Maze;
+        info28[8]=(byte)run.Template.BossX;
+        info28[9]=(byte)run.Template.BossY;
+        await SendAsync(stream,m,0,28,info28,"miang-dgn-info28");
+        await SendAsync(stream,m,0,1926,run.BuildDungeonInfo1926(),"miang-dgn-info1926");
+        await SendAsync(stream,m,0,29,StartMapFor(m,m.MapId,null),"miang-dgn-startmap29");
+        await SendAsync(stream,m,0,36,FatiguePacketFor(m),"miang-fatigue36");
+        await SendAsync(stream,m,0,120,S100LogBytes.TownOp120Noti,"miang-noti120");
     }
 
     private async Task<bool> HandleMiangRoomMoveAsync(Stream stream, GameSession s, byte[] body)

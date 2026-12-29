@@ -25,6 +25,12 @@ public sealed partial class GameServer
         int count=body.Length==16 ? BitConverter.ToInt32(body,8) : 0;
         int failed=body.Length==16 ? BitConverter.ToInt32(body,12) : -1;
         int drink=SummerDrink03(recipe);
+        int owner=s.Selected?.Id??0;
+        if (owner>0 && GoodsReplay(s,owner,680,body))
+        {
+            await SendBladeSongReplyAsync(stream,s,680,false,eventId:322);
+            return true;
+        }
         bool ok=false;
         // 本期只有十种成品，没有后来阳光彩虹的失败代币。拒绝跨档载荷，保留原料。
         if (drink!=0 && count is >=1 and <=1000 && failed==0 && VisibleTogether(322))
@@ -58,6 +64,7 @@ public sealed partial class GameServer
         }
         else
         {
+            GoodsReplay(s,owner,680,body,true);
             // 原窗成功回执消费两对成品号与数量。没有失败项时第二个物品号是 -1。
             var response=new byte[45];
             response[0]=1;

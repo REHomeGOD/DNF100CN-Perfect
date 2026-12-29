@@ -46,11 +46,21 @@ public static class PastQuests
         return CharStore.GetAcceptedQuests(row).Where(id=>!flags.Contains(id)&&(!all.TryGetValue(id,out var q)||(MatchesForPlay(q,row)&&!q.Collisions.Any(flags.Contains)&&
             !q.Answers.Any(a=>a.Length==2&&AnswerQuests.Value.Any(d=>flags.Contains(d.Id)&&d.Answers.Any(b=>b.Length==2&&a[0]==b[0]&&a[1]!=b[1])))))).Distinct().ToArray();
     }
+    // 诺斯玛尔的职业分支随剧情一觉。独立觉醒任务和二、三觉仍走各自的条件。
+    internal static bool StoryAwakening(CharRow row,uint id)
+    {
+        if (!QuestCatalog.NorthmyreChoice(id) || QuestCatalog.Awakening(id)!=1 ||
+            !QuestCatalog.CharacterEligible(row,id) || !ById.Value.TryGetValue(id,out var q) ||
+            !q.Epic || q.Level>=row.Level) return false;
+        byte grow=CharStore.GetGrowType(row);
+        return (grow>>4)>0 || (AwakeningProfiles.Get(row.Job,grow&15,1) is {} profile &&
+            row.Level>=profile.MinLevel);
+    }
     public static uint[] Plan(CharRow row)
     {
         var before=CharStore.GetCompletedQuests(row).ToHashSet();var flags=before.ToHashSet();var active=CharStore.GetAcceptedQuests(row).ToHashSet();var all=UniqueDefinitions();
         bool Match(Definition q) => q.Level < row.Level && !LevelStory.ExcludedFromSkip(q.Id)
-            && QuestCatalog.Awakening(q.Id) == 0 && MatchesForPlay(q,row)
+            && (QuestCatalog.Awakening(q.Id)==0 || StoryAwakening(row,q.Id)) && MatchesForPlay(q,row)
             && BladeSongRestrictions.CanAcceptQuest(row,q.Id);
         bool Tree(Definition q,HashSet<uint> pending,HashSet<uint> visiting)
         {
@@ -90,6 +100,10 @@ public sealed partial class CharStore
             uint flag=LevelStory.SceneFlag(id);
             if(flag!=0)done.Add(flag);
         }
+        byte grow=GetGrowType(expected);
+        var stories=added.Where(id=>QuestCatalog.Awakening(id)!=0).ToArray();
+        if(stories.Length!=0 && (stories.Length!=1 || !done.Contains(3356u) ||
+           done.Count(QuestCatalog.NorthmyreChoice)!=1 || !PastQuests.StoryAwakening(expected,stories[0])))return null;
         var active=PastQuests.RetainedActive(expected,done).ToList();
         active.RemoveAll(id=>EpicQuests.IsSubOfCompletedParent(id,done));
         EpicQuests.AddNextSteps(active,done);
@@ -97,6 +111,14 @@ public sealed partial class CharStore
         var carry=LevelStory.CarryForward(expected,done,added);
         if(!AddQuestItems(expected,GetInventory(expected),carry,ref state))return null;
         var root=JsonNode.Parse(state)!.AsObject();
+        if(stories.Length==1 && (grow>>4)==0)
+        {
+            var profile=AwakeningProfiles.Get(expected.Job,grow&15,1);
+            active.RemoveAll(id=>profile.Quests.Contains(id) && !QuestCatalog.NorthmyreChoice(id));
+            byte next=(byte)(grow|0x10);
+            GrantGrowthSkills(root,expected.Job,grow,expected.Level,next,expected.Level);
+            root["grow_type"]=next;
+        }
         foreach(string name in new[]{"npc_quest_ready","epic_hunt_counts","quest_hunt_ready","wisdom_map_ready","quest_clear_counts"})
             if(root[name] is JsonObject values)
                 foreach(uint id in added)values.Remove(id.ToString());

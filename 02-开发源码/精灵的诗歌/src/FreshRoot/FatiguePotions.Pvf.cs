@@ -6,6 +6,7 @@ namespace FreshRoot;
 
 internal static class FatiguePotions
 {
+    static FatiguePotions()=>RestoredNativeStacks.AddFatigue(Available,Sources);
     internal sealed record Rule(int Amount, int Daily, int CooldownMs, int MinLevel, int MaxLevel, int Below);
     internal static bool CashShop(long item) => item is 490706432 or 490706433 or 490709073;
     internal static readonly Dictionary<long, Rule> Available = new()

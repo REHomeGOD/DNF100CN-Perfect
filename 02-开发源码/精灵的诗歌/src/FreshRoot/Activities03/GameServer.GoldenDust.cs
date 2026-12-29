@@ -163,7 +163,9 @@ public sealed partial class GameServer
         int prize=-1,total=0;
         // 018D4F46、018D4F74 将两个材料所在背包格写入长 21 字节对象的末 8 字节。
         // 只由已登录角色的真实格子解析颜色。每次祈愿都消耗两颗，不能用同一颗抵两次。
-        bool ok=body.Length==21 && s.Town==38 && s.Area==1 && s.SpecialRunKind==0 &&
+        int owner=s.Selected?.Id??0;
+        bool repeated=owner>0 && GoodsReplay(s,owner,1443,body);
+        bool ok=!repeated && body.Length==21 && InnEventNpc(s.Town,s.Area,20472) && s.SpecialRunKind==0 &&
             await FestivalOperationAsync(stream,s,GoldenDust.Event,(row,old,day)=>
             {
                 int a=BitConverter.ToInt32(body,13),b=BitConverter.ToInt32(body,17);
@@ -183,7 +185,9 @@ public sealed partial class GameServer
                     "探险迷妹","黄金之沙 神秘之瞳",$"累计祈愿 {total} 次，附件为{FestivalName(t.Reward)}。",t.Reward,1)).ToArray();
                 return new(old with { DustCN=progress with { Prayers=total } },edit,letters);
             });
+        if (ok) GoodsReplay(s,owner,1443,body,true);
         await SendAsync(stream,s,1,1443,[(byte)(ok?1:0),..BitConverter.GetBytes(ok?prize:-1),0,0,0,0],"golden-dust-pray1443");
+        if (repeated) return;
         if(ok)await PublishDustAsync(stream,s);
         await ActivityFeedbackAsync(stream,s,ok?$"黄金之沙 · 真理之光礼盒已放入背包，已累计祈愿 {total} 次。"
             :"黄金之沙 · 请在赛丽亚房间选两颗未锁定的眼瞳，保留消耗栏空位。未扣材料。");
@@ -194,7 +198,7 @@ public sealed partial class GameServer
         uint item=BitConverter.ToUInt32(body),qty=BitConverter.ToUInt32(body,4);
         int slot=-1;long count=0;
         bool ok=BitConverter.ToUInt32(body,8)==400000030 && BitConverter.ToUInt32(body,12)==20472 &&
-            s.Town==38 && s.Area==1 && qty is >0 and <=999 && GoldenDust.Offers.TryGetValue(item,out var offer) &&
+            InnEventNpc(s.Town,s.Area,20472) && qty is >0 and <=999 && GoldenDust.Offers.TryGetValue(item,out var offer) &&
             await FestivalOperationAsync(stream,s,GoldenDust.Event,(row,old,day)=>
             {
                 var progress=old.DustCN.At(day);

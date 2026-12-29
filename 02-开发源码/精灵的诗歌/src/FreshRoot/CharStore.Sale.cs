@@ -29,6 +29,7 @@ public sealed partial class CharStore
             var item = bag[index];
             // 失效实物只保留格位。不能把其占位视作默认 10 金币杂物。
             if (item.ItemId<=0) return false;
+            if (RestoredEquipmentCN.Charm(item.ItemId)) return false; // 无原售价值的符咒不走杂物售价。
             // 圣域之痕和待开盒没有本版可核实的售价，不能落入 10 金币的普通杂物分支。
             if (item.ItemId == Sanctuary.Mark || Sanctuary.DelayedGift(item.ItemId)) return false;
             // Only the trading system may credit time stones. Also blocks shortcut sales.

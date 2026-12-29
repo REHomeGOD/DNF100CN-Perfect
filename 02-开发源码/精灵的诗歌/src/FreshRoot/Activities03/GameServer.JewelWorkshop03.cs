@@ -63,6 +63,13 @@ public sealed partial class GameServer
     private async Task<bool> HandleJewel03Async(Stream stream,GameSession s,byte[] body)
     {
         int mask=body.Length==8 ? BitConverter.ToInt32(body,4) : -1;
+        int owner=s.Selected?.Id??0;
+        // 旧镶嵌不能在解除后再扣三颗宝石，旧解除也不能拆掉新搭配。
+        if (owner>0 && GoodsReplay(s,owner,681,body))
+        {
+            await PublishJewel03Async(stream,s);
+            return await ReplyActivity03Async(stream,s,WorkshopId03,body,false,"elf-jewels-replay");
+        }
         bool ok=false;
         if (mask is >=0 and <128 && s.Phase=="Town" &&
             WorldTreeStory.Near(s,WorldTreeStory.Jeweler) && await ReadJewel03Async(s) is {} old)
@@ -89,6 +96,7 @@ public sealed partial class GameServer
                         SupportsElfRing(effects) && CanApplyJewelSet03(selected,effects[^1].Id));
             }
         }
+        if (ok) GoodsReplay(s,owner,681,body,true);
         await PublishJewel03Async(stream,s);
         if (ok) await PublishWorldTree03Async(stream,s);
         else if (s.Selected is {} wear && CurrentPlayer(s))

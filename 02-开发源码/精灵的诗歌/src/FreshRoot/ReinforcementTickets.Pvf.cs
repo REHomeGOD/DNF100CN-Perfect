@@ -6,6 +6,7 @@ namespace FreshRoot;
 
 internal static class ReinforcementTickets
 {
+    static ReinforcementTickets()=>RestoredNativeStacks.AddReinforcement(Active);
     internal sealed record Ticket(int Target, int Chance, int MaxLevel=100, HashSet<uint>? Targets=null)
     {
         internal bool Allows(uint item)

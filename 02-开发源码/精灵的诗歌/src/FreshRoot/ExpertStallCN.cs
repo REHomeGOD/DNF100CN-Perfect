@@ -8,6 +8,35 @@ namespace FreshRoot;
 
 public sealed partial class GameServer
 {
+    // N525 (030860B0) resolves the scene owner, installs the profession
+    // object and gives it a location before presentation. A590 alone only
+    // presents an existing local object and closes the placement window.
+    private static byte[] ExpertStallScene(ushort owner,byte type,byte machine,uint town,
+        uint area,ushort x,ushort y,uint price)
+    {
+        var scene=new List<byte>(26){type};
+        Wire.PutU16(scene,owner);
+        Wire.PutU32(scene,1);
+        scene.Add(machine); // The level hint is one byte of length-prefixed text.
+        Wire.PutU32(scene,town);
+        Wire.PutU32(scene,area);
+        Wire.PutU16(scene,x);
+        Wire.PutU16(scene,y);
+        Wire.PutU32(scene,price);
+        scene.Add(0); // Ordinary local stall.
+        if (type==3) scene.Add(0); // N525 enchanter-only optional byte list.
+        return scene.ToArray();
+    }
+
+    private async Task CloseExpertStallAsync(Stream stream,GameSession s)
+    {
+        if (s.ExpertStall is not {} stall) return;
+        s.ExpertStall=null;
+        // N526 -> 02D4F227 reads only the owner and retires its scene object.
+        if (s.Selected is {} selected && selected.Id==stall.Owner && s.Account==selected.AccountId)
+            await SendAsync(stream,s,0,526,BitConverter.GetBytes((ushort)stall.Owner),"expert-stall-removed");
+    }
+
     // The local shop is tied to the current role, room and session. Own
     // disassembly / enchantment still use C235 / C593 and their normal costs.
     private async Task HandleExpertStallAsync(Stream stream,GameSession s,ushort op,byte[] body)
@@ -15,7 +44,7 @@ public sealed partial class GameServer
         if (op==592)
         {
             // Both close paths send an empty packet with no reply handler.
-            if (body.Length==0) s.ExpertStall=null;
+            if (body.Length==0) await CloseExpertStallAsync(stream,s);
             return;
         }
         byte error=op==591?(byte)18:(byte)20;
@@ -32,7 +61,7 @@ public sealed partial class GameServer
         if (profession is not (1 or 3) || rank<1 || rank>ExpertJobs.DurabilityCaps.Length ||
             machine<1 || machine>rank || remaining<1 || remaining>ExpertJobs.DurabilityCaps[machine-1])
         {
-            s.ExpertStall=null;
+            await CloseExpertStallAsync(stream,s);
             await SendAsync(stream,s,1,op,Packets.Fail(error),"expert-stall-unavailable");
             return;
         }
@@ -49,9 +78,14 @@ public sealed partial class GameServer
                 uint price=BitConverter.ToUInt32(body,body.Length-10);
                 if (price<=10_000 && s.ExpertStall==null)
                 {
+                    // 02D5171A / 02D5172A are the clicked shop location.
+                    // Do not move the player or use the final option as a coordinate.
+                    ushort x=BitConverter.ToUInt16(body,body.Length-6);
+                    ushort y=BitConverter.ToUInt16(body,body.Length-4);
+                    var scene=ExpertStallScene((ushort)row.Id,type,(byte)machine,s.Town,s.Area,x,y,price);
                     s.ExpertStall=(row.Id,profession,s.Town,s.Area,price);
-                    // 03009A6A opens the owner's local object directly.
                     await SendAsync(stream,s,1,op,Packets.Ack(),"expert-stall-open");
+                    await SendAsync(stream,s,0,525,scene,"expert-stall-scene");
                     return;
                 }
             }

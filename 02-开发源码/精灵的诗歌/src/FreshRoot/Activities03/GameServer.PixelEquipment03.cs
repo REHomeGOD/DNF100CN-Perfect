@@ -68,6 +68,7 @@ public sealed partial class GameServer
             reason="未保存删除操作，请重新打开仓库。";
             return new(town with {Bag=bag},log,[]);
         });
+        if (ok) GoodsReplay(s,clock.Character,681,body,true);
         await PublishPixel03Async(stream,s);
         await ReplyActivity03Async(stream,s,601,body,ok,"pixel-delete");
         if (CurrentPlayer(s) && s.Selected?.Id==clock.Character)

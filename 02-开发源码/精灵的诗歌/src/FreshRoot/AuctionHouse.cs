@@ -7270,27 +7270,34 @@ public sealed partial class GameServer
         w.AddRange(bytes);
     }
 
-    // 邮件 ClaimId（S9A1 规则，每附件独立）：附件 i = MailId*1000+(i+1)；无附件的
-    // 纯金币信 = MailId。返回 (信，附件下标)：下标 -1 表示整封认领
-    // （claimId == MailId，兼容旧客户端按 MailId 领整封的做法）。
+    // 本版单领和全部接收都回传 N97 摘要的领取号，正文和回执另带原信号。
+    // 附件从 1 编起。小号整信保留原格式，较大信号用同组的 0 位收余额，
+    // 避免第 1 封的首件和第 1001 封整信都叫 1001，重发会误取另一封。
+    private const ulong MailClaimStride=1000;
+    private static ulong WalletClaimId(ulong mailId) =>
+        mailId<MailClaimStride ? mailId : checked(mailId*MailClaimStride);
+
     private static bool IsRecipient(AuctionMail m,int id,string account,long now) =>
         m.ToCharId==id && (string.IsNullOrEmpty(m.ToAccount) || m.ToAccount==account) && m.ExpiresAt>now;
 
     private static (AuctionMail? Mail,int Index) FindMailAttachmentByClaim(AuctionState st,ulong claimId,
         int charId,string account,long now)
     {
-        // A spent attachment number on an old letter can equal a later letter's ID.
-        // Resolve live attachment numbers first. Keep the whole-letter fallback for C95.
-        AuctionMail? entire=null;
-        foreach(var m in st.Mails)
+        bool legacy=claimId<MailClaimStride;
+        ulong mailId=legacy ? claimId : claimId/MailClaimStride;
+        var m=st.Mails.FirstOrDefault(x=>x.Id==mailId && !x.Claimed && IsRecipient(x,charId,account,now));
+        if(m==null)return(null,-1);
+        if(legacy)return(m,-1);
+        int number=(int)(claimId%MailClaimStride);
+        if(number==0)
         {
-            if(!IsRecipient(m,charId,account,now) || m.Claimed)continue;
-            if(m.Id==claimId)entire=m;
-            if(m.Items.Count==0 || m.Id>ulong.MaxValue/1000 || claimId<=m.Id*1000)continue;
-            ulong index=claimId-m.Id*1000-1;
-            if(index<(ulong)m.Items.Count && !m.Items[(int)index].Claimed)return(m,(int)index);
+            // 有附件时余额跟首个未领附件走，不能靠另一个编号绕过该件的入包检查。
+            if(mailId>=MailClaimStride && m.Items.All(i=>i.Claimed) &&
+                !m.GoldClaimed && (m.Gold>0 || m.Cera>0))return(m,-1);
+            return(null,-1);
         }
-        return(entire,-1);
+        if(number>m.Items.Count || m.Items[number-1].Claimed)return(null,-1);
+        return(m,number-1);
     }
 
     // noti 97 邮件列表（S100 MailboxContract.Read / GmFeaturePackets.Mailbox 交叉印证）。
@@ -7668,7 +7675,7 @@ public sealed partial class GameServer
 
     // noti 97 邮箱列表：每件未领附件各一条摘要（S9A1 规则；之前只列 Items[0]，
     // 多附件信其余附件在列表里不可见）。ClaimId：附件 i = MailId*1000+(i+1)；
-    // 金币挂第一条摘要；无附件纯金币信用 MailId；已领完的信仅保留正文。
+    // 金币挂第一条摘要。无附件余额信用 WalletClaimId，已领完的信仅保留正文。
     // 摘要数上限 255，超了只截摘要段（信体段照常全列）。
     private static byte[] BuildMailboxList97(List<AuctionMail> mails, long now)
     {
@@ -7693,7 +7700,7 @@ public sealed partial class GameServer
                 summaries.Add((m.Id, 0, 0, (uint)Math.Max(0L, m.Gold > 0 ? m.Gold : m.Cera), m));
             if (summaries.Count >= 255) break;
         }
-        if (summaries.Count > 255) summaries = summaries.Take(255).ToList();
+        if (summaries.Count > MailPageRows) summaries = summaries.Take(MailPageRows).ToList();
         w.Add((byte)summaries.Count); // summary 数量
         w.Add(0); // incremental
         foreach (var (claimId, itemId, count, gold, m) in summaries)
@@ -8356,6 +8363,9 @@ public sealed partial class GameServer
         long now = AuctionNow();
         InboxView page;
         bool stateFailed=false;
+        CharRow? fruitBefore=null, fruitAfter=null;
+        long fruitBox=0;
+        string? blocked=null;
         await _auctionLock.WaitAsync();
         var applied = new List<(ulong Id, ushort State)>();
         try
@@ -8371,8 +8381,31 @@ public sealed partial class GameServer
                 if (m == null) continue;
                 if (state == 0)
                 {
-                    // 删除：须先领完附件/金币（S100 ChangeMailState），否则不删
-                    if (!m.Claimed && (m.Gold > 0 || m.Cera > 0 || m.Items.Count > 0)) continue;
+                    // Never discard a pending attachment. The single-letter fruit
+                    // action uses the same durable receipt and bag checks as C95.
+                    if (!m.Claimed && (m.Gold > 0 || m.Cera > 0 || m.Items.Count > 0))
+                    {
+                        if (ids.Count!=1 || !PendingFruitLetter(m))
+                        {
+                            blocked="请先领取附件或余额，再删除邮件。";
+                            continue;
+                        }
+                        if (s.Phase!="Town" || !CurrentPlayer(s))
+                        {
+                            blocked="请回到城镇后再操作，礼盒仍在原信中。";
+                            continue;
+                        }
+                        var box=m.Items[0];
+                        fruitBefore=row;
+                        fruitAfter=_store.ReceiveMail(row,m.Id,m.CreatedAt,m.ExpiresAt,now,
+                            [(0,box.ItemId,box.Count,box.RawItem)],0,0,out var issue);
+                        if (fruitAfter==null)
+                        {
+                            blocked=$"{FestivalName(box.ItemId)}未取出，{issue.Reason}。原信已保留。";
+                            continue;
+                        }
+                        fruitBox=box.ItemId;
+                    }
                     staged.Remove(m);
                 }
                 else if (state == 2) m.Read = true;
@@ -8386,22 +8419,32 @@ public sealed partial class GameServer
                 if(!SaveAuctionState(st))
                 {
                     st.Mails=previous;
+                    // The character credit is already durable. Rebuild the old
+                    // header from its receipt even if deleting the letter failed.
+                    if (fruitAfter!=null) repaired+=AlignInbox(st,fruitAfter,AuctionNow());
                     applied.Clear();
                     stateFailed=true;
                 }
                 else pendingMailHeaders.Clear();
             }
-            page=SnapshotInbox(st,row,now,repaired,false,alreadySaved:applied.Count>0);
+            page=SnapshotInbox(st,fruitAfter??row,now,repaired,false,alreadySaved:applied.Count>0);
         }
         finally { _auctionLock.Release(); }
+        RefreshAuctionSelected(s,fruitAfter);
         // op134 ACK：U8(1) + U32 数量 + 每项 U64 MailId + U16 状态
         var ack = new List<byte> { 1 };
         Wire.PutU32(ack, (uint)applied.Count);
         foreach (var (id, stt) in applied) { PutU64(ack, id); Wire.PutU16(ack, stt); }
         await SendAsync(stream, s, 1, 134, ack.ToArray(), "mailbox-state");
         await SendInboxViewAsync(stream,s,page);
+        if (fruitAfter!=null && fruitBefore!=null && CurrentPlayer(s) && s.Selected?.Id==charId)
+        {
+            await SendItemMain13Async(stream,s);
+            await MailReceiptAsync(stream,s,fruitBefore,fruitAfter,[(fruitBox,1L)]);
+        }
+        if (blocked!=null) await ActivityFeedbackAsync(stream,s,"邮箱 · "+blocked);
         if (stateFailed) await ActivityFeedbackAsync(stream,s,"邮箱 · 邮件状态修改未保存，请重新操作。");
-        _log.Write($"DIAG mailbox-state char={charId} state={state} applied={applied.Count} of={ids.Count}");
+        _log.Write($"DIAG mailbox-state char={charId} state={state} applied={applied.Count} of={ids.Count} mail={ids[0]} fruit={fruitBox} blocked={blocked!=null} saveFailed={stateFailed}");
     }
 
     // ================= 机器人 =================

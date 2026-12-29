@@ -115,8 +115,8 @@ public sealed partial class CharStore
     }
 
     // etc/freepassitem.etc, WDM 49. Keep the script ordering within
-    // the same ticket family. 490013703 expired on 2020-01-14 06:00.
-    private static readonly int[] DaybreakPasses = [10306648,490703078,490704555,490013878];
+    // the same ticket family. Calendar repair keeps the original one-per-entry charge.
+    private static readonly int[] DaybreakPasses = [10306648,490703078,490704555,490013703,490013878];
     private static readonly int[] AssaultPasses = [490704554,490013877];
 
     private static int[] HarlemEntryCost(CharRow row, uint dungeon,

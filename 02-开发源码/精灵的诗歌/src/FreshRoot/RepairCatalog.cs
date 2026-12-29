@@ -40,18 +40,18 @@ public static class RepairCatalog
 
 	public static (int Price, int Grade, int Maximum)? Rule(int itemId)
 	{
-		return Rules.TryGetValue(itemId, out var r) ? r : null;
+		return Rules.TryGetValue(itemId, out var r) ? r : RestoredEquipmentCN.Repair(itemId);
 	}
 
 	// 耐久上限（PVF [durability]）；未知/不可修返回 0。
 	public static int MaxDurability(int itemId)
 	{
-		return Rules.TryGetValue(itemId, out var r) ? r.Maximum : 0;
+		return Rule(itemId) is {} r ? r.Maximum : 0;
 	}
 
 	public static bool IsRepairable(int itemId)
 	{
-		return Rules.ContainsKey(itemId);
+		return Rule(itemId) != null;
 	}
 
 	// S100 Cost：(Price*(Grade+5)/10) * rate / Maximum * (Maximum-current)

@@ -76,7 +76,7 @@ public sealed partial class GameServer
     }
 
     private bool CanClaimAssaultGift(GameSession s,int id) =>
-        s.Phase=="Town" && s.Town==38 && s.Area==1 && s.Selected?.Id==id && CurrentPlayer(s);
+        s.Phase=="Town" && InnEventNpc(s.Town,s.Area,400001390) && s.Selected?.Id==id && CurrentPlayer(s);
 
     private async Task<DailyGiftResult> DeliverAssaultGiftAsync(GameSession s)
     {

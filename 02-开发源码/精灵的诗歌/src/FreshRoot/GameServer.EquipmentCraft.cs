@@ -92,6 +92,12 @@ public sealed partial class GameServer {
       s.PotionReadyAt[checked(-(int)materialId)]=Environment.TickCount64+1000;
   var ack=new List<byte>{1};Wire.PutU16(ack,material);Wire.PutU32(ack,(uint)result.Remaining);Wire.PutU16(ack,target);ack.Add((byte)result.State.Type);Wire.PutU16(ack,(ushort)result.State.Value);await SendAsync(stream,s,1,204,ack.ToArray(),"purify-done204");await SendCraftChangesAsync(stream,s,before);
  }
+    // 恢复的旧强化、锻造、增幅券沿用原件的角色、地点和冷却条件。
+ private bool CanConfirmCraftSupply(GameSession s,long item) =>
+     RestoredNativeStacks.Craft(item) is not {} extra || extra.Actor.Allows(s.Selected) &&
+     (!extra.Actor.NoAssault || s.SpecialRunKind==0 && s.SpecialRunPartyId==0 && !IsAnyRaidChannel(s)) &&
+     (extra.Delay<=0 || PortableCooldownReady(s,item));
+
  private bool CanUsePortableAmplifier(GameSession s,long source)
  {
     var limit=Amplifier100.Get(source);

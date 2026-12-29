@@ -13,6 +13,20 @@ public sealed partial class SiroccoRun
     private uint FirstGate => HardDoors ? 100000343u : 100000231u;
     internal bool IsGate(uint id) => SoloDoors && id>=FirstGate && id<FirstGate+4;
     internal bool MatchGate(uint id,uint map) => IsGate(id) && SpecialDungeons.Find(id)?.Boss==map;
+    // 232～235 是各门的灵魂顺位，203～206 才是各门固定的脚本回报。
+    // 一人无法同时看四个房间。把下一顺位交给本人本次选的未清门，
+    // 已清的顺位不动。撤退或超时没有 Cleared 凭据，换门仍是同一步。
+    private readonly uint[] _gateRank=[1,2,3,4];
+    private uint NextGateRank => 1u+(uint)Cleared.Count(IsGate);
+
+    private void SelectSoloGate(uint id)
+    {
+        if (!IsGate(id) || Cleared.Contains(id)) return;
+        int selected=(int)(id-FirstGate);
+        int next=Array.IndexOf(_gateRank,NextGateRank);
+        if (next<0 || selected==next) return;
+        (_gateRank[next],_gateRank[selected])=(_gateRank[selected],_gateRank[next]);
+    }
     private uint _soloMap;
     private DateTimeOffset _visit,_gateDue,_supportEnd;
     private bool _gateAnswered, _supportSpent;
@@ -42,6 +56,7 @@ public sealed partial class SiroccoRun
     }
 
     internal uint CoffinHp => _coffinHp;
+    internal uint CoffinDamage => _coffinDamage;
     internal DateTimeOffset SupportEnd => _supportEnd;
     internal bool SoloSupport => SoloDoors || Admission is {Paid:10316916,Members.Length:1};
 
@@ -110,7 +125,8 @@ public sealed partial class SiroccoRun
             return true;
         }
         if (key!=slot || value>_coffinHp || now>=_supportEnd) return false;
-        _coffinDamage=value;
+        // 同一次虚弱内 227～229 是本线路累计值。较早的值重发不能抹去已确认伤害。
+        _coffinDamage=Math.Max(_coffinDamage,value);
         return true;
     }
 
@@ -156,7 +172,10 @@ public sealed partial class SiroccoRun
         _soloMap=id;
         _visit=entry;
         // 普通和困难的 7/99999 均为 300 秒。单人每门单独计时，换房不重置。
-        if (IsGate(id)) _gateDue=entry.AddSeconds(300);
+        if (IsGate(id)) {
+            SelectSoloGate(id);
+            _gateDue=entry.AddSeconds(300);
+        }
         if (SoloDoors && id==FirstGate+7) Dawn=new DawnVisit(FirstGate+4,entry,DawnPausedUntil);
         // 引导和小队在这一层任一图入场时启用 65、55、40 秒三项联动。
         if (!SoloDoors && SoloSupport && id is >=100000391 and <=100000394 or >=100000451 and <=100000454)
@@ -181,10 +200,8 @@ public sealed partial class SiroccoRun
             key!=203+id-FirstGate || value!=1) return false;
         if (_gateAnswered && now<_gateDue) return true;
         // 每个门将自己的 proc.act 在 HP<=1 发 203..206，只有当前门可上报。
-        // 本人按 1、2、3、4 依次击败，顺序错则用原生 202 复原当前门。
-        for (uint prior=FirstGate;prior<id;prior++)
-            if (!Cleared.Contains(prior)) reset=true;
-        if (now>=_gateDue) reset=true;
+        // 仍须先到当前门将房并收到它自己的 1 HP 上报。只在 C39 真实击杀后记入 Cleared。
+        reset=now>=_gateDue || _gateRank[id-FirstGate]!=NextGateRank;
         _gateAnswered=!reset;
         return true;
     }
@@ -194,7 +211,7 @@ public sealed partial class SiroccoRun
         // etc_1.act、etc_2.act 要求四个标记都为 1 才能退出等待。
         // 只解除本次已打至 1 HP 的门将，先前或后续地图仍由各自的击杀记录推进。
         uint met=_gateAnswered?1u:0u;
-        return [(201,0),(232,1),(233,2),(234,3),(235,4),
+        return [(201,0),(232,_gateRank[0]),(233,_gateRank[1]),(234,_gateRank[2]),(235,_gateRank[3]),
             (203,met),(204,met),(205,met),(206,met),(202,reset?1u:0u)];
     }
 
@@ -342,7 +359,11 @@ public sealed partial class GameServer
             await SendCoffinTimerAsync(s,run,now);
         if (run.SoloDoors)
             await SendToSessionAsync(s,0,572,RaidStates(run.SoloFloorStates(now)),"sirocco-solo572");
-        if (gate) await SendToSessionAsync(s,0,583,RaidCountdown(7,99999,run.GateEnd,now),"sirocco-gate583");
+        if (gate) {
+            await SendToSessionAsync(s,0,583,RaidCountdown(7,99999,run.GateEnd,now),"sirocco-gate583");
+            if (run.MatchGate(s.DungeonId,s.MapId))
+                await ActivityFeedbackAsync(s.Stream!,s,$"这是第 {run.Cleared.Count(run.IsGate)+1} 扇破坏之门。击败门将后回营，可任选尚未攻破的门。");
+        }
         else await PublishDawnAsync(s,run,now,true);
     }
 
@@ -355,7 +376,9 @@ public sealed partial class GameServer
                 return s.Phase=="Town";
             }
             if (!run.CoffinReport(s.DungeonId,s.MapId,s.DungeonEnteredAt,key,value,now,out bool started)) return false;
-            await SendToSessionAsync(s,0,570,RaidSymbols((key,value)),"sirocco-coffin-report570");
+            // 已经确认过更高的伤害时，同步本轮实际累计值。225 仍是开窗信号。
+            uint confirmed=key==225 ? value : run.CoffinDamage;
+            await SendToSessionAsync(s,0,570,RaidSymbols((key,confirmed)),"sirocco-coffin-report570");
             if (started) await SendCoffinTimerAsync(s,run,now);
             return true;
         }
@@ -363,7 +386,7 @@ public sealed partial class GameServer
         await SendToSessionAsync(s,0,570,RaidSymbols(run.GateSymbols(reset)),"sirocco-gate-release570");
         if (reset) {
             await ActivityFeedbackAsync(s.Stream!,s,now>=run.GateEnd ? "本门 300 秒已到，请撤退重试。" :
-                "请按门将出现的灵魂数量，从一到四依次攻破四扇门。");
+                "门将顺序已变化，请回营重进尚未攻破的门。");
         }
         return true;
     }

@@ -6,6 +6,7 @@ public static class EquipmentMetadata {
      using var f = typeof(EquipmentMetadata).Assembly.GetManifestResourceStream("FreshRoot.wear-sale.json.gz")!;
      using var z = new GZipStream(f,CompressionMode.Decompress);
      var wear=JsonSerializer.Deserialize<Dictionary<long,int[]>>(z)!;
+     RestoredEquipmentCN.AddWear(wear);
      foreach(var entry in ModCatalog.Data.Kinds)
          if(entry.Value=="[title name]")wear.TryAdd(entry.Key,[17,-1]);
      return wear;
@@ -16,6 +17,7 @@ public static class EquipmentMetadata {
      using var f=typeof(EquipmentMetadata).Assembly.GetManifestResourceStream("FreshRoot.equipment-meta.json.gz")!;
      using var z=new GZipStream(f,CompressionMode.Decompress);
      var data=JsonSerializer.Deserialize<Dictionary<int,int[]>>(z)!;
+     RestoredEquipmentCN.AddMetadata(data);
      foreach(var entry in ModCatalog.Data.Kinds)
      {
          if(ModCatalog.Flag(entry.Key) is {} medal)
@@ -32,5 +34,5 @@ public static class EquipmentMetadata {
  public static int Rarity(long id)=>Data.Value.TryGetValue((int)id,out var r)?r[0]:-1;
  public static int Level(long id)=>Data.Value.TryGetValue((int)id,out var r)?r[1]:0;
  private static readonly Lazy<Dictionary<int,int>> PriceData=new(()=>{using var f=typeof(EquipmentMetadata).Assembly.GetManifestResourceStream("FreshRoot.equipment-price.json.gz")!;using var z=new GZipStream(f,CompressionMode.Decompress);return JsonSerializer.Deserialize<Dictionary<int,int>>(z)!;});
- public static int Price(long id)=>PriceData.Value.TryGetValue((int)id,out var p)?p:-1;
+ public static int Price(long id)=>PriceData.Value.TryGetValue((int)id,out var p)?p:RestoredEquipmentCN.Find(id)?.Price??-1;
 }

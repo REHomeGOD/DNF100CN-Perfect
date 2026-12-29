@@ -162,6 +162,17 @@ public sealed partial class GameServer
         return repaired;
     }
 
+    // Some clients show the text without a selectable item. Only the original
+    // timer can set FruitBox. Older timer mail predates OnlineProof.
+    private static bool PendingFruitLetter(AuctionMail m)
+    {
+        if (m.Claimed || m.SenderId!=0 || string.IsNullOrEmpty(m.ToAccount) ||
+            m.Gold!=0 || m.Cera!=0 || m.Items is not [{Claimed:false, Count:1, GmGear:null} box] ||
+            !IsOnlinePrize(m,OnlineWelfare03.Id,box.ItemId,box.Count)) return false;
+        return m.OnlineProof is not {} proof ||
+            proof==new OnlineDelivery(OnlineWelfare03.Id,m.Id,m.CreatedAt,m.ToCharId,m.ToAccount,box.ItemId,box.Count);
+    }
+
     private static string OnlineMailBody(AuctionMail m)
     {
         if (m.OnlineProof==null && m.FruitBox==0 && m.Sender!="累积在线得好礼" &&
@@ -169,6 +180,8 @@ public sealed partial class GameServer
             !(m.Sender=="卡妮娜" && m.Title.StartsWith("在线福利 · ",StringComparison.Ordinal)))
             return m.Body;
         if (m.Claimed || m.Items.Count>0 && m.Items.All(i=>i.Claimed)) return "【附件已领取】"+m.Body;
+        if (PendingFruitLetter(m))
+            return m.Body+"\n点击「全部接收」即可领取。若附件栏仍为空，在城镇单独点「删除」可补领，背包放不下会保留原信。";
         return m.Items.Count==0 ? "【当前没有可领取的附件】"+m.Body : m.Body;
     }
 

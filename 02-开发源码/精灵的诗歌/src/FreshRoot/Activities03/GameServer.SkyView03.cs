@@ -160,7 +160,16 @@ public sealed partial class GameServer
             else if (op==681)
             {
                 var before=old.Air2557.At(day);
-                ok=await AirAction03Async(stream,s,before,day,market,args,receipt);
+                // 21 是海图位置同步。其余扣银、编队、航行和战斗动作按实际提交登记原帧。
+                int owner=s.Selected?.Id??0;
+                bool track=owner>0 && receipt.Action!=21;
+                if (track && GoodsReplay(s,owner,op,body))
+                    receipt.Unavailable="本次操作已经处理。";
+                else
+                {
+                    ok=await AirAction03Async(stream,s,before,day,market,args,receipt);
+                    if (track && ok) GoodsReplay(s,owner,op,body,true);
+                }
                 if (ok && receipt.Action is 5 or 6 or 7)
                     RememberQueuedCargo03(stream,s,before);
             }

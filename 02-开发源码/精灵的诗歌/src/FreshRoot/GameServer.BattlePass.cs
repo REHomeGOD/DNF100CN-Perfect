@@ -411,8 +411,9 @@ public sealed partial class GameServer
         {
             if (st.Level!=100 || st.Experience<10000 || track>1)
             { await Reject("满级后每满 10000 经验可领一份惊喜礼盒"); return; }
-            // No request number on this client. Ordinary rows use the
-            // persistent bitmap. Only the repeatable bonus needs a click guard.
+            // 保留连续点击间隔。超过间隔后仍应拒绝同一连接上的旧帧。
+            if (GoodsReplay(s,before.Id,1768,body))
+            { await Reject("本次兑换已经处理，未重复扣除经验"); return; }
             if (s.LastPassBonusAt!=0 && Environment.TickCount64-s.LastPassBonusAt<1500)
             { await Reject("刚刚已领取一份惊喜礼盒，请稍后再领"); return; }
             st.Experience-=10000;
@@ -463,7 +464,11 @@ public sealed partial class GameServer
             return;
         }
         ApplyTicketRow(s,saved);
-        if (mode==2) s.LastPassBonusAt=Environment.TickCount64;
+        if (mode==2)
+        {
+            GoodsReplay(s,before.Id,1768,body,true);
+            s.LastPassBonusAt=Environment.TickCount64;
+        }
         // N14 carries final slot counts for both new and merged stacks.
         await SendQuestInventoryChangesAsync(stream,s,before,saved);
         await SendAsync(stream,s,1,1768,new byte[]{1},"battlepass-ack1768");

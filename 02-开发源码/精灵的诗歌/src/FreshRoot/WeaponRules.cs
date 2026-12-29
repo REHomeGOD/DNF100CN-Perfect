@@ -21,6 +21,12 @@ internal static partial class WeaponRules
         int bit = slot switch { 18 => 1, 19 => 2, 20 => 16, _ => 0 };
         if (bit != 0 && (CharStore.GetEquipSlotStat(row) & bit) == 0) return false;
         if (slot != 11 && slot != CharStore.OffHandSlot) return true;
+        if (RestoredEquipmentCN.Find(item) is { Slot:11 } original)
+        {
+            if (!AllowsJob(row.Job,original.Jobs)) return false;
+            if (original.Skill<0) return HasWeaponSkill(row);
+            return original.Skill==0 || CharStore.GetSkills(row).TryGetValue(original.Skill,out var learned) && learned.Level>0;
+        }
 
         var data = Entries;
         int left = 0, right = data.Length / 5 - 1;

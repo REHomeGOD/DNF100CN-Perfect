@@ -174,9 +174,8 @@ public sealed partial class GameServer
             // Both are permanent. Reuse the original slot, never run bag removal.
             var row=s.Selected;
             long now=Environment.TickCount64;
-            bool place=s.Phase=="Town" && !(s.Town==38 && s.Area==1) ||
-                s.Phase=="Dungeon" && s.DungeonId!=0 && !s.PlayerDead && !s.SettlementStarted;
-            if(!CurrentPlayer(s) || !place || row.Level<1 ||
+            bool place=s.Phase=="Town" && !SeriaItemRoom(s.Town,s.Area) || OwlDungeonRoom(s);
+            if(!CurrentPlayer(s) || !place || row.Level<1 || body.Length!=15 ||
                 !CharStore.AllowedBagPosition(row,source,slot) || CharStore.LockedInBag(row,slot) ||
                 s.PotionReadyAt.TryGetValue(70,out long ready) && ready>now)
             {
@@ -184,6 +183,13 @@ public sealed partial class GameServer
                 return true;
             }
             s.PotionReadyAt[70]=now+3000;
+            GoodsReplay(s,row.Id,44,body,true);
+            if (s.Phase=="Dungeon")
+            {
+                s.OwlCargo=(row.Id,s.DungeonId,s.DungeonEnteredAt,s.MapId,s.Room,source);
+                // 先同步当前个人金库和容量，再让客户端按原 C44 启动召唤。
+                await SendAsync(stream,s,0,13,Packets.PersonalCargo13(row),"owl-personal-cargo13");
+            }
             await SendGrowthUseAckAsync(stream,s,slot,source,body);
             return true;
         }

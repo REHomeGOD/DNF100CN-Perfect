@@ -162,6 +162,7 @@ public sealed class GameSession
     internal int AssaultPotionClears;
     internal long JoannPotion;
     internal int JoannPotionClears;
+    internal (int Owner,uint Dungeon,DateTimeOffset Entered,uint Map,int Room,long Item)? OwlCargo;
     internal long JoannReadyAt;
     internal long AssaultPotionReadyAt;
     internal long PortableAmplifyReadyAt;

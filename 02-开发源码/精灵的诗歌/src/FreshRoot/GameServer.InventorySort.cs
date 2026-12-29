@@ -36,14 +36,31 @@ public sealed partial class CharStore {
   // Recover earlier grants that were put in locked expansion space only
   // when real free space exists. Never evict an accessible row.
   int end=category==9?last:first+55;
-  var selected=inv.Where(i=>movable.Contains(i.Slot)||
-      (i.Slot>last&&i.Slot<=end&&!LockedForCraft(root,i.Slot)))
+  // 装备整理时把旧发放错栏的真徽章移到空徽章格。与装备排序共用一次映射和提交，
+  // 不挤占已有物品、不合并期限，不搬锁定物品或带打造数据的异常条目。
+  var emblems=new Dictionary<int,int>();
+  if(category==1)
+  {
+   var used=inv.Select(i=>i.Slot).ToHashSet();
+   int dest=289;
+   foreach(var i in inv.Where(i=>i.Slot is >=9 and <=64 && i.Count>0 &&
+       MedalDaphne.Data.Value.Emblems.ContainsKey(i.ItemId)).OrderBy(i=>i.Slot))
+   {
+    if(LockedForCraft(root,i.Slot)||root["equipment_craft"]?[i.Slot.ToString()]!=null)continue;
+    while(dest<=344&&(used.Contains(dest)||LockedForCraft(root,dest)))dest++;
+    if(dest>344)break;
+    emblems.Add(i.Slot,dest++);
+   }
+  }
+  var selected=inv.Where(i=>!emblems.ContainsKey(i.Slot) && (movable.Contains(i.Slot)||
+      (i.Slot>last&&i.Slot<=end&&!LockedForCraft(root,i.Slot))))
    .OrderBy(i=>i.Slot).Take(positions.Length)
    .OrderBy(i=>category==1?WornSlotForEquipment(i.ItemId):0)
    .ThenByDescending(i=>category==1?EquipmentMetadata.Level(i.ItemId):0)
    .ThenByDescending(i=>category==1?EquipmentMetadata.Rarity(i.ItemId):0)
    .ThenBy(i=>i.ItemId).ThenBy(i=>i.Slot).ToArray();
   var mapping=selected.Select((item,index)=>(item.Slot,To:positions[index])).ToDictionary(x=>x.Slot,x=>x.To);
+  foreach(var move in emblems)mapping.Add(move.Key,move.Value);
   if(mapping.All(pair=>pair.Key==pair.Value))return expected;
   if(!MoveSortedAttributes(expected,root,mapping))return null;
   var next=inv.Select(i=>mapping.TryGetValue(i.Slot,out int slot)?(Slot:slot,i.ItemId,i.Count):i).ToList();
@@ -93,7 +110,12 @@ public sealed partial class GameServer {
    if(body.Length<10||body.Length>22||BitConverter.ToUInt32(body,0)!=body.Length-4)throw new InvalidDataException();
    int at=4;list=SortField(body,ref at,16);uint category=SortField(body,ref at,24),order=SortField(body,ref at,32);
    if(at!=body.Length)throw new InvalidDataException();
-   if(CurrentPlayer(s)&&s.Phase=="Town")row=list==0?_store.SortInventory(s.Selected,category,order):list==2?_store.SortPersonalCargo(s.Selected,order):list==46?_store.SortTalismanInventory(s.Selected,order):null;
+   if (CurrentPlayer(s))
+   {
+    if (list==2 && PersonalCargoAvailable(s)) row=_store.SortPersonalCargo(s.Selected,order);
+    else if (s.Phase=="Town")
+     row=list==0?_store.SortInventory(s.Selected,category,order):list==46?_store.SortTalismanInventory(s.Selected,order):null;
+   }
   }catch(InvalidDataException){}
   if(row==null){await SendAsync(stream,s,1,20,SortAck(false,list),"sort20-rejected");return;}
   ApplyTicketRow(s,row);

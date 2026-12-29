@@ -26,7 +26,7 @@ public sealed partial class GameServer
         // starts at the same NPC but must be completed with 400001413 in HQ.
         return quest switch
         {
-            8895 => s.Town == 38 && s.Area == 1,
+            8895 => InnEventNpc(s.Town,s.Area,400001412),
             8896 => s.Town == GrowthCommand.Town && s.Area == 0
                 && CharStore.GetCompletedQuests(s.Selected).Contains(8895u),
             _ => false

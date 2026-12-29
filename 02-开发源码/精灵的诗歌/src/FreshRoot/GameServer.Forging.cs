@@ -12,10 +12,11 @@ namespace FreshRoot;
 public sealed partial class CharStore
 {
     internal CraftOutcome? ForgeWeapon(CharRow row,byte list,int slot,uint weapon,
-        int source,long material,bool portable)
+        int source,long material,bool portable,bool fixedTicket=false)
     {
+        var ticket=fixedTicket ? WeaponCraftCN.ForgeTicket(material) : null;
         if (list is not (0 or 3) || source<3 ||
-            (portable ? !WeaponCraftCN.Furnace(material) : material!=WeaponCraftCN.Energy))
+            (fixedTicket ? portable || ticket==null : portable ? !WeaponCraftCN.Furnace(material) : material!=WeaponCraftCN.Energy))
             return null;
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
         var started=DateTimeOffset.UtcNow;
@@ -35,11 +36,14 @@ public sealed partial class CharStore
 
         var old=GetCraftState(row).GetValueOrDefault(key) ?? new CraftState(weapon);
         if (old.Item!=weapon || old.GrowthUntil!=0 || old.Type is <0 or >4) return null;
-        int cost=WeaponCraftCN.Cost(row,weapon,old.Forge,portable);
+        if (ticket!=null && !ticket.Allows(weapon,old.Forge)) return null;
+        if (ticket!=null && RestoredNativeStacks.Craft(material) is {} rule &&
+            (EquipmentMetadata.Level(weapon)<rule.Low || EquipmentMetadata.Level(weapon)>rule.High)) return null;
+        int cost=WeaponCraftCN.Cost(row,weapon,old.Forge,portable || ticket!=null);
         if (cost<=0 || !ConsumeCraft(bag,source,material,cost)) return null;
         // No upgrade loss on a failed forge. The energy or furnace is still spent.
-        bool ok=RandomNumberGenerator.GetInt32(10000)<WeaponCraftCN.Success[old.Forge];
-        var next=ok ? old with {Forge=(byte)(old.Forge+1)} : old;
+        bool ok=RandomNumberGenerator.GetInt32(10000)<(ticket==null ? WeaponCraftCN.Success[old.Forge] : ticket.Chance*100);
+        var next=ok ? old with {Forge=ticket?.Stage ?? (byte)(old.Forge+1)} : old;
         var saved=SaveUpgrade(row,root,bag,started,key,next);
         return saved==null ? null : new(saved,source,bag.FirstOrDefault(i=>i.Slot==source).Count,
             slot,next,old.Forge,ok ? (byte)0 : (byte)1);
@@ -48,6 +52,11 @@ public sealed partial class CharStore
 
 public sealed partial class GameServer
 {
+    private bool ForgeTicketReady(GameSession s,long item,int slot) =>
+        s.Selected is {Level:>=1} row && WeaponCraftCN.ForgeTicket(item)!=null &&
+        CanConfirmCraftSupply(s,item) && CurrentPlayer(s) && s.Phase=="Town" && SupplyAvailable(s,item) &&
+        CharStore.AllowedBagPosition(row,item,slot) && !CharStore.LockedInBag(row,slot);
+
     private bool PortableForgeReady(GameSession s,long item,int slot) =>
         WeaponCraftCN.Furnace(item) && CurrentPlayer(s) && s.Selected is {} row &&
         s.Phase=="Town" && s.SpecialRunKind==0 && s.SpecialRunPartyId==0 &&
@@ -66,7 +75,7 @@ public sealed partial class GameServer
         // display name, mode. The name is not used to identify the equipment.
         if (!CurrentPlayer(s) || s.Selected is not {} row || s.Phase!="Town" ||
             body.Length<14 || body.Length>142 || BitConverter.ToUInt32(body,9)!=body.Length-14 ||
-            body[^1]>1 || GoodsReplay(s,row.Id,430,body))
+            body[^1]>2 || GoodsReplay(s,row.Id,430,body))
         {
             await SendAsync(stream,s,1,430,Packets.Fail(20),"forge-request430");
             return;
@@ -76,15 +85,17 @@ public sealed partial class GameServer
         ushort slot=BitConverter.ToUInt16(body,1),source=BitConverter.ToUInt16(body,7);
         uint item=BitConverter.ToUInt32(body,3);
         long material=CharStore.GetInventory(row).FirstOrDefault(x=>x.Slot==source).ItemId;
-        bool portable=body[^1]==1;
-        if (!(portable ? PortableForgeReady(s,material,source) :
+        bool portable=body[^1]==1, fixedTicket=body[^1]==2;
+        if (!(fixedTicket ? ForgeTicketReady(s,material,source) : portable ? PortableForgeReady(s,material,source) :
                 material==WeaponCraftCN.Energy && AtJunForge(s,row)) ||
-            _store.ForgeWeapon(row,list,slot,item,source,material,portable) is not {} result)
+            _store.ForgeWeapon(row,list,slot,item,source,material,portable,fixedTicket) is not {} result)
         {
             await SendAsync(stream,s,1,430,Packets.Fail(20),"forge-unavailable430");
             return;
         }
         GoodsReplay(s,row.Id,430,body,true);
+        if(fixedTicket && RestoredNativeStacks.Craft(material) is {Delay:>0} rule)
+            s.PotionReadyAt[checked(-(int)material)]=Environment.TickCount64+rule.Delay;
         ApplyTicketRow(s,result.Row);
         var ack=new List<byte>{1};
         Wire.PutU16(ack,source);

@@ -25,6 +25,7 @@ public static partial class GiftCatalog
             FestivalTradeGoods.AddJoustBoxes(result);
             SummerFruit.AddBoxes(result);
             GoldenDust.Add(result);
+            RestoredNativeStacks.AddGifts(result);
             result.TryAdd(10014910,LegacyDrawingBox);
             // 圣域降临 Lv105史诗武器自选礼盒: the frozen extraction has
             // both nested weapon boxes (490026350/351) but not this outer
@@ -37,6 +38,7 @@ public static partial class GiftCatalog
                 "[/booster select category]\n");
         }
         if(name=="equipment-kinds")FixedPackageAvatars.RestoreKinds(result);
+        if(name=="equipment-kinds")RestoredEquipmentCN.AddKinds(result);
         foreach(var entry in name=="equipment-kinds" ? ModCatalog.Data.Kinds : ModCatalog.Data.Gifts)
             result.TryAdd(entry.Key,entry.Value);
         if(name=="gift-resources")ModCareers.AddTalismanGifts(result);
@@ -114,6 +116,10 @@ public static partial class GiftCatalog
         (id is >0 and <=uint.MaxValue && PetArtifacts.Items.ContainsKey((uint)id) || Kinds.Value.TryGetValue(id, out var kind) && kind.Contains("artifact"));
     private static string Kind(long id,string declared)
     {
+        // 同版自选礼盒存在 [equipment]、[etc] 和 [stackable] 三种徽章写法。
+        // 以可镶嵌的徽章编号为准，礼盒本身、同名装扮和真正的装备保留原分类。
+        if(declared is "equipment" or "stackable" or "etc" && MedalDaphne.Data.Value.Emblems.ContainsKey(id))
+            return "emblem";
         if(AvatarSlot(id)>=0)return "avatar";
         if(IsCreatureConsumable(id))return "creature_food";
         if(IsCreature(id))return "creature";
@@ -218,6 +224,7 @@ public static partial class GiftCatalog
         ushort slot=BitConverter.ToUInt16(body,0);
         var inventory=CharStore.GetInventory(row).ToList();
         var source=inventory.SingleOrDefault(i=>i.Slot==slot);
+        if(RestoredNativeStacks.Holds(source.ItemId))throw new InvalidDataException("该礼盒的完整奖池或赠品期限无法核实，原礼盒已保留。");
         if(source.ItemId<=0 || source.Count<1 || !Definitions.Value.TryGetValue(source.ItemId,out var text))
             throw new InvalidDataException("No gift definition for the item in this slot");
         // These two legacy boxes reference 54 IDs absent from both
@@ -253,7 +260,8 @@ public static partial class GiftCatalog
         string minimum=Section(text,"minimum level"),maximum=Section(text,"maximum level");
         if((int.TryParse(minimum,out var min)&&row.Level<min)||(int.TryParse(maximum,out var max)&&row.Level>max))
             throw new InvalidDataException("Character level does not meet this gift's requirement");
-        string type=Section(text,"stackable type");
+        // 该册前后有两段类别声明，实物是五选一卡片。
+        string type=source.ItemId==490018795 ? "`[booster selection]`" : Section(text,"stackable type");
         var rewards=new List<Reward>();
         if(opcode==510)
         {

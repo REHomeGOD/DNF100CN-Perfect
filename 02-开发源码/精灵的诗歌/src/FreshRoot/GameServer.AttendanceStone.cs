@@ -70,7 +70,7 @@ public sealed partial class GameServer
 {
     private string? StoneLocation(GameSession s,long stone)
     {
-        if (!CurrentPlayer(s) || s.Phase!="Town" || !DestinyCN.AtInn(s))
+        if (!CurrentPlayer(s) || s.Phase!="Town" || !SeriaItemRoom(s.Town,s.Area))
             return "请在赛丽亚房间使用。";
         if (!SupplyAvailable(s,stone) || _store.PostgresUp)
             return "请在周周惊喜乐开怀活动开启时使用。";

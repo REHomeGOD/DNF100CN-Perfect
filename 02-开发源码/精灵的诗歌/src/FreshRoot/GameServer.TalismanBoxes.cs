@@ -59,6 +59,13 @@ public sealed partial class GameServer {
  }
  private static byte[] TalismanInventory(CharRow row){var worn=CharStore.GetWornTalismans(row);var items=CharStore.GetTalismanItems(row).Where(i=>CharStore.VisibleStone(i,worn)).ToList();var data=new List<byte>{46};Wire.PutU16(data,(ushort)items.Count);foreach(var item in items.OrderBy(i=>i.Slot))data.AddRange(TalismanRow(item));return data.ToArray();}
  private async Task HandleGuideTalismanBoxAsync(Stream stream,GameSession s,byte[] body){
+  // 本版 C27 还有只写来源格的确认。只为有独立配方的笔记本接受短包。
+  if(body.Length==2 && CurrentPlayer(s)){
+   ushort slot=BitConverter.ToUInt16(body,0);
+   if(CharStore.GetInventory(s.Selected).Any(i=>i.Slot==slot && i.ItemId==490711013)){
+    await OpenDanjinItemAsync(stream,s,slot,490711013,null);return;
+   }
+  }
   if(!CurrentPlayer(s)||s.Phase!="Town"||body.Length!=4||BitConverter.ToUInt16(body,0)>1){await SendAsync(stream,s,1,27,Packets.Fail(1),"talisman-box-rejected27");return;}
   ushort sourceSlot=BitConverter.ToUInt16(body,2);
   long source=CharStore.GetInventory(s.Selected).FirstOrDefault(i=>i.Slot==sourceSlot).ItemId;

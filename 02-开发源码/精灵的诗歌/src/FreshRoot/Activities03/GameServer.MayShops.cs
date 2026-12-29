@@ -75,7 +75,7 @@ public sealed partial class GameServer
                     reason=$"需要角色达到 {offer.MinimumLevel} 级";
                     return null;
                 }
-                if (row!=before || s.Town!=38 || s.Area!=1 ||
+                if (row!=before || !InnEventNpc(s.Town,s.Area,npc) ||
                     !TryMayPeriod(id,DateTimeOffset.UtcNow,out _,out _)) return null;
                 int period=offer.Limit switch
                 {

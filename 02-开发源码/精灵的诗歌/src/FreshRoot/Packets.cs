@@ -11173,6 +11173,14 @@ public static partial class Packets
 		return list.ToArray();
 	}
 
+    // 计数包按目标各占 9 位，EpicQuests.HuntRemaining 已依序打包。
+    internal static uint QuestCounter(CharRow row, uint quest)
+    {
+        // 主任务可连同碎片一起交付。此处只报告可提交，实际扣料仍在 C34 同一事务。
+        if (quest==3458 && CharStore.AlbertHandInReady(row)) return 0;
+        return CharStore.QuestRemaining(row,quest);
+    }
+
 	public static byte[] ActiveQuestList(IReadOnlyList<uint> questIds, CharRow? row = null)
 	{
 		uint[] array = questIds.OrderBy((uint q) => q).ToArray();
@@ -11182,7 +11190,7 @@ public static partial class Packets
 		foreach (uint num2 in array2)
 		{
 			Wire.PutU16(list, (ushort)num2);
-			Wire.PutU32(list, row == null ? 1u : CharStore.QuestRemaining(row, num2));
+			Wire.PutU32(list, row == null ? 1u : QuestCounter(row, num2));
 		}
 		return list.ToArray();
 	}
@@ -11466,6 +11474,25 @@ public static partial class Packets
 	}
 
  private static byte[] CraftSocketRow(byte[] row,CharStore.CraftState? craft){if(craft?.Emblems==null)return row;var b=new List<byte>(row);b[35]=(byte)craft.Emblems.Length;b.InsertRange(36,craft.Emblems.SelectMany(BitConverter.GetBytes));return b.ToArray();}
+	// 仅供 N2 装扮附色、镶嵌前定位。装备的气息、徽章和封印依次移动后续字段。
+	internal static int Mode1BaseRowLength(ReadOnlySpan<byte> row)
+	{
+		if (row.Length < 115) return 0;
+		int size;
+		if (row[0] <= 11) size = 123;
+		else if (row[0] is 26 or 33) size = 119;
+		else
+		{
+			int extra = row[30] * 8;
+			if (35 + extra >= row.Length) return 0;
+			extra += row[35 + extra] * 4;
+			if (38 + extra >= row.Length) return 0;
+			int seals = row[38 + extra];
+			size = 115 + extra + (seals > 0 ? seals * 3 + 2 : 0);
+		}
+		return size <= row.Length ? size : 0;
+	}
+
 	public static int Mode1RowLength(int equipSlot)
 	{
 		return Mode1RowLength(equipSlot, null);

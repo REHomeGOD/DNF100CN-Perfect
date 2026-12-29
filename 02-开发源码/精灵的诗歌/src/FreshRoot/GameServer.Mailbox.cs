@@ -80,6 +80,8 @@ public sealed partial class GameServer
         return true;
     }
 
+    // N97 的可领取行数为一个字节。单领和全部接收都按同一页的行号提交 C95。
+    private const int MailPageRows=byte.MaxValue;
     private sealed record InboxView(byte[] Data,int Letters,int Outside,int Waiting,int Unread,int Repaired,bool Saved);
     private InboxView SnapshotInbox(AuctionState st,CharRow row,long now,int repaired,bool changed,bool alreadySaved=false)
     {
@@ -91,7 +93,7 @@ public sealed partial class GameServer
         foreach (var m in all)
         {
             int need=MailHasValue(m) ? Math.Max(1,m.Items.Count(a=>!a.Claimed)) : 0;
-            if (visible.Count>=50 || (rows>0 && rows+need>255)) break;
+            if (visible.Count>=50 || (rows>0 && rows+need>MailPageRows)) break;
             visible.Add(m);
             rows+=need;
         }

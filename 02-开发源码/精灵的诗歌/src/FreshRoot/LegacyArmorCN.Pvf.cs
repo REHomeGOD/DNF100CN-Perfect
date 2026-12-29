@@ -109,6 +109,7 @@ public static partial class GiftCatalog
     private static bool LegacyChildAvailable(long id,long now)
     {
         if(!Definitions.Value.TryGetValue(id,out string? child))return false;
+        if(RestoredNativeStacks.Calendar(id))return true;
         string date=Section(child,"expiration date").Trim('`');
         return DateTime.TryParseExact(date,"yyyy-MM-dd HH:mm:ss",CultureInfo.InvariantCulture,
             DateTimeStyles.None,out var cutoff) && now<new DateTimeOffset(cutoff,TimeSpan.FromHours(8)).ToUnixTimeSeconds();

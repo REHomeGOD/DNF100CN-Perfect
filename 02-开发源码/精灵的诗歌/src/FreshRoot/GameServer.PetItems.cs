@@ -11,6 +11,38 @@ namespace FreshRoot;
 
 public sealed partial class GameServer
 {
+    // 04481BE9 走宠物确认分支。先写栏号，再写格号，未携带物品号。
+    // 成功回调 03013FC0 只解锁宠物栏并处理结果，原格的变化另发通知。
+    private async Task HatchPetAsync(Stream stream,GameSession s,byte[] body)
+    {
+        if (body is not [7,_,_] || s.Phase!="Town" || s.Selected is not {} before ||
+            !CurrentPlayer(s) || GoodsReplay(s,before.Id,102,body))
+        {
+            await SendAsync(stream,s,1,102,Packets.Fail(20),"pet-hatch-invalid102");
+            return;
+        }
+
+        ushort slot=BitConverter.ToUInt16(body,1);
+        if (slot>=160 || PetInventory.Read(before).FirstOrDefault(p=>p.Slot==slot) is not {} egg ||
+            _store.HatchPet(before,slot,egg.Item) is not {} saved)
+        {
+            await SendAsync(stream,s,1,102,Packets.Fail(20),"pet-hatch-rejected102");
+            return;
+        }
+        GoodsReplay(s,before.Id,102,body,true);
+        ApplyTicketRow(s,saved);
+        await SendAsync(stream,s,1,102,Packets.Ack(),"pet-hatch102");
+        await SendHatchedPetAsync(stream,s,saved,slot);
+    }
+
+    private async Task SendHatchedPetAsync(Stream stream,GameSession s,CharRow saved,ushort slot)
+    {
+        // 只刷新本只，避免重置出战宠物的饲料计时。
+        var pet=PetInventory.Read(saved).Single(p=>p.Slot==slot);
+        await SendAsync(stream,s,0,105,PetInventory.Details([pet]),"hatched-pet105");
+        await SendAsync(stream,s,0,14,[7,1,0,..PetInventory.Core(pet)],"hatched-pet14");
+    }
+
     private async Task RenamePetAsync(Stream stream, GameSession s, byte[] body)
     {
         var before = s.Selected;
@@ -82,12 +114,9 @@ public sealed partial class GameServer
         Wire.PutU32(ack,item);
         await SendAsync(stream,s,1,44,ack.ToArray(),"pet-item44");
         if(saved==before) return;
-        if(list==7 && PetProgress.Definition(item) is {Egg:true,Output:var output})
+        if(list==7 && PetProgress.Definition(item) is {Egg:true})
         {
-            var pets=PetInventory.Read(saved);
-            var pet=pets.Single(p=>p.Slot==slot && p.Item==output);
-            await SendAsync(stream,s,0,105,PetInventory.Details(pets),"hatched-pet105");
-            await SendAsync(stream,s,0,14,[7,1,0,..PetInventory.Core(pet)],"hatched-pet14");
+            await SendHatchedPetAsync(stream,s,saved,slot);
             await ActivityFeedbackAsync(stream,s,"宠物蛋已孵化，请在宠物栏原位置查看。");
             return;
         }
