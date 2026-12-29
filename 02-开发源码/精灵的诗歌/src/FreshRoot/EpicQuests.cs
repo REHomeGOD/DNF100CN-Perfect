@@ -148,7 +148,7 @@ public static partial class EpicQuests
             counts[0] = def.Targets[0].Count;
         try
         {
-            var arr = JsonNode.Parse(row.StateJson)?["epic_hunt_counts"]?[quest.ToString()] as JsonArray;
+            var arr = CharStore.StateNode(row,"epic_hunt_counts")?[quest.ToString()] as JsonArray;
             if (arr != null)
             {
                 for (int i = 0; i < counts.Length && i < arr.Count; i++)

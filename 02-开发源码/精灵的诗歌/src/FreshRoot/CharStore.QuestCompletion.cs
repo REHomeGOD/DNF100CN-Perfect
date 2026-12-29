@@ -40,7 +40,7 @@ public sealed partial class CharStore
                 // GM 調整、真人決鬥）與單人對練旗標任一達標即完成；
                 // 只認單人旗標會讓已是至尊1的角色永遠卡在未完成。
                 int need=id==4742 ? 1 : 2;
-                int solo=JsonNode.Parse(row.StateJson)?["solo_duel_grade"]?.GetValue<int>() ?? 0;
+                int solo=CharStore.StateNode(row,"solo_duel_grade")?.GetValue<int>() ?? 0;
                 return solo >= need || GetDuel(row).Grade >= need ? 0u : 1u;
             }
             // 4745 原文「将30点决斗胜点交给鹰吉」: 收集物道具2的客戶端

@@ -27,7 +27,7 @@ internal static class SiroccoTrials
         int total = Needed(quest);
         if (row == null) return (uint)total;
         if (CharStore.GetCompletedQuests(row).Contains(quest)) return 0;
-        int have = JsonNode.Parse(row.StateJson)?["quest_clear_counts"]?[quest.ToString()]?.GetValue<int>() ?? 0;
+        int have = CharStore.StateNode(row,"quest_clear_counts")?[quest.ToString()]?.GetValue<int>() ?? 0;
         return (uint)(total - Math.Clamp(have, 0, total));
     }
 

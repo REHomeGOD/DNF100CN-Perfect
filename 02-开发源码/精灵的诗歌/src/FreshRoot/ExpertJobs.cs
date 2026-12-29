@@ -72,13 +72,13 @@ internal static partial class ExpertJobs
     internal static byte Current(CharRow row)
     {
         if (!row.StateJson.Contains("\"expert_job\"", StringComparison.Ordinal)) return 0;
-        int id = JsonNode.Parse(row.StateJson)?["expert_job"]?["id"]?.GetValue<int>() ?? 0;
+        int id = CharStore.StateNode(row,"expert_job")?["id"]?.GetValue<int>() ?? 0;
         return id is >= 1 and <= 4 ? (byte)id : (byte)0;
     }
 
     internal static JsonObject? State(CharRow? row) =>
         row != null && row.StateJson.Contains("\"expert_job\"", StringComparison.Ordinal)
-            ? JsonNode.Parse(row.StateJson)?["expert_job"] as JsonObject : null;
+            ? CharStore.StateNode(row,"expert_job") as JsonObject : null;
 
     internal static bool CanExtract(CharRow row, long item) =>
         Tools.TryGetValue(item, out var tool) && row.Level >= tool.MinLevel &&
@@ -158,7 +158,7 @@ internal static partial class ExpertJobs
         if (Cost(quest) is {} cost)
             return QuestCollectionDrops.Held(row, cost[0]) >= cost[1] ? 0u : 1u;
         if (IsFinal(quest))
-            return JsonNode.Parse(row.StateJson)?["expert_job"]?["practice"]?.GetValue<uint>() == quest ? 0u : 1u;
+            return CharStore.StateNode(row,"expert_job")?["practice"]?.GetValue<uint>() == quest ? 0u : 1u;
         return NpcQuests.Handles(quest) ? NpcQuests.Remaining(row, quest) : 1u;
     }
 

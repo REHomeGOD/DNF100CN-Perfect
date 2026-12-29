@@ -71,7 +71,7 @@ public static partial class EpicQuests
 
     public static uint ClearRemaining(CharRow row, ClearDef def)
     {
-        int count = JsonNode.Parse(row.StateJson)?["quest_clear_counts"]?[def.Quest.ToString()]?.GetValue<int>() ?? 0;
+        int count = CharStore.StateNode(row,"quest_clear_counts")?[def.Quest.ToString()]?.GetValue<int>() ?? 0;
         return (uint)(def.Count - Math.Clamp(count, 0, def.Count));
     }
 

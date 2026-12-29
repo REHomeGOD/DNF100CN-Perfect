@@ -23,8 +23,7 @@ internal static partial class SkillSwitchCN
         if (!Has(row)) return Empty;
         try
         {
-            using var doc=JsonDocument.Parse(row.StateJson);
-            if (!doc.RootElement.TryGetProperty(Key,out var v)) return Empty;
+            if (!CharStore.StateRoot(row).TryGetProperty(Key,out var v)) return Empty;
             var data=v.Deserialize<Loadout>();
             if (data?.Parts==null || data.Parts.Length>25 ||
                 data.Parts.Any(p=>p==null || p.Item<=0 || p.Item>=uint.MaxValue) ||

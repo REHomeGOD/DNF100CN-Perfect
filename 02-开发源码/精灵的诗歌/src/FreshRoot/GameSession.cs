@@ -70,6 +70,12 @@ public sealed class GameSession
 	public string? Mac;
 
 	public bool IsLoopback;
+	// 客戶端目前持有的完成任務位圖（N342）與所屬角色。
+	internal byte[]? CompletedSent;
+	internal int CompletedSentTo;
+	// 接／交任務回覆送完的時刻，用來量客戶端多久後才有下一個動作。
+	internal long QuestReplyAt;
+	internal ushort QuestReplyOp;
     internal SoloLogin.Client? LoginClient;
     internal long? LoginListDue;
     internal bool LoginRejected;

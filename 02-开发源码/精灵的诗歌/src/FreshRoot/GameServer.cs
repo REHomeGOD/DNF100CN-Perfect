@@ -193,7 +193,7 @@ public sealed partial class GameServer
 		_handoff = handoff;
 		// 固定数据在本进程只准备一次。监听与就绪流程无需等待，也不读取账号或角色。
 		if (Interlocked.Exchange(ref _preparingEntries, 1) == 0)
-			_ = Task.Run(() => PrepareEntryData(log));
+			_ = Task.Run(() => { PrepareEntryData(log); WarmQuestPaths(log); });
 	}
 
 	private static int _preparingEntries;
@@ -217,6 +217,37 @@ public sealed partial class GameServer
 		catch (Exception e)
 		{
 			log.Write($"entry indexes not ready: {e.GetType().Name} {e.Message}");
+		}
+	}
+
+	// 開服後第一個接／交任務的人原本要等任務、獎勵、裝備目錄載入（約 0.9 秒）。
+	// 用不存在於存檔的臨時角色走一遍唯讀計算，不碰存檔也不發包。
+	private void WarmQuestPaths(FileLog log)
+	{
+		long start = Environment.TickCount64;
+		try
+		{
+			var row = new CharRow(0, "", 0, "", 100, 0, "{\"accepted_quests\":[3145],\"completed_quests\":[1]}");
+			for (int pass = 0; pass < 2; pass++)
+			{
+				var ids = QuestCatalog.AllIds;
+				_ = Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row, ids), row);
+				_ = QuestCatalog.Completed(row, QuestCatalog.AccelerationAreaUnlocks(row));
+				_ = Packets.QuestList(row.Level, QuestCatalog.Available(row, Activities));
+				foreach (uint id in ids)
+				{
+					_ = PastQuests.CanAcceptKnownQuest(row, id) && QuestCatalog.CanAccept(row, id, Activities);
+					_ = MainStoryDirections(id);
+					_ = QuestRewards.Resolve(row, id, ushort.MaxValue);
+				}
+			}
+			_ = EquipmentMetadata.Rarity(1);
+			System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(AradRoster).TypeHandle);
+			log.Write($"quest paths ready in {Environment.TickCount64-start} ms");
+		}
+		catch (Exception e)
+		{
+			log.Write($"quest paths not ready: {e.GetType().Name} {e.Message}");
 		}
 	}
 
@@ -335,10 +366,19 @@ public sealed partial class GameServer
     // CN100 03051779: a zero count in N561 clears the completed-quest lookup
     // (02CBEB30, +0x1b0). Refill it via N342 before the next UI update.
     private async Task SendQuestSnapshotAsync(Stream stream, GameSession s, CharRow row,
-        byte[] active, string activeTag, string completedTag)
+        byte[] active, string activeTag, string completedTag, bool changedOnly = false)
     {
-        await SendPacketsAsync(stream, s, 0, 561, active, activeTag, false,
-            QuestCatalog.Completed(row, AccelerationAreaUnlocks(s, row)), completedTag);
+        byte[] completed = QuestCatalog.Completed(row, AccelerationAreaUnlocks(s, row));
+        // 城鎮內接取／放棄通常不改變完成位圖。客戶端只在 N561 數量為 0 時
+        // 清掉完成表，其餘情況舊表仍有效，不必讓它再重建 30000 筆。
+        // 選角、進出副本、完成任務等入口照舊完整下發。
+        if (changedOnly && s.Phase == "Town" && active is not [0, 0, 0, 0] &&
+            s.CompletedSentTo == row.Id && s.CompletedSent is { } sent && sent.AsSpan().SequenceEqual(completed))
+        {
+            await SendPacketsAsync(stream, s, 0, 561, active, activeTag, false);
+            return;
+        }
+        await SendPacketsAsync(stream, s, 0, 561, active, activeTag, false, completed, completedTag);
         // 故事簿完成章節走 N703，不隨 N342 位圖；任務快照是選角/
         // 進城/接取/完成/回城的共同入口，在此同步下發（含空清單，
         // 切換角色時清掉上一角色的簿內視圖）。
@@ -414,6 +454,12 @@ public sealed partial class GameServer
                 await stream.WriteAsync(both);
             }
             else await stream.WriteAsync(array);
+            // 記住客戶端目前持有的完成位圖，供 SendQuestSnapshotAsync 比對。
+            if (completed != null || compressed && cls == 0 && op == 342)
+            {
+                s.CompletedSent = completed ?? body;
+                s.CompletedSentTo = s.Selected?.Id ?? 0;
+            }
 		}
 		finally
 		{
@@ -2678,7 +2724,7 @@ public sealed partial class GameServer
         // 在对应回执之后用已提交的绝对值收尾，包括已耗尽的最后一个材料。
         FestivalMaterials? walletBefore = op is 21 or 33 or 39 or 44 or 46 or 95 or 160 or 510 or 680 or 681 or 1760 && CurrentPlayer(s)
             ? _store.AdventureMaterials(s.Account).Festival : null;
-        if (op is 4 or 7) { s.SeriaEntryTown=0; s.SeriaDoorSentUntil=0; }
+        if (op is 4 or 7) { s.SeriaEntryTown=0; s.SeriaDoorSentUntil=0; s.CompletedSent=null; }
         if (op == 7) s.SeriaWarpTown=0;
         await DispatchCoreAsync(stream,s,remote,op,body,rubyFrom72);
 #if CN100_SHORTCUTS
@@ -4314,7 +4360,7 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 0, 345, new byte[20], "quest-zero345");
 			_log.Write($"DIAG accept-quest561 id={s.Selected?.Id} quest={noti} active=[{string.Join(",", s.AcceptedQuests)}]");
 			await SendQuestSnapshotAsync(stream, s, s.Selected, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected),
-			    "quest-active561", "quest-snapshot342");
+			    "quest-active561", "quest-snapshot342", changedOnly: true);
 			await SendAsync(stream, s, 0, 21, Packets.QuestList(s.Selected?.Level ?? 1, s.Selected==null?Array.Empty<uint>():QuestCatalog.Available(s.Selected, Activities)), "quest-list21");
             // 8734 的指引提到本版沒有的聊天指令；9758/9759 會直接傳送。
             if (!alreadyAccepted31 && s.Phase=="Town" && noti is not (8734 or 9758 or 9759) &&
@@ -4365,7 +4411,7 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 1, 32, Packets.GiveupQuestAck((uint)num37), "ack-giveup32");
 			await SendAsync(stream, s, 0, 345, new byte[20], "giveup-quest-zero345");
 			await SendQuestSnapshotAsync(stream, s, s.Selected, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected),
-			    "giveup-quest-active561", "giveup-quest-snapshot342");
+			    "giveup-quest-active561", "giveup-quest-snapshot342", changedOnly: true);
 			await SendAsync(stream, s, 0, 21, Packets.QuestList(s.Selected.Level, QuestCatalog.Available(s.Selected, Activities)), "giveup-quest-list21");
 			break;
 		}

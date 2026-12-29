@@ -52,7 +52,7 @@ internal static partial class EpicProductionCN
         CharStore.GetAcceptedQuests(row).Contains(q) && !CharStore.GetCompletedQuests(row).Contains(q)
         && QuestCatalog.RequirementsMet(row,q);
     internal static uint Remaining(CharRow row,uint q) =>
-        Pending(row,q) && JsonNode.Parse(row.StateJson)?["quest_clear_counts"]?[q.ToString()]?.GetValue<int>()==1 ? 0u : 1u;
+        Pending(row,q) && CharStore.StateNode(row,"quest_clear_counts")?[q.ToString()]?.GetValue<int>()==1 ? 0u : 1u;
 
     internal static Input[]? Decode(ushort op,byte[] b)
     {

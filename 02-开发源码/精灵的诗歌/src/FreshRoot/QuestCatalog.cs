@@ -30,6 +30,7 @@ public static partial class QuestCatalog
         return main.Concat(blade).Concat(neo).ToArray();
     });
     internal static void PrepareIndex() => _ = ById.Value;
+    internal static uint[] AllIds => ById.Value.Keys.ToArray();
 
     private static readonly Lazy<Dictionary<uint, Quest>> ById = new(() => Quests.Value.ToDictionary(q => q.Id));
     private static readonly Lazy<Dictionary<long, Quest>> Books = new(() => Quests.Value

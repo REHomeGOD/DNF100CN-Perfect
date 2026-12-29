@@ -190,7 +190,7 @@ internal static partial class TitleBook
         if (!Rules.TryGetValue(id, out var goal) || row.Level < goal.MinLevel) return 1;
         if (id==6582) return MissingWornClones(row);
         if (goal.Count > 0)
-            return (uint)Math.Max(0, goal.Count - Recorded(JsonNode.Parse(row.StateJson)!.AsObject(), id));
+            return (uint)Math.Max(0, goal.Count - Recorded(new JsonObject { ["title_actions"] = CharStore.StateNode(row, "title_actions") }, id));
         if (goal.Awakening > 0)
         {
             int stage = CharStore.GetGrowType(row) >> 4;

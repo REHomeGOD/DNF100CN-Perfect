@@ -67,7 +67,7 @@ internal static partial class PetProgress
             Definition(pet.Item) is not {Egg:false, Quest:true} form ||
             form.Kind != step.Kind || pet.Level < step.Level) return false;
         // A second pet with the same template cannot inherit this pet's clears.
-        uint serial = JsonNode.Parse(row.StateJson)?["pet_quest_serial"]?[id.ToString()]?.GetValue<uint>() ?? 0;
+        uint serial = CharStore.StateNode(row,"pet_quest_serial")?[id.ToString()]?.GetValue<uint>() ?? 0;
         return serial == 0 || serial == pet.Serial;
     }
 

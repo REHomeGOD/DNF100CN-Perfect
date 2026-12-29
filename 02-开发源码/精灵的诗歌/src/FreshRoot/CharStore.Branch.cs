@@ -9,8 +9,8 @@ public sealed partial class CharStore
 {
     public static byte GetGrowType(CharRow row)
     {
-        using var doc=JsonDocument.Parse(row.StateJson);
-        byte stored = doc.RootElement.TryGetProperty("grow_type",out var value)?value.GetByte():(byte)0;
+        var root=StateRoot(row);
+        byte stored = root.TryGetProperty("grow_type",out var value)?value.GetByte():(byte)0;
         return NormalizeCareer(row.Job,stored);
     }
     // These two .chr files have only [growtype 1]. Quests 2680, 5135

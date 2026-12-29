@@ -20,8 +20,7 @@ public sealed partial class CharStore
     {
         var result = new HashSet<uint>();
         if (row == null || !row.StateJson.Contains("\"story_books\"", StringComparison.Ordinal)) return result;
-        using var data = JsonDocument.Parse(row.StateJson);
-        if (data.RootElement.TryGetProperty("story_books", out var list) && list.ValueKind == JsonValueKind.Array)
+        if (StateRoot(row).TryGetProperty("story_books", out var list) && list.ValueKind == JsonValueKind.Array)
             foreach (var e in list.EnumerateArray())
                 if (e.ValueKind == JsonValueKind.Number && e.TryGetUInt32(out uint id) && QuestCatalog.IsStoryQuest(id))
                     result.Add(id);

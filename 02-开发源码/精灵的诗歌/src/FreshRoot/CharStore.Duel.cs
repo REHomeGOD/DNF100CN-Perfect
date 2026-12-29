@@ -34,9 +34,9 @@ public sealed partial class CharStore
         if(row==null) return new(0,0,0,0);
         try
         {
-            using var doc=JsonDocument.Parse(row.StateJson);
+            var root=StateRoot(row);
             int Read(string key,int max) =>
-                doc.RootElement.TryGetProperty(key,out var v) &&
+                root.TryGetProperty(key,out var v) &&
                 v.ValueKind==JsonValueKind.Number && v.TryGetInt32(out int n)
                     ? Math.Clamp(n,0,max) : 0;
             return new(Read("duel_grade",34),Read("duel_win_point",999_999_999),

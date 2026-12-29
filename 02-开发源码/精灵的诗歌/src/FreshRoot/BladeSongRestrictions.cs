@@ -59,8 +59,7 @@ public static class BladeSongRestrictions
         if (row == null) return NotBlade;
         try
         {
-            using var doc = JsonDocument.Parse(row.StateJson);
-            if (!doc.RootElement.TryGetProperty("blade_song", out var b) || b.ValueKind != JsonValueKind.Object)
+            if (!CharStore.StateRoot(row).TryGetProperty("blade_song", out var b) || b.ValueKind != JsonValueKind.Object)
                 return NotBlade;
             bool converted = b.TryGetProperty("converted", out var c) && c.ValueKind == JsonValueKind.True;
             string reason = b.TryGetProperty("converted_reason", out var r) && r.ValueKind == JsonValueKind.String

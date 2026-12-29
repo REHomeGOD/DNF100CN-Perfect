@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 namespace FreshRoot;
 public static class AwakeningDialogue {
  public static bool Handles(uint quest)=>quest is >=6420 and <=6423;
- public static bool Ready(CharRow row,uint quest){try{return JsonNode.Parse(row.StateJson)?["npc_quest_ready"]?[quest.ToString()]?.GetValue<bool>()==true;}catch{return false;}}
+ public static bool Ready(CharRow row,uint quest){try{return CharStore.StateNode(row,"npc_quest_ready")?[quest.ToString()]?.GetValue<bool>()==true;}catch{return false;}}
  internal static int ScrollSlot(CharRow row){
   if(row==null)return -1;
   var inv=CharStore.GetInventory(row);

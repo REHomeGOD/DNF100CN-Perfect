@@ -22,6 +22,36 @@ public sealed partial class CharStore
 	{
 		internal readonly JsonElement RootElement = JsonElement.Parse(state);
 		internal volatile string? CheckedDay;
+		// 任務清單每次檢查都要用，1300 多筆的 JSON 走訪約 1ms。解析結果
+		// 跟著同一份不可變快照保存，getter 仍回傳新的 List，呼叫端可自由修改。
+		internal volatile uint[]? CompletedQuests;
+		internal volatile uint[]? AcceptedQuests;
+	}
+
+	// 唯讀共用同一份已解析的角色快照，不要為了讀一個欄位重新解析整份。
+	internal static JsonElement StateRoot(CharRow row) => ReadState(row.StateJson).RootElement;
+
+	// 等同 JsonNode.Parse(row.StateJson)?[key]，但只建立該欄位的節點。
+	// 每次回傳獨立節點，呼叫端修改不會影響共用快照。
+	internal static JsonNode? StateNode(CharRow row, string key)
+	{
+		if (!StateRoot(row).TryGetProperty(key, out var value)) return null;
+		return value.ValueKind switch
+		{
+			JsonValueKind.Null => null,
+			JsonValueKind.Object => JsonObject.Create(value),
+			JsonValueKind.Array => JsonArray.Create(value),
+			_ => JsonValue.Create(value)
+		};
+	}
+
+	private static uint[]? QuestIds(JsonElement root, string name)
+	{
+		if (!root.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.Array) return null;
+		var list = new List<uint>();
+		foreach (JsonElement item in value.EnumerateArray())
+			if (item.ValueKind == JsonValueKind.Number && item.TryGetUInt32(out uint id)) list.Add(id);
+		return list.ToArray();
 	}
 
 	private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<string, StateView> StateViews = new();
@@ -2479,19 +2509,8 @@ public sealed partial class CharStore
 	{
 		try
 		{
-			var jsonDocument = ReadState(row.StateJson);
-			if (jsonDocument.RootElement.TryGetProperty("completed_quests", out var value) && value.ValueKind == JsonValueKind.Array)
-			{
-				List<uint> list = new List<uint>();
-				foreach (JsonElement item in value.EnumerateArray())
-				{
-					if (item.ValueKind == JsonValueKind.Number && item.TryGetUInt32(out var value2))
-					{
-						list.Add(value2);
-					}
-				}
-				return list;
-			}
+			var view = ReadState(row.StateJson);
+			if ((view.CompletedQuests ??= QuestIds(view.RootElement, "completed_quests")) is { } ids) return new List<uint>(ids);
 		}
 		catch
 		{
@@ -2569,19 +2588,8 @@ public sealed partial class CharStore
 	{
 		try
 		{
-			var jsonDocument = ReadState(row.StateJson);
-			if (jsonDocument.RootElement.TryGetProperty("accepted_quests", out var value) && value.ValueKind == JsonValueKind.Array)
-			{
-				List<uint> list = new List<uint>();
-				foreach (JsonElement item in value.EnumerateArray())
-				{
-					if (item.ValueKind == JsonValueKind.Number && item.TryGetUInt32(out var value2))
-					{
-						list.Add(value2);
-					}
-				}
-				return list;
-			}
+			var view = ReadState(row.StateJson);
+			if ((view.AcceptedQuests ??= QuestIds(view.RootElement, "accepted_quests")) is { } ids) return new List<uint>(ids);
 		}
 		catch
 		{

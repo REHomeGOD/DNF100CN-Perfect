@@ -13,7 +13,7 @@ public sealed partial class CharStore
     internal const uint BoardAirshipQuest = 12122;
 
     internal static bool UsedAirshipItem(CharRow row) =>
-        JsonNode.Parse(row.StateJson)?["quest_airship_used"]?.GetValue<bool>() == true;
+        CharStore.StateNode(row,"quest_airship_used")?.GetValue<bool>() == true;
 
     internal CharRow BoardAirship(CharRow expected, ushort slot)
     {

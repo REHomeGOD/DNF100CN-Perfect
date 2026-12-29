@@ -110,7 +110,7 @@ public sealed partial class GameServer
 public sealed partial class CharStore
 {
     internal static int WeddingWins(CharRow row) =>
-        Math.Clamp(JsonNode.Parse(row.StateJson)?["quest_clear_counts"]?["20737"]?.GetValue<int>() ?? 0,0,5);
+        Math.Clamp(CharStore.StateNode(row,"quest_clear_counts")?["20737"]?.GetValue<int>() ?? 0,0,5);
 
     private static string PlanWeddingClear(CharRow row,string state,long entry)
     {

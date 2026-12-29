@@ -71,15 +71,15 @@ public sealed partial class CharStore
     // client slot. Only 4745 may spend it. Existing unlocked bag stacks
     // count towards the same cost, never towards a second payment.
     internal static int ReservedMedals(CharRow row) =>
-        Math.Clamp(JsonNode.Parse(row.StateJson)?["duel_4745"]?["2"]?.GetValue<int>() ?? 0,0,30);
+        Math.Clamp(CharStore.StateNode(row,"duel_4745")?["2"]?.GetValue<int>() ?? 0,0,30);
 
     internal static bool DrillWon(CharRow row,uint id) => row!=null &&
-        JsonNode.Parse(row.StateJson)?["solo_duel_drills"]?[id.ToString()]?.GetValue<bool>()==true;
+        CharStore.StateNode(row,"solo_duel_drills")?[id.ToString()]?.GetValue<bool>()==true;
 
     // 風雲兒系列第一段條件「道場打開技能欄點擊自動加點」。自動加點是
     // C483(action=1) 重置後緊跟 C29 批量加點，兩步都成功才登記。
     internal static bool AutoAllocated(CharRow row,uint id) => row!=null &&
-        JsonNode.Parse(row.StateJson)?["solo_duel_autoadd"]?[id.ToString()]?.GetValue<bool>()==true;
+        CharStore.StateNode(row,"solo_duel_autoadd")?[id.ToString()]?.GetValue<bool>()==true;
 
     internal CharRow StoreAutoAllocation(CharRow row,uint id)
     {
@@ -122,7 +122,7 @@ public sealed partial class CharStore
     }
 
     internal static int SeriesWins(CharRow row,uint quest) =>
-        Math.Clamp(JsonNode.Parse(row.StateJson)?["solo_duel_wins"]?[quest.ToString()]?.GetValue<int>() ?? 0,
+        Math.Clamp(CharStore.StateNode(row,"solo_duel_wins")?[quest.ToString()]?.GetValue<int>() ?? 0,
             0,SoulTournament.SeriesGoal(quest));
 
     internal CharRow StoreSeriesWin(CharRow row,SoulTournament run)
