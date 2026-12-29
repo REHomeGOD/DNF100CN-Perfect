@@ -25,6 +25,7 @@ public sealed partial class GameServer
         public int StagePoints,Earned,Chests;
         public int Chaos;
         public bool Rerolled;
+        public int DeathReports;
         public readonly byte[] Layout=new byte[4+DestinyBoard.Stages*2];
 
         public DestinyTrip(int owner,int school,DestinyBook book)
@@ -162,8 +163,11 @@ public sealed partial class GameServer
 
     private async Task DestinyRemovalAsync(Stream stream,GameSession s,byte[] body)
     {
-        if (body.Length<4 || ActiveDestiny(s)==null ||
-            BitConverter.ToUInt32(body) is not (400u or 401u)) return;
+        if (body.Length<4 || ActiveDestiny(s) is not {} run) return;
+        // 波次怪物由客戶端生成與結算。保留前幾百筆回報，才能分辨怪物是被打死還是自己消失。
+        if (run.DeathReports++<400)
+            _log.Write($"DIAG destiny-death char={s.Selected?.Id} stage={run.Stage} node={run.Node} n={run.DeathReports} bytes={Convert.ToHexString(body.AsSpan(0,Math.Min(body.Length,48)))}");
+        if (BitConverter.ToUInt32(body) is not (400u or 401u)) return;
         ushort actor=BitConverter.ToUInt16(body);
         await SendAsync(stream,s,0,38,Packets.GroundDeath(actor,0,[]),"destiny-anchor38");
     }

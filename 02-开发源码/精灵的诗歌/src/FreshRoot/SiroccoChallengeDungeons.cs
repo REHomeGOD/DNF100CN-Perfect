@@ -13,6 +13,8 @@ namespace FreshRoot;
 //     Level >= MinimumLevel), DungeonAdmissionService.cs:32-37.
 //   Live channel_info_s100.etc: group 110 type 73 [sirocochallenge],
 //     "希洛克征战模式", Lv.100~100, dungeons 100000531-539.
+//     The CN100 client uses type 73 for BLACK_PURGATORY instead, so conquest
+//     has no channel here: enter through town 40 area 8 on a normal channel.
 //   sirocochallenge.etc (PVF-extracted, authoritative):
 //     [limit daily enter count] 1, [limit weekly enter count] 2,
 //     [need fatigue] 30, [limit level] 100, [limit anti evil] 13284,

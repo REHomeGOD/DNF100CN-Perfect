@@ -94,7 +94,7 @@ public sealed partial class GameServer {
   if(valid&&body[1]==0){if(body.Length<19)valid=false;else{uint title=BitConverter.ToUInt32(body,2);if(title>63)valid=false;else tail=6+(int)title;}}
   valid=valid&&body.Length==tail+13;ushort mode=0;
   if(valid){uint dungeon=BitConverter.ToUInt32(body,tail+1);byte kind=body[tail+9];mode=BitConverter.ToUInt16(body,tail+10);
-   valid=body[tail] is >=1 and <=4&&body[tail+5]<=5&&body[tail+8]<=1&&body[tail+12]<=7&&(kind==0||kind==expected||(expected==11&&kind==8))
+   valid=body[tail] is >=1 and <=4&&body[tail+5]<=5&&body[tail+8]<=1&&body[tail+12]<=7&&(kind==0||kind==expected||expected is 7 or 11&&kind<=20) // 玩法由頻道決定，流放者與黑鴉不因客戶端的類型值拒絕
     &&(expected==6?dungeon is 0 or 100000007 or 100000213 or 100002669 or 400000389:expected==7?dungeon==0||ExileRun.IsExileDungeon(dungeon):expected==11?dungeon is 0 or 100000521 or 100000522 or 100000523 or 100000524 or 100000525 or 100000526 or 100000527 or 100002663:dungeon is 0 or >=5416 and <=5441 or >=100000225 and <=100000229 or >=100002670 and <=100002675)
     &&(expected==6?mode is 0 or 2 or 3 or 6:expected==7?mode is 0 or 2 or 6:expected==11?mode is 0 or 2 or 5 or 6:mode is 0 or 1 or 2 or 4 or 6);
   }
