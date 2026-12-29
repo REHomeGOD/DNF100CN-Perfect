@@ -197,6 +197,20 @@
 
 本倉庫以 100CN 典藏單機版 1.1 修復源碼為主（原樣結構）。
 
-編譯方式見 [编译说明.txt](编译说明.txt)：Windows x64、.NET 10 SDK、PowerShell 7.2+，雙擊 `一键编译.cmd` 或執行 `pwsh -NoProfile -File .\build.ps1`。
+## 一鍵部署
+
+| 系統 | 執行 | 預設位置 |
+|---|---|---|
+| Windows 10／Server 2016 以上（x64） | 雙擊 `一鍵部置windows環境.CMD` | `C:\DNF100Server` |
+| Linux（systemd） | `sudo bash 一鍵佈署linux.sh` | `/opt/dnf100` |
+
+腳本會先檢查環境，缺少的工具自動下載（Windows 用 winget），抓不到就列出缺什麼。接著詢問兩個 IP，再編譯、部署並啟動：
+
+1. **伺服器 IP**：玩家連線用。只在本機玩填 `127.0.0.1`，開放外網填對外 IP。
+2. **GM 工作台區網 IP**：`127.0.0.1` 或本機的區網 IP。只有本機和同網段能開，外部連線會封鎖。
+
+重新執行就是更新，角色存檔與設定保留。`state/mod-manifest.json`（MOD 清單）不在倉庫內，沒有它時智能隊友等 MOD 功能不會啟用。
+
+單獨編譯啟動器、入口或客戶端組件見 [编译说明.txt](编译说明.txt)。
 
 注意：`02-开发源码/精灵的诗歌/src/FreshRoot/config.json` 中的資料庫密碼已改為佔位符 `CHANGE_ME`，部署時請改回自己的設定。

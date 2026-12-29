@@ -5,6 +5,8 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -23,7 +25,8 @@ namespace GMWorkbench
     // stopping the game service, editing save files, and restarting
     // (RunWrite below) — and the response says so explicitly.
     // BCL only (HttpListener), no NuGet, builds offline. No login password:
-    // forced loopback bind, LAN access via nginx allow-list proxy.
+    // binds loopback by default, or one private LAN address; clients outside
+    // that subnet are always refused (see IsAllowedClient).
     public static class Program
     {
         private sealed class Config
@@ -153,9 +156,14 @@ namespace GMWorkbench
                 Console.Error.WriteLine("config error: " + ex.Message);
                 return 2;
             }
-            // Passwordless by design (LAN-only via nginx proxy): the
-            // listener must stay on loopback no matter what config says.
-            _cfg.Bind = "127.0.0.1";
+            // Passwordless by design: only loopback or a private LAN address
+            // of this machine is accepted, never a public or wildcard address.
+            try { ConfigureBind(_cfg); }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("config error: " + ex.Message);
+                return 2;
+            }
             if (string.IsNullOrEmpty(_cfg.GameRoot))
                 _cfg.GameRoot = Directory.Exists("/opt/dnf100-cloud/game-11")
                     ? "/opt/dnf100-cloud/game-11"
@@ -167,6 +175,8 @@ namespace GMWorkbench
             using (HttpListener listener = new HttpListener())
             {
                 listener.Prefixes.Add(prefix);
+                // 本機瀏覽器一律可用 127.0.0.1 開啟。
+                if (_lanAddress != null) listener.Prefixes.Add("http://127.0.0.1:" + _cfg.Port + "/");
                 try { listener.Start(); }
                 catch (Exception ex)
                 {
@@ -193,6 +203,50 @@ namespace GMWorkbench
             }
         }
 
+        private static IPAddress _lanAddress; // null = loopback only
+        private static int _lanPrefix;
+
+        private static void ConfigureBind(Config cfg)
+        {
+            if (!IPAddress.TryParse((cfg.Bind ?? "").Trim(), out IPAddress ip)
+                || ip.AddressFamily != AddressFamily.InterNetwork)
+                throw new InvalidDataException("Bind must be an IPv4 address: " + cfg.Bind);
+            cfg.Bind = ip.ToString();
+            if (IPAddress.IsLoopback(ip))
+            {
+                cfg.Bind = "127.0.0.1";
+                return;
+            }
+            byte[] b = ip.GetAddressBytes();
+            bool isPrivate = b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)
+                || (b[0] == 192 && b[1] == 168);
+            if (!isPrivate)
+                throw new InvalidDataException("Bind must be 127.0.0.1 or a private LAN address: " + cfg.Bind);
+            foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
+                foreach (UnicastIPAddressInformation own in nic.GetIPProperties().UnicastAddresses)
+                    if (own.Address.Equals(ip))
+                    {
+                        _lanAddress = ip;
+                        _lanPrefix = own.PrefixLength;
+                        return;
+                    }
+            throw new InvalidDataException("Bind address is not assigned to this machine: " + cfg.Bind);
+        }
+
+        // The panel has no password, so the peer address is checked on every
+        // request: this machine, plus the same subnet when a LAN address is bound.
+        private static bool IsAllowedClient(IPAddress peer)
+        {
+            if (peer == null) return false;
+            if (peer.IsIPv4MappedToIPv6) peer = peer.MapToIPv4();
+            if (IPAddress.IsLoopback(peer)) return true;
+            if (_lanAddress == null || peer.AddressFamily != AddressFamily.InterNetwork) return false;
+            byte[] a = _lanAddress.GetAddressBytes(), b = peer.GetAddressBytes();
+            for (int bit = 0; bit < _lanPrefix; bit++)
+                if (((a[bit / 8] ^ b[bit / 8]) & (0x80 >> (bit % 8))) != 0) return false;
+            return _lanPrefix > 0 || _lanAddress.Equals(peer);
+        }
+
         private static Config LoadConfig(string[] args)
         {
             Config cfg = new Config();
@@ -209,12 +263,15 @@ namespace GMWorkbench
                 {
                     JsonElement r = doc.RootElement;
                     if (r.TryGetProperty("Port", out JsonElement port)) cfg.Port = port.GetInt32();
+                    if (r.TryGetProperty("Bind", out JsonElement bind)) cfg.Bind = bind.GetString() ?? "";
                     if (r.TryGetProperty("GameRoot", out JsonElement root)) cfg.GameRoot = root.GetString() ?? "";
                 }
                 Console.WriteLine("config loaded from " + configPath);
             }
             string envPort = Environment.GetEnvironmentVariable("GM_WORKBENCH_PORT");
             if (!string.IsNullOrEmpty(envPort)) cfg.Port = int.Parse(envPort);
+            string envBind = Environment.GetEnvironmentVariable("GM_WORKBENCH_BIND");
+            if (!string.IsNullOrEmpty(envBind)) cfg.Bind = envBind;
             string envRoot = Environment.GetEnvironmentVariable("GM_WORKBENCH_GAME_ROOT");
             if (!string.IsNullOrEmpty(envRoot)) cfg.GameRoot = envRoot;
             for (int i = 0; i + 1 < args.Length; i++)
@@ -228,7 +285,17 @@ namespace GMWorkbench
 
         private static void Handle(HttpListenerContext ctx)
         {
-            try { Route(ctx); }
+            try
+            {
+                if (!IsAllowedClient(ctx.Request.RemoteEndPoint?.Address))
+                {
+                    ctx.Response.StatusCode = 403;
+                    ctx.Response.ContentLength64 = 0;
+                    ctx.Response.Close();
+                    return;
+                }
+                Route(ctx);
+            }
             catch (Exception ex)
             {
                 Console.Error.WriteLine("request error: " + ex);
