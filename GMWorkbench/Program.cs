@@ -431,6 +431,30 @@ namespace GMWorkbench
             }
         }
 
+        // 遊戲服把整份存檔放在記憶體，清檔必須停服改檔再啟動。
+        private static object WipeAll(string actor)
+        {
+            bool wasRunning = _store.GameRunning();
+            if (wasRunning && (GameServiceName().Length == 0 || OperatingSystem.IsWindows()))
+                throw new InvalidDataException("未清檔：請先停止遊戲伺服器，再按一次「一鍵清檔」。");
+            _store.RequireWipeable(); // 沒有資料就不必停服
+            object result = RunWrite(() => _store.WipeOp(actor));
+            if (!wasRunning) return result;
+            bool ready = false;
+            for (int i = 0; i < 60 && !ready; i++)
+            {
+                Thread.Sleep(1000);
+                ready = GmChannel.Enabled
+                    ? GmChannel.TryCall("status", default, out _, out _)
+                    : _store.GameRunning();
+            }
+            JsonNode node = JsonSerializer.SerializeToNode(result, JsonOpts);
+            node["message"] = (string)node["message"] + (ready
+                ? "伺服器已重新啟動，玩家需重新註冊帳號。"
+                : "伺服器尚未回應，請檢查服務狀態。");
+            return node;
+        }
+
         // ---- routing (old GmHttpHost paths) --------------------------------------
 
         private static void Route(HttpListenerContext ctx)
@@ -549,6 +573,15 @@ namespace GMWorkbench
                         _store.Audit(actor, "character-delete",
                             "char=" + GameStore.RequireCharId(body));
                         data = MarkHot(deleted);
+                    }
+                    else if (path == "/api/wipe")
+                    {
+                        // 面板沒有密碼：要求 JSON 類型，瀏覽器就不會放行其他網站代送的清檔請求。
+                        if (!(ctx.Request.ContentType ?? "").StartsWith("application/json",
+                                StringComparison.OrdinalIgnoreCase)
+                            || GameStore.PStr(body, "confirm") != "WIPE")
+                            throw new InvalidDataException("清檔需從工作台確認後執行。");
+                        data = WipeAll(actor);
                     }
                     else if (path == "/api/gm")
                     {

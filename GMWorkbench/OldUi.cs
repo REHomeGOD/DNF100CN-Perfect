@@ -102,7 +102,7 @@ input:disabled,select:disabled{background:#f1f5f9;color:#94a3b8}
 <div class="shell">
   <aside>
     <div class="focus">
-      <div class="row" style="margin-bottom:8px"><button id="btn-char-delete" class="err sm" type="button" disabled>刪除角色</button></div>
+      <div class="row" style="margin-bottom:8px"><button id="btn-char-delete" class="err sm" type="button" disabled>刪除角色</button><button id="btn-wipe" class="err sm" type="button">一鍵清檔</button></div>
       <div class="focus-head"><span>目前聚焦角色</span><span id="f-acc">未選擇</span></div>
       <div class="focus-name"><span id="f-dot" class="dot"></span><span id="f-name">請點擊下方角色</span></div>
       <div class="focus-meta" id="f-meta"></div>
@@ -498,6 +498,9 @@ function renderChars(){
     $('r-duel-grade').value = String(cur.duelGrade??0);
     $('r-duel-winpoint').value = cur.duelWinPoint??0;
     $('r-duel-wins').value = cur.duelWins??0;
+  }else{
+    $('f-name').textContent='請點擊下方角色'; $('f-acc').textContent='未選擇';
+    $('f-dot').className='dot'; $('f-meta').innerHTML='';
   }
 }
 window.selectChar = id => { selId = id; renderChars(); };
@@ -773,6 +776,27 @@ $('btn-char-delete').onclick = async () => {
     toast((r.data&&r.data.message)||('已刪除 '+cur.name));
   }catch(e){ toast(e.message,'err'); }
   finally{ btn.disabled=!chars.some(c=>c.characterId===selId); }
+};
+// 一鍵清檔：兩次確認。保留滿級公會；新角色福利由創角流程給予，不受影響。
+$('btn-wipe').onclick = async () => {
+  const btn=$('btn-wipe');
+  try{
+    const online=chars.filter(c=>c.online).length;
+    if(!await gearModal('一鍵清檔？','將清除全部帳號與 '+chars.length+' 個角色，包含裝備、倉庫、點券、郵件、拍賣與活動進度。保留：滿級公會、新角色自動入會、新角色 100 萬點券與滿格倉庫、活動開關與伺服器設定。',[
+      {label:'取消',value:null},
+      {label:'繼續',value:'next',cls:'err'},
+    ])) return;
+    if(!await gearModal('再次確認：清除全部玩家資料','伺服器會重新啟動'+(online?'，目前在線的 '+online+' 人會斷線':'')+'。之後所有玩家都要重新註冊帳號。清檔前會自動備份，只保留最近一次。',[
+      {label:'取消',value:null},
+      {label:'確定清檔',value:'wipe',cls:'err'},
+    ])) return;
+    btn.disabled=true; btn.textContent='清檔中…';
+    const r=await api('/api/wipe',{confirm:'WIPE'});
+    selId=0;
+    await refreshAll();
+    toast(r.data.message);
+  }catch(e){ toast(e.message,'err'); }
+  finally{ btn.disabled=false; btn.textContent='一鍵清檔'; }
 };
 $('btn-gear-plus15').onclick = async () => {
   try{
