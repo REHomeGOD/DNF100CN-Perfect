@@ -275,7 +275,7 @@ GM 工作台 ：http://$GM_IP:$GM_PORT
 部署位置  ：$DIR
 
 【簡單使用說明】
-1. 把登入器的伺服器 IP 改成 $SERVER_IP（02-开发源码/DNF100-Launcher/MainForm.cs 的 DefaultServerIp）。
+1. 在 Windows 執行源碼根目錄的「一鍵編譯明文登入器.cmd」，伺服器 IP 填 $SERVER_IP，把產生的登入器發給玩家。
 2. 在登入器註冊帳號，或在 GM 工作台「快速建立帳號」。
 3. GM 工作台沒有密碼，只有本機與同網段能開，不要在路由器轉發 $GM_PORT。
 4. 已設為開機自動啟動。常用指令：

@@ -211,6 +211,10 @@
 
 重新執行就是更新，角色存檔與設定保留。首次部署會自動放入 MOD 清單 `state/mod-manifest.json`（智能隊友等 MOD 功能需要它）；已有的清單不會被覆蓋。
 
+### 編譯登入器
+
+在 Windows 雙擊 `一鍵編譯明文登入器.cmd`，輸入伺服器 IP 或網域，成品在 `构建输出/DNF100-Launcher.zip`，可直接發給玩家。缺少的工具（.NET 10 SDK、LLVM-MinGW）會用 winget 下載；IP 不會寫進源碼。
+
 單獨編譯啟動器、入口或客戶端組件見 [编译说明.txt](编译说明.txt)。
 
 注意：`02-开发源码/精灵的诗歌/src/FreshRoot/config.json` 中的資料庫密碼已改為佔位符 `CHANGE_ME`，部署時請改回自己的設定。

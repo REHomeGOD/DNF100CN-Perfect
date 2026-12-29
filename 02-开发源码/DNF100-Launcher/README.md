@@ -22,6 +22,10 @@ internal const int DefaultAuthPort = 5052;           // 登入／註冊驗證 HT
   - `plugins/DnfCompanion/`：智能隊友（`ai on`）控制。
 - 設定存於登入器旁的 `launcher-settings.json`（遊戲位置、記住的帳號），不存密碼。
 
+## 編譯（Windows）
+
+雙擊倉庫根目錄的 `一鍵編譯明文登入器.cmd`，輸入伺服器 IP 即可，不必改 `MainForm.cs`。
+
 ## 編譯（Linux + .NET SDK + clang + mingw-w64 + zip）
 
 ```bash
