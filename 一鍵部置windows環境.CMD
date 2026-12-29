@@ -260,6 +260,8 @@ try {
     }
     $channel = Join-Path $ServerDir 'channel_info.etc'
     if (!(Test-Path -LiteralPath $channel)) { Copy-Item -LiteralPath (Join-Path $Root '构建支持\部署\channel_info.etc') -Destination $channel }
+    $manifest = Join-Path $state 'mod-manifest.json'
+    if (!(Test-Path -LiteralPath $manifest)) { Copy-Item -LiteralPath (Join-Path $Root '构建支持\部署\mod-manifest.json') -Destination $manifest }
     $items = Join-Path $ServerDir 'CN100.Items.gz'
     if (!(Test-Path -LiteralPath $items)) { Copy-Item -LiteralPath (Join-Path $Root '构建支持\内嵌资源\CN100.Items.gz') -Destination $items }
 
@@ -304,9 +306,6 @@ GM 工作台：http://${GmIp}:$GmPort
 "@
     if ($ServerIp -ne '127.0.0.1') {
         $usage += "`n6. 外網連線：路由器或雲端安全群組要放行 TCP $($GamePorts -join '、') 與 $GameRange。"
-    }
-    if (!(Test-Path -LiteralPath (Join-Path $state 'mod-manifest.json'))) {
-        $usage += "`n`n※ 尚未放入 MOD 清單，智能隊友、作品禮盒等 MOD 功能不會啟用。有清單的話放到 server\state\mod-manifest.json，再重啟伺服器。"
     }
     Write-Host ''
     Write-Host '════════ 已部署成功 ════════' -ForegroundColor Green

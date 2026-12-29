@@ -176,6 +176,7 @@ rm -f "$STAGE/server/config.json" "$STAGE/gm/config.json"
 cp -r "$STAGE/server/." "$SERVER_DIR/"
 cp -r "$STAGE/gm/." "$GM_DIR/"
 [ -f "$SERVER_DIR/channel_info.etc" ] || cp "$ROOT/构建支持/部署/channel_info.etc" "$SERVER_DIR/"
+[ -f "$SERVER_DIR/state/mod-manifest.json" ] || cp "$ROOT/构建支持/部署/mod-manifest.json" "$SERVER_DIR/state/"
 [ -f "$SERVER_DIR/CN100.Items.gz" ] || cp "$ROOT/构建支持/内嵌资源/CN100.Items.gz" "$SERVER_DIR/"
 if [ -f "$SERVER_DIR/config.json" ]; then
     grep -qi '"PublicAddress"' "$SERVER_DIR/config.json" || fail "$SERVER_DIR/config.json 缺少 PublicAddress，請修正後重試。"
@@ -285,8 +286,4 @@ GM 工作台 ：http://$GM_IP:$GM_PORT
 U
 if [ "$SERVER_IP" != 127.0.0.1 ]; then
     echo "6. 外網連線：路由器或雲端安全群組要放行 TCP ${GAME_PORTS[*]} 與 $GAME_RANGE。"
-fi
-if [ ! -f "$SERVER_DIR/state/mod-manifest.json" ]; then
-    echo "※ 尚未放入 MOD 清單，智能隊友、作品禮盒等 MOD 功能不會啟用。"
-    echo "   有清單的話放到 $SERVER_DIR/state/mod-manifest.json 再重啟。"
 fi
