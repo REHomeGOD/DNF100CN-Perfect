@@ -42,7 +42,8 @@ internal static class DirectBeads
     internal static bool Active(long id) => ArenaShopCN.BeadCard(id)!=0 || id is >=490015891 and <=490015894 ||
         PalaceCard(id)!=0 || JourneySupplies.Beads.ContainsKey(id) ||
         ForestCard(id)!=0 || TitleBeadsCN.Table(id)!=0 || DirectBeadsCN.Fixed.ContainsKey(id) ||
-        GiftBeadsCN.Fixed.ContainsKey(id) || RewardGapsCN.Beads.ContainsKey(id) || NeoDimensionCN.Beads.ContainsKey(id) || ModCatalog.Data.Beads.ContainsKey(id);
+        GiftBeadsCN.Fixed.ContainsKey(id) || RewardGapsCN.Beads.ContainsKey(id) || NeoDimensionCN.Beads.ContainsKey(id) || ModCatalog.Data.Beads.ContainsKey(id) ||
+        BlackDiamondVending.Beads.ContainsKey(id);
 
     internal static CN100.Mods.ModRules.Bead? Find(long id)
     {
@@ -70,6 +71,8 @@ internal static class DirectBeads
             return new(key,spec.Slots,0,0);
         if(JourneySupplies.Beads.TryGetValue(id,out var native))
             return new(native.Card,native.Parts,0,10000);
+        // 高級售貨機會抽到的一般怪物寶珠，沒有其他專用表時使用。
+        if(!ModCatalog.Data.Beads.ContainsKey(id) && BlackDiamondVending.Beads.TryGetValue(id,out var vended)) return vended;
         return ModCatalog.Data.Beads.TryGetValue(id,out var added) && added.Card!=0 &&
             added.Parts!=0 && added.CoolTime is >=0 and <=86400000 &&
             added.MinRarity is >=0 and <=7 && ModCatalog.ShowCard(added.Card) ? added : null;

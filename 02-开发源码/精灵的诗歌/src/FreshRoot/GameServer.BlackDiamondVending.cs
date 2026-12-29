@@ -8,13 +8,58 @@ using System.Threading.Tasks;
 
 namespace FreshRoot;
 
-// 黑钻售货机（普通 NPC 80、高级 NPC 112）。DNF.exe 0x43bdb90 投币时发 C215：
+// 黑钻售货机（普通 NPC 80、高级 NPC 112、徽章 NPC 81）。DNF.exe 0x43bdb90 投币时发 C215：
+// NPC 與機台編號寫死在客戶端 0x372ca2e：80→1、81/88→2、112→3。
 // [U32 机台编号][U32 次数，固定 1][U16 硬币所在格]，编号对应 etc/vendingmachine.lst。
 // ACK215（0x302f2c0）：[1][U16 硬币格][U32 剩余硬币][U32 奖品][U32 数量]
 // [U32 0][U32 0][U16 行数]{[U8 容器][153B row]}。各行数量是绝对值，客户端动画
 // 结束后才显示获得提示，因此紧接着发送 N14 校正背包不会重复入账。
 internal static partial class BlackDiamondVending
 {
+    internal sealed record Prize(uint Item,int Weight,int Count,int Days=0);
+    internal sealed record Machine(string Name,uint Coin,int Cost,Prize[] Prizes);
+
+    internal static readonly Dictionary<uint,Machine> Machines;
+    private static readonly HashSet<uint> PlatinumSet;
+    internal static readonly Dictionary<long,CN100.Mods.ModRules.Bead> Beads;
+
+    // 獎池資料在另一個 partial 檔，欄位初始化順序不保證，統一等到靜態建構時組合。
+    static BlackDiamondVending()
+    {
+      PlatinumSet=[..PlatinumEmblems];
+      Beads=BeadRows.Chunk(5).ToDictionary(b=>(long)b[0],b=>new CN100.Mods.ModRules.Bead((uint)b[1],b[2],0,b[3]));
+      Machines=new()
+      {
+        [1]=new("黑钻售货机",490985050,1,
+            GateMaterials.SelectMany(i=>new[]{5,10,20}.Select(n=>new Prize(i,1000,n))).ToArray()),
+        [2]=new("徽章黑钻售货机",490985050,2,
+            Emblems(EmblemFirst,EmblemDualFirst-1,75_000_000)
+                .Concat(Emblems(EmblemDualFirst,EmblemLast,20_000_000))
+                .Concat(PlatinumEmblems.Select(i=>new Prize(i,5_000_000/PlatinumEmblems.Length,1))).ToArray()),
+        [3]=new("高级黑钻售货机",490985050,2,
+            AmplifyTickets.Select(t=>new Prize(t.Item,t.Weight,1))
+                .Concat(BeadRows.Chunk(5).Select(b=>new Prize((uint)b[0],BeadWeights[b[4]],1))).ToArray()),
+      };
+    }
+
+    private static IEnumerable<Prize> Emblems(uint first,uint last,int share)
+    {
+        int n=(int)(last-first)+1;
+        for(uint i=first;i<=last;i++) yield return new(i,share/n,1);
+    }
+
+    internal static bool IsEmblem(long item)=>item is >=EmblemFirst and <=EmblemLast ||
+        item is >0 and <=uint.MaxValue && PlatinumSet.Contains((uint)item);
+
+    // 獎品的背包分欄，取自各 STK 的 [stackable type]；其他物品回傳 null。
+    internal static (int Start,int End)? BagTab(long item)
+    {
+        if(IsEmblem(item)) return (289,344);
+        if(Beads.ContainsKey(item)) return (65,120);
+        if(item is <=0 or >uint.MaxValue || Array.IndexOf(GateMaterials,(uint)item)<0) return null;
+        return QuestGates.Contains((uint)item) ? (177,232) : (121,176);
+    }
+
     internal static bool TryParse(byte[] body,out uint machine,out ushort slot)
     {
         machine=0;slot=0;
@@ -77,7 +122,8 @@ public sealed partial class CharStore
         var root=PrepareBagRemoval(row,lines,out var bag);
         if(root==null) return null;
         bool gear=EquipmentMetadata.WornSlot(prize.Item)>=0;
-        if(!PlaceInBag(row,bag,prize.Item,prize.Count,out var placed,gear:gear)) return null;
+        if(!PlaceInBag(row,bag,prize.Item,prize.Count,out var placed,gear:gear,
+            emblem:BlackDiamondVending.IsEmblem(prize.Item))) return null;
         var state=WriteReceivedItems(row,root.ToJsonString(),bag);
         if(state==null) return null;
         if(gear && prize.Days>0)

@@ -2064,7 +2064,7 @@ public sealed partial class CharStore
 		{
 			return (Start: 289, End: 344);
 		}
-		var questRange = QuestRewards.CategoryRange(itemId);
+		var questRange = QuestRewards.CategoryRange(itemId) ?? BlackDiamondVending.BagTab(itemId);
 		if (questRange.HasValue)
 		{
 			return questRange.Value;

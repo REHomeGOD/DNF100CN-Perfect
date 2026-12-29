@@ -103,6 +103,12 @@ public static class Program
 				return companionTest.Contains(" PASS ") ? 0 : 1;
 			}
 #endif
+			case "vending-selftest":
+			{
+				string vendingTest = CharStore.VendingSelfTest();
+				Console.WriteLine(vendingTest);
+				return vendingTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "character-delete-selftest":
 			{
 				string deleteTest = CharStore.GmDeleteSelfTest();
