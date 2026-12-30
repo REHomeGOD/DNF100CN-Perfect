@@ -10,13 +10,20 @@ public sealed partial class GameServer
 {
     private bool OzmaDoorCleared(GameSession s)
     {
-        // 普通区域的终点有脚本占位物 407002036，不算敌人，也不能挡住选图。
-        if (s.SpecialRunKind==8 && s.Ozma is {SoloNormal:true,Phase:1} &&
+        // 区域门口的占位物 407002036 不算敌人。依据 ozma.etc 第84-85行
+        // [CHECK ENTER DUNGEON] 的目标与门口房间对应表。
+        // 多人时击杀记录按小队成员取并集，单人仍只看本人。
+        if (s.SpecialRunKind==8 && s.Ozma is {Phase:1} doorRun &&
             OzmaAreaDestination(s.DungeonId,s.MapId)!=null)
         {
-            s.KilledByMap.TryGetValue(s.MapId,out var defeats);
             var actors=RoomMonstersFor(s);
-            return actors.Length>0 && actors.All(m=>m.Item2==407002036 || defeats?.Contains(m.Item1)==true);
+            var defeats=new HashSet<uint>();
+            foreach (var member in doorRun.Admission.Members.Length>1
+                    ? SpecialMembers(s).Append(s).Distinct() : new[]{s})
+                if (member.DungeonId==s.DungeonId && member.MapId==s.MapId &&
+                    member.KilledByMap.TryGetValue(s.MapId,out var memberKilled))
+                    defeats.UnionWith(memberKilled);
+            return actors.Length>0 && actors.All(m=>m.Item2==407002036 || defeats.Contains(m.Item1));
         }
         // 艾罗雷诺前两房另有友军、动作对象，只核对房中的圣痕敌人。
         if (s.DungeonId!=100000608 || s.MapId is not (100002933 or 100002934)) return RoomClearedFor(s);

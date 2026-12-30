@@ -60,6 +60,9 @@ public sealed partial class OzmaRun
         return true;
     }
 
+    // 多人二阶段名单下发前先回满理智，SeatFor 才能读到新值。
+    internal bool SyncSecondPhaseSanity(DateTimeOffset now) => SyncSanityPhase(now);
+
     internal bool MayEnterThrone(uint dungeon,int character,DateTimeOffset now)
     {
         if (!Phase2Throne.Contains(dungeon)) return true;

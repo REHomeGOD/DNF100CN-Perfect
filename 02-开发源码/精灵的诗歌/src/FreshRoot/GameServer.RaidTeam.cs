@@ -124,6 +124,22 @@ public sealed partial class GameServer
                 await SendToSessionAsync(member, 0, 584, AntonPackets.Remaining(0, remaining), "raid-progress584");
             }
             await SendToSessionAsync(member, 0, 578, roster, "raid-progress-roster578");
+            // 奥兹玛多人：一队通关后，其他队在营地和副本里都要即时看到
+            // 战况板变化。只补 N572，计时已在上面发过。
+            if (source.SpecialRunKind==8 && source.Ozma is {} ozma &&
+                ozma.Admission.Members.Length>1 && member.Ozma==ozma &&
+                member.SpecialRunKind==8 && ActiveAdmission(member) is {} pass &&
+                pass.Members.Contains((member.Selected.Id,member.Account)))
+            {
+                var maps=ModernRaidMaps(member,pass,DateTimeOffset.UtcNow);
+                await SendToSessionAsync(member, 0, 572, maps, "raid-progress-maps572");
+                member.RaidBoardView=maps;
+                if (timer!=null && timer.Length>=13)
+                {
+                    member.RaidBoardDue=BitConverter.ToUInt32(timer,5);
+                    member.RaidBoardStopped=remaining==0;
+                }
+            }
         }
         await PublishRaidBoardAsync(raid, source.GamePort, clearedDungeon);
     }

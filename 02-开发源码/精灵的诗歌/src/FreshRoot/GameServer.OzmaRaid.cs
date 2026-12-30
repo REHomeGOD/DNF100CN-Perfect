@@ -67,6 +67,9 @@ public sealed partial class GameServer {
   _log.Write($"DIAG ozma-clear id={s.Selected?.Id} raid={run.Id} dungeon={s.DungeonId} phase={run.Phase} break={run.InBreak} chaos={run.ChaosLevel} cleared=[{string.Join(",", run.Cleared)}] unlocked=[{string.Join(",", run.Unlocked)}]");
   if (s.Anton != null) await BroadcastRaidProgressAsync(s, s.DungeonId);
   else foreach (var member in SpecialMembers(s)) await SendAsync(member.Stream, member, 0, 583, run.TimerPacket(now), "ozma-clear-timer597");
+  // 一阶段完成进休整、或二阶段完成时，其他小队送回营地。
+  // 通关小队正在翻牌，不在回营名单内。
+  if (run.InBreak || run.Finished) ScheduleOzmaRecall(s,run);
  }
  // CN100 phase rewards. Keep manual card selection and send the actual primary prize.
  private CharRow GrantOzmaLoot(GameSession s) {

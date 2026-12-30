@@ -300,6 +300,29 @@ public sealed partial class GameServer
                     if (IsModernRaidChannel(s))
                     {
                         AntonRequire(s);
+                        // 奥兹玛休整中团长按开始：立即进二阶段，不等300秒。
+                        // 依据 ozma.etc 第20-21行休整时间；非团长、非休整仍拒绝。
+                        if (IsSpecialChannel(s,109) && s.Ozma is {} ozmaRun &&
+                            ozmaRun.Admission.Members.Length>1 && OzmaMember(s,ozmaRun))
+                        {
+                            if (s.Anton.CharacterId != s.Selected.Id)
+                                throw new InvalidOperationException("Only the raid leader can start phase two");
+                            bool wasBreak=ozmaRun.InBreak;
+                            ozmaRun.Tick(DateTimeOffset.UtcNow);
+                            if (ozmaRun.Finished || ozmaRun.Failed)
+                                throw new InvalidOperationException("Ozma raid already finished");
+                            if (wasBreak)
+                            {
+                                await RecallOzmaSquadsAsync(s,ozmaRun);
+                                if (ozmaRun.InBreak) ozmaRun.BeginSecondPhase(DateTimeOffset.UtcNow);
+                                await SendAsync(stream,s,1,658,Packets.Ack(),"ozma-second-ack658");
+                                await MaybePublishOzmaSecondPhaseAsync(s,ozmaRun);
+                                await PublishRaidDirectoryAsync(s.GamePort,s);
+                                return;
+                            }
+                            if (ozmaRun.Phase==2)
+                                await MaybePublishOzmaSecondPhaseAsync(s,ozmaRun);
+                        }
                         if (s.Anton.CharacterId != s.Selected.Id || s.Anton.State != AntonState.Recruiting ||
                             s.SpecialRunKind != 0 || s.Sirocco != null || s.Ozma != null || s.Prey != null || s.CosmoFiend != null)
                             throw new InvalidOperationException("Raid start requires an idle recruiting leader");

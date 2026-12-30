@@ -149,6 +149,23 @@ public sealed partial class OzmaRun {
  public DateTimeOffset PhaseStartedAt;
  public DateTimeOffset ExpiresAt;
  public DateTimeOffset BreakEndsAt;
+ // 多人阶段切换的去重标记。只在锁内改标记，持锁时不等待、不发包。
+ // 依据 ozma.etc 第8-9行等待室、第18-21行阶段时限与休整300秒。
+ private readonly object _phaseGate=new();
+ private readonly HashSet<(uint Party,byte Key)> _recalledSquads=new();
+ private readonly HashSet<(uint Party,byte Key)> _recallingSquads=new();
+ private readonly HashSet<uint> _linkingSquads=new();
+ private bool _secondPhasePublished;
+ private readonly HashSet<byte> _recallComplete=new();
+ internal bool IsRecallComplete(byte key){lock(_phaseGate)return _recallComplete.Contains(key);}
+ internal void MarkRecallComplete(byte key){lock(_phaseGate)_recallComplete.Add(key);}
+ internal bool SecondPhasePublished{get{lock(_phaseGate)return _secondPhasePublished;}}
+ internal bool TryBeginRecall(uint party,byte key){lock(_phaseGate)return !_recalledSquads.Contains((party,key))&&_recallingSquads.Add((party,key));}
+ internal void EndRecall(uint party,byte key,bool done){lock(_phaseGate){_recallingSquads.Remove((party,key));if(done)_recalledSquads.Add((party,key));}}
+ internal void MarkRecalled(uint party,byte key){lock(_phaseGate)_recalledSquads.Add((party,key));}
+ internal bool TryBeginPartyLink(uint party){lock(_phaseGate)return _linkingSquads.Add(party);}
+ internal void EndPartyLink(uint party){lock(_phaseGate)_linkingSquads.Remove(party);}
+ internal bool TryClaimSecondPhasePublish(){lock(_phaseGate){if(_secondPhasePublished)return false;_secondPhasePublished=true;return true;}}
  public readonly HashSet<uint> Cleared = new();
  public HashSet<uint> Unlocked { get; private set; } = new();
  public int ChaosLevel;
@@ -166,7 +183,9 @@ public sealed partial class OzmaRun {
   if (!InBreak && now >= ExpiresAt) Failed = true;
  }
  private static readonly uint[] Phase2Open = {100000610u,100000609u,400001555u,400001560u};
- private void BeginSecondPhase(DateTimeOffset start) {
+ // 休整结束、团长提前开始、直接进二阶段图共用同一状态。
+ // 依据 ozma.etc 第20-21行休整300秒。
+ internal void BeginSecondPhase(DateTimeOffset start) {
   InBreak=false;
   Phase=2;
   PhaseStartedAt=start;

@@ -190,6 +190,12 @@ public sealed partial class GameServer {
  }
  private async Task<bool> RetreatSpecialPartyAsync(Stream stream,GameSession s,string remote,byte[] body,bool clearedReturn=false,byte? raidChoice=null){
   await _partyGate.WaitAsync();try{
+   return await RetreatSpecialPartyLockedAsync(stream,s,remote,body,clearedReturn,raidChoice);
+  }finally{_partyGate.Release();}
+ }
+ // 调用端已持有 _partyGate 时用这一版。_partyGate 不可重入，
+ // 阶段结束全团回营在锁内逐小队调用，避免等自己。
+ private async Task<bool> RetreatSpecialPartyLockedAsync(Stream stream,GameSession s,string remote,byte[] body,bool clearedReturn=false,byte? raidChoice=null){
    var party=SpecialMembers(s);
    bool shape=clearedReturn?body.Length==0&&party.Length>0&&party[0]==s:body.Length==3&&body[0] is 1 or 2&&body[1]==2&&body[2]==1;
    bool active=party.Length>0&&party.Length==s.SpecialRunMembers&&party.All(p=>p.SpecialRunPartyId==s.PartyId&&p.SpecialRunKind==s.SpecialRunKind&&(!p.SettlementStarted||clearedReturn));
@@ -244,7 +250,6 @@ public sealed partial class GameServer {
    if(auction!=null)await OpenAuctionAsync(s,auction);
    if(s.Anton!=null)await BroadcastRaidProgressAsync(s);
    _log.Write($"DIAG special-retreat waiting-room party={s.PartyId} members={party.Length} clearRun={clearRun}");return true;
-  }finally{_partyGate.Release();}
  }
  private async Task<bool> AbandonSpecialPartyAsync(Stream stream,GameSession s,string remote,byte[] body,ushort request=42){
   await _partyGate.WaitAsync();try{
