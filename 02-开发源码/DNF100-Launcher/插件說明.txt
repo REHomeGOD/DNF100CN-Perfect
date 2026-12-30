@@ -7,6 +7,7 @@ DNF100 登入器（插件版 v2）
    DnfIme：已載入但不支援此 DNF.exe 版本，未生效
    DnfIme：LoadLibrary 失敗 ...
    DnfCompanion：已載入（智能隊友 ai on 需要它，放在 DnfDebug 資料夾內）
+   DnfNoWeb：已安裝，官網頁面不再彈出（12 點廣告視窗、小醬油與幸運勇士的網頁）
    其他插件（例如連發 DnfRapid）的結果也會一起列出，不會蓋掉輸入法的結果。
 3. 詳細過程寫在客戶端 DnfDebug\launcher-plugin.log，輸入法插件自己的日誌是 DnfDebug\dnfime-<PID>.log。
    若輸入法仍無效，請把這兩個檔案提供出來。

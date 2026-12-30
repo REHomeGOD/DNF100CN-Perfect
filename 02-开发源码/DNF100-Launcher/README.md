@@ -19,6 +19,7 @@ internal const int DefaultAuthPort = 5052;           // 登入／註冊驗證 HT
 - 遊戲啟動後自動載入插件（`PluginLoader.cs`）：
   - `plugins/DnfIme/`：輸入法修復（繁體中文輸入、候選字殘留清理等）。
   - `plugins/DnfRapid/`：按鍵連發（設定檔 `dnfrapid.ini`）。
+  - `plugins/DnfNoWeb/`：擋官網頁面（12 點廣告視窗、小醬油與幸運勇士的網頁）。
   - `plugins/DnfCompanion/`：智能隊友（`ai on`）控制。
 - 設定存於登入器旁的 `launcher-settings.json`（遊戲位置、記住的帳號），不存密碼。
 
@@ -39,7 +40,7 @@ bash build.sh
 `LAUNCHER_UPLOAD_DEST`（可選 `LAUNCHER_UPLOAD_KEY`）。
 
 在 Windows 上編譯插件請參考 `plugins/DnfIme/README.md`、`plugins/DnfRapid/README.md`；
-插件 DLL 需先產生在本目錄（`DnfIme.dll`、`DnfRapid.dll`、`RapidInputHelper.exe`），
+插件 DLL 需先產生在本目錄（`DnfIme.dll`、`DnfRapid.dll`、`DnfNoWeb.dll`、`RapidInputHelper.exe`），
 因為登入器會把它們內嵌進去。`DnfCompanion.dll` 不內嵌，由 `build.sh` 放進成品的 `DnfDebug`。
 
 使用方式見 `使用說明.txt`、`插件說明.txt`。

@@ -105,7 +105,7 @@ internal static class PluginLoader
     private static List<string> Prepare(string clientDir, string target, Action<string> diag)
     {
         // 1. 內嵌插件：客戶端沒有、或與內嵌版本不同時寫入。
-        foreach (var file in new[] { "DnfIme.dll", "DnfRapid.dll", "RapidInputHelper.exe" })
+        foreach (var file in new[] { "DnfIme.dll", "DnfRapid.dll", "DnfNoWeb.dll", "RapidInputHelper.exe" })
         {
             try
             {
@@ -134,7 +134,7 @@ internal static class PluginLoader
         {
             foreach (var src in Directory.GetFiles(bundled))
             {
-                if (new[] { "DnfIme.dll", "DnfRapid.dll", "RapidInputHelper.exe" }.Contains(Path.GetFileName(src), StringComparer.OrdinalIgnoreCase)) continue;
+                if (new[] { "DnfIme.dll", "DnfRapid.dll", "DnfNoWeb.dll", "RapidInputHelper.exe" }.Contains(Path.GetFileName(src), StringComparer.OrdinalIgnoreCase)) continue;
                 if (Path.GetExtension(src).Equals(".log", StringComparison.OrdinalIgnoreCase)) continue;
                 try
                 {
@@ -301,6 +301,9 @@ internal static class PluginLoader
                 if (content.Contains("unsupported DNF.exe build")) return "已載入但不支援此 DNF.exe 版本，未生效";
                 return "已載入，尚未確認安裝（見 DnfDebug\\dnfime 日誌）";
             }
+            if (name.Equals("DnfNoWeb", StringComparison.OrdinalIgnoreCase))
+                return content.Contains("installed browser=1 browserEx=1 embedded=1")
+                    ? "已安裝，官網頁面不再彈出" : "已載入，但部分網頁沒擋到（見 DnfDebug\\dnfnoweb 日誌）";
             return "已載入（PID " + pid + "）";
         }
         finally
