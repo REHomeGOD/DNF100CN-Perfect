@@ -5,12 +5,18 @@ using System.Text.Json.Nodes;
 namespace FreshRoot;
 public sealed partial class CharStore
 {
+    // PVF etc/pvpparameter.etc [pvp revision level] 85. Duel channels level
+    // everybody up to 85, and the client allocates its duel page on that basis.
+    internal const int DuelSkillLevel=85;
+    internal static int SkillLevel(CharRow row,bool duel) => SkillLevel(row.Level,duel);
+    internal static int SkillLevel(int level,bool duel) => duel ? Math.Max(level,DuelSkillLevel) : level;
+
     // PVF etc/sptable.etc: one TP per level 50 through 100 inclusive.
     public static int AvailableTp(CharRow row,bool duel=false)
     {
-        if (row == null || row.Level < 50) return 0;
+        if (row == null || SkillLevel(row,duel) < 50) return 0;
         byte grow = GetGrowType(row);
-        int available = Math.Min(row.Level,100)-49+PanelBonus(row,"gm_tp");
+        int available = Math.Min(SkillLevel(row,duel),100)-49+PanelBonus(row,"gm_tp");
         // The single-player quest writes its receipt at the same time as
         // 2674. A level ticket or repeated skill refresh cannot grant TP.
         if (GetCompletedQuests(row).Contains(2674u) &&

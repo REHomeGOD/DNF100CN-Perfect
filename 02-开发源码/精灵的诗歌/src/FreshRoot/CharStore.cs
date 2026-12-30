@@ -2487,7 +2487,7 @@ public sealed partial class CharStore
 
 	public static long AvailableSp(CharRow row,bool duel=false)
 	{
-		return Math.Max(0L, PanelSp(row,row.Level) - GetSpSpent(row,duel));
+		return Math.Max(0L, PanelSp(row,SkillLevel(row,duel)) - GetSpSpent(row,duel));
 	}
 
     private static string WithSkillsAndSpSpent(string stateJson, IReadOnlyDictionary<int,(int Level,int Slot)> skills, long spSpent,bool duel=false)

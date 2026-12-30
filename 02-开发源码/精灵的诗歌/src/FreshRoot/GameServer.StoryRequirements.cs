@@ -241,7 +241,7 @@ public sealed partial class GameServer
         if (!CurrentPlayer(s) || s.Phase!="Town" || s.Selected is not {} row) return;
         var done=CharStore.GetCompletedQuests(row);
         uint[] parents=s.AcceptedQuests.Where(parent=>EpicQuests.NeedsAllSteps(parent) &&
-            LevelStory.EventStep(EpicQuests.NextStep(parent,done))).Distinct().ToArray();
+            LevelStory.ParentStep(EpicQuests.NextStep(parent,done))).Distinct().ToArray();
         var ready=parents.Where(p=>s.AcceptedQuests.Contains(EpicQuests.NextStep(p,done)) &&
             CharStore.QuestRemaining(row,EpicQuests.NextStep(p,done))==0).ToArray();
         if (ready.Length>1)

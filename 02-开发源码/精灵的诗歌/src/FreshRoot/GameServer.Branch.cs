@@ -28,7 +28,7 @@ public sealed partial class GameServer
         await SendAsync(stream,s,1,1880,new byte[]{1},"class-change-accepted");
         await SendAsync(stream,s,0,2,UserInfo637For(s,2),"class-change-summary");
         await SendAsync(stream,s,0,2,TownUserInfo549For(s),"class-change-actor");
-        await SendAsync(stream,s,0,19,SkillPacketFor(s),"class-change-skills");
+        await SendSkillSnapshotAsync(stream,s,"class-change-skills");
         await SendAsync(stream,s,0,21,Packets.QuestList(updated.Level,QuestCatalog.Available(updated, Activities)),"class-change-quests");
         if(current!=branch) await RefreshCareerWeaponSkinsAsync(stream,s,before);
         if (CharStore.PendingGrowthJobMail(s.Selected) && CurrentPlayer(s) && BladeSongOpen())

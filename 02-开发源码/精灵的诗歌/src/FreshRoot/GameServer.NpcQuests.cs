@@ -299,6 +299,11 @@ public sealed partial class GameServer {
  }
  private async Task HandleQuestNpcAsync(Stream stream,GameSession s,ushort quest,byte[] body){
   await TopUpStoryTokensAsync(stream,s);
+  // 分步在首次对话时已结案，客户端仍会重复回报同一步。按已完成回复，避免循环重送。
+  if(LevelStory.ParentStep(quest)&&!LevelStory.EventStep(quest)&&CurrentPlayer(s)&&s.Selected is {} told&&
+     s.AcceptedQuests.Contains(EpicQuests.ParentOf(quest))&&CharStore.GetCompletedQuests(told).Contains(quest)){
+   var same=new List<byte>{1};Wire.PutU16(same,quest);Wire.PutU32(same,0);
+   await SendAsync(stream,s,1,33,same.ToArray(),"npc-step-dup33");return;}
   var row=NpcQuestSession(s,quest)&&WorldTreeStory.CanSpeak(s,quest)&&body[^1]==0&&(quest!=6229||IsOculusChannel(s)&&s.Town==81&&s.Area==3)?_store.MeetQuestNpc(s.Selected,quest):null;
   if(row==null){await SendAsync(stream,s,1,33,Packets.Fail(7),"npc-quest33-rejected");
    if(quest is 3266 or 3268 or 3276 && CurrentPlayer(s))

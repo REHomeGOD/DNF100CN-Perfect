@@ -81,6 +81,26 @@ internal static partial class EpicProductionCN
 
     // The compulsory soul is added automatically by the machine, not
     // taken from an arbitrary slot chosen by the client.
+    // The window puts whole stacks in its slots and C1412 reports those
+    // full counts, not the amount the recipe needs. Walk the rows in window
+    // order and charge only what reaches the target. Never more than sent.
+    internal static Input[] Charge(int liquid,Input[] rows)
+    {
+        long left=liquid switch {10163130=>75000,10163131=>50,_=>0};
+        if(left==0)return rows;
+        var used=new List<Input>();
+        foreach(var row in rows)
+        {
+            int weight=liquid==10163130 ? Points(row.Item) : 1;
+            if(weight<=0)return rows; // Produce rejects an unsuitable material.
+            if(left<=0)continue;
+            int count=(int)Math.Min(row.Count,(left+weight-1)/weight);
+            used.Add(row with{Count=count});
+            left-=(long)weight*count;
+        }
+        return used.ToArray();
+    }
+
     internal static int Produce(int level,int liquid,Input[] rows,Random rng,out int soul)
     {
         soul=0;
@@ -88,15 +108,13 @@ internal static partial class EpicProductionCN
         {
             case 10163130:
                 long total=0;
-                int smallest=int.MaxValue;
                 foreach(var input in rows)
                 {
                     int weight=Points(input.Item);
                     if(weight<=0 || input.Count>750)return 0;
                     total+=(long)weight*input.Count;
-                    smallest=Math.Min(smallest,weight);
                 }
-                return total>=75000 && total-smallest<75000 ? 1 : 0;
+                return total>=75000 ? 1 : 0;
             case 10163131 when level>=75:
                 return rows.All(x=>x.Item is 3137 or 3141 or 3146 or 3150 or 3155 or 3160 &&
                         x.Count<=50) && rows.Sum(x=>x.Count)==50 ? 1 : 0;
@@ -110,6 +128,27 @@ internal static partial class EpicProductionCN
                 return 1;
             default:return 0;
         }
+    }
+
+    internal static string SelfTest()
+    {
+        void Check(bool ok,string name)
+        { if(!ok)throw new InvalidOperationException("epic-production-selftest FAIL "+name); }
+        // Three full stacks in the window: 100 points each, 75000 points needed.
+        var sent=new byte[6+3*12];
+        BitConverter.GetBytes(10163130).CopyTo(sent,0);
+        sent[4]=3;
+        int[] stacks=[3051,10,600,3052,11,400,10302667,12,300];
+        Buffer.BlockCopy(stacks,0,sent,6,36);
+        var rows=Decode(1412,sent)!;
+        var used=Charge(10163130,rows);
+        int count=Produce(55,10163130,used,new Random(1),out int soul);
+        Check(sent.Length==42 && count==1 && soul==0,"catalyst-stacks");
+        Check(used.Length==2 && used[0].Count==600 && used[1].Count==150,"catalyst-charge");
+        Check(Produce(55,10163130,Charge(10163130,[new(3051,10,749)]),new Random(1),out _)==0,"catalyst-short");
+        Check(Produce(55,10163130,Charge(10163130,[new(3051,10,600),new(1,11,600)]),new Random(1),out _)==0,"catalyst-foreign");
+        Check(Charge(10163131,[new(3137,10,30),new(3141,11,400)]).Sum(x=>x.Count)==50,"cube-charge");
+        return "epic-production-selftest PASS";
     }
 
     internal static int Gain(int level,int tries,Input[] rows)
@@ -167,6 +206,7 @@ public sealed partial class CharStore
                 break;
             case 1412:
                 output=BitConverter.ToInt32(body);
+                input=EpicProductionCN.Charge(output,input);
                 qty=EpicProductionCN.Produce(row.Level,output,input,rng,out int soul);
                 if(qty<=0 || (soul>0&&!Automatic(soul)))return null;
                 foreach(var part in input)
@@ -239,6 +279,7 @@ public sealed partial class GameServer
            EpicProductionCN.Decode(op,body) is not {} rows || rows.Any(x=>!SupplySlotAvailable(s,x.Slot)) ||
            _store.EpicMachine(old,op,body,DateTimeOffset.UtcNow,Random.Shared) is not {} result)
         {
+            _log.Write($"DIAG production-denied op={op} id={old?.Id} body={Convert.ToHexString(body)}");
             await SendAsync(stream,s,1,op,Packets.Fail(3),"production-denied");
             return;
         }

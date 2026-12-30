@@ -26,6 +26,12 @@ internal static partial class LevelStory
         };
     }
 
+    // 客户端从不单独交付分步任务：目标达成后直接回报主任务。
+    // 因此主任务的每个分步都由服务器结案。通关地图的分步由房间记录完成，
+    // 3473 的碎片与 3458 一起交付，两者不走这里。
+    internal static bool ParentStep(uint id) => EventStep(id) ||
+        (id != 3473 && EpicQuests.NeedsAllSteps(EpicQuests.ParentOf(id)) && !EpicQuests.IsMapStep(id));
+
     private const int NpcPadding = 40;
     internal static bool AtDestination(GameSession s, uint quest) =>
         (quest != 3162 || WestCoastContact(s, 13)) &&
@@ -127,7 +133,7 @@ public sealed partial class GameServer
             !EpicQuests.NeedsAllSteps(parent) || s.Selected is not {} row) return false;
         var done=CharStore.GetCompletedQuests(row);
         uint step=EpicQuests.NextStep(parent,done);
-        if (!LevelStory.EventStep(step) || EpicQuests.ParentOf(step)!=parent ||
+        if (!LevelStory.ParentStep(step) || EpicQuests.ParentOf(step)!=parent ||
             !s.AcceptedQuests.Contains(step) || done.Contains(parent) ||
             !QuestCatalog.CharacterEligible(row,parent) || !QuestCatalog.RequirementsMet(row,parent) ||
             !QuestCatalog.CharacterEligible(row,step) || CharStore.QuestRemaining(row,step)!=0)
@@ -142,7 +148,7 @@ public sealed partial class GameServer
     // objective first. A missing token or full bag keeps the step active.
     private async Task<bool> FinishStoryEventAsync(Stream stream,GameSession s,uint step)
     {
-        if (!LevelStory.EventStep(step) || s.Selected == null || !s.AcceptedQuests.Contains(step)
+        if (!LevelStory.ParentStep(step) || s.Selected == null || !s.AcceptedQuests.Contains(step)
             || !s.AcceptedQuests.Contains(EpicQuests.ParentOf(step))
             || CharStore.QuestRemaining(s.Selected,step) != 0) return false;
         var before = s.Selected;

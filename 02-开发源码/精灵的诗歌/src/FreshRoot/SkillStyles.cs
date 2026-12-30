@@ -196,7 +196,7 @@ public sealed partial class GameServer
         }
         ApplyTicketRow(s,saved);
         await SendAsync(stream,s,1,260,new byte[]{1,CharStore.StyleIndex(saved)},"style-changed260");
-        await SendAsync(stream,s,0,19,SkillPacketFor(s),"style-both19");
+        await SendSkillSnapshotAsync(stream,s,"style-both19");
         await SendAsync(stream,s,0,2,TownUserInfo549For(s),"style-appearance2");
     }
 }

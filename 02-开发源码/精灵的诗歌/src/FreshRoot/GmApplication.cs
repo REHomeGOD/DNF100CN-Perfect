@@ -664,6 +664,13 @@ public sealed class GmApplication
 					triggerValue = 0
 				};
 			}).ToArray(),
+			// 遊戲任務手冊可接、尚未接取的任務（含冒險），判斷沿用 N21 的候選。
+			available = QuestCatalog.Available(CharStore.DatedQuests(charRow), _game.Activities)
+				.Where(q => !acceptedQuests.Contains(q)).Select(q =>
+				{
+					var info = QuestCatalog.GmInfo(q);
+					return new { questId = (int)q, name = info.Name, grade = info.Grade, minLevel = info.Min, maxLevel = info.Max };
+				}).ToArray(),
 			dungeons = QuestCatalog.PreviewDungeons(charRow),
 			completedCount = list.Count,
 			completed = list.Select((uint q) => (int)q).ToArray()

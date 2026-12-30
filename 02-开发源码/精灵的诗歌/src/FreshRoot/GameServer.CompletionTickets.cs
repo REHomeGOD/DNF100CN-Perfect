@@ -15,7 +15,7 @@ public sealed partial class GameServer {
   await SendAsync(stream,s,0,2,TownUserInfo549For(s),"ticket-state-details2");
   foreach(var wt in CharStore.GetWornTalismans(s.Selected))
    await SendAsync(stream,s,0,14,TalismanWorn14(wt),"ticket-talisman-worn14");
-  await SendAsync(stream,s,0,19,SkillPacketFor(s),"ticket-state-skills19");
+  await SendSkillSnapshotAsync(stream,s,"ticket-state-skills19");
  }
  private void AppendAwakeningState(List<byte> ack, GameSession s, int stage) =>
   AppendSkillReward(ack, s, 2, (byte)stage);

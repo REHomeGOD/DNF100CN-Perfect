@@ -553,6 +553,17 @@ public static partial class QuestCatalog
             || info703.Length != 52 || BitConverter.ToUInt32(info703,0) != 1
             || info703[4] != 1 || BitConverter.ToUInt32(info703,8) != 2905)
             throw new InvalidOperationException("quest-selftest FAIL story-book703");
+        // 客戶端不單獨交付分步任務，主任務的每一步都要有伺服器端結案路徑。
+        foreach (uint parent in Quests.Value.Select(q=>q.Id).Where(EpicQuests.NeedsAllSteps))
+            foreach (uint step in EpicQuests.RequiredSubs(parent))
+                if (step != 3473 && !EpicQuests.IsMapStep(step) && !LevelStory.ParentStep(step))
+                    throw new InvalidOperationException("quest-selftest FAIL parent-step "+step);
+        foreach (uint step in new uint[]{3614,3426})
+        {
+            uint parent = EpicQuests.ParentOf(step);
+            if (!EpicQuests.NeedsAllSteps(parent) || !LevelStory.ParentStep(step))
+                throw new InvalidOperationException("quest-selftest FAIL parent-step-known "+step);
+        }
         return "quest-selftest PASS accepted-projection event/sanctuary/ineligible/bitmap siroco-dup-ack-only sanctuary-bhan-inn sanctuary-handin-town hunt-remaining-packed sanctuary-hunt-targets sanctuary-closed bitmap-successor village-elevator-76384 minette-dual-anchor fragment-topup story-book507 story-book703";
     }
 

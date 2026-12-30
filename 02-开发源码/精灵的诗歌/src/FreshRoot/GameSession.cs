@@ -132,6 +132,8 @@ public sealed class GameSession
     internal long SeriaDoorSentUntil;
     internal uint SeriaEntryTown;
     internal uint SeriaWarpTown;
+    internal uint TitleRejectLogged;
+    internal long DuelAutoAddUntil;
     internal (int Character,uint Dungeon,DateTimeOffset Entered)? AwakeningTitleReport;
     internal bool AdventureRosterSent;
 

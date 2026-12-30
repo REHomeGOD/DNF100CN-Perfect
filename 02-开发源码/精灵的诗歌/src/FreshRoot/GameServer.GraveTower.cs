@@ -165,7 +165,7 @@ public sealed partial class GameServer
     {
         await SendAsync(stream,s,1,37,Packets.Ack(),tag+"-load37");
         await SendAsync(stream,s,0,30,new byte[5],tag+"-ready30");
-        await SendAsync(stream,s,0,19,SkillPacketFor(s),tag+"-skill19");
+        await SendSkillSnapshotAsync(stream,s,tag+"-skill19");
         await SendSwitchInventoryAsync(stream,s,tag+"-1361");
         await SendAsync(stream,s,0,120,S100LogBytes.TownOp120Noti.ToArray(),tag+"-noti120");
         await SendAsync(stream,s,0,36,FatiguePacketFor(s),tag+"-fatigue36");

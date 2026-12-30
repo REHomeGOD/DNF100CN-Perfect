@@ -38,7 +38,7 @@ public sealed partial class GameServer {
   if(quest==6423){
    await SendAsync(stream,s,0,2,UserInfo637For(s,2),"third-awakening-summary2");
    await SendAsync(stream,s,0,2,TownUserInfo549For(s),"third-awakening-details2");
-   await SendAsync(stream,s,0,19,SkillPacketFor(s),"third-awakening-skills19");
+   await SendSkillSnapshotAsync(stream,s,"third-awakening-skills19");
    AppendAwakeningState(ack,s,3);
   }else ack.AddRange(new byte[3]);
   await SendAsync(stream,s,1,34,ack.ToArray(),"roy-finish34");

@@ -255,6 +255,11 @@ input:disabled,select:disabled{background:#f1f5f9;color:#94a3b8}
           <h3>任務管理 <button id="btn-q-load" class="sm" type="button">讀取任務狀態</button></h3>
           <div id="q-summary" class="hint" style="margin-bottom:10px">點擊「讀取任務狀態」檢視進行中與已完成任務。</div>
           <div id="q-list" class="scroll-box" style="max-height:420px;padding:8px;margin-bottom:10px">尚未讀取已接任務。</div>
+          <div class="row" style="margin-bottom:10px">
+            <select id="q-kind" style="width:140px"><option value="">可接任務：全部</option></select>
+            <input id="q-find" placeholder="搜尋名稱或 ID" style="width:160px">
+          </div>
+          <div id="q-avail" class="scroll-box" style="max-height:320px;padding:8px;margin-bottom:10px">尚未讀取可接任務。</div>
           <div class="row">
             <button id="btn-q-level" class="pri" type="button">一鍵完成當前等級範圍主線任務</button>
           </div>
@@ -632,13 +637,28 @@ async function loadQuests(){
   const d=r.data||{};
   const list=d.active||[];
   $('q-summary').innerHTML = '進行中任務：<b>'+list.length+'</b> 個 · 已完成任務：<b>'+(d.completedCount||0)+'</b> 個';
-  $('q-list').innerHTML = list.length ? list.map(q=>{
+  availQuests=d.available||null;
+  const kinds=[...new Set((availQuests||[]).map(q=>q.grade).filter(Boolean))].sort(), now=$('q-kind').value;
+  $('q-kind').innerHTML='<option value="">可接任務：全部</option>'+kinds.map(k=>'<option>'+esc(k)+'</option>').join('');
+  $('q-kind').value=kinds.includes(now)?now:'';
+  drawAvail();
+  $('q-list').innerHTML = list.length ? list.map(questRow).join('') : '<div class="hint">目前沒有已接任務</div>';
+}
+let availQuests=null;
+function drawAvail(){
+  if(!availQuests){ $('q-avail').innerHTML='<div class="hint">遊戲伺服器連線時才能列出可接任務。</div>'; return; }
+  const kind=$('q-kind').value, word=$('q-find').value.trim();
+  const hit=availQuests.filter(q=>(!kind||q.grade===kind)&&(!word||(q.name||'').includes(word)||String(q.questId).includes(word)));
+  $('q-avail').innerHTML='<div class="hint">可接未接 '+hit.length+' 個'+(hit.length>200?'，只顯示前 200 個':'')+'</div>'+hit.slice(0,200).map(questRow).join('');
+}
+$('q-kind').onchange=drawAvail;
+$('q-find').oninput=drawAvail;
+function questRow(q){
     const meta=[q.grade, q.minLevel?('Lv.'+q.minLevel+(q.maxLevel&&q.maxLevel<10000?('-'+q.maxLevel):'+')):'', q.progress].filter(Boolean).join(' · ');
     return '<div class="row" style="justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--line)">'+
       '<span>'+esc(q.name||'(無名稱)')+' <code>ID '+q.questId+'</code>'+(meta?'<br><span class="hint">'+esc(meta)+'</span>':'')+'</span>'+
       '<span><button class="sm pri" onclick="completeQuest('+q.questId+')">完成</button> '+
       '<button class="sm" onclick="fillQuest('+q.questId+')">填入ID</button></span></div>';
-  }).join('') : '<div class="hint">目前沒有已接任務</div>';
 }
 window.fillQuest = id => { $('q-id').value=id; };
 window.completeQuest = async id => {

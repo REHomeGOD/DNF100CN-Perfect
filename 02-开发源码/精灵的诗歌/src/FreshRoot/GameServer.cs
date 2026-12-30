@@ -322,7 +322,7 @@ public sealed partial class GameServer
                             activityInput.BeginActivityFrame(op,incomingFrame.Length);
                         if(session.EpicMachineOpens.Count>0)++session.EpicMachineFrame;
                         if(op is 780 or 1409 or 1411 or 1412)session.EpicMachineSeq=tuple.Item3;
-                        if (op == 33) session.TrialSequence = tuple.Item3;
+                        if (op is 33 or 409) session.TrialSequence = tuple.Item3;
                         session.GoodsSequence = tuple.Item3;
                         session.GoodsFrame++;
 						SyncDungeonLog(session, entering: op == 16);
@@ -627,7 +627,7 @@ public sealed partial class GameServer
 
 	private int AvailableSp(GameSession s, int level)
 	{
-		return (int)Math.Max(0L, CharStore.PanelSp(s.Selected,level) - (((object)s.Selected == null) ? 0 : CharStore.GetSpSpent(s.Selected,DuelChannel(s))));
+		return (int)Math.Max(0L, CharStore.PanelSp(s.Selected,CharStore.SkillLevel(level,DuelChannel(s))) - (((object)s.Selected == null) ? 0 : CharStore.GetSpSpent(s.Selected,DuelChannel(s))));
 	}
 
 	private List<(int Slot, int Skill, int Level)> SkillList(GameSession s)
@@ -826,6 +826,7 @@ public sealed partial class GameServer
         ushort num2 = (ushort)(s.Selected?.Id ?? 0);
 		array[26] = (byte)(num2 & 0xFF);
 		array[27] = (byte)(num2 >> 8);
+        WriteMode1Conversion(array,s.Selected);
 		_log.Write($"DIAG dungeon-userinfo549 id={num2} name={s.Selected?.Name} equip={readOnlyList.Count} exp={num} skills=[{string.Join(",", list.Select(((int Skill, int Level) x) => $"{x.Skill}:{x.Level}"))}]");
 		_log.Write($"DIAG fix-stat-recalc id={num2} job={s.Selected?.Job ?? 0} level={s.Selected?.Level ?? 1} grow={((object)s.Selected == null ? 0 : CharStore.GetGrowType(s.Selected))} hp={BitConverter.ToUInt32(array, 40)} mp={BitConverter.ToUInt32(array, 44)} physAtk={BitConverter.ToUInt16(array, 48)} physDef={BitConverter.ToUInt16(array, 50)}");
 		return KeepBattle100(s,battle,array,dungeon:true,original:equippedCraft);
@@ -860,6 +861,7 @@ public sealed partial class GameServer
             CharStore.GetGrowType(actor),CharStore.GetEquipSlotStat(actor),adventureLevel:NativeAdventureLevelFor(s));
         FillUserChannel(profile,s);
         BitConverter.GetBytes(checked((ushort)actor.Id)).CopyTo(profile,26);
+        WriteMode1Conversion(profile,actor);
         return profile;
     }
 
@@ -879,6 +881,7 @@ public sealed partial class GameServer
         ushort num2 = (ushort)(s.Selected?.Id ?? 0);
 		array[26] = (byte)(num2 & 0xFF);
 		array[27] = (byte)(num2 >> 8);
+        WriteMode1Conversion(array,s.Selected);
 		_log.Write($"DIAG town-userinfo549 id={num2} name={s.Selected?.Name} equip={readOnlyList.Count} exp={num} skills=[{string.Join(",", list.Select(((int Skill, int Level) x) => $"{x.Skill}:{x.Level}"))}]");
 		_log.Write($"DIAG fix-stat-recalc id={num2} job={s.Selected?.Job ?? 0} level={s.Selected?.Level ?? 1} grow={((object)s.Selected == null ? 0 : CharStore.GetGrowType(s.Selected))} hp={BitConverter.ToUInt32(array, 40)} mp={BitConverter.ToUInt32(array, 44)} physAtk={BitConverter.ToUInt16(array, 48)} physDef={BitConverter.ToUInt16(array, 50)}");
 		return KeepBattle100(s,battle,array,dungeon:false);
@@ -1067,6 +1070,8 @@ public sealed partial class GameServer
         await RestoreTownPartyMembershipAsync(session);
         session.TownAvatarRefreshPending = false;
         session.NeedTownAvatarResend = false;
+        // The scene change dropped the dungeon actor together with its conversion.
+        await SendConversionAsync(stream,session,session.Selected.Id);
         _log.Write($"DIAG town-initial-avatar-ready id={session.Selected.Id} town={session.Town} area={session.Area}");
     }
 
@@ -1076,7 +1081,7 @@ public sealed partial class GameServer
 		{
 			await EnsureLevel100MailAsync(s);
 			// Same beamsword-mastery order as the town burst: skills first.
-			await SendAsync(stream, s, 0, 19, SkillPacketFor(s), "town-skill19-lazy-early");
+			await SendSkillSnapshotAsync(stream,s,"town-skill19-lazy-early");
             await SendJadesAsync(stream,s);
 			await SendAsync(stream, s, 0, 2, TownUserInfo549For(s), "town-userinfo549-lazy");
 			uint gold = (uint)Math.Max(0, CharStore.GetGold(s.Selected));
@@ -1713,8 +1718,7 @@ public sealed partial class GameServer
 				}
 				if (armorChanged)
 				{
-					byte[] skillInfo = SkillPacketFor(s);
-					await SendAsync(stream, s, 0, 19, skillInfo, "op19-armor-skills19");
+					await SendSkillSnapshotAsync(stream, s, "op19-armor-skills19");
 				}
 				_log.Write($"DIAG op19-worn14 id={s.Selected.Id} actorSlot={wornActorSlot} equipSlot={wornEquipSlot} item={wornEq.ItemId}");
 				// DIAG fix5-seal: worn seal canonical key 65536+EquipSlot.
@@ -2602,7 +2606,7 @@ public sealed partial class GameServer
         // 穿戴有技能要求的光剑时，先同步实际已学技能，避免首轮校验请求卸剑。
         bool earlySkills=s.Selected is {} equipped && CharStore.WearsLearnedLightSword(equipped);
         if (earlySkills)
-            await SendAsync(stream,s,0,19,SkillPacketFor(s),"town-skill19");
+            await SendSkillSnapshotAsync(stream,s,"town-skill19");
 		await SendAsync(stream, s, 0, 2, TownUserInfo549For(s), "town-userinfo549");
 		await EnsureLevel100MailAsync(s);
 		// 進城合併背包/個人/帳號倉庫既有同 ID 分開疊，總量不變。
@@ -2669,7 +2673,7 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 251, S100LogBytes.Town251.ToArray(), "town-251");
 		await PublishSkinsAsync(stream,s);
         if (!earlySkills)
-            await SendAsync(stream, s, 0, 19, SkillPacketFor(s), "town-skill19");
+            await SendSkillSnapshotAsync(stream,s,"town-skill19");
 		await SendAsync(stream, s, 0, 120, S100LogBytes.TownOp120Noti.ToArray(), "town-noti120");
         await EpicMachineInfoAsync(stream,s);
         await SendEpicPieceListAsync(stream,s);
@@ -2859,20 +2863,8 @@ public sealed partial class GameServer
             s.SettlementPublished || s.SoulTournament is {Practice:true} ||
             body.Length!=6 || body[4]!=0 || body[5]!=0)
         { await Reject(); return; }
-        s.KilledByMap.TryGetValue(s.MapId,out var dead);
-        int targets=RoomMonstersFor(s).Count(m=>m.Item2 is not (0 or 56718) && m.Item5!=1 &&
-            !Packets.IsExtendedFriend(s.MapId,m.Item1) && dead?.Contains(m.Item1)!=true);
-        if(targets<(quest==6536 ? 5 : 1)) { await Reject(); return; }
-        var run=(row.Id,s.DungeonId,s.DungeonEnteredAt);
-        if(s.CombatTitleRun!=run) { s.CombatTitleRun=run; s.CombatTitleReports.Clear(); }
-        var key=(quest,s.TrialSequence);
-        if(!s.CombatTitleReports.Contains(key))
-        {
-            if(_store.RecordCombatTitle(row,quest) is not {} saved) { await Reject(); return; }
-            ApplyTicketRow(s,saved);
-            s.CombatTitleReports.Add(key);
-            row=saved;
-        }
+        if(!CreditCombatTitle(s,row,quest,native:false)) { await Reject(); return; }
+        row=s.Selected;
         var ack=new List<byte>{1};
         Wire.PutU16(ack,quest);
         Wire.PutU32(ack,CharStore.QuestRemaining(row,quest));
@@ -4206,7 +4198,7 @@ public sealed partial class GameServer
                 // beamsword without it known yet makes the client send
                 // C19 to unequip the weapon on duel entry. Same order as
                 // the town burst early-skills path.
-                await SendAsync(stream, s, 0, 19, SkillPacketFor(s), "duel-ready-skills19");
+                await SendSkillSnapshotAsync(stream,s,"duel-ready-skills19");
                 await SendAsync(stream, s, 0, 2, TownUserInfo549For(s), "duel-ready-mode1");
                 await SendAsync(stream, s, 0, 41, DuelRoomListPacketFor(s), "duel-ready-rooms41");
                 // 全量 Mode1 重建角色會清掉任務冊, 重建後補發任務投影,
@@ -4264,7 +4256,7 @@ public sealed partial class GameServer
                 break;
             }
 		{
-			await SendAsync(stream, s, 0, 19, SkillPacketFor(s), "skill19-on-485");
+			await SendSkillSnapshotAsync(stream,s,"skill19-on-485");
 			break;
 		}
         case 260:
@@ -5936,7 +5928,7 @@ public sealed partial class GameServer
                 s.RoomLoad = null;
                 timing.LogReady(s, _log);
             }
-			await SendAsync(stream, s, 0, 19, SkillPacketFor(s), "finish-skill19");
+			await SendSkillSnapshotAsync(stream,s,"finish-skill19");
 			await SendSwitchInventoryAsync(stream,s,"finish-1361");
 			await SendAsync(stream, s, 0, 120, S100LogBytes.TownOp120Noti.ToArray(), "finish-noti120");
 			await SendAsync(stream, s, 0, 36, FatiguePacketFor(s), "finish-fatigue36");
@@ -7863,22 +7855,7 @@ public sealed partial class GameServer
             break;
         case 409:
         {
-            // 02CE4721 / 02CE4A46 报送任务号和三个增量。02FFE61F 在失败时也取回任务号。
-            // 6539 会在满级登录时自动报 1,0,0。只能回读，不能据此计次或代交称号。
-            uint titleId=body.Length>=4 ? BitConverter.ToUInt32(body,0) : 0;
-            if (titleId==6539 && body.Length==10 && BitConverter.ToUInt16(body,4)==1 &&
-                BitConverter.ToUInt32(body,6)==0 && CurrentPlayer(s) && s.Phase=="Town" &&
-                s.Selected is { Level: >=10 } titleRow)
-            {
-                // 达标仍以 RecordTitleReturn 核定的地下城回城记录为准。全零会提示获得成就。
-                ushort left=CharStore.GetCompletedQuests(titleRow).Contains(titleId)
-                    ? (ushort)0 : checked((ushort)TitleBook.Remaining(titleRow,titleId));
-                await SendAsync(stream,s,1,409,[1,..BitConverter.GetBytes(titleId),..BitConverter.GetBytes(left),0,0,0,0],
-                    "title-return-progress409");
-            }
-            else
-                await SendAsync(stream,s,1,409,[..Packets.Fail(20),..BitConverter.GetBytes(titleId)],
-                    "title-progress-unsupported409");
+            await HandleTitleProgressAsync(stream,s,body);
             break;
         }
         case 433:

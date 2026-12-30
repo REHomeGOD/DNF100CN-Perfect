@@ -20,7 +20,7 @@ public static partial class QuestCatalog
         "`[epic]`"=>"主線","`[sub]`"=>"支線","`[side]`"=>"支線","`[episode]`"=>"外傳",
         "`[daily]`"=>"日常","`[daily mission]`"=>"日常","`[auto daily mission]`"=>"日常",
         "`[normaly repeat]`"=>"重複","`[achievement]`"=>"成就","`[title]`"=>"稱號",
-        "`[automission]`"=>"自動","`[mission]`"=>"任務","`[common unique]`"=>"特殊",
+        "`[automission]`"=>"自動","`[mission]`"=>"冒險","`[common unique]`"=>"特殊",
         "`[special]`"=>"特殊","`[realization]`"=>"覺醒","`[op hope mission]`"=>"希望",
         "`[urgent]`"=>"緊急","`[invisible]`"=>"系統","`[system]`"=>"系統","`[wedding]`"=>"結婚",
         _=>grade.Replace("`","").Replace("[","").Replace("]","")};

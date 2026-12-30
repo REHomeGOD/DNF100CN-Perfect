@@ -183,6 +183,10 @@ internal static partial class TitleBook
         return missing;
     }
 
+    internal static bool CanReport(CharRow row,uint id) =>
+        Rules.TryGetValue(id,out var goal) ? row.Level>=goal.MinLevel :
+        History.TryGetValue(id,out var past) && row.Level>=past.Minimum;
+
     internal static uint Remaining(CharRow row, uint id)
     {
         if (History.TryGetValue(id,out var original))
@@ -256,10 +260,10 @@ public sealed partial class CharStore
 {
     // Called only on the normal C39 enemy path after the room's duplicate,
     // friend, passive-object and scene-removal filters.
-    internal CharRow? RecordFiendCounter(GameSession s)
+    internal CharRow? RecordFiendCounter(GameSession s,bool native=false)
     {
         if (s.Selected is not {} row || s.RaidTitles is not {} raid ||
-            !GetAcceptedQuests(row).Contains(7006u) || !raid.FiendCounter(s)) return null;
+            (!native && !GetAcceptedQuests(row).Contains(7006u)) || !raid.FiendCounter(s)) return null;
         var state=JsonNode.Parse(row.StateJson)!.AsObject();
         if (!TitleBook.Advance(row,state,7006)) return null;
         var saved=CommitCharacterState(row,state.ToJsonString());
@@ -276,9 +280,9 @@ public sealed partial class CharStore
 
     // The native score/custom-quest matcher sends a C33 for the qualified
     // quest. It sends no raw damage, combo total or multi-miss count.
-    internal CharRow? RecordCombatTitle(CharRow row,ushort quest)
+    internal CharRow? RecordCombatTitle(CharRow row,ushort quest,bool native=false)
     {
-        if (quest is <6533 or >6536 || !GetAcceptedQuests(row).Contains((uint)quest)) return null;
+        if (quest is <6533 or >6536 || (!native && !GetAcceptedQuests(row).Contains((uint)quest))) return null;
         string next=TitleBook.Advance(row,row.StateJson,quest);
         return next==row.StateJson ? null : CommitCharacterState(row,next);
     }

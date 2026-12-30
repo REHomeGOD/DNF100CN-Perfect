@@ -506,7 +506,7 @@ public sealed partial class GameServer
         var row = s.Selected;
         await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)row.Level, CharStore.GetExp(row),
             (ushort)AvailableSp(s, row.Level), DuelWinPointGain(s,row)), "adventure-character37");
-        await SendAsync(stream, s, 0, 19, SkillPacketFor(s), "adventure-skills19");
+        await SendSkillSnapshotAsync(stream,s,"adventure-skills19");
         await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row, s.AcceptedQuests), row),
             "adventure-active-quests561");
         await SendAsync(stream, s, 0, 21, Packets.QuestList(row.Level, QuestCatalog.Available(row, Activities)),

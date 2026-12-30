@@ -138,6 +138,7 @@ public static class Program
 				return 0;
 			case "consumable-selftest":
 				GameServer.SummerJuiceSelfTest03();
+				Console.WriteLine(EpicProductionCN.SelfTest());
 			{
 				string consumableTest = GameServer.ConsumableSelfTest();
 				Console.WriteLine(consumableTest);
