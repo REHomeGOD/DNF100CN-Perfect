@@ -20,7 +20,8 @@ struct RapidShared {
     volatile LONG events[256];
 };
 #pragma pack(pop)
-constexpr LONG kMagic = 0x52494431;
+constexpr LONG kMagic = 0x52494432;
+const ULONG_PTR kSynthTag = 0x4B523231; // 與 RapidInputHelper.cpp 的 SYNTH_TAG 相同
 
 HMODULE g_module;
 wchar_t g_dir[MAX_PATH];
@@ -31,8 +32,6 @@ volatile LONG g_phys[256];
 RapidShared* g_shared;
 HANDLE g_map;
 LONG g_seq_seen;
-DWORD g_echo_tick[256];
-bool g_echo_down[256];
 
 void Log(const char* text) {
     wchar_t path[MAX_PATH];
@@ -67,14 +66,10 @@ void LoadConfig() {
     Log(buf);
 }
 
-bool IsEcho(unsigned vk, bool down) {
-    return g_echo_down[vk] == down && (int)(GetTickCount() - g_echo_tick[vk]) < 120;
-}
-
 void PollShared() {
     if (!g_shared) {
         wchar_t name[64];
-        swprintf_s(name, L"Local\\DNF100RapidInputV1-%lu", GetCurrentProcessId());
+        swprintf_s(name, L"Local\\DNF100RapidInputV2-%lu", GetCurrentProcessId());
         g_map = OpenFileMappingW(FILE_MAP_READ, FALSE, name);
         if (g_map) g_shared = (RapidShared*)MapViewOfFile(g_map, FILE_MAP_READ, 0, 0, sizeof(RapidShared));
         if (!g_shared) return;
@@ -88,10 +83,11 @@ void PollShared() {
         LONG ev = g_shared->events[(s - 1) & 255];
         unsigned vk = ev & 0xFF;
         bool down = (ev & 0x100) != 0;
-        if (vk >= 256 || IsEcho(vk, down)) continue;
+        if (vk >= 256) continue;
         InterlockedExchange(&g_phys[vk], down ? 1 : 0);
     }
     g_seq_seen = cur;
+    if (n == 0) for (int vk = 0; vk < 256; ++vk) InterlockedExchange(&g_phys[vk], g_shared->state[vk] != 0);
     if ((LONG)(GetTickCount() - (DWORD)g_shared->heartbeat) > 3000)
         for (int vk = 0; vk < 256; ++vk) InterlockedExchange(&g_phys[vk], 0);
 }
@@ -114,8 +110,7 @@ void SendKey(int vk, bool down) {
     DWORD f = down ? 0 : KEYEVENTF_KEYUP;
     if (in.ki.wScan && ExtKey(vk)) f |= KEYEVENTF_EXTENDEDKEY;
     in.ki.dwFlags = f;
-    g_echo_down[vk] = down;
-    g_echo_tick[vk] = GetTickCount();
+    in.ki.dwExtraInfo = kSynthTag; // 助手看到記號就丟掉，不會把自己送的鍵當成玩家按的
     SendInput(1, &in, sizeof(in));
 }
 
