@@ -208,7 +208,8 @@ internal sealed class RaidTitleProgress
         var awards = new List<uint>();
         lock (entered)
         {
-            if (!entered.Contains(map)) return null;
+            // 補發給其他小隊時本人沒進過完成的那張圖，改看有沒有進過奧茲瑪的圖。
+            if (!entered.Contains(map) && !(s.OzmaPhaseGrant && entered.Any(OzmaRun.IsOzmaDungeon))) return null;
             if (run is CosmoFiendWarRun { Failed: false, Finished: true } fiend &&
                 map is 291100339 or 291100364 && fiend.CompletedAt(map) && fiend.Credited(map,(uint)character))
             {
@@ -251,10 +252,13 @@ internal sealed class RaidTitleProgress
             }
             if (run is OzmaRun { Failed: false } ozma && ozma.Cleared.Contains(map))
             {
-                if (OzmaBosses.Contains(map)) awards.Add(7032);
-                if (map == 100000612 && EpicQuests.RaidResult.From(s).Raid == 7 &&
-                    ozma.Cleared.Contains(100000610) && ozma.Cleared.Contains(100000611) &&
-                    ozma.Cleared.Contains(100000608))
+                if (OzmaBosses.Contains(map) && !s.OzmaPhaseGrant) awards.Add(7032);
+                // 多人任一王座通關即完成（ozma.etc 第2276-2364行），
+                // 不要求三王座與608全通。單人維持原條件。
+                if (OzmaRun.Phase2Throne.Contains(map) && EpicQuests.RaidResult.From(s).Raid == 7 &&
+                    (ozma.MultiNormal || map == 100000612 &&
+                     ozma.Cleared.Contains(100000610) && ozma.Cleared.Contains(100000611) &&
+                     ozma.Cleared.Contains(100000608)))
                 {
                     if (entered.Any(OzmaRun.Phase1Dungeons.Contains) &&
                         !entered.Contains(100000593) && !entered.Contains(100000605)) awards.Add(7028);

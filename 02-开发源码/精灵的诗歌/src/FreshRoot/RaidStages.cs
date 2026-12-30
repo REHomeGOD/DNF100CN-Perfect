@@ -96,7 +96,8 @@ public sealed partial class OzmaRun
     internal bool CompletedAt(uint dungeon) => Finished && !Failed && Phase==2 && LastExit==dungeon &&
         Cleared.Contains(dungeon) && FirstExit!=0 && Cleared.Contains(FirstExit) && (dungeon switch
         {
-            100000612 => FirstExit==100000601 && Phase1Main.All(Cleared.Contains),
+            // 多人任一王座通关即完成（ozma.etc 第2276-2364行）；单人只有612会 Finished。
+            100000610 or 100000611 or 100000612 => FirstExit==100000601 && Phase1Main.All(Cleared.Contains),
             400001555 => FirstExit==400001552 && (Cleared.Contains(400001551)||Cleared.Contains(400001553)),
             400001560 => FirstExit==400001557 && (Cleared.Contains(400001556)||Cleared.Contains(400001558)),
             _ => false

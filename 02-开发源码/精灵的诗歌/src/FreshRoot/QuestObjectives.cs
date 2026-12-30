@@ -26,8 +26,12 @@ public static partial class EpicQuests
         {
             if (s.SpecialRunKind==SiroccoDungeons.Kind && s.Sirocco?.CompletedAt(s.DungeonId)==true)
                 return new(6);
-            if (s.SpecialRunKind==8 && s.DungeonId==100000612 && s.Ozma?.CompletedAt(s.DungeonId)==true)
-                return new(7,s.Ozma.ChaosLevel);
+            // 多人普通團任一王座通關即完成（ozma.etc 第2276-2364行），
+            // 認本次實際完成的王座。單人只有612會 Finished，
+            // 行為不變；引導/小隊不經此路。
+            if (s.SpecialRunKind==8 && OzmaRun.Phase2Throne.Contains(s.DungeonId) &&
+                s.Ozma is { } ozma && ozma.CompletedAt(s.DungeonId))
+                return new(7,ozma.ChaosLevel);
             return default;
         }
     }
@@ -170,7 +174,12 @@ public sealed partial class CharStore
         foreach (uint id in active.Distinct())
         {
             var def = EpicQuests.ClearObjective(id);
-            if (def == null || !def.AppliesTo(dungeon, difficulty) || done.Contains(id)
+            // 奧茲瑪任務表只列100000612；多人實際完成王座610/611時，
+            // result.Raid==7 已證明本場完成，
+            // 地下城比對改認三王座。單人 result 只在612成立，不受影響。
+            bool applies=def!=null && (def.AppliesTo(dungeon,difficulty) ||
+                def.Raid==7 && result.Raid==7 && OzmaRun.Phase2Throne.Contains(dungeon));
+            if (def == null || !applies || done.Contains(id)
                 || !QuestCatalog.CharacterEligible(row, id) || !EpicQuests.CanUseStep(id, active, done)) continue;
             if (PetProgress.Steps.ContainsKey(id) && PetProgress.Equipped(row)?.Serial != petSerial) continue;
             if (def.Raid != 0 && (def.Raid != result.Raid || result.Chaos < def.MinChaos ||

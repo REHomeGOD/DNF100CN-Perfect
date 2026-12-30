@@ -191,7 +191,9 @@ public sealed partial class OzmaRun {
   PhaseStartedAt=start;
   ExpiresAt=start.AddSeconds(Phase2Seconds);
   Unlocked.Clear();
-  foreach (var d in Phase2Open) Unlocked.Add(d);
+  // 普通多人二阶段三王座初始全开，608/609 隐藏。依据 ozma.etc 第1636-1717行
+  // [INIT STATE]：610/611/612 open、608/609 hide。单人维持原开放表。
+  foreach (var d in MultiNormal ? Phase2Throne : Phase2Open) Unlocked.Add(d);
  }
  public uint Remaining(DateTimeOffset now) {
   if (Finished || Failed) return 0;
@@ -205,7 +207,8 @@ public sealed partial class OzmaRun {
                   (Cleared.Contains(400001557u) && (Cleared.Contains(400001556u) || Cleared.Contains(400001558u))),
      _ => false
  });
- public bool RaidComplete => Phase == 2 && (Cleared.Contains(100000612u) || Cleared.Contains(400001555u) || Cleared.Contains(400001560u));
+ public bool RaidComplete => Phase == 2 && (Cleared.Contains(100000612u) || Cleared.Contains(400001555u) || Cleared.Contains(400001560u) ||
+     MultiNormal && Phase2Throne.Any(Cleared.Contains));
  public byte Status(uint id) => id is 100000605 or 100000607 or 100000609 || id==100000593 && IsArea(id)
   ? PreviewEntry(id,DateTimeOffset.UtcNow)?(byte)0:(byte)1
   : CanRevisitKhazanSupport(id,DateTimeOffset.UtcNow) ? (byte)0 :
@@ -219,7 +222,8 @@ public sealed partial class OzmaRun {
       SoloNormal && id is >=100000608 and <=100000612 && now<SoloRetry) return false;
   if (InBreak && IsPhase2(id)) {
    // StageOpen 已核对路线。拒绝未开放的后续节点不能提前结束休整。
-   if (!Phase2Open.Contains(id)) return false;
+   // 多人休整中只能直接进三王座开始二阶段，依据 ozma.etc 第1636-1683行。
+   if (!(MultiNormal ? Phase2Throne.Contains(id) : Phase2Open.Contains(id))) return false;
    BeginSecondPhase(now);
   }
   if (InBreak) return false;
@@ -253,6 +257,12 @@ public sealed partial class OzmaRun {
   if (id is 400001551 or 400001553 or 400001556 or 400001558)
    foreach (var d in new uint[] {100000598,100000599,100000600}) Unlocked.Add(d);
   if (Phase == 1 && PhaseComplete) { FirstExit=id; InBreak = true; BreakEndsAt = now.AddSeconds(BreakSeconds); return true; }
+  if (Phase == 2 && MultiNormal) {
+   // 任一王座通关即奥兹玛死亡、阶段结束。依据 ozma.etc 第2276-2364行：
+   // 610/611/612 clear 设 [OZMA DIE]，随后踢出全部二阶段图并 [CLEAR PHASE]。
+   if (Phase2Throne.Contains(id)) { LastExit=id; Finished=true; return true; }
+   return true;
+  }
   if (Phase == 2) {
    if (id == 100000610u) Unlocked.Add(100000611u);
    if (id == 100000611u) Unlocked.Add(100000608u);

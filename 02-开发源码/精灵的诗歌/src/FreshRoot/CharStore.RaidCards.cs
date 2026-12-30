@@ -265,7 +265,7 @@ public sealed partial class CharStore
             : evildom ? GiftCatalog.EvildomCard(row,s.Evildom!.Mode,Random.Shared) :
             exile ? GiftCatalog.ExileCard(dungeon,Random.Shared,jewel) :
             final ? RaidRewards.Final(dungeon) : RaidStageLoot.First(dungeon);
-        if (final && dungeon==100000612 && s.Ozma!=null)
+        if (final && OzmaRun.Phase2Throne.Contains(dungeon) && s.Ozma!=null)
             draw=OzmaPartyCard.Apply(s.Ozma,root,draw);
         if (draw.Length==0 || (root[RaidQueue] is not null and not JsonObject)) return null;
         lock (_gate)
@@ -299,7 +299,8 @@ public sealed partial class CharStore
                 crowBonus && BlackCrowRun.IsChargedDungeon(dungeon) ? (57,109) :
                 exile ? (63,-1) :
                 sirocco ? (66,0) :
-                s.SpecialRunKind==8 && dungeon is 100000612 or 400001555 or 400001560 ? (67,0) :
+                s.SpecialRunKind==8 && (OzmaRun.Phase2Throne.Contains(dungeon) ||
+                    dungeon is 400001555 or 400001560) ? (67,0) :
                 (-1,-1);
             // adventurersystem2018.etc [raid clear exp list], indices 2/3/6/7.
             // Only the paid final stage above owns this award. A retry returns
@@ -419,8 +420,9 @@ public sealed partial class GameServer
         }
         else if (s.SpecialRunKind==8 && s.Ozma is { } oz)
         {
-            first=oz.FirstExit==s.DungeonId && !oz.Failed;
-            final=oz.CompletedAt(s.DungeonId);
+            // 已經按其他小隊補發過同一階段的人不再重領。
+            first=oz.FirstExit==s.DungeonId && !oz.Failed && !oz.PhaseRewardClaimed(s.Selected!.Id,1);
+            final=oz.CompletedAt(s.DungeonId) && !oz.PhaseRewardClaimed(s.Selected!.Id,2);
         }
         else if (s.SpecialRunKind==10 && s.Sirocco is { } si)
         {

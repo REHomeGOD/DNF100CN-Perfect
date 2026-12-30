@@ -109,6 +109,12 @@ public static class Program
 				Console.WriteLine(mockTest);
 				return mockTest.Contains(" PASS ") ? 0 : 1;
 			}
+			case "ozma-reward-selftest":
+			{
+				string ozmaRewardTest = OzmaRun.MultiRewardSelfTest();
+				Console.WriteLine(ozmaRewardTest);
+				return ozmaRewardTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "vending-selftest":
 			{
 				string vendingTest = CharStore.VendingSelfTest();

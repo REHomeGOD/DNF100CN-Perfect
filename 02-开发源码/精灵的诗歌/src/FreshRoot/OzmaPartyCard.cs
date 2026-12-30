@@ -11,7 +11,8 @@ internal static class OzmaPartyCard
 {
     internal static (uint Item,uint Count)[] Apply(OzmaRun run,JsonObject character,(uint Item,uint Count)[] draw)
     {
-        if (run.Admission?.Paid!=490021188 || !run.CompletedAt(100000612) ||
+        // 多人認本次實際完成的王座（LastExit）；單人 LastExit 恆612。
+        if (run.Admission?.Paid!=490021188 || !run.CompletedAt(run.LastExit) ||
             run.ChaosLevel!=3 || !OzmaRun.Phase1Chaos.All(run.Cleared.Contains) ||
             draw.Length==0 || draw[0]!=(10308807u,200u)) return draw;
         uint box=RandomNumberGenerator.GetInt32(100000) switch

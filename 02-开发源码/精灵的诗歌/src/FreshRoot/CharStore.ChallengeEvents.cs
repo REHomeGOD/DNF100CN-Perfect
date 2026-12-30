@@ -177,7 +177,7 @@ public sealed partial class CharStore
                 bird.Credited(s.DungeonId,(uint)row.Id)),
             AddClear(old.Sirocco, raid.Raid == 6),
             // The profile counts the completed guide and squad routes as well.
-            // Keep the separate chaos and quest checks restricted to 100000612.
+            // 多人認實際完成的王座，不只612。
             AddClear(old.Ozma, s.SpecialRunKind==8 && s.Ozma?.CompletedAt(s.DungeonId)==true));
         var ledger = ChallengeLedger.Read(data.ChallengeState);
         var trace=s.DarkRun;
@@ -225,7 +225,10 @@ public sealed partial class CharStore
                         ledger.Add(rule);
                     break;
                 case "raid clear on player":
-                    if (raid.Raid == rule.Main && s.DungeonId == 100000612 &&
+                    // 多人實際王座610/611/612都算；
+                    // raid.Raid==7 本身已要求本場完成。單人仍只有612。
+                    if (raid.Raid == rule.Main &&
+                        OzmaRun.Phase2Throne.Contains(s.DungeonId) &&
                         (rule.Sub < 0 || raid.Chaos >= rule.Sub)) ledger.Add(rule);
                     break;
                 case "raid clear without enter":

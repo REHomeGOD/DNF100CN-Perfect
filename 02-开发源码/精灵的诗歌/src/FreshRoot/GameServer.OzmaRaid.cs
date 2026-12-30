@@ -60,7 +60,12 @@ public sealed partial class GameServer {
   if (!changed) return;
   if (run.SoloThrone) await UpdateSoloOzmaAsync(s,run);
   foreach (var member in SpecialMembers(s))
-   if (member.Selected!=null && member.Ozma==run && member.DungeonId==s.DungeonId) run.CountStageClear(member.Selected.Id);
+   if (member.Selected!=null && member.Ozma==run && member.DungeonId==s.DungeonId) {
+    run.NotePhaseEntry(member.Selected.Id,s.DungeonId);
+    run.CountStageClear(member.Selected.Id);
+   }
+  // 階段完成：補發給其他有參與的小隊（見下）。
+  if (run.InBreak || run.Finished) await GrantOzmaPhaseRewardAsync(s,run);
   if (support) await PublishKhazanSupportAsync(run,now);
   else await OzmaRecoveryClearAsync(s,run,now);
   await PublishOzmaStageAsync(run);
@@ -71,13 +76,64 @@ public sealed partial class GameServer {
   // 通关小队正在翻牌，不在回营名单内。
   if (run.InBreak || run.Finished) ScheduleOzmaRecall(s,run);
  }
+ // 多人階段獎勵補發給其他小隊。依據 ozma.etc 普通團一階段第137-143行、
+ // 二階段第1546-1627行：[CLEAR REWARD ITEM] 屬於階段，任一王座通關即
+ // [CLEAR PHASE]（第2276-2364行），不是只給打完的小隊。
+ // 門檻見 OzmaRun.TryClaimPhaseReward。這裡只存待領的卡，不送通關包：
+ // 副本內的人由 ScheduleOzmaRecall 送回營地，回城時照既有待領卡入包。
+ private async Task GrantOzmaPhaseRewardAsync(GameSession source,OzmaRun run) {
+  if (!run.MultiNormal) return;
+  byte phase=run.Finished ? (byte)2 : (byte)1;
+  uint cleared=phase==2 ? run.LastExit : run.FirstExit;
+  if (cleared==0) return;
+  foreach (var member in OzmaOnlineMembers(run)) {
+   if (member.Selected==null) continue;
+   // 同隊隊友走自己的結算翻牌。
+   if (member.PartyId==source.PartyId && member.Phase=="Dungeon" && member.DungeonId==cleared) continue;
+   int id=member.Selected.Id;
+   bool inside=member.Phase=="Dungeon" &&
+    (phase==1 ? OzmaRun.IsPhase1(member.DungeonId) : OzmaRun.IsPhase2(member.DungeonId));
+   if (!run.TryClaimPhaseReward(id,phase,inside)) continue;
+   bool saved=false;
+   try {
+    // 對方可能同時在存檔，角色資料過期就用最新的再試。
+    for (int i=0;i<3 && !saved;i++) saved=SaveOzmaPhaseGrant(member,run,phase,cleared,source.DungeonDifficulty);
+    _log.Write($"DIAG ozma-phase-reward id={id} raid={run.Id} phase={phase} cleared={cleared} at={member.DungeonId} place={member.Phase} saved={saved}");
+    if (saved && member.Phase=="Town" && member.Stream!=null) await RecoverRaidCardsAsync(member.Stream,member);
+   }
+   catch (Exception ex) { _log.Write($"DIAG ozma-phase-reward-error id={id} {ex.GetType().Name} {ex.Message}"); }
+   finally { if (!saved) run.ReleasePhaseReward(id,phase); }
+  }
+ }
+ // 用臨時副本代表「在完成的那張圖結算」，沿用既有的卡片、週次數、任務、
+ // 活動計算，不更動對方目前的副本與翻牌狀態。
+ private bool SaveOzmaPhaseGrant(GameSession member,OzmaRun run,byte phase,uint cleared,byte difficulty) {
+  var row=member.Selected;
+  if (row==null) return false;
+  var claim=OzmaPhaseClaim(member,row,run,phase,cleared,difficulty);
+  bool final=phase==2;
+  int gold=checked((int)new SettlementCardRound([claim]).Gold[0]);
+  var saved=_store.ReserveRaidCard(claim,DateTimeOffset.UtcNow,final,gold,BladeSongOpen(),
+   ActiveMissionWeek(),out _,default,final && FestivalDiscount(claim));
+  if (saved==null) return false;
+  if (!ReferenceEquals(saved,row)) ApplyTicketRow(member,saved);
+  return true;
+ }
+ internal static GameSession OzmaPhaseClaim(GameSession member,CharRow row,OzmaRun run,byte phase,uint cleared,byte difficulty) => new() {
+  Account=member.Account, Selected=row, PartyId=member.PartyId, Anton=member.Anton, Perks=member.Perks,
+  SpecialRunKind=8, Ozma=run, Phase="Dungeon", DungeonId=cleared, DungeonDifficulty=difficulty,
+  // 同一場同一階段固定，和本人進圖的時刻不會相同。
+  DungeonEnteredAt=run.PhaseStartedAt.AddTicks(phase), SettlementStarted=true, OzmaPhaseGrant=true,
+  RaidTitles=member.RaidTitles, EntryPetSerial=member.EntryPetSerial, PrivilegeAccount=member.PrivilegeAccount,
+  PrivilegeFrom=member.PrivilegeFrom, PrivilegeTo=member.PrivilegeTo
+ };
  // CN100 phase rewards. Keep manual card selection and send the actual primary prize.
  private CharRow GrantOzmaLoot(GameSession s) {
   s.OzmaRewards = Array.Empty<(uint, uint)>();
   var run = s.Ozma;
   if (run == null || !OzmaRun.IsOzmaDungeon(s.DungeonId)) return s.Selected;
-  bool first=run.FirstExit==s.DungeonId && !run.Failed;
-  bool final=run.CompletedAt(s.DungeonId);
+  bool first=run.FirstExit==s.DungeonId && !run.Failed && !run.PhaseRewardClaimed(s.Selected.Id,1);
+  bool final=run.CompletedAt(s.DungeonId) && !run.PhaseRewardClaimed(s.Selected.Id,2);
   if(!first && !final){
    s.FreeCardClaimed=true;
    s.CardEquipment=0;

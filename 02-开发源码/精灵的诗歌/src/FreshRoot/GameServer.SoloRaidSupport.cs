@@ -57,11 +57,18 @@ public sealed partial class GameServer
     // 现代团没有找到同号成功回调，经 N570 更新。只接当前地图脚本可写的字段。
     private async Task ReceiveSoloRaidSymbolAsync(GameSession s,byte[] body)
     {
-        if (body.Length!=9 || body[8]!=0 || ActiveAdmission(s) is not {} pass ||
-            !SoloScriptRoom(s,pass) || s.PlayerDead)
+        if (body.Length!=9 || body[8]!=0)
             throw new InvalidDataException("Inactive raid script or invalid assignment");
         uint key=BitConverter.ToUInt32(body,0), value=BitConverter.ToUInt32(body,4);
         var now=DateTimeOffset.UtcNow;
+        // 普通多人王座上報走共用狀態，不再落到單人檢查丟例外。
+        if (s.SpecialRunKind==8 && s.Ozma is {MultiNormal:true})
+        {
+            if (await ReceiveMultiOzmaSymbolAsync(s,key,value,now)) return;
+            throw new InvalidDataException($"Inactive boss or invalid raid symbol {key}");
+        }
+        if (ActiveAdmission(s) is not {} pass || !SoloScriptRoom(s,pass) || s.PlayerDead)
+            throw new InvalidDataException("Inactive raid script or invalid assignment");
         if (s.SpecialRunKind==9 && s.Prey is {} prey) {
             if (await ReturnFromIsysAsync(s,prey,now)) return;
             if (prey.IsysReport(s.DungeonId,s.MapId,(uint)s.Selected!.Id,key,value,now)) {

@@ -47,7 +47,8 @@ public sealed partial class GameServer
 
     // 活动按攻坚终局计数，保留独立的剧情难度限制。引导和小队也要完成同一路线的两个阶段。
     private static bool FestivalOzmaCleared(GameSession s) =>
-        s.SpecialRunKind==8 && s.DungeonId is 100000612 or 400001555 or 400001560 &&
+        s.SpecialRunKind==8 && 
+        s.DungeonId is 100000610 or 100000611 or 100000612 or 400001555 or 400001560 &&
         s.Ozma?.CompletedAt(s.DungeonId)==true;
 
     internal static bool FestivalRaidCleared(GameSession s, CharRow row)

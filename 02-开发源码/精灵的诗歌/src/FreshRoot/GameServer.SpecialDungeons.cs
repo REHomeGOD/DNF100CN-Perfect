@@ -388,6 +388,9 @@ public sealed partial class GameServer {
   bool valid=CurrentPlayer(s)&&s.PartyId!=0&&s.SpecialRunPartyId==s.PartyId&&s.SpecialRunKind==kind&&members.Any(m=>m.Item2==(uint)s.Selected.Id)&&SpecialDungeons.Allows(kind,s.SpecialPartyMode,id)&&(kind!=5||s.Evildom?.CanEnter(id,DateTimeOffset.UtcNow)==true&&CharStore.EvildomPaid(s.Selected,s.Evildom))&&(kind!=8||s.Ozma?.CanEnter(id,DateTimeOffset.UtcNow)==true)&&(kind!=9||s.Prey?.CanEnter(id,DateTimeOffset.UtcNow)==true)&&(kind!=10||s.Sirocco?.CanEnter(id,DateTimeOffset.UtcNow)==true)&&(kind!=12||s.CosmoFiend?.CanEnter(id,DateTimeOffset.UtcNow)==true);
   if(valid && kind==8 && s.Ozma is {} ozma)
    valid=OzmaMember(s,ozma) && ozma.MayEnterThrone(id,s.Selected.Id,DateTimeOffset.UtcNow);
+  // 二阶段五张图每图最多一支小队。依据 ozma.etc 第1638-1717行 [PARTY MAX] 1。
+  if(valid && kind==8 && s.Ozma is {MultiNormal:true,Phase:2} multiOzma && OzmaRun.IsPhase2(id))
+   valid=!OzmaOnlineMembers(multiOzma).Any(p=>p.PartyId!=s.PartyId && p.Phase=="Dungeon" && p.DungeonId==id);
   if (valid && s.SpecialRunKind is 8 or 9 or 10 or 12)
    valid=await PaySelectedRaidAsync(s,id);
   if(!valid){await SendAsync(stream,s,1,16,Packets.Fail(20),"special-selection-denied16");return false;}

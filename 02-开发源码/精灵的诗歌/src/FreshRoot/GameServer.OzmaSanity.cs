@@ -39,6 +39,10 @@ public sealed partial class GameServer
 
     private async Task LoadOzmaSanityAsync(GameSession s)
     {
+        // 階段獎勵參與記錄：實際載入進該階段地下城才算參與，
+        // 營地掛機不算。放在早退檢查前，結算中載入也記錄。
+        if (s.Ozma is { } entryRun && s.Selected!=null && OzmaMember(s,entryRun))
+            entryRun.NotePhaseEntry(s.Selected.Id,s.DungeonId);
         if (s.Ozma is not {Finished:false,Failed:false} run || !OzmaMember(s,run) ||
             s.Phase!="Dungeon" || s.SettlementStarted || run.Admission.Paid==0 ||
             !run.Admission.Allows(s.DungeonId) || !OzmaRun.IsOzmaDungeon(s.DungeonId)) return;
@@ -48,6 +52,13 @@ public sealed partial class GameServer
         await PublishOzmaAreaAsync(s,DateTimeOffset.UtcNow,refresh:true);
         if (run.SoloThrone && SoloRaidMember(s,run.Admission) && s.MapId!=0)
             await LoadSoloOzmaAsync(s,DateTimeOffset.UtcNow);
+        // 多人二阶段載入先核對王座佔用，再把共用狀態發給本人（含608/609房）。
+        if (run.MultiNormal && run.Phase==2 && !run.InBreak && s.MapId!=0)
+        {
+            var throneNow=DateTimeOffset.UtcNow;
+            await RefreshMultiThroneAsync(run,throneNow);
+            await PublishMultiThroneAsync(run,throneNow,new[]{s});
+        }
         run.LoadSanity(s.Selected!.Id,s.DungeonEnteredAt,DateTimeOffset.UtcNow);
         await PublishSanityAsync(run,s);
         // 直接进二阶段图自动开始时，加载完成补发全团名单（只发一次）。
@@ -80,6 +91,9 @@ public sealed partial class GameServer
         if (!arriving && s.Phase=="Dungeon") await PublishOzmaAreaAsync(s,DateTimeOffset.UtcNow);
         if (!arriving && s.Phase=="Dungeon" && s.Ozma is {SoloThrone:true} battle)
             await TickSoloOzmaAsync(s,battle,DateTimeOffset.UtcNow);
+        // 多人王座計時/回復/離場結算靠心跳與載入推進，不另開背景計時器。
+        if (s.Ozma is {MultiNormal:true,Phase:2} throneRun && OzmaMember(s,throneRun))
+            await RefreshMultiThroneAsync(throneRun,DateTimeOffset.UtcNow);
         // 多人阶段切换靠心跳推进：休整/终局送回营地，二阶段开始补发名单。
         // arriving 是回营流程内部调用，不在这里递归触发。
         if (!arriving && s.Ozma is {} phaseRun && phaseRun.Admission.Members.Length>1 &&
@@ -275,5 +289,17 @@ public sealed partial class GameServer
         bool expand=run.Admission.Paid==OzmaRun.EntryCostItem && s.DungeonId==100000593;
         bool heal=run.Admission.Paid==OzmaRun.EntryCostItem && s.DungeonId==100000609;
         if (run.SanitySupport(expand,heal,now) || run.Phase==2) await PublishSanityAsync(run);
+        if (run.MultiNormal && run.Phase==2 && OzmaRun.IsPhase2(s.DungeonId))
+        {
+            // 608通关240=1/242=0、王座通关238=1，推給王座內的人。
+            // 依据 ozma.etc 第2206-2219、2276-2326行。
+            if (OzmaRun.Phase2Throne.Contains(s.DungeonId)) run.MarkMultiThroneDie();
+            await RefreshMultiThroneAsync(run,now);
+            var targets=OzmaOnlineMembers(run).Where(InMultiThroneRoom).ToArray();
+            await PublishMultiThroneAsync(run,now,targets);
+            if (s.DungeonId==100000608)
+                foreach (var target in targets)
+                    await ActivityFeedbackAsync(target.Stream!,target,"艾罗雷诺已通关，奥兹玛不死状态解除。");
+        }
     }
 }

@@ -213,6 +213,8 @@ public sealed class GameSession
 
 	// DIAG fix-boss-clear: noti 31 already sent for this dungeon run.
 	internal RaidTitleProgress RaidTitles;
+	// 只用在補發奧茲瑪階段獎勵的臨時副本，正式連線永遠是 false。
+	internal bool OzmaPhaseGrant;
 	public bool SettlementStarted = false;
 
 	public bool SettlementPublished = false;

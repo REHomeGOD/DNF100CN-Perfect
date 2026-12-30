@@ -36,12 +36,17 @@ public sealed partial class GameServer
     private static bool IsOzmaMechanismRoom(GameSession s) =>
         s.Ozma is {SoloThrone:true} && (s.DungeonId,s.MapId) is
         (100000608,100002935) or (100000610,100002924) or (100000611,100002926) or
-        (100000612,100002928) or (400001555 or 400001560,400004370);
+        (100000612,100002928) or (400001555 or 400001560,400004370) ||
+        // 普通多人二阶段同一批机制房，依据 ozma.etc 第1628-1718行五张图。
+        s.Ozma is {MultiNormal:true,Phase:2} && (s.DungeonId,s.MapId) is
+        (100000608,100002935) or (100000610,100002924) or (100000611,100002926) or
+        (100000612,100002928);
 
     private static bool OzmaMechanismDefeated(GameSession s,HashSet<uint> killed)
     {
         uint code=s.DungeonId==100000608 ? 109012564u : 109010898u;
-        if (code==109010898 && s.Ozma?.Throne is not {Deathless:false}) return false;
+        if (code==109010898 && s.Ozma is {MultiNormal:true} multi && multi.MultiDeathless) return false;
+        if (code==109010898 && s.Ozma is not {MultiNormal:true} && s.Ozma?.Throne is not {Deathless:false}) return false;
         var room=Packets.BaseRoomMonsters(s.MapId);
         return room.Any(m=>m.Item4==3 && m.Item2==code && killed.Contains(m.Item1)) &&
             room.All(m=>m.Item2 is >=107002249 and <=107002254 or 109012896 || killed.Contains(m.Item1));
@@ -49,6 +54,16 @@ public sealed partial class GameServer
 
     private async Task<bool> BlockDeathlessOzmaAsync(GameSession s,byte[] body)
     {
+        // 多人不死期間擋王座領主擊殺上報，依據 ozma.etc 第2190-2219行242。
+        if (body.Length>=4 && s.DungeonId!=100000608 && IsOzmaMechanismRoom(s) &&
+            s.Ozma is {MultiNormal:true,Phase:2} multiRun && OzmaMember(s,multiRun))
+        {
+            if (!multiRun.MultiDeathless) return false;
+            uint boss=BitConverter.ToUInt32(body,0);
+            if (!Packets.BaseRoomMonsters(s.MapId).Any(m=>m.Item1==boss && m.Item4==3)) return false;
+            await ActivityFeedbackAsync(s.Stream!,s,"奥兹玛仍处于不死状态。先通关艾罗雷诺，再返回王座。");
+            return true;
+        }
         if (body.Length>=4 && s.Ozma is {SoloNormal:true,Phase:1} phaseOne &&
             SoloRaidMember(s,phaseOne.Admission))
             return await BlockSoloOzmaPhaseOneAsync(s,phaseOne,BitConverter.ToUInt32(body,0));
@@ -188,5 +203,121 @@ public sealed partial class GameServer
             await ActivityFeedbackAsync(s.Stream!,s,"已撤退。王座、艾罗雷诺和阿尔米斯共用 60 秒重试时间，重返王座还需 80 点理智。");
         await SendToSessionAsync(s,0,572,SoloThroneStates(run,now),"ozma-solo-floor572");
         s.RaidBoardView=Array.Empty<byte>();
+    }
+
+    // 普通多人王座共用狀態的伺服器側：佔用核對、推包、上報。
+    // 依據 ozma.etc 普通團二階段第1719-2887行；單人 PublishSoloThroneAsync 不動。
+    private int OzmaSquadIndex(GameSession s)
+    {
+        if (s.Anton==null || s.Selected==null) return 0;
+        if (!s.Anton.Squads.TryGetValue(s.Selected.Id,out byte squad) || squad==0)
+        {
+            EnsureRaidSeat(s);
+            s.Anton.Squads.TryGetValue(s.Selected.Id,out squad);
+        }
+        return squad is >=1 and <=3 ? squad : 0;
+    }
+
+    private GameSession[] OzmaOnlineMembers(OzmaRun run) => run.Admission.Members
+        .Select(m=>_online.TryGetValue(m.Id,out var peer) && peer.Account==m.Owner &&
+            OzmaMember(peer,run) ? peer : null)
+        .OfType<GameSession>().ToArray();
+
+    private static bool InMultiThroneRoom(GameSession s) =>
+        s.Phase=="Dungeon" && OzmaRun.IsThroneRoom(s.DungeonId,s.MapId) &&
+        s.SpecialPeerReadyMap==s.MapId && !s.SettlementStarted && !s.SettlementPublished;
+
+    // 依實際在線成員核對三王座佔用並推進計時；狀態有變才推給王座內的人。
+    // 一人斷線只影響自己，發包用 SendToSessionAsync。
+    private async Task<bool> RefreshMultiThroneAsync(OzmaRun run,DateTimeOffset now)
+    {
+        if (!run.MultiNormal || run.Phase!=2 || run.InBreak) return false;
+        var members=OzmaOnlineMembers(run);
+        var present=new uint[3][];
+        var bossParty=new uint[3];
+        var bossSquad=new int[3];
+        for (int i=0;i<3;i++)
+        {
+            uint dungeon=100000610u+(uint)i;
+            present[i]=members.Where(p=>p.Phase=="Dungeon" && p.DungeonId==dungeon)
+                .Select(p=>p.PartyId).Distinct().ToArray();
+            var boss=members.FirstOrDefault(p=>p.DungeonId==dungeon && InMultiThroneRoom(p));
+            if (boss!=null) { bossParty[i]=boss.PartyId; bossSquad[i]=OzmaSquadIndex(boss); }
+        }
+        bool changed=run.ReconcileMultiThrone(present,bossParty,bossSquad,now,out bool supportOpened,out bool boardOpened);
+        if (changed)
+        {
+            var targets=members.Where(InMultiThroneRoom).ToArray();
+            await PublishMultiThroneAsync(run,now,targets);
+            if (boardOpened && members.Length>0 && members[0].Anton!=null)
+                await BroadcastRaidProgressAsync(members[0]);
+            if (supportOpened)
+                foreach (var target in targets)
+                    await ActivityFeedbackAsync(target.Stream!,target,"艾罗雷诺已开放。通关后解除奥兹玛的不死状态。");
+        }
+        return changed;
+    }
+
+    private async Task PublishMultiThroneAsync(OzmaRun run,DateTimeOffset now,
+        IEnumerable<GameSession> targets)
+    {
+        var v=run.MultiThroneSnapshot();
+        uint yes(bool ok)=>ok?1u:0u;
+        // 符號編號依據 ozma.etc.symbol：216可進領主房、227回復、229在場隊數、
+        // 230開始、231-233進場、234-236各隊傷害、237共用血、238死亡、239/240
+        // 階段、242不死、246-259機制、300-304機制血與計時。
+        var data=RaidSymbols((201,(uint)run.ChaosLevel),(216,yes(v.Pattern==0 && !v.Die)),
+            (227,yes(v.Recovery)),(229,v.InParty),(230,yes(v.Start)),
+            (231,yes(v.Enter[0])),(232,yes(v.Enter[1])),(233,yes(v.Enter[2])),
+            (234,v.Damage[0]),(235,v.Damage[1]),(236,v.Damage[2]),(237,v.Hp),
+            (238,yes(v.Die)),(239,1),(240,yes(v.Second)),(241,0),
+            (242,yes(v.Deathless)),(246,yes(v.Pattern==246)),(247,yes(v.Pattern==247)),
+            (248,yes(v.Pattern==248)),(249,v.Pattern==249?v.EmblemParty:0),
+            (250,yes(v.EmblemEnd[0])),(251,yes(v.EmblemEnd[1])),(252,yes(v.EmblemEnd[2])),
+            (253,yes(v.Result==253)),(254,yes(v.Result==254)),(255,yes(v.Pattern==255)),
+            (256,v.Timer==26?v.Count:0),(257,0),(258,yes(v.Result==258)),
+            (259,yes(v.Result==259)),(300,v.Pattern),(301,v.Timer==25?v.Count:0),
+            (302,v.PatternHp),(303,v.Max),(304,v.Pattern!=0?v.Timer:0u));
+        foreach (var target in targets)
+        {
+            await SendToSessionAsync(target,0,570,data,"ozma-multi-throne570");
+            if (v.InParty>0 && v.Due!=default && !v.Die)
+            {
+                if (v.Last)
+                    await SendToSessionAsync(target,0,583,RaidCountdown(21,100000610,default,now),"ozma-multi-last-stop583");
+                await SendToSessionAsync(target,0,583,RaidCountdown(v.Timer,100000610,v.Due,now),"ozma-multi-pattern583");
+            }
+        }
+    }
+
+    // C654 多人上報：只接受本人確實在王座領主房、存活、已載入的隊員。
+    private async Task<bool> ReceiveMultiOzmaSymbolAsync(GameSession s,uint key,uint value,DateTimeOffset now)
+    {
+        if (s.Ozma is not {MultiNormal:true,Finished:false,Failed:false,InBreak:false,Phase:2} run ||
+            !OzmaMember(s,run) || !InMultiThroneRoom(s) || s.PlayerDead ||
+            s.DungeonEnteredAt==default || run.Remaining(now)==0) return false;
+        int squad=OzmaSquadIndex(s);
+        if (squad==0) return false;
+        await RefreshMultiThroneAsync(run,now);
+        var occupied=OzmaOnlineMembers(run).Where(InMultiThroneRoom)
+            .Select(OzmaSquadIndex).Where(q=>q!=0).Distinct().ToArray();
+        if (!run.ApplyMultiThrone(squad,s.Selected!.Id,key,value,now,occupied,
+                out bool changed,out bool supportOpened,out bool deathlessNow)) return false;
+        if (changed)
+        {
+            var targets=OzmaOnlineMembers(run).Where(InMultiThroneRoom).ToArray();
+            await PublishMultiThroneAsync(run,now,targets);
+            if (supportOpened)
+            {
+                // 608 開放要讓全團戰況板即時更新，依據 ozma.etc 第2173-2189行。
+                if (s.Anton!=null) await BroadcastRaidProgressAsync(s);
+                foreach (var target in targets)
+                    await ActivityFeedbackAsync(target.Stream!,target,"艾罗雷诺已开放。通关后解除奥兹玛的不死状态。");
+            }
+            if (deathlessNow)
+                foreach (var target in targets)
+                    await ActivityFeedbackAsync(target.Stream!,target,"奥兹玛进入不死状态。先通关艾罗雷诺，再返回王座。");
+        }
+        return true;
     }
 }

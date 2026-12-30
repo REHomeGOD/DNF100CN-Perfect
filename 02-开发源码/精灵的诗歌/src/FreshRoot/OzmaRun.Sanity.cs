@@ -22,6 +22,55 @@ public sealed partial class OzmaRun
     private readonly Dictionary<int,Gauge> _gauges=new();
     // 攻坚队名单的「地下城通关」。进入二阶段重新计算。
     private readonly Dictionary<int,(byte Phase,int Count)> _stageClears=new();
+    // 多人階段獎勵參與/領取紀錄，只在記憶體。依據 ozma.etc 普通團
+    // 一階段第137-143行、二階段第1546-1627行 [CLEAR REWARD ITEM] 是
+    // 階段層級獎勵（party_card/squad_item），[MINIMAL DUNGEON CLEAR
+    // COUNT] 一階段2、二階段1；全團發但要有參與，不能掛機營地領。
+    private readonly HashSet<(int Character,byte Phase)> _phaseEntered=new();
+    private readonly HashSet<(int Character,byte Phase)> _phaseRewarded=new();
+
+    internal void NotePhaseEntry(int character,uint dungeon)
+    {
+        if (!MultiNormal) return;
+        byte phase=IsPhase1(dungeon) ? (byte)1 : IsPhase2(dungeon) ? (byte)2 : (byte)0;
+        if (phase==0) return;
+        lock (_gauges) _phaseEntered.Add((character,phase));
+    }
+
+    internal bool PhaseRewardClaimed(int character,byte phase)
+    {
+        lock (_gauges) return _phaseRewarded.Contains((character,phase));
+    }
+
+    // 參與門檻：進過該階段地下城，且（該階段有通關紀錄，或階段結束
+    // 當下人還在該階段地下城內）。只在營地掛機、從未進圖者不領；
+    // 進圖後回營且無通關紀錄者也不領。同一人同一場每階段只領一次，
+    // 領取標記在 run 記憶體，斷線重連不重發。
+    internal bool TryClaimPhaseReward(int character,byte phase,bool inPhaseDungeon)
+    {
+        if (!MultiNormal) return false;
+        bool complete=phase switch
+        {
+            1 => FirstExit!=0 && Phase1Main.All(Cleared.Contains),
+            2 => Finished && !Failed && CompletedAt(LastExit),
+            _ => false
+        };
+        if (!complete) return false;
+        lock (_gauges)
+        {
+            if (!_phaseEntered.Contains((character,phase)) ||
+                _phaseRewarded.Contains((character,phase))) return false;
+            var clears=_stageClears.GetValueOrDefault(character);
+            if (!inPhaseDungeon && !(clears.Phase==phase && clears.Count>=1)) return false;
+            return _phaseRewarded.Add((character,phase));
+        }
+    }
+
+    // 存檔失敗時退回標記，讓本人自己的結算仍可領。
+    internal void ReleasePhaseReward(int character,byte phase)
+    {
+        lock (_gauges) _phaseRewarded.Remove((character,phase));
+    }
     private int _sanityLimit=SanityMax;
     private DateTimeOffset _healingUntil;
     private int _sanityPhase=1;
