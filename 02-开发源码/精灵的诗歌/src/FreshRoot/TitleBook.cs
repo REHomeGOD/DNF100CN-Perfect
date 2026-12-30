@@ -290,7 +290,7 @@ public sealed partial class CharStore
     internal CharRow? RecordTitleReturn(CharRow row)
     {
         if (row.Level < 70 || TotalSpForLevel(row.Level) <= 0 ||
-            GetSpSpent(row) != PanelSp(row,row.Level)) return null;
+            GetSpSpent(row) != SpLimit(row)) return null;
         var state = JsonNode.Parse(row.StateJson)!.AsObject();
         return TitleBook.Advance(row, state, 6539) ? CommitCharacterState(row, state.ToJsonString()) : null;
     }

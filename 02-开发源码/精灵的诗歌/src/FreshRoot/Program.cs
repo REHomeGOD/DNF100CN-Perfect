@@ -138,6 +138,7 @@ public static class Program
 				return 0;
 			case "awakening-selftest":
 				Console.WriteLine(AwakeningSp.SelfTest());
+				Console.WriteLine(CharStore.SkillResetSelfTest());
 				Console.WriteLine(TpTraining.SelfTest());
 				return 0;
 			case "announcement-selftest":

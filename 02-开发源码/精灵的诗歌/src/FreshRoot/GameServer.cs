@@ -627,7 +627,7 @@ public sealed partial class GameServer
 
 	private int AvailableSp(GameSession s, int level)
 	{
-		return (int)Math.Max(0L, CharStore.PanelSp(s.Selected,CharStore.SkillLevel(level,DuelChannel(s))) - (((object)s.Selected == null) ? 0 : CharStore.GetSpSpent(s.Selected,DuelChannel(s))));
+		return (int)Math.Max(0L, CharStore.PanelSp(s.Selected,CharStore.SkillLevel(level,DuelChannel(s))) - (((object)s.Selected == null) ? 0 : CharStore.GetSpSpent(s.Selected,DuelChannel(s)) - AwakeningSp.Credit(s.Selected,CharStore.GetSkillsFor(s.Selected,DuelChannel(s)))));
 	}
 
 	private List<(int Slot, int Skill, int Level)> SkillList(GameSession s)

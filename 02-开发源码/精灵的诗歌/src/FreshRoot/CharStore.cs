@@ -2487,8 +2487,12 @@ public sealed partial class CharStore
 
 	public static long AvailableSp(CharRow row,bool duel=false)
 	{
-		return Math.Max(0L, PanelSp(row,SkillLevel(row,duel)) - GetSpSpent(row,duel));
+		return Math.Max(0L, SpLimit(row,duel) - GetSpSpent(row,duel));
 	}
+
+    // 可投入上限＝等級與 GM 加點，加上二覺主動在卷軸任務前已花掉的點數。
+    internal static long SpLimit(CharRow row,bool duel=false) =>
+        PanelSp(row,SkillLevel(row,duel)) + AwakeningSp.Credit(row,GetSkillsFor(row,duel));
 
     private static string WithSkillsAndSpSpent(string stateJson, IReadOnlyDictionary<int,(int Level,int Slot)> skills, long spSpent,bool duel=false)
     {

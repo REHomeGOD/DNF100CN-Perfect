@@ -63,7 +63,7 @@ public sealed partial class CharStore
                 return PanelSave(row,WithFatigue(row.StateJson,GetFatigueLimit(row)),"疲劳");
             case "sp":
                 int free=edit.Number("value",0,50000);
-                long total=GetSpSpent(row)+free;
+                long total=GetSpSpent(row)+free-AwakeningSp.Credit(row,GetSkills(row));
                 if(total>50000)throw new InvalidDataException("已用与剩余 SP 合计不能超过 50000。");
                 root["gm_sp"]=checked((int)(total-TotalSpForLevel(row.Level)));
                 return PanelSave(row,root.ToJsonString(),"技能点");

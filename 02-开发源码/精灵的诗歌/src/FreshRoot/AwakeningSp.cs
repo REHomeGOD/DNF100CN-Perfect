@@ -67,6 +67,19 @@ internal static partial class AwakeningSp
         return full == spent ? reduced : spent;
     }
 
+    // 完成卷軸任務前客戶端照原價扣二覺主動。伺服器把同額點數補進上限，
+    // 帳目仍記原價：降級時花費與補點一起減少，完成任務後由 Reprice 退還並停止補點。
+    internal static long Credit(CharRow row,IReadOnlyDictionary<int,(int Level,int Slot)> skills)
+    {
+        byte grow=CharStore.GetGrowType(row);
+        if((grow>>4)<2||Enabled(row))return 0;
+        long credit=0;
+        foreach(var (id,cap) in AutoRanks(row.Job,grow,100,true))
+            if(skills.TryGetValue(id,out var known)&&SkillBranches.Get(row.Job,id,grow) is {} def)
+                for(int rank=1;rank<=Math.Min(cap,known.Level);rank++)credit+=SkillCatalog.Cost(def,rank);
+        return credit;
+    }
+
     // 刷圖與 PK 兩頁各自記帳。折扣開啟時要在自動加滿前一起退，
     // 加滿後帳目對不上原價，之後登入也無法再補退。
     internal static void RepricePages(System.Text.Json.Nodes.JsonObject root,CharRow row)
@@ -117,6 +130,16 @@ internal static partial class AwakeningSp
             +"\"duel_skills\":[[245,2,7]],\"duel_sp_spent\":300}";
         var row=new CharRow(1,"selftest",0,"awakening-selftest",100,0,state);
         Check(Enabled(row)&&Reprice(row)==0&&Reprice(row,true)==0,"reprice-both-pages");
+        CharRow Paid(int rank,long used,string quests="") => new(1,"selftest",0,"awakening-selftest",95,0,
+            $"{{\"grow_type\":33,\"level\":95,\"completed_quests\":[{quests}],\"skills\":[[245,{rank},7]],\"sp_spent\":{used},"
+            +$"\"duel_skills\":[[245,1,7]],\"duel_sp_spent\":200}}");
+        long total=CharStore.PanelSp(null,95);
+        Check(CharStore.AvailableSp(Paid(3,400))==total&&CharStore.AvailableSp(Paid(0,0))==total,"credit-refunds-awakening");
+        Check(CharStore.AvailableSp(Paid(3,400),true)==total,"credit-duel-page");
+        Check(CharStore.AvailableSp(Paid(3,total+400))==0&&CharStore.AvailableSp(Paid(1,total+200))==0,"credit-lowering-neutral");
+        Check(CharStore.SpLimit(Paid(3,0,"6413"))==total,"credit-stops-after-scroll");
+        Check(Credit(Paid(3,400) with {StateJson="{\"grow_type\":17,\"skills\":[[245,3,7]]}"},skills)==0,"credit-needs-stage2");
+        Check(Credit(Paid(3,400),new Dictionary<int,(int Level,int Slot)>{{242,(4,1)}})==0,"credit-own-branch-only");
         var ticket=new CharRow(1,"selftest",0,"awakening-selftest",100,0,"{\"grow_type\":33,\"completed_quests\":[],"
             +"\"skills\":[[245,3,7]],\"sp_spent\":400,\"duel_skills\":[[245,3,7]],\"duel_sp_spent\":400}");
         var pages=System.Text.Json.Nodes.JsonNode.Parse(ticket.StateJson)!.AsObject();

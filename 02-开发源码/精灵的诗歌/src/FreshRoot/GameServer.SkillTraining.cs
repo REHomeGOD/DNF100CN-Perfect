@@ -70,7 +70,7 @@ public sealed partial class GameServer
         }
         if(s.Selected!=null)await SendSkillSnapshotAsync(stream,s,"skill483-snapshot19");
         await SendAsync(stream,s,1,483,updated!=null?new byte[]{1,body[0],body[1]}:Packets.BuySkillFail(19),"skill483-reset");
-        _log.Write($"DIAG skill483 reset id={s.Selected?.Id} accepted={updated!=null} request={Convert.ToHexString(body)} sp={(s.Selected==null?0:CharStore.AvailableSp(s.Selected))}");
+        _log.Write($"DIAG skill483 reset id={s.Selected?.Id} accepted={updated!=null} request={Convert.ToHexString(body)} sp={(s.Selected==null?0:CharStore.AvailableSp(s.Selected,DuelChannel(s)))}");
     }
     private async Task HandleSkillTrainingAsync(Stream stream,GameSession s,byte[] body) {
         async Task Fail(string why)
@@ -165,7 +165,7 @@ public sealed partial class GameServer
             }
         }
         long spent=CharStore.GetSpSpent(row,duel)+spDelta;
-        if(spent<0||spent>CharStore.PanelSp(row,actorLevel)||tpDelta>CharStore.AvailableTp(row,duel)){await Fail("points");return;}
+        if(spent<0||spent>CharStore.PanelSp(row,actorLevel)+AwakeningSp.Credit(row,planned)||tpDelta>CharStore.AvailableTp(row,duel)){await Fail("points");return;}
         var updated=_store.CommitSkillPlan(row,planned,spent,duel);if(updated==null){await Fail("persist");return;}
         s.Selected=updated;int index=s.Roster.FindIndex(c=>c.Id==row.Id);if(index>=0)s.Roster[index]=updated;
         int sp=(int)CharStore.AvailableSp(updated,duel),tp=CharStore.AvailableTp(updated,duel);
