@@ -12,7 +12,7 @@ public sealed class SettlementCardRound {
  internal readonly Dictionary<int,uint> HopeCounts = new();
  // Capture eligibility before the next selection can replace the dungeon id.
  internal readonly HashSet<int> FieldCardMail = new();
- internal readonly HashSet<int> PublishedRaidLoot = new();
+ internal readonly Dictionary<int,RaidRewardPages> PublishedRaidLoot = new();
  public readonly Dictionary<int,uint> Gold;
  // Lower-row flip is free for everyone (same effect as black diamond):
  // N35 shows 0 and ClaimPaidCard deducts 0 gold/cera, reward still granted.
@@ -196,6 +196,7 @@ public sealed partial class GameServer {
   int gold=checked((int)s.CardRound.Gold[CardMemberSlot(s)]);
   var original=s.Selected;
   var privilege=raidCard ? CharStore.PendingPrivilege(original,receipt) : CharStore.HopePrivilege(original,receipt);
+  var pcRoom=raidCard ? CharStore.PendingRaidPcRoom(original,receipt) : null;
   var row=_store.GrantDungeonLoot(s.Selected,receipt,grantList,gold);
   bool fieldCard=s.CardRound.FieldCardMail.Contains(member) &&
       s.CardRound.Rewards.TryGetValue(member,out uint frozen) && frozen==s.CardEquipment;
@@ -218,10 +219,11 @@ public sealed partial class GameServer {
   foreach(var changed in afterInv.Where(i=>!before.Contains(i)))
    await SendAsync(stream,s,0,14,Packets.UpdateItem14(changed.Slot,changed.ItemId,changed.Count,CharStore.GetUnsealed(row),CharStore.GetDurability(row)),"settle-free-reward14");
   await PrivilegeRewardNoticeAsync(stream,s,privilege,original,row);
+  await PrivilegeRewardNoticeAsync(stream,s,pcRoom?.Notice,original,row,"网吧特权");
   await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(row)),"settle-card-gold14");
   if(raidCard || grantList.Any(p=>p.Item1==CharStore.SongId))
    await SyncRaidSongsAsync(stream,s);
-  if(raidCard && ModernFlipReady(s))await PublishModernFlipAsync(stream,s);
+  if(raidCard && ModernFlipReady(s))await PublishModernFlipAsync(stream,s,privilege,pcRoom);
   _log.Write($"DIAG card-claimed char={row.Id} slot={CardMemberSlot(s)} card={card} items={grantList.Count} reason={reason}");
   if(linkPaid)await ClaimLinkedPaidCardAsync(stream,s,card,reason);
   return true;

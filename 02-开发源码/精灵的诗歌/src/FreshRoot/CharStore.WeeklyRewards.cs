@@ -88,12 +88,14 @@ public sealed partial class CharStore
     }
 
     private static JsonObject? PrepareWeeklyReward(CharRow row,int item,int extra=0,int extraCount=0,
-        PrivilegeCard? privilege=null,Action<GiftCatalog.Reward[],bool>? receipt=null)
+        PrivilegeCard? privilege=null,Action<GiftCatalog.Reward[],bool>? receipt=null,
+        RaidPcRoomCard? pcRoom=null)
     {
         var rewards = GiftCatalog.WeeklySpecialContents(row, item).ToList();
         if (rewards.Count == 0) return null;
         if (extraCount > 0) rewards.Add(new(extra,extraCount,"etc"));
         if (privilege!=null) rewards.Add(new(privilege.Item,privilege.Count,"etc"));
+        if (pcRoom!=null) rewards.Add(new(pcRoom.Item,pcRoom.Count,"etc"));
         if (rewards.Any(r => r.Item is <=0 or >int.MaxValue || r.Count is <=0 or >int.MaxValue ||
             r.Kind is not ("equipment" or "etc" or "stackable"))) return null;
         var started = DateTimeOffset.UtcNow;
@@ -111,12 +113,12 @@ public sealed partial class CharStore
             queue.Add(Guid.NewGuid().ToString("N"), JsonSerializer.SerializeToNode(contents));
         }
         // 回执复用本次抽取，礼遇另行通知。调用方只在保存成功后显示。
-        receipt?.Invoke(rewards.Take(rewards.Count-(privilege==null ? 0 : 1)).ToArray(),player==null);
+        receipt?.Invoke(rewards.Take(rewards.Count-(privilege==null ? 0 : 1)-(pcRoom==null ? 0 : 1)).ToArray(),player==null);
         return root;
     }
 
     internal CharRow? GrantWeeklySpecial(CharRow row, uint dungeon, int difficulty, int missionWeek,
-        JewelRewardRates jewel = default, PrivilegeCard? privilege=null)
+        JewelRewardRates jewel = default, PrivilegeCard? privilege=null, RaidPcRoomCard? pcRoom=null)
     {
         if (PostgresUp || dungeon is not (100000002 or (>=100000176 and <=100000181) or
             (>=400001010 and <=400001016))) return null;
@@ -131,7 +133,7 @@ public sealed partial class CharStore
             var offer = AdventureWeeklyRewards.Resolve(dungeon,difficulty,level,jewel);
             int col = offer.Column;
             if (offer.Count != 1 || daily[col] >= offer.Limit) return null;
-            var root=PrepareWeeklyReward(row,offer.Item,offer.Extra,offer.ExtraCount,privilege);
+            var root=PrepareWeeklyReward(row,offer.Item,offer.Extra,offer.ExtraCount,privilege,pcRoom:pcRoom);
             if (root==null) return null;
             daily[col]++;
             CreditWeeklyReceipt(root,dungeon,missionWeek);
@@ -149,8 +151,9 @@ public sealed partial class GameServer
         if (before == null || before.AccountId != s.Account) return;
         CharRow? updated;
         var privilege=FestivalDiscount(s) ? PrivilegeCard.Daily(s.DungeonId,s.DungeonDifficulty) : null;
+        var pcRoom=RaidPcRoomCard.DrawWeekly(s.DungeonId,s.DungeonDifficulty,s.Perks);
         try { updated = _store.GrantWeeklySpecial(before, s.DungeonId, s.DungeonDifficulty, ActiveMissionWeek(),
-            JewelRatesFor(s),privilege); }
+            JewelRatesFor(s),privilege,pcRoom); }
         catch (Exception e) when (e is InvalidDataException or JsonException or OverflowException or FormatException)
         {
             _log.Write($"weekly-reward skipped dungeon={s.DungeonId} reason={e.Message}");
@@ -163,6 +166,7 @@ public sealed partial class GameServer
         if (updated.StateJson.Contains(CharStore.WeeklyMailQueue,StringComparison.Ordinal))
             await FlushAradMailAsync(s);
         await PrivilegeRewardNoticeAsync(stream,s,privilege,before,updated);
+        await PrivilegeRewardNoticeAsync(stream,s,pcRoom?.Notice,before,updated,"网吧特权");
         if (s.DungeonId is 100000002 or >=100000176 and <=100000181)
             await SendAsync(stream,s,0,1734,RewardCountsFor(updated),"adventure-weekly-rewards1734");
         if (s.DungeonId == 100000002) return;

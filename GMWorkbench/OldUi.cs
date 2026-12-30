@@ -705,7 +705,7 @@ $('btn-cnt-reset-all').onclick = async () => {
   try{ const cid=needChar(); const r=await gm('gm-count-reset',{characterId:cid}); toast((r.data&&r.data.message)||'全部入場次數已重置'); $('btn-cnt-load').click(); }catch(e){ toast(e.message,'err'); }
 };
 
-const GEAR_ATTRS=['無（強化）','力量','智力','體力','精神'];
+const GEAR_ATTRS=['無（強化）','體力','精神','力量','智力'];
 $('btn-gear-load').onclick = async () => {
   try{
     const cid=needChar();
@@ -830,10 +830,10 @@ $('btn-gear-plus15').onclick = async () => {
     let attribute=0;
     if(mode==='amplify'){
       attribute=await gearModal('選擇增幅屬性','全部裝備將轉為所選異次元屬性增幅 +15（原強化/其他增幅屬性會被取代）。',[
-        {label:'力量',value:1,cls:'pri'},
-        {label:'智力',value:2,cls:'pri'},
-        {label:'體力',value:3,cls:'pri'},
-        {label:'精神',value:4,cls:'pri'},
+        {label:'力量',value:3,cls:'pri'},
+        {label:'智力',value:4,cls:'pri'},
+        {label:'體力',value:1,cls:'pri'},
+        {label:'精神',value:2,cls:'pri'},
         {label:'取消',value:null},
       ]);
       if(!attribute) return;

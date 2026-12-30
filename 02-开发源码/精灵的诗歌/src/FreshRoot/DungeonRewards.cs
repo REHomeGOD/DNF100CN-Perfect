@@ -45,8 +45,13 @@ public sealed partial class CharStore {
   // 保留主牌原有字段和数量，附加礼遇按同一张待领牌入包并提交，同一个凭证只消费一次。
   var privilege=PrivilegeCard.From(pendingRaid?.PrivilegeSource??0) ??
       (key.StartsWith("card:",StringComparison.Ordinal) ? HopePrivilege(state,key) : null);
-  List<(long Item,long Count)> delivery=privilege==null ? rewards :
-      [..rewards,((long)privilege.Item,(long)privilege.Count)];
+  var pcRoom=pendingRaid?.PcRoom;
+  List<(long Item,long Count)> delivery=rewards;
+  if(privilege!=null || pcRoom!=null){
+   delivery=[..rewards];
+   if(privilege!=null)delivery.Add((privilege.Item,privilege.Count));
+   if(pcRoom!=null)delivery.Add((pcRoom.Item,pcRoom.Count));
+  }
   List<(int Slot,long Item)> bound = null;
   foreach(var reward in delivery){if(reward.Count<=0)return null;
    if(!PostgresUp && reward.Item==SongId){

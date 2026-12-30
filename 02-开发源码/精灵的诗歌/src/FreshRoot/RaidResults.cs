@@ -6,6 +6,13 @@ using System.Threading.Tasks;
 
 namespace FreshRoot;
 
+// C652 的额外页只能读取本次真实领牌时的资格。另一个角色、入场或牌位不得沿用。
+internal sealed record RaidRewardPages(string Account,uint Dungeon,DateTimeOffset Entry,byte Card,
+    RaidPcRoomCard PcRoom,PrivilegeCard Privilege)
+{
+    internal readonly HashSet<byte> Published = new();
+}
+
 // 一场攻坚共用一份计时和分阶段死亡数。只在真正的终图死亡结算时冻结，
 // 不以重试存盘、选牌或返回城镇的时间计算成绩。
 internal sealed partial class RaidAdmission
@@ -94,8 +101,26 @@ public sealed partial class GameServer
 
     private async Task SelectModernFlipAsync(Stream stream,GameSession s,byte[] body)
     {
-        // 01C0DA9E 发送类型 1 和牌位。缺少本局资格、额外特权牌或已换牌时，
-        // 02FF3F00 的 18 分支会解开本次点选。不把额外类型映射到普通领奖。
+        // 客户端一次点选依次发类型 1、0，网吧档再发 2，优享礼遇再发 5。
+        // 只有 1 走入账，其他类型只回复已领的同一格。
+        if(body.Length==2 && body[0] is 0 or 2 or 5 && body[1]<=3 && ModernFlipReady(s) &&
+           s.FreeCardClaimed && s.FreeCardIndex==body[1] &&
+           s.CardRound.PublishedRaidLoot.TryGetValue(s.Selected.Id,out var paid) &&
+           paid.Account==s.Account && paid.Dungeon==s.DungeonId && paid.Entry==s.DungeonEnteredAt &&
+           paid.Card==body[1] && (body[0]==0 || body[0]==2 && paid.PcRoom!=null ||
+                                  body[0]==5 && paid.Privilege!=null))
+        {
+            if(body[0]!=0 && paid.Published.Add(body[0]))
+            {
+                (uint,uint) item=body[0]==2 ? (paid.PcRoom.Item,paid.PcRoom.Count) :
+                    ((uint)paid.Privilege.Item,(uint)paid.Privilege.Count);
+                await SendAsync(stream,s,0,587,AntonPackets.RaidItems(s.Selected,paid.Card,[item],body[0]),
+                    "raid-extra-items587");
+            }
+            await SendAsync(stream,s,1,652,Packets.Ack(),"raid-extra-confirm652");
+            return;
+        }
+        // 02FF3F00 的 18 分支解开无效点选。额外请求不能先于主牌或改选另一格。
         if(body.Length!=2 || body[0]!=1 || body[1]>3 || !ModernFlipReady(s) ||
            !await ClaimFreeCardAsync(stream,s,"raid",body[1],nativeRaid:true))
         {
@@ -106,10 +131,11 @@ public sealed partial class GameServer
         if(s.CardLayoutReady)await SendCardOwnersAsync(stream,s);
     }
 
-    private async Task PublishModernFlipAsync(Stream stream,GameSession s)
+    private async Task PublishModernFlipAsync(Stream stream,GameSession s,PrivilegeCard privilege,RaidPcRoomCard pcRoom)
     {
         if(!s.FreeCardClaimed || s.FreeCardIndex is <0 or >3 ||
-           !s.CardRound.PublishedRaidLoot.Add(s.Selected.Id))return;
+           !s.CardRound.PublishedRaidLoot.TryAdd(s.Selected.Id,new(s.Account,s.DungeonId,
+               s.DungeonEnteredAt,(byte)s.FreeCardIndex,pcRoom,privilege)))return;
         var data=AntonPackets.RaidItems(s.Selected,(byte)s.FreeCardIndex,ModernLoot(s));
         await SendAsync(stream,s,0,587,data,"raid-items587");
     }

@@ -15,7 +15,7 @@ public sealed partial class CharStore
     // Keep the exact draw, including gold, until the bag and the receipt commit together.
     internal const string RaidQueue = "pending_raid_cards";
     private sealed record SavedRaidCard(uint Dungeon, int Gold, uint[][] Items, int ReservedSongs=0, int MissionWeek=0,
-        int PrivilegeSource=0);
+        int PrivilegeSource=0, RaidPcRoomCard? PcRoom=null);
     internal static string RaidCardKey(DateTimeOffset entered) => "raid-card:" + entered.UtcTicks;
 
     internal static bool RaidCardSaved(CharRow row, DateTimeOffset entered, bool paid=false)
@@ -50,6 +50,7 @@ public sealed partial class CharStore
                 !(IsOculusDungeon(card.Dungeon) || BlackCrowRun.IsBlackCrowDungeon(card.Dungeon) || EvildomRun.Final(card.Dungeon) || ExileRun.Final(card.Dungeon) || SiroccoDungeons.IsRaidDungeon(card.Dungeon) || OzmaRun.IsOzmaDungeon(card.Dungeon) ||
                     SiroccoChallengeDungeons.IsChallengeDungeon(card.Dungeon) ||
                     LegacyRewardMap(card.Dungeon) || card.Dungeon is 5003 or 291100397 or 291100339 or 291100364 or 5356)) return null;
+            if (card.PcRoom!=null && !card.PcRoom.Valid(card.Dungeon)) return null;
             return card;
         }
         catch (JsonException) { return null; }
@@ -286,7 +287,10 @@ public sealed partial class CharStore
                 draw.Select(p=>new[]{p.Item,p.Count}).ToArray(),songs,
                 final && (evildom || exile || oculusBonus || crowBonus) &&
                 FestivalRules.WeeklyRewardType(dungeon)!=0 ? missionWeek : 0,
-                final && privilege ? PrivilegeCard.FinalSource(s,oculusBonus,crowBonus) : 0));
+                final && privilege ? PrivilegeCard.FinalSource(s,oculusBonus,crowBonus) : 0,
+                final && (sirocco || prey || war || exile || oculusBonus || crowBonus)
+                    ? RaidPcRoomCard.Draw(crow ? s.BlackCrow!.EntryDungeon : dungeon,s.Perks,
+                        s.BlackCrow?.RewardStage??0,s.DungeonDifficulty) : null));
             // These are final outcomes verified above. The first stage, ordinary
             // daily Crow visits and Oculus clears without a bonus grant no such fact.
             // Stage progress, quest/card, pass counter and receipt share one save.
@@ -495,6 +499,8 @@ public sealed partial class GameServer
         await SyncRaidSongsAsync(stream,s);
         foreach (var card in CharStore.RecoveredPrivileges(original,row))
             await PrivilegeRewardNoticeAsync(stream,s,card);
+        foreach (var card in CharStore.RecoveredPcRoom(original,row))
+            await PrivilegeRewardNoticeAsync(stream,s,card.Notice,label:"网吧特权");
         _log.Write($"DIAG raid-cards-recovered id={row.Id}");
     }
 }

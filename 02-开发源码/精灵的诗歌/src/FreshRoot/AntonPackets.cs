@@ -283,9 +283,12 @@ public static class AntonPackets
 
     // 02A56454 回到 02A56040，每件按 1+4+2+1+4+4 读取。外层按角色循环。
     // 一次领取对应的物品已在 C46 后冻结，单个数量超出 U16 时分行展示。
-    public static byte[] RaidItems(CharRow actor,byte card,(uint Item,uint Count)[] items)
+    public static byte[] RaidItems(CharRow actor,byte card,(uint Item,uint Count)[] items) =>
+        RaidItems(actor,card,items,1);
+
+    internal static byte[] RaidItems(CharRow actor,byte card,(uint Item,uint Count)[] items,byte type)
     {
-        var data=new List<byte>{1,1};
+        var data=new List<byte>{type,1};
         Wire.PutU16(data,(ushort)actor.Id);
         data.Add(card);
         PutStr(data,actor.Name,30);

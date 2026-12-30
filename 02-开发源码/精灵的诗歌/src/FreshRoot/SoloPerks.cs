@@ -50,6 +50,7 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond)
         static void Check(bool ok,string name)
         { if(!ok)throw new InvalidOperationException("perks-selftest FAIL "+name); }
         Check(Legacy.BlackDiamond && Legacy.PcRoom==2,"legacy-on");
+        RaidPcRoomCard.SelfTest();
         string root=Path.Combine(Path.GetTempPath(),"perks-selftest-"+Guid.NewGuid().ToString("N"));
         string state=Path.Combine(root,"state");
         Directory.CreateDirectory(state);

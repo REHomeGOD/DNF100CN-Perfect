@@ -22,7 +22,7 @@ window.mountGmPanel=function(ctx){
  const info=(s)=>{review.hidden=false;review.innerHTML='<h3>'+esc(selected)+'</h3>'+text(s);};
  const tools=(...links)=>'<div class="gc-links">'+links.map(([id,s])=>link(id,s)).join("")+'</div>';
  const time=n=>n?new Date(+n*1000).toLocaleString("zh-CN",{hour12:false}):"—";
- const attr=["强化","增幅 · 力量","增幅 · 智力","增幅 · 体力","增幅 · 精神"].map((t,i)=>[i,t]);
+ const attr=["强化","增幅 · 体力","增幅 · 精神","增幅 · 力量","增幅 · 智力"].map((t,i)=>[i,t]);
  const rows=(list)=>list.length?'<div class="gc-list">'+list.join("")+'</div>':text("当前没有符合条件的记录。");
  const kv=(a,b,c="")=>'<div class="gc-row"><span>'+esc(a)+small(c)+'</span><b>'+esc(b)+'</b></div>';
  const title=s=>'<h3 class="gc-heading">'+esc(s)+'</h3>';

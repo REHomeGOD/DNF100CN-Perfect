@@ -151,6 +151,7 @@ public sealed partial class GameServer {
    var before=CharStore.GetInventory(row);
    var items=s.OculusRewards.Select(p=>((long)p.Item,(long)p.Count)).ToList();
    var privilege=CharStore.PendingPrivilege(row,CharStore.RaidCardKey(s.DungeonEnteredAt));
+   var pcRoom=CharStore.PendingRaidPcRoom(row,CharStore.RaidCardKey(s.DungeonEnteredAt));
    var loot=_store.GrantDungeonLoot(row,CharStore.RaidCardKey(s.DungeonEnteredAt),items,0);
    if(loot==null)
    {
@@ -165,6 +166,7 @@ public sealed partial class GameServer {
      await SendAsync(stream,s,0,14,Packets.UpdateItem14(changed.Slot,changed.ItemId,changed.Count,
       CharStore.GetUnsealed(loot),CharStore.GetDurability(loot)),"oculus-settle-reward14");
     await PrivilegeRewardNoticeAsync(stream,s,privilege);
+    await PrivilegeRewardNoticeAsync(stream,s,pcRoom?.Notice,label:"网吧特权");
    }
   }
   await SendDungeonCountsAsync(stream,s);

@@ -918,7 +918,7 @@ namespace GMWorkbench
                 throw new InvalidDataException("一鍵 +15 模式或增幅屬性無效，請刷新後重選。");
             int targetType = mode == "amplify" ? attribute : 0;
             string label = mode == "amplify"
-                ? "增幅" + new[] { "", "力量", "智力", "體力", "精神" }[attribute] + " +15"
+                ? "增幅" + new[] { "", "體力", "精神", "力量", "智力" }[attribute] + " +15"
                 : "強化 +15";
             return EditChar(charId, "一鍵+15", actor, (root, c, state) =>
             {
@@ -1014,7 +1014,7 @@ namespace GMWorkbench
             int slot = PInt(p, "slot", -1);
             int level = PInt(p, "level", -1);
             int forge = PInt(p, "forge", 0);
-            // attribute：0=強化，1力量/2智力/3體力/4精神=增幅（與
+            // attribute：0=強化，1體力/2精神/3力量/4智力=增幅（與
             // CraftState.Type 一致）；未送或送字串視為不改類型。
             // 離線無 PVF 規則表，改造/不可增幅的拒絕只在熱通道做。
             int attribute = PInt(p, "attribute", -1);
@@ -1059,7 +1059,7 @@ namespace GMWorkbench
                 }
                 int shown = attribute >= 0 ? attribute : (int)GetLong(rec, "Type", 0);
                 string label = shown == 0 ? "強化 +" + level
-                    : "增幅" + new[] { "", "力量", "智力", "體力", "精神" }[shown] + " +" + level;
+                    : "增幅" + new[] { "", "體力", "精神", "力量", "智力" }[shown] + " +" + level;
                 return new { message = "裝備 #" + item + " 已調整為" + label + "。" };
             });
         }

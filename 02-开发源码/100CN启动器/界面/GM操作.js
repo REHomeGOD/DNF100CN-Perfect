@@ -19,7 +19,7 @@
   const canSearchItems=()=>["mail","batch","control"].includes(tab);
   let serial=0,buildReview=null;
   let questOptions={awaken:false,faction:0},lastBatch=null;
-  const attrs=["强化","增幅 · 力量","增幅 · 智力","增幅 · 体力","增幅 · 精神"];
+  const attrs=["强化","增幅 · 体力","增幅 · 精神","增幅 · 力量","增幅 · 智力"];
   const attrChoices=attrs.map((s,i)=>[i,s]);
   const editWarning=()=>role.online&&!role.inTown?"请结束副本或攻坚，回到城镇后刷新。":"";
   const gradeNames={epic:"主线",achievement:"成就",side:"外传",title:"称号",sub:"子任务",episode:"剧情",mission:"使命",

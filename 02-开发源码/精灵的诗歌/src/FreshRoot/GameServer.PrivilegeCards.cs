@@ -100,7 +100,7 @@ public sealed partial class CharStore
 public sealed partial class GameServer
 {
     private async Task PrivilegeRewardNoticeAsync(Stream stream,GameSession s,PrivilegeCard? card,
-        CharRow? before=null,CharRow? after=null)
+        CharRow? before=null,CharRow? after=null,string label="优享礼遇")
     {
         if (card==null || !CurrentPlayer(s)) return;
         string destination=card.Item==490708186 ? "已放入消耗品栏，下次早 6 点前使用" : "已放入材料栏";
@@ -110,6 +110,6 @@ public sealed partial class GameServer
             destination=s.Selected!.StateJson.Contains(card.Item==10307438 ? CharStore.StoryMailQueue :
                 CharStore.WeeklyMailQueue,StringComparison.Ordinal)
                 ? "背包不足，已保留待寄送" : "背包不足，已寄到邮箱";
-        await ActivityFeedbackAsync(stream,s,$"优享礼遇额外奖励 · {card.Name} ×{card.Count} {destination}");
+        await ActivityFeedbackAsync(stream,s,$"{label}额外奖励 · {card.Name} ×{card.Count} {destination}");
     }
 }

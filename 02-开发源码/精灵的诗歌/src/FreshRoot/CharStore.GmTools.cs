@@ -272,7 +272,7 @@ public sealed partial class CharStore
 
     internal static bool EditableGear(long item)=>WornSlotForEquipment(item) is >=11 and <=23 and not 17;
     internal static object ItemOptions(long item)=>new{itemId=item,canEdit=EditableGear(item),slot=WornSlotForEquipment(item),
-        maxLevel=31,attributes=new[]{"强化","力量","智力","体力","精神"}};
+        maxLevel=31,attributes=new[]{"强化","体力","精神","力量","智力"}};
     internal static object[] GmGear(CharRow row)
     {
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
@@ -366,7 +366,7 @@ public sealed partial class CharStore
         var (total, changed, already, skipped) = PlanGearPlus15(row, mode, attribute);
         if (total == 0) throw new InvalidDataException("此角色目前無可調整的裝備。");
         string label = mode == "amplify"
-            ? "增幅" + new[] { "", "力量", "智力", "體力", "精神" }[attribute] + " +15"
+            ? "增幅" + new[] { "", "體力", "精神", "力量", "智力" }[attribute] + " +15"
             : "強化 +15";
         if (changed.Length == 0)
             return new { message = $"全部裝備已是{label}或不可調整（共 {total} 件，已達 {already} 件，跳過 {skipped} 件），無需調整。",
@@ -398,7 +398,7 @@ public sealed partial class CharStore
 
     internal static string GearPlus15SelfTest()
     {
-        // 穿戴增幅智力+10、背包強化+20、背包無記錄各一；另加未淨化
+        // 穿戴增幅精神+10、背包強化+20、背包無記錄各一；另加未淨化
         // 異次元（Type=129）一件，兩種模式都必須跳過。
         var row = new CharRow(1, "selftest", 0, "selftest", 100, 0,
             "{\"equipment\":[[11,101011020]],\"inventory\":[[9,100060745,1],[10,100160672,1],[12,100060745,1]]," +
@@ -467,8 +467,8 @@ public sealed partial class CharStore
         if(target.ValueKind!=JsonValueKind.Object||staleToken||
             level is <0 or >49||type is <-1 or >4||forge is <-1 or >8)throw new InvalidDataException("装备已变化或属性无效，请刷新后重选。");
         var item=target.GetProperty("item").GetInt64();
-        // 強化/增幅互斥共用 Upgrade：type 0=強化，1力量/2智力/3體力/
-        // 4精神=增幅。改造裝備只有改造等級（上限49）不可增幅；EQU
+        // 強化/增幅互斥共用 Upgrade：type 0=強化，1體力/2精神/3力量/
+        // 4智力=增幅（客戶端 14367F799 與 PVF 增幅書 1184..1187 的編號）。改造裝備只有改造等級（上限49）不可增幅；EQU
         // 禁止增幅的裝備直接拒絕並說明，不靜默寫入無效屬性。
         bool remodel=RemodelCN.CanRemodel(item);
         if(level>(remodel?RemodelCN.Limit:31))
@@ -485,7 +485,7 @@ public sealed partial class CharStore
         if(forge>=0)gear["Forge"]=forge;
         int shownType=type>=0?type:target.GetProperty("attribute").GetInt32();
         string label=remodel?$"改造 {level} 階":shownType==0?$"強化 +{level}"
-            :$"增幅{new[]{"","力量","智力","體力","精神"}[shownType]} +{level}";
+            :$"增幅{new[]{"","體力","精神","力量","智力"}[shownType]} +{level}";
         return SaveGm(row,root,$"裝備 #{item} 已調整為{label}。");
     }
 }
