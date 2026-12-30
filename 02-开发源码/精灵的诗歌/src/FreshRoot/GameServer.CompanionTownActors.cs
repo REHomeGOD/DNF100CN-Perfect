@@ -128,8 +128,8 @@ public sealed partial class GameServer
         int first = FixedSkillLevels.Awakening(row.Job, grow);
         int second = FixedSkillLevels.Second(row.Job, grow);
         int Rank(int skill, int learned) =>
-            second > 0 && skill == second && row.Level >= 85 && learned > 0
-                ? 1 + (Math.Min(100, row.Level) - 85) / 5
+            second > 0 && skill == second
+                ? FixedSkillLevels.SecondRank(learned, row.Level, false)
                 : FixedSkillLevels.Rank(skill, learned, first, row.Level, false);
         var skills = CharStore.GetSkills(row).Where(x => x.Value.Level > 0)
             .OrderBy(x => x.Key).Select(x => (Skill: x.Key, Level: Rank(x.Key, x.Value.Level))).ToArray();

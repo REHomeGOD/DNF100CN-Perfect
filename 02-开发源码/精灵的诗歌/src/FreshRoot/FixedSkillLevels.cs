@@ -20,6 +20,10 @@ internal static partial class FixedSkillLevels
         (grow & 15)==5 && (grow >> 4) is 2 or 3 && ModCareers.Available(job,5)
             ? job switch { 5=>437,14=>313,_=>0 } : 0;
 
+    // 兩個新職業的二覺在 85 級固定習得，之後每 5 級加一，契約再算 5 級。
+    internal static int SecondRank(int learned, int level, bool contract) =>
+        learned <= 0 || level < 85 ? learned : 1 + (Math.Min(level,100) + (contract ? 5 : 0) - 85)/5;
+
     internal static int Rank(int skill, int learned, int awakening, int level, bool contract)
     {
         if (learned <= 0) return 0;
@@ -44,6 +48,9 @@ public sealed partial class CharStore
                 (FixedSkillLevels.Rank(FixedSkillLevels.BasicAttack,basic.Level,awakening,row.Level,false),basic.Slot);
         if (awakening > 0 && skills.TryGetValue(awakening,out var first))
             skills[awakening] = (FixedSkillLevels.Rank(awakening,first.Level,awakening,row.Level,contract),first.Slot);
+        int second = FixedSkillLevels.Second(row.Job,grow);
+        if (second > 0 && skills.TryGetValue(second,out var fixedRank))
+            skills[second] = (FixedSkillLevels.SecondRank(fixedRank.Level,row.Level,contract),fixedRank.Slot);
         // 二覺主動存檔只存基礎上限，契約 +5 的那一級比照一覺固定等級
         // 只在下發時抬升，契約到期自動回復，不動存檔與 SP。
         if (contract && AwakeningSp.Enabled(row))

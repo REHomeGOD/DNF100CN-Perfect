@@ -148,6 +148,8 @@ public sealed partial class CharStore
     {
         byte grow = GetGrowType(row);
         if (!SkillBranches.HasBranch(row.Job,grow & 15)) return row;
+        string settled = AwakeningSp.SettleThirdPrice(row);
+        if (settled != row.StateJson) row = CommitCharacterState(row,settled) ?? row;
         using var doc = JsonDocument.Parse(row.StateJson);
         var previous = StoredSkills(doc.RootElement);
         var floors = StartingSkills(row.Job,grow,row.Level);

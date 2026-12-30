@@ -158,6 +158,9 @@ internal static class CompanionRoster
         }
         ProjectRank(FixedSkillLevels.BasicAttack);
         ProjectRank(first);
+        int second = FixedSkillLevels.Second(profile.Job, grow);
+        if (second > 0 && learned.TryGetValue(second, out var secondRank))
+            learned[second] = (FixedSkillLevels.SecondRank(secondRank.Level, level, false), secondRank.Slot);
         var selected = CompanionBrain.Select(profile with { Grow = grow }, progress, learned, situation);
         if (selected.Count is 0 or > byte.MaxValue || selected.Any(s =>
             s.Key is < 0 or >= 512 || s.Value.Level is < 1 or > byte.MaxValue ||

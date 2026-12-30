@@ -101,11 +101,11 @@ public sealed partial class GameServer
         long expires=_store.PremiumExpirations(row.AccountId).GetValueOrDefault((byte)27);
         bool contract=expires>DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         int actorLevel=CharStore.SkillLevel(row,duel),effectiveLevel=actorLevel+(contract?5:0);
-        int awakening=FixedSkillLevels.Awakening(row.Job,grow);
+        int awakening=FixedSkillLevels.Awakening(row.Job,grow),fixedSecond=FixedSkillLevels.Second(row.Job,grow);
         for(int i=0;i<count;i++) {
             int at=2+4*i,id=body[at]|body[at+1]<<8,refund=body[at+2],n=body[at+3];
             var def=SkillBranches.Get(row.Job,id,grow);
-            if(id==FixedSkillLevels.BasicAttack || id==awakening || ExpertJobs.IsSkill(id) ||
+            if(id==FixedSkillLevels.BasicAttack || id==awakening || id==fixedSecond || ExpertJobs.IsSkill(id) ||
                 !seen.Add(id)||refund>1||n==0||def==null){if(preset)continue;await Fail("skill/direction");return;}
             skills.TryGetValue(id,out var old);int target=old.Level+(refund==1?-n:n);
             if(preset)
