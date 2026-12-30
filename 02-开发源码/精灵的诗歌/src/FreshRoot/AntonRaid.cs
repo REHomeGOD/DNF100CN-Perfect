@@ -58,6 +58,8 @@ public sealed class AntonRaid
     public List<int> MemberOrder { get; set; } = new();
     public Dictionary<int, byte> Squads { get; set; } = new();
     public Dictionary<byte, uint> SquadParties { get; set; } = new();
+    // 奥兹玛开团后提供名单上的理智、刻印与通关次数。不存档。
+    internal Func<CharRow, AntonPackets.SeatState> SeatInfo;
     public byte RecruitRoles { get; set; } = 7;
     public List<(byte Squad, uint Dungeon, int[] Actors)> BoardRooms { get; set; } = new();
     public int ReturnTown { get; set; }

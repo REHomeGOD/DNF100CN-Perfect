@@ -32,8 +32,11 @@ public static class AntonPackets
         for (int i = 0; i < n; i++) w.Add(0);
     }
 
+    // 38.9.12.0, 02A4E2C0。通关次数、三种刻印、当前理智与上限。只有奥兹玛提供。
+    internal sealed record SeatState(byte Clears, byte[] Imprints, uint Current, uint Maximum);
+
     // One raid member (used by the directory Object and the Modify create body).
-    private static void Member(List<byte> w, CharRow row, uint raidId, byte squad = 0, byte slot = 0)
+    private static void Member(List<byte> w, CharRow row, uint raidId, byte squad = 0, byte slot = 0, SeatState? state = null)
     {
         Wire.PutU16(w, (ushort)row.Id);
         w.Add(1);
@@ -46,7 +49,7 @@ public static class AntonPackets
         Wire.PutU32(w, (uint)row.Id);
         w.Add((byte)(raidId >> 16));
         w.Add((byte)(raidId >> 24));
-        w.Add((byte)row.Level);
+        w.Add(state?.Clears ?? (byte)row.Level);
         Wire.PutU32(w, 0);
         Wire.PutU16(w, 0);
         Wire.PutU32(w, 0);
@@ -63,9 +66,9 @@ public static class AntonPackets
         Wire.PutU16(w, 0);
         w.Add(0);
         Wire.PutU32(w, 0);
-        Z(w, 3);
-        Wire.PutU32(w, 0);
-        Wire.PutU32(w, 0);
+        for (int i = 0; i < 3; i++) w.Add(state?.Imprints[i] ?? 0);
+        Wire.PutU32(w, state?.Current ?? 0);
+        Wire.PutU32(w, state?.Maximum ?? 0);
         w.Add(0);
     }
 
@@ -81,7 +84,7 @@ public static class AntonPackets
         Z(w, 8);
         w.Add(7);
         Z(w, 2);
-        Member(w, row, raid.Id, raid.Squads.TryGetValue(row.Id, out byte sq) ? sq : (byte)0);
+        Member(w, row, raid.Id, raid.Squads.TryGetValue(row.Id, out byte sq) ? sq : (byte)0, 0, raid.SeatInfo?.Invoke(row));
     }
 
     // 本版 02A4E7E0，名单跟在详情之后或单独返回。两个入口共用相同的成员布局。
@@ -94,7 +97,7 @@ public static class AntonPackets
             byte squad = raid.Squads.TryGetValue(member.Id, out byte sq) ? sq : (byte)0;
             byte slot = squad == 0 ? (byte)0 : slots.TryGetValue(squad, out byte n) ? n : (byte)0;
             if (squad != 0) slots[squad] = (byte)(slot + 1);
-            Member(w, member, raid.Id, squad, slot);
+            Member(w, member, raid.Id, squad, slot, raid.SeatInfo?.Invoke(member));
         }
     }
 

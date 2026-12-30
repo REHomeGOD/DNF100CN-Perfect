@@ -316,6 +316,7 @@ public sealed partial class GameServer
                         else {
                             s.Anton.State=AntonState.Fighting;
                             s.Anton.Phase=RaidPhase(s);
+                            s.Anton.SeatInfo=s.Ozma is {} ozma ? ozma.SeatFor : null;
                             foreach(var peer in RaidSessions(s))EnsureRaidSeat(peer);
                             foreach(var peer in RaidSessions(s))
                                 await SendToSessionAsync(peer,0,578,AntonPackets.Modify(s.Anton,s.Selected,2),"raid-start-object578");

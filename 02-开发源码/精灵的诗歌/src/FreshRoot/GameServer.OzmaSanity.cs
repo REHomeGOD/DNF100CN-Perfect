@@ -43,11 +43,34 @@ public sealed partial class GameServer
             s.Phase!="Dungeon" || s.SettlementStarted || run.Admission.Paid==0 ||
             !run.Admission.Allows(s.DungeonId) || !OzmaRun.IsOzmaDungeon(s.DungeonId)) return;
         // 首帧 proc.act 只执行一次。N30 允许动作开始前先交付本房状态。
+        await SendToSessionAsync(s,0,570,RaidSymbols(run.StageSymbols()),"ozma-stage570");
+        await LockKhazanAsync(s,run);
         await PublishOzmaAreaAsync(s,DateTimeOffset.UtcNow,refresh:true);
         if (run.SoloThrone && SoloRaidMember(s,run.Admission) && s.MapId!=0)
             await LoadSoloOzmaAsync(s,DateTimeOffset.UtcNow);
         run.LoadSanity(s.Selected!.Id,s.DungeonEnteredAt,DateTimeOffset.UtcNow);
         await PublishSanityAsync(run,s);
+    }
+
+    // 多队开团时，卡赞在赤红乐园祭坛通关前保持不死。解锁仍走 KhazanLoadedAsync 与祭坛通关的 30 秒。
+    // 只有一支小队时无法一边打祭坛一边打卡赞，维持原来的不锁血。单人另有自己的流程。
+    private async Task LockKhazanAsync(GameSession s,OzmaRun run)
+    {
+        if (run.SoloThrone || !KhazanBattle(s,run,DateTimeOffset.UtcNow)) return;
+        int squads=run.Admission.Members
+            .Select(m=>_online.TryGetValue(m.Id,out var peer) && OzmaMember(peer,run) ? peer.PartyId : 0u)
+            .Where(id=>id!=0).Distinct().Count();
+        if (squads<2) return;
+        await SendToSessionAsync(s,0,570,RaidSymbols((59,0),(KhazanDeathless,1),(210,1)),"ozma-khazan-lock570");
+    }
+
+    // 支援图、混沌阶段的变化要让其他小队当场看到。
+    private async Task PublishOzmaStageAsync(OzmaRun run)
+    {
+        var symbols=RaidSymbols(run.StageSymbols());
+        foreach (var member in run.Admission.Members)
+            if (_online.TryGetValue(member.Id,out var peer) && peer.Account==member.Owner && OzmaMember(peer,run))
+                await SendToSessionAsync(peer,0,570,symbols,"ozma-stage570");
     }
 
     private async Task CampSanityAsync(GameSession s,bool arriving=false)

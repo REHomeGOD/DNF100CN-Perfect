@@ -59,8 +59,11 @@ public sealed partial class GameServer {
   ReserveCompletedStage(s);
   if (!changed) return;
   if (run.SoloThrone) await UpdateSoloOzmaAsync(s,run);
+  foreach (var member in SpecialMembers(s))
+   if (member.Selected!=null && member.Ozma==run && member.DungeonId==s.DungeonId) run.CountStageClear(member.Selected.Id);
   if (support) await PublishKhazanSupportAsync(run,now);
   else await OzmaRecoveryClearAsync(s,run,now);
+  await PublishOzmaStageAsync(run);
   _log.Write($"DIAG ozma-clear id={s.Selected?.Id} raid={run.Id} dungeon={s.DungeonId} phase={run.Phase} break={run.InBreak} chaos={run.ChaosLevel} cleared=[{string.Join(",", run.Cleared)}] unlocked=[{string.Join(",", run.Unlocked)}]");
   if (s.Anton != null) await BroadcastRaidProgressAsync(s, s.DungeonId);
   else foreach (var member in SpecialMembers(s)) await SendAsync(member.Stream, member, 0, 583, run.TimerPacket(now), "ozma-clear-timer597");

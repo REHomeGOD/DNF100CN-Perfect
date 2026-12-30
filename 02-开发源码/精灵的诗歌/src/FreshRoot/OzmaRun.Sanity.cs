@@ -20,6 +20,8 @@ public sealed partial class OzmaRun
         internal DateTimeOffset LastLoad;
     }
     private readonly Dictionary<int,Gauge> _gauges=new();
+    // 攻坚队名单的「地下城通关」。进入二阶段重新计算。
+    private readonly Dictionary<int,(byte Phase,int Count)> _stageClears=new();
     private int _sanityLimit=SanityMax;
     private DateTimeOffset _healingUntil;
     private int _sanityPhase=1;
@@ -166,6 +168,46 @@ public sealed partial class OzmaRun
             used=accelerate;
             return true;
         }
+    }
+
+    internal void CountStageClear(int character)
+    {
+        // 通关一阶段领主时 Phase 仍为 1，这次通关计入一阶段。
+        lock (_gauges)
+        {
+            var old=_stageClears.GetValueOrDefault(character);
+            _stageClears[character]=(Phase,old.Phase==Phase ? old.Count+1 : 1);
+        }
+    }
+
+    internal AntonPackets.SeatState SeatFor(CharRow row)
+    {
+        lock (_gauges)
+        {
+            var clears=_stageClears.GetValueOrDefault(row.Id);
+            byte count=clears.Phase==Phase ? (byte)Math.Min(byte.MaxValue,clears.Count) : (byte)0;
+            return _gauges.TryGetValue(row.Id,out var g)
+                ? new(count,CharStore.OzmaPatternStages(row),(uint)g.Value,(uint)SanityCap(g))
+                : new(count,CharStore.OzmaPatternStages(row),0,0);
+        }
+    }
+
+    // ozma.etc.symbol：305 为理智上限，214 为上限已扩展。未下发时客户端按 0 处理。
+    // 201、211~213、221~223 是普通团的混沌阶段（右上角牛头）。
+    internal (uint Key,uint Value)[] StageSymbols()
+    {
+        uint limit;
+        lock (_gauges) limit=(uint)_sanityLimit;
+        var list=new List<(uint,uint)> {(214,limit>SanityMax?1u:0u),(305,limit)};
+        if (Admission?.Paid!=EntryCostItem) return list.ToArray();
+        list.Add((201,(uint)ChaosLevel));
+        for (uint i=0;i<3;i++)
+        {
+            uint done=Cleared.Contains(Phase1Chaos[i])?1u:0u;
+            list.Add((211+i,done));
+            list.Add((221+i,done));
+        }
+        return list.ToArray();
     }
 
     internal byte[] SanityPacket()
