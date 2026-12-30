@@ -44,7 +44,7 @@ public sealed partial class CharStore {
     inv.RemoveAt(pos);
    }
    foreach(uint id in quests)(root["npc_quest_ready"] as JsonObject)?.Remove(id.ToString());
-   if(!AwakeningSp.Enabled(expected))root["sp_spent"]=AwakeningSp.Reprice(expected);
+   if(!AwakeningSp.Enabled(expected))AwakeningSp.RepricePages(root,expected);
    root=JsonNode.Parse(WithCompletedQuests(root.ToJsonString(),completed.Concat(quests).Distinct().ToList())).AsObject();
    ApplyThirdAwakening(expected with {StateJson=root.ToJsonString()},root);
   } else if(grow.HasValue){

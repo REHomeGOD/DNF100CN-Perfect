@@ -149,6 +149,8 @@ public sealed partial class GameServer
     {
         if (raid == null) return;
         var members = RaidSessionsFor(raid, port);
+        foreach (var war in members.Where(m => m.SpecialRunKind == 12).Select(m => m.CosmoFiend).Distinct().ToArray())
+            await PublishFiendBoardAsync(war);
         var now = members
             .Where(p => p.Phase == "Dungeon" && p.DungeonId != 0 && p.SpecialRunKind is 8 or 9 or 10 or 12)
             .GroupBy(p => (Squad: raid.Squads.TryGetValue(p.Selected.Id, out byte sq) ? sq : (byte)0, p.DungeonId))

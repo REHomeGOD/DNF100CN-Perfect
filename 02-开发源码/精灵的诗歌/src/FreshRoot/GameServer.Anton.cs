@@ -605,6 +605,7 @@ public sealed partial class GameServer
     {
         if (s.SpecialRunKind is 10 or 12 && IsModernRaidChannel(s))
             await SoloRaidRoomLoadedAsync(s);
+        if (s.SpecialRunKind==12 && IsModernRaidChannel(s)) await LoadSharedFiendAsync(s);
         if (s.Anton != null && IsModernRaidChannel(s) && s.SpecialRunKind is 8 or 9 or 10 or 12)
             await PublishRaidBoardAsync(s.Anton, s.GamePort);
         AntonRaid raid = s.Anton;

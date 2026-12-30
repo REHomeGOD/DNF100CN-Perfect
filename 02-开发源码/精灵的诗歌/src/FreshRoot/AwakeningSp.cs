@@ -67,6 +67,14 @@ internal static partial class AwakeningSp
         return full == spent ? reduced : spent;
     }
 
+    // 刷圖與 PK 兩頁各自記帳。折扣開啟時要在自動加滿前一起退，
+    // 加滿後帳目對不上原價，之後登入也無法再補退。
+    internal static void RepricePages(System.Text.Json.Nodes.JsonObject root,CharRow row)
+    {
+        root["sp_spent"]=Reprice(row);
+        if(CharStore.HasDuelSkills(row))root["duel_sp_spent"]=Reprice(row,true);
+    }
+
     // 全職業審計斷言：63 個真分支各恰有一個全額折扣二覺主動，
     // Lv100 自動 Lv4、契約顯示 Lv5；一覺階段與 Lv85 前不自動給。
     internal static string SelfTest()
@@ -109,6 +117,11 @@ internal static partial class AwakeningSp
             +"\"duel_skills\":[[245,2,7]],\"duel_sp_spent\":300}";
         var row=new CharRow(1,"selftest",0,"awakening-selftest",100,0,state);
         Check(Enabled(row)&&Reprice(row)==0&&Reprice(row,true)==0,"reprice-both-pages");
+        var ticket=new CharRow(1,"selftest",0,"awakening-selftest",100,0,"{\"grow_type\":33,\"completed_quests\":[],"
+            +"\"skills\":[[245,3,7]],\"sp_spent\":400,\"duel_skills\":[[245,3,7]],\"duel_sp_spent\":400}");
+        var pages=System.Text.Json.Nodes.JsonNode.Parse(ticket.StateJson)!.AsObject();
+        RepricePages(pages,ticket);
+        Check(!Enabled(ticket)&&pages["sp_spent"]!.GetValue<long>()==0&&pages["duel_sp_spent"]!.GetValue<long>()==0,"ticket-reprice-both-pages");
         return $"awakening-selftest PASS branches={branches} swordman245=4 contract=5";
     }
 }

@@ -46,6 +46,7 @@ public sealed partial class GameServer
             changesOnly=false;
         }
         if (s.SpecialRunKind==8) await PublishOzmaAreaAsync(s,now);
+        if (s.SpecialRunKind==12) await PublishFiendBoardAsync(s.CosmoFiend);
         var maps=ModernRaidMaps(s,pass,now);
         if (changesOnly && s.RaidBoardDue==deadline && s.RaidBoardStopped==(seconds==0) &&
             maps.AsSpan().SequenceEqual(s.RaidBoardView)) return;

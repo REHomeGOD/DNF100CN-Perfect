@@ -81,6 +81,7 @@ public sealed partial class GameServer
 
     private async Task<bool> SoloPlanetReportAsync(GameSession s,byte[] body)
     {
+        if (s.CosmoFiend is {SharedPlanets:true} shared) { await SharedPlanetReportAsync(s,shared,body); return true; }
         if (s.CosmoFiend is not {SoloPlanets:true} run) return false;
         if (!SoloScriptRoom(s,run.Admission) || s.PlayerDead || body.Length!=8 ||
             !CosmoFiendWarRun.PlanetMap(s.DungeonId,s.MapId) || run.PlanetVisit is not {} visit ||

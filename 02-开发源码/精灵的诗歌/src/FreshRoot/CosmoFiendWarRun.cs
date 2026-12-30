@@ -214,6 +214,7 @@ public sealed partial class CosmoFiendWarRun
         if (!Inside(id,character,now) || !credit.Add((character,id))) return false;
         entered.Remove(character);
         if (!Cleared.Add(id)) return false;
+        clearedOn[id]=now;
         CheckBase(id,now);
         CoinsUsed=0;
         if (id is 5356 or 5346 || Cleared.Contains(291100339) && Cleared.Contains(291100364))

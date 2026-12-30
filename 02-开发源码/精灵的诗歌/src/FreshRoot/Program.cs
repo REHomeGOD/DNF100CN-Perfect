@@ -223,6 +223,12 @@ public static class Program
 				Console.WriteLine(result);
 				return result.Contains(" PASS ") ? 0 : 1;
 			}
+			case "fiend-board-selftest":
+			{
+				string result = CosmoFiendWarRun.BoardSelfTest();
+				Console.WriteLine(result);
+				return result.Contains(" PASS ") ? 0 : 1;
+			}
 			case "burning-selftest":
 			{
 				string result = CharStore.BurningFatigueSelfTest();

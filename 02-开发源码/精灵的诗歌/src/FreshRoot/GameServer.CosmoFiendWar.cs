@@ -111,6 +111,8 @@ public sealed partial class GameServer
         if (!changed) return;
         if (run.SoloPlanets && run.PlanetVisit!=null)
             await SendPlanetsAsync(s,run,cleared:true);
+        if (run.SharedPlanets && s.DungeonId is 291100364 or 291100339) await SendSharedPlanetsAsync(run);
+        if (s.DungeonId==291100351) _=EndFiendBatteryAsync(run);
         foreach (var member in SpecialMembers(s))
             if (!alerted && run.BaseAlert && member.AcceptedQuests.Contains(7004u))
                 await ActivityFeedbackAsync(member.Stream,member,"我军基地有危险！本轮不计入称号 7004，仍可继续攻坚。");

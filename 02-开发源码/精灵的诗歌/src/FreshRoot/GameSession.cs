@@ -292,6 +292,7 @@ public sealed class GameSession
 	public (uint Item,uint Count)[] SiroccoRewards=Array.Empty<(uint,uint)>();
 	public bool TrophiesShown;
 	public DateTimeOffset BurningEntry;
+	internal readonly FiendBoard FiendBoard=new();
 	public (uint Item,uint Count)[] OzmaRewards=Array.Empty<(uint,uint)>();
 	public (uint Item,uint Count)[] PreyRewards=Array.Empty<(uint,uint)>();
 	public CosmoFiendWarRun CosmoFiend; public (uint Item,uint Count)[] CosmoFiendRewards=Array.Empty<(uint,uint)>();
