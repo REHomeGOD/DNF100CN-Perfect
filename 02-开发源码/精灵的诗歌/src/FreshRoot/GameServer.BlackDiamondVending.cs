@@ -146,7 +146,8 @@ public sealed partial class GameServer
         BlackDiamondVending.Machine? machine=null;
         bool ready=BlackDiamondVending.TryParse(body,out uint number,out ushort coinSlot) &&
             BlackDiamondVending.Machines.TryGetValue(number,out machine) &&
-            row!=null && CurrentPlayer(s) && s.Phase=="Town";
+            row!=null && CurrentPlayer(s) && s.Phase=="Town" &&
+            !GoodsReplay(s,row.Id,215,body);
         BlackDiamondVending.Prize? prize=null;
         CharStore.VendingResult? result=null;
         if(ready)
@@ -163,6 +164,7 @@ public sealed partial class GameServer
             _log.Write($"DIAG vending-rejected char={row?.Id} machine={number} slot={coinSlot} body={Convert.ToHexString(body)}");
             return;
         }
+        GoodsReplay(s,result.Row.Id,215,body,true);
         ApplyTicketRow(s,result.Row);
         await SendAsync(stream,s,1,215,
             BlackDiamondVending.Ack(coinSlot,result.CoinLeft,prize!,result.Slot,result.Total),"vending215");

@@ -169,6 +169,36 @@ public static class Program
 				Console.WriteLine(hellTest);
 				return hellTest.Contains(" PASS ") ? 0 : 1;
 			}
+			case "rift-admission-selftest":
+			{
+				string riftTest = RiftAdmissionPolicy.SelfTest();
+				Console.WriteLine(riftTest);
+				return riftTest.Contains(" PASS ") ? 0 : 1;
+			}
+			case "elven-aria-multibuy-selftest":
+			{
+				string elvenTest = GameServer.ElvenAriaMultiBuySelfTest();
+				Console.WriteLine(elvenTest);
+				return elvenTest.Contains(" PASS ") ? 0 : 1;
+			}
+			case "gift-replay-selftest":
+			{
+				string giftReplayTest = GameServer.GiftReplaySelfTest();
+				Console.WriteLine(giftReplayTest);
+				return giftReplayTest.Contains(" PASS ") ? 0 : 1;
+			}
+			case "adjust-terranium-replay-selftest":
+			{
+				string adjustTerraniumTest = GameServer.AdjustTerraniumReplaySelfTest();
+				Console.WriteLine(adjustTerraniumTest);
+				return adjustTerraniumTest.Contains(" PASS ") ? 0 : 1;
+			}
+			case "replay-batch-selftest":
+			{
+				string replayBatchTest = GameServer.ReplayBatchSelfTest();
+				Console.WriteLine(replayBatchTest);
+				return replayBatchTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "pickup-broadcast-selftest":
 			{
 				string broadcastTest = GameServer.PickupBroadcastSelfTest();
@@ -417,6 +447,8 @@ public static class Program
 			}
 			workers.Add(new ChannelServer(cfg, table, log, _ => 0u).RunAsync(channel, cts.Token));
 			workers.Add(game.RunRelayAsync(relay, cts.Token));
+			// One-shot ledger repair; not a worker (WhenAny would stop the server).
+			_ = Task.Run(async () => { try { await game.ReconcileElvenAriaMultiBuyAsync(); } catch (Exception ex) { log.Write("elven-aria-reconcile failed: " + ex.Message); } });
 			workers.AddRange(games.Select(listener => game.RunAsync(listener, cts.Token)));
 			// A completed placeholder would immediately stop the server via Task.WhenAny.
 			if (GameServer.AuctionServicesEnabled)

@@ -343,6 +343,12 @@ internal static partial class StoryEntry
         7539 => new Door(39, 90, 0, 1, 31, 2, [], [10110], 0, 1),
         7191 => new Door(49, 95, 0, 8, 31, 4, [], [10112], 0, 8),
         530 => new Door(49, 95, 0, 0, 31, 3, [], [6082], 0, 8),
+        // worldmap/legend.wdm gate 45: party mode is unconditional within
+        // the gate; single and guide are open after clear quest 6116. DGNs:
+        // min 95, fixed difficulty 2, start-only fatigue 10, so the two
+        // restricted modes also carry party limit 1 before the C16 fan-out.
+        291100320 => new Door(45, 95, 0, 10, 31, 2, [], [], 0, 10),
+        291100322 or 5349 => new Door(45, 95, 1, 10, 31, 2, [], [6116], 0, 10),
         291100435 => new Door(19, 95, 0, 0, 31, -1, [6394], [], 0, 1),
         100002576 => new Door(182, 100, 0, 0, 31, 0, [12483], [], 0, 1),
         7146 => new Door(7, 47, 0, 0, 31, 0, [], [3351], 0, 8),

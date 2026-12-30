@@ -390,6 +390,12 @@ public sealed class GameSession
 	internal uint RaidBoardDue;
 	internal bool RaidBoardStopped;
 	internal readonly Queue<(int Owner, ushort Op, ushort Seq, long Frame, byte[] Data)> GoodsReceipts = new();
+	// Dedicated Tayberrs material-card settlement. Transient session projections
+	// of the durable receipts in character state, never the source of truth.
+	internal bool TayberrsSettlement;
+	internal TayberrsFrozenReward? TayberrsCard;
+	internal TayberrsFrozenPaid? TayberrsPaid;
+
 	public ushort Seq;
 }
 

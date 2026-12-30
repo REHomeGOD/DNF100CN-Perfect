@@ -304,6 +304,8 @@ public sealed partial class GameServer
             await ActivityFeedbackAsync(stream,s,"时空石未售出。请在交易窗口单独出售，检查道具锁和每日 80 个的账号额度。");
             return true;
         }
+        // 存檔成功才登記，重送的 C22 由賣出入口擋下。
+        GoodsReplay(s,row.Id,22,body,true);
         ApplyTicketRow(s,saved);
         var ack=new List<byte>{1};
         Wire.PutU32(ack,(uint)CharStore.GetGold(saved));

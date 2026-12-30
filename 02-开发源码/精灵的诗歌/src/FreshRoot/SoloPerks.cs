@@ -71,6 +71,16 @@ internal readonly record struct SoloPerks(int PcRoom, bool BlackDiamond)
             Check(GameServer.LinkedPaidIndex(2,false,false,true)==-1,"linked-slot-taken");
             Check(GameServer.LinkedPaidIndex(-1,false,false,false)==-1,"linked-bad-index-neg");
             Check(GameServer.LinkedPaidIndex(4,false,false,false)==-1,"linked-bad-index-big");
+            // 哈林普通圖與強襲、災難領域會重名，按實際副本 ID 驗證下排資格。
+            uint[] ordinary = [310,311,312,313,314,291100268,291100293,291100308,291100309,291100317,291100319];
+            foreach(uint id in TayberrsMaterialCardPolicy.Dungeons)
+                Check(!GameServer.RegionalSingleRow(id) && TayberrsMaterialCardPolicy.PaidPrice==15580,"tayberrs-manual-paid-"+id);
+            uint[] singleRow = [315,316,7155,7539,530,7322,7191,
+                5340,5341,5342,5343,5344,5345,..CharStore.AssaultDungeons];
+            foreach(uint id in ordinary)
+                Check(!GameServer.RegionalSingleRow(id),"ordinary-two-rows-"+id);
+            foreach(uint id in singleRow)
+                Check(GameServer.RegionalSingleRow(id),"special-single-row-"+id);
             // 九項修復斷言：凝視禮盒全放行/294解析、緹娜2514常開、祭壇正常StartMap
             Check(GuidanceItems.BoxCount==17,"watcher-box-count17");
             Check(GuidanceItems.Charge(490024868)==30000,"watcher-box-30000");

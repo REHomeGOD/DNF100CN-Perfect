@@ -33,6 +33,7 @@ public sealed partial class GameServer
         s.SettlementStarted && !s.SettlementPublished &&
         (WeddingVoyageWon(s) || GuildDungeonWon(s) || s.EmpireFight?.Won(s)==true || s.Gathering?.Won(s)==true || s.ForestRun != null || s.GrowthRun != null || s.AccelerationRun != null || s.MiangRun != null ||
          PendingGuideClear(s) || RubyFloor03.Find(s)?.Won(s)==true ||
+         (s.Phase == "Dungeon" && s.DungeonEnteredAt != default && CurrentPlayer(s) && TayberrsBossRoomCleared(s)) ||
          s.Grief?.Won(s)==true ||
          s.Abaddon?.Won(s)==true ||
          s.Expedition?.Won(s)==true ||

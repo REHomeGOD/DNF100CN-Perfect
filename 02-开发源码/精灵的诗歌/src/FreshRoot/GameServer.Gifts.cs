@@ -82,6 +82,10 @@ public sealed partial class GameServer
         {
             if(s.Selected==null || s.Account==null || s.Selected.AccountId!=s.Account)
                 throw new InvalidDataException("Gift has no authenticated character owner");
+            // A chat-synthesized open has no inbound C160/510 frame and must
+            // neither consult nor consume the session replay receipts.
+            if(GiftReplay(s,s.Selected.Id,opcode,body,chatCommand))
+                throw new InvalidDataException(GiftReplayMessage);
             if(body.Length>=2 && previous.Any(i=>i.Slot==BitConverter.ToUInt16(body,0) &&
                 (GiftCatalog.GrowthItem(i.ItemId)||GrowingRelic.Box(i.ItemId)||CharStore.PcDailyItem(i.ItemId)&&i.ItemId!=490018657)) && s.Phase!="Town")
                 throw new InvalidDataException("请回城后再打开活动礼盒。");
@@ -232,6 +236,7 @@ public sealed partial class GameServer
         }
         var prior=s.Selected;
         CharRow updated=_store.CommitGift(prior,plan);
+        if(updated!=null)RememberGift(s,prior.Id,opcode,body,chatCommand);
         if(updated==null)
         {
             if(!chatCommand)

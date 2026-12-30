@@ -10846,6 +10846,7 @@ public static partial class Packets
         LoadTutorialRooms();
         // 封印门的房间沿用普通图资料，必须最后分配出场号。
         LoadHarlemHellRooms();
+        LoadTayberrsRooms();
         ValidateChesterRooms();
 		Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 	}
@@ -12123,6 +12124,7 @@ public static partial class Packets
 	{
         if(dungeonId!=7115 && TutorialCatalog.Find(dungeonId) is {} tutorial)return tutorial.Rooms.Select(r=>r.Id).ToArray();
         var special=SpecialDungeons.Find(dungeonId);if(special!=null)return special.Rooms.OrderBy(r=>r.Id==special.First?0:1).Select(r=>r.Id).ToArray();
+        if (RiftRoomCatalog.GetDungeon(dungeonId) is not null) return RiftRoomCatalog.MapIds(dungeonId).ToArray();
 		return dungeonId switch
 		{
             WeddingCN.Dungeon => [WeddingCN.Room],

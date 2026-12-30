@@ -85,7 +85,9 @@ public sealed partial class GameServer
 
     private byte[] EnemyGround(GameSession s,bool defeated,ushort actor,ushort owner,IEnumerable<DungeonGroundDrop> drops)
     {
-        if (!defeated || ModCatalog.Data.Coins==null) return Packets.GroundDeath(actor,owner,drops);
+        // The three formal Tayberrs maps have a closed reference drop table:
+        // extra MOD coins must not turn normal/named kills into item drops.
+        if (!defeated || ModCatalog.Data.Coins==null || RiftAdmissionPolicy.IsTayberrsFormal(s.DungeonId)) return Packets.GroundDeath(actor,owner,drops);
         return Packets.GroundDeath(actor,owner,AddModDrops(s,drops as List<DungeonGroundDrop> ?? drops.ToList()));
     }
 

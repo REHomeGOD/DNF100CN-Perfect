@@ -164,6 +164,9 @@ public sealed partial class GameServer
         var saved=_store.PurchaseBasket(row,lines,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),out string reason);
         if(saved==null){await Fail(products[0],reason);return;}
         ApplyTicketRow(s,saved);
+        int elvenPacks=lines.Where(l=>!l.Avatar && l.Offer.Item==ElvenAriaPackItem && l.Offer.Count>0)
+            .Sum(l=>(int)Math.Min(int.MaxValue,l.Offer.Count));
+        if(elvenPacks>0)await GrantElvenAriaMultiBuyAsync(saved.Id,saved.AccountId,elvenPacks);
         await SendPurchaseRowsAsync(stream,s,products);
         if(lines.Any(l=>l.Avatar))await SendAvatarInventoryAsync(stream,s);
         if(lines.Any(l=>!l.Avatar && CharStore.ShopPetEgg(l.Offer.Item)))await SendPetsAsync(stream,s);

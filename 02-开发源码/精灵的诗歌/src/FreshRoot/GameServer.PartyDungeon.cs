@@ -213,7 +213,7 @@ public sealed partial class GameServer
             await SpecialDispatchAsync(p, remote, 46, Array.Empty<byte>());
             if (!p.SettlementPublished) return "settle-unpublished";
         }
-        if (!p.FreeCardClaimed && p.CardEquipment != 0)
+        if (!p.FreeCardClaimed && (p.CardEquipment != 0 || p.TayberrsSettlement))
         {
             p.CardLayoutReady = true;
             if (!await ClaimFreeCardAsync(p.Stream, p, "party-return", linkPaid: true))
@@ -391,6 +391,13 @@ public sealed partial class GameServer
             if (admission != null && StoryEntry.Check(p, admission, party.Length, body[4]) is { } denial)
                 return await Deny($"story-{denial}-char{p.Selected.Id}",
                     $"组队副本 · 队员 {p.Selected.Id} 不满足入场条件（{denial}），全队未进入、未扣除。");
+            if (CharStore.GetTayberrsEntryRule(dungeon) is not null &&
+                (CharStore.CheckTayberrsC16Entry(p.Selected, dungeon, body[4], party.Length,
+                    p.SpecialRunKind != 0 || p.SpecialRunPartyId != 0 || p.ClassicHellRequested)
+                    != CharStore.TayberrsC16Decision.Ready ||
+                 CharStore.PlanTayberrsEntry(p.Selected, dungeon)==null))
+                return await Deny($"tayberrs-char{p.Selected.Id}",
+                    $"組隊副本 · 隊員 {p.Selected.Id} 不滿足泰波爾斯入場條件（等級、難度、人數、門票或疲勞），全隊未進入、未扣除。");
             if (dungeon == CharStore.WisdomDungeon &&
                 !CharStore.CanEnterWisdom(p.Selected, body[4], FestivalDiscount(p), Activities, JewelDungeonBonus(p, dungeon, 18)))
                 return await Deny($"wisdom-char{p.Selected.Id}",

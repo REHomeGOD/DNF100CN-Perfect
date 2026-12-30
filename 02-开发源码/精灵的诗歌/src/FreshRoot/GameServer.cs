@@ -2580,6 +2580,7 @@ public sealed partial class GameServer
         await RecoverStoryCardsAsync(stream,s);
         await DeliverCompassReturnsAsync(s);
         await DeliverStoryCardMailAsync(s);
+        await DeliverTayberrsRewardMailAsync(s);
         await FlushAradMailAsync(s);
         await DeliverDevilHelpersAsync(s);
         if(s.Selected is {} visitor && visitor.AccountId==s.Account)
@@ -2764,6 +2765,7 @@ public sealed partial class GameServer
             await RecoverRaidCardsAsync(stream,s);
             await RecoverHopeCardAsync(stream,s);
             await RecoverStoryCardsAsync(stream,s);
+            await DeliverTayberrsRewardMailAsync(s);
         }
         if(!DuelChannel(s)){await MaybeAutomaticCardAsync(stream,s,DateTimeOffset.UtcNow);await MaybePublishOculusAsync(s,DateTimeOffset.UtcNow);await MaybePublishExileAsync(s,DateTimeOffset.UtcNow);}
         // 回城自動處理裝備：地下城返回城鎮（op42、結算 op72->42、森林撤退等
@@ -4090,6 +4092,8 @@ public sealed partial class GameServer
 			int cargoNewStage64 = CharStore.GetCargoStage(purchase64.Row);
 			int cargoNewCapacity64 = CharStore.GetCargoCapacity(purchase64.Row);
 			_log.Write($"DIAG buy-cerashop64 id={s.Selected?.Id} commodity={num45} item={offer64.Item} itemCount={offer64.Count} count={num44} price={offer64.Cera} total={num51} cera={lvl475}->{newCera64} -> Purchased");
+			if(offer64.Item==ElvenAriaPackItem && offer64.Count>0 && offer64.Count<=int.MaxValue/num44)
+				await GrantElvenAriaMultiBuyAsync(purchase64.Row.Id,purchase64.Row.AccountId,(int)offer64.Count*num44);
 			if (isExpansion64)
 			{
 				_log.Write($"DIAG buy-cerashop64-expansion-granted commodity={num45} stage={num52}->{expansionNewStage64} extraSlots={expansionExtra64}");
@@ -5076,6 +5080,34 @@ public sealed partial class GameServer
                 }
                 break;
             }
+            // 泰波爾斯三模式：只放行正式三圖、固定難度 2、普通城鎮入口。
+            // 這裡只做零寫入的准入核對；付費和疲勞在下方唯一的
+            // EnterTayberrsRift CAS 中提交，不能落入 PrepareQuestDungeon
+            // 或通用 ChargeFatigue 再扣一次。
+            bool tayberrsEntry = CharStore.GetTayberrsEntryRule(trialDungeon) is not null;
+            if (tayberrsEntry)
+            {
+                int tayberrsParty = s.PartyId == 0 ? 1 : _parties.Members(s.PartyId).Count;
+                var tayberrsDecision = CharStore.CheckTayberrsC16Entry(s.Selected, trialDungeon, body[4], tayberrsParty,
+                    s.SpecialRunKind != 0 || s.SpecialRunPartyId != 0 || s.ClassicHellRequested);
+                if (!CurrentPlayer(s) || s.Selected is not { } tayberrsRow || tayberrsRow.AccountId != s.Account ||
+                    s.Phase != "Town" ||
+                    tayberrsDecision != CharStore.TayberrsC16Decision.Ready)
+                {
+                    _log.Write($"DIAG tayberrs-entry-denied16 char={s.Selected?.Id} dungeon={trialDungeon} decision={tayberrsDecision} party={tayberrsParty}");
+                    await SendAsync(stream,s,1,16,Packets.Fail(20),"tayberrs-entry-denied16");
+                    if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,tayberrsDecision switch
+                    {
+                        CharStore.TayberrsC16Decision.WrongDifficulty => "泰波爾斯 · 三個模式固定為指定難度 2。",
+                        CharStore.TayberrsC16Decision.LevelTooLow => "泰波爾斯 · 需要 95 級。",
+                        CharStore.TayberrsC16Decision.InvalidPartySize or CharStore.TayberrsC16Decision.PartyLimitExceeded => "泰波爾斯 · 單人/引導模式只允許單人進入。",
+                        CharStore.TayberrsC16Decision.NotOrdinaryEntry => "泰波爾斯 · 該入口不支援特殊隊伍或練習/深淵選項。",
+                        CharStore.TayberrsC16Decision.UnavailableMissingRoomData => "泰波爾斯 · 房間資料未通過驗證，本次未入場、未扣除。",
+                        _ => "泰波爾斯 · 當前狀態不滿足入場條件，本次未扣除。"
+                    });
+                    break;
+                }
+            }
             // Gate 42 also lists the town turn-ins 4852..4854. Only the
             // two maze quests actually select a layout for Sanctum 5111.
             SirocoQuestChain.Layout sanctumRoute=null;
@@ -5500,7 +5532,7 @@ public sealed partial class GameServer
                 dreamEntry==null && altarEntry==null && ruby03==null && hope==null && watcher==null &&
                 sanctuary==null && acceleration==null && destiny==null && growth==null && forest==null &&
                 mockRun==null && tournament==null && bladeLayout==null && !bastet && !revelation && !weddingTrip &&
-                !wisdomEntry && NoRoomData(s))
+                !wisdomEntry && !tayberrsEntry && NoRoomData(s))
             {
                 _log.Write($"DIAG dungeon-no-rooms id={s.Selected?.Id} dungeon={s.DungeonId}");
                 s.DungeonId=beforeDazzleDungeon;
@@ -5510,6 +5542,13 @@ public sealed partial class GameServer
                 break;
             }
             if (tournament is { PublicMatch:true }) entryRule=tournament.CompetitionEntry();
+            if (tayberrsEntry && entryRule != null)
+            {
+                s.DungeonId=beforeDazzleDungeon;
+                s.DungeonDifficulty=beforeDazzleDifficulty;
+                await SendAsync(stream,s,1,16,Packets.Fail(20),"tayberrs-route-conflict16");
+                break;
+            }
             var entryBefore=s.Selected;
             var revelationId=revelation ? Guid.NewGuid() : Guid.Empty;
             var entryAfter=weddingTrip ? _store.EnterWeddingDungeon(entryBefore) : empireEntry!=null || gatheringEntry!=null ? entryBefore : ruby03!=null ? _store.EnterRuby03(entryBefore,ruby03,DateTimeOffset.UtcNow,s.Phase=="Town"?null:priorRuby)
@@ -5528,12 +5567,24 @@ public sealed partial class GameServer
                     allowPursuit:s.PartyId==0 && WatcherRoomReady(watcher.Layout.Boss))
                 : sanctuary != null ? (SanctuaryOpen(sanctuary) ? _store.EnterSanctuary(entryBefore,sanctuary,DateTimeOffset.UtcNow,out sanctuaryReason) : null)
                 : acceleration != null ? _store.EnterLevelAcceleration(entryBefore, acceleration)
-                : destiny!=null || growth != null || forest != null || mockRun != null ? entryBefore : entryBefore!=null && s.Account==entryBefore.AccountId
+                : destiny!=null || growth != null || forest != null || mockRun != null ? entryBefore
+                : tayberrsEntry ? _store.EnterTayberrsRift(entryBefore,trialDungeon,DateTimeOffset.UtcNow)
+                : entryBefore!=null && s.Account==entryBefore.AccountId
                 ? _store.PrepareQuestDungeon(entryBefore,s.DungeonId,
                     entryRule is { Difficulty: >=0 } ? entryRule.Difficulty : s.DungeonDifficulty, entryRule, Activities, FestivalDiscount(s),ringStone,
                     hiddenAssault:s.AssaultPick is {Hidden:true} pick && pick.Mission==s.DungeonId,
                     metroRift:metroRift,manualHell:harlemHell!=null) : null;
             if(entryAfter==null){
+                if (tayberrsEntry)
+                {
+                    s.DungeonId=beforeDazzleDungeon;
+                    s.DungeonDifficulty=beforeDazzleDifficulty;
+                    await SendAsync(stream,s,1,16,Packets.Fail(20),"tayberrs-cost16");
+                    if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,GmPanelRates.FreeTickets
+                        ? "泰波爾斯 · 本次入場未保存（可能疲勞不足或角色狀態已變化），請重試。"
+                        : "泰波爾斯 · 請檢查可用通行證或對應門票材料、背包鎖定和疲勞值；本次未入場。");
+                    break;
+                }
                 if (timeRift!=null || metroRift!=null || harlemHell!=null)
                 {
                     s.DungeonId=beforeDazzleDungeon;
@@ -5737,6 +5788,9 @@ public sealed partial class GameServer
             s.MaterialRunPaid=false;
             s.PetFatiguePaid = 0;
 			s.CardScrollReady = s.CardLayoutReady = s.FreeCardClaimed = s.PaidCardRevealed = false;
+            s.TayberrsSettlement = false;
+            s.TayberrsCard = null;
+            s.TayberrsPaid = null;
             if (empireEntry!=null || gatheringEntry!=null) s.FreeCardClaimed=true;
             s.FreeCardIndex=s.PaidCardIndex=-1;s.CardRound=null;
             ClearPreviousCards(s);
@@ -5986,9 +6040,12 @@ public sealed partial class GameServer
             // 038D4E12: TAG 队员走单独的 C1461，C40 没有队员序号。
             if (s.EmpireFight!=null) break;
             if(s.MiangRun is {} fallen && (!CurrentPlayer(s) || !fallen.Active(s) || s.PlayerDead))break;
-            if(s.Phase=="Dungeon" && !s.SettlementStarted && s.Selected!=null && body.Length==6){
+            // A delayed retry of the death report must not kill a revived hero.
+            if(s.Phase=="Dungeon" && !s.SettlementStarted && s.Selected!=null && body.Length==6 &&
+                !GoodsReplay(s,s.Selected.Id,40,body)){
                 RecordRaidDeath(s);
                 s.PlayerDead=true;
+                GoodsReplay(s,s.Selected.Id,40,body,true);
                 if (s.DarkRun is { Floor:0 } lostTrace) lostTrace.Fallen=true;
                 s.Land?.CancelWarp();
                 s.PotionReadyAt.Clear();s.RaidTitles?.Death(s);await PublishPlayerLifeAsync(s);await PartyDoorMemberDiedAsync(s);}
@@ -6385,11 +6442,12 @@ public sealed partial class GameServer
 				var loot = sceneRemoval ? new List<DungeonGroundDrop>() :
                     s.Expedition!=null ? ExpeditionGround(s,(ushort)sid) :
                     s.Land!=null ? LandGround(s,(ushort)sid) : RollStoryDrops(s, (ushort)sid);
-                if (!sceneRemoval && loot.Count<byte.MaxValue && s.SpecialRunKind==0 &&
+                bool tayberrsSlice = RiftAdmissionPolicy.IsTayberrsFormal(s.DungeonId);
+                if (!tayberrsSlice && !sceneRemoval && loot.Count<byte.MaxValue && s.SpecialRunKind==0 &&
                     s.MiangRun==null && s.SiroccoChallenge==null &&
                     RoomMonstersFor(s).Any(m=>m.Item1==sid && m.Item4!=5))
                     loot.AddRange(await BrokenJarDrop03Async(s,(ushort)sid));
-                if (!sceneRemoval && loot.Count<byte.MaxValue)
+                if (!tayberrsSlice && !sceneRemoval && loot.Count<byte.MaxValue)
                     loot.AddRange(await RollDustAsync(s,(ushort)sid));
                 if (!sceneRemoval && s.PartyId==0 && s.GuildVisit is {} pendingGuild &&
                     pendingGuild.Route.Boss==s.MapId && pendingGuild.Matches(s) && !CombatDeathFrame.UnownedExit(body))
@@ -6438,6 +6496,10 @@ public sealed partial class GameServer
 			}
 			bool companionAdded=killedInRoom.Add(sid);
             if (s.GuildVisit is {} guildKill) guildKill.PendingBossRoomActor=null;
+            // 泰波爾斯類型71：有效終末Boss死亡後獨立凍結/發獎，和C38地面掉落、C46牌面分開。
+            if (!sceneRemoval && RiftAdmissionPolicy.IsTayberrsFormal(s.DungeonId) && s.SpecialRunKind==0 &&
+                TayberrsDropPolicy.IsRewardBoss(s.DungeonId,s.MapId,(ushort)sid))
+                await GrantTayberrsLordRewardOnDeathAsync(stream,s,(ushort)sid);
 #if CN100_SHORTCUTS
             if (companionAdded && s.CompanionVisit!=null && AwakeningTrial.DeathFrame(body) && CombatDeathFrame.ActorFlag(body) && monCode!=75100 && !StoryBoss.NoReward(s,(ushort)sid))
                 RecordCompanionKill(s,remote);
@@ -6472,7 +6534,14 @@ public sealed partial class GameServer
 			// (noti 31, 1-byte body) when RoomCleared && BossRoom.
             var storyLayout = s.ActiveDungeonRoute?.Dungeon==s.DungeonId ? s.ActiveDungeonRoute : null;
             if (storyLayout is { Quest: > 0 }) await RecordStoryRoomAsync(stream,s,storyLayout);
-			if (!s.SettlementStarted && s.DungeonId != 7115 && (s.MiangRun!=null
+            // 泰波爾斯專用：只有已確認擊殺終末房真實 Boss 的普通三圖才開啟結算。
+            if (!s.SettlementStarted && s.Phase=="Dungeon" &&
+                RiftAdmissionPolicy.IsTayberrsFormal(s.DungeonId) && TayberrsBossRoomCleared(s))
+            {
+                s.SettlementStarted=true;
+                await SendAsync(stream,s,0,31,new byte[1],"tayberrs-boss-clear31");
+            }
+			if (!s.SettlementStarted && s.DungeonId != 7115 && !RiftAdmissionPolicy.IsTayberrsFormal(s.DungeonId) && (s.MiangRun!=null
                 ? s.MiangRun.Won(s)
                 : RubyFloor03.Managed(s.DungeonId) ? RubyFloor03.Find(s)?.Won(s)==true
                 : GuildDungeonCN.Is(s.DungeonId) ? s.GuildVisit?.Matches(s)==true && GuildDungeonCN.Won(s)
@@ -6824,6 +6893,11 @@ public sealed partial class GameServer
 				_log.Write($"DIAG op46-settle-skip id={s.Selected?.Id} dungeon={s.DungeonId} settled={s.SettlementStarted}");
 				break;
 			}
+            if (RiftAdmissionPolicy.IsTayberrsFormal(s.DungeonId) && s.SpecialRunKind == 0)
+            {
+                await PublishTayberrsSettlementAsync(stream, s, body);
+                break;
+            }
             if (s.AccelerationRun != null)
             {
                 await PublishAccelerationResultAsync(stream, s, body);
@@ -7315,6 +7389,18 @@ public sealed partial class GameServer
             }
 			// fix-card-autoflip-exit: 离开结算界面（回城）时，没翻的免费牌不能丢。
 			// 10 秒超时自动翻只在 Phase=="Dungeon" 时触发；这里 Phase 一变成 Town 就再也不会触发。
+            // 泰波爾斯材料牌也必須先提交領取；背包滿則暫留副本，避免離場丟掉凍結獎勵。
+            if (s.TayberrsSettlement && !s.FreeCardClaimed)
+            {
+                s.CardLayoutReady=true;
+                if (!await ClaimTayberrsFreeCardAsync(stream,s,-1,"exit"))
+                {
+                    await SendAsync(stream,s,1,42,Packets.Fail(22),"tayberrs-card-full42");
+                    await ActivityFeedbackAsync(stream,s,"泰波爾斯 · 請先騰出材料欄空間領取凍結獎勵，或在結算界面重試翻牌。");
+                    break;
+                }
+                await SendCardOwnersAsync(stream,s);
+            }
 			if (!leavingDestiny && !leavingMockBattle && s.SoulRush==null && s.Altar==null && s.Grave==null && s.Land==null && s.ForestRun == null && s.GrowthRun == null && s.AccelerationRun == null && s.DungeonId!=CharStore.RevelationDungeon) await ClaimFreeCardOnExitAsync(stream,s,"exit");
 			await TryIssueDamagedCompassMailAsync(s);
 			if (TutorialCatalog.IsTutorial(s.DungeonId))

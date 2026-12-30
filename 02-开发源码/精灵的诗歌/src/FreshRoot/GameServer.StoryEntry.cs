@@ -33,6 +33,7 @@ internal static partial class StoryEntry
     // Same combat and settlement exclusion for all five Abaddon floors.
     internal static bool NoCombatExp(uint dungeon) =>
         dungeon==WeddingCN.Dungeon ||
+        RiftAdmissionPolicy.IsTayberrsFormal(dungeon) || // dedicated Tayberrs economy, no generic EXP
         NeoDimensionCN.Dungeon(dungeon) ||
         // 奥兹玛 31 图禁普通经验。超时空之战及刃影最后一张剧情图禁打怪和结算经验。
         // 团本攻坚完成时的独立冒险团奖励仍由团本结算处理。
@@ -49,6 +50,7 @@ internal static partial class StoryEntry
     // A separate ground reward is never an ordinary settlement card.
     internal static bool NoResultCard(uint dungeon) =>
         dungeon==WeddingCN.Dungeon ||
+        RiftAdmissionPolicy.IsTayberrsFormal(dungeon) || // dedicated material card, no generic card
         dungeon==SoulRushCN.Dungeon ||
         GriefTowerCN.Handles(dungeon) || // own tower table, no ordinary flip
         NeoDimensionCN.Dungeon(dungeon) ||

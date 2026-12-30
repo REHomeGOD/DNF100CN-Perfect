@@ -18,6 +18,10 @@ public sealed class SettlementCardRound {
  // N35 shows 0 and ClaimPaidCard deducts 0 gold/cera, reward still granted.
  public const int PaidCost=0;
  public readonly Dictionary<int,uint> PaidRewards;
+ internal readonly Dictionary<int,uint> PaidCounts=new();
+ internal readonly Dictionary<GameSession,CharRow> TayberrsRefreshFrom=new();
+ internal Dictionary<int,(uint Item,uint Count)[]>? TayberrsMaterials;
+ internal ushort[]? TayberrsFatigue;
  public readonly Dictionary<int,int> FreeOwners=new(),PaidOwners=new();
  public readonly Dictionary<GameSession,HashSet<int>> PublishedFree=new(),PublishedPaid=new();
  public DateTimeOffset Deadline;
@@ -28,8 +32,15 @@ public sealed partial class GameServer {
      EmpireArenaCN.Dungeon(s.DungeonId) ||
      StoryEntry.NoResultCard(s.DungeonId) ||
      s.SpecialRunKind==7 && !ExileRun.Final(s.DungeonId);
+ // CN100 的普通圖也可能帶 [disable black diamond card reward]。這裡按實際入場的
+ // 副本區分下排，強襲使用 C1539 選定的任務圖，7322 是獨立的斷頭谷循環圖。
+ internal static bool RegionalSingleRow(uint dungeon) =>
+     CharStore.IsAssault(dungeon) ||
+     TimeRifts.Is(dungeon) || dungeon is DaybreakCard.Dungeon or MetroRiftCN.Dungeon
+         or 315 or 7155 or 7322 or (>= 5340 and <= 5345); // 災難領域入口與五張隨機圖
  // All fifteen normal, guide and solo Exile scripts say [gold card use] 0.
- private static bool NoPaidCard(GameSession s) => s.SpecialRunKind==7 || NoOrdinaryCard(s) || StoryEntry.AeternaNormalBoss(s.DungeonId) ||
+ // Tayberrs uses its own paid price/claim; generic paid cards must not consume it.
+ private static bool NoPaidCard(GameSession s) => s.TayberrsSettlement || s.SpecialRunKind==7 || NoOrdinaryCard(s) || StoryEntry.AeternaNormalBoss(s.DungeonId) ||
      s.DungeonId is 100000325u or EnlightenmentScene.Dungeon ||
      s.SpecialRunKind==11 && BlackCrowRun.IsChargedDungeon(s.DungeonId);
  private void EnsureCardRound(GameSession s){
@@ -71,7 +82,12 @@ public sealed partial class GameServer {
   return new[]{s};
  }
  private int CardMemberSlot(GameSession s)=>Array.IndexOf(CardMembers(s),s);
- private byte[] BuildCardLayout(GameSession s){var party=CardMembers(s);var b=new List<byte>{1};for(int i=0;i<8;i++)Wire.PutU16(b,i<party.Length?(ushort)CharStore.GetFatigue(party[i].Selected):ushort.MaxValue);return b.ToArray();}
+ private byte[] BuildCardLayout(GameSession s){
+  var party=CardMembers(s);var b=new List<byte>{1};
+  for(int i=0;i<8;i++)Wire.PutU16(b,i>=party.Length?ushort.MaxValue:
+   s.CardRound?.TayberrsFatigue?[i]??(ushort)CharStore.GetFatigue(party[i].Selected));
+  return b.ToArray();
+ }
  private byte[] BuildCardOwners(GameSession s)=>EncodeCardOwners(s,null);
  private byte[] EncodeCardOwners(GameSession s,GameSession? viewer){
   var party=CardMembers(s);var b=new List<byte>{1};
@@ -79,14 +95,15 @@ public sealed partial class GameServer {
    int free=s.CardRound?.FreeOwners.GetValueOrDefault(card,-1)??Array.FindIndex(party,p=>p.FreeCardClaimed&&p.FreeCardIndex==card);
    int paid=s.CardRound?.PaidOwners.GetValueOrDefault(card,-1)??Array.FindIndex(party,p=>p.PaidCardRevealed&&p.PaidCardIndex==card);
    // FF means no new selection. Repeating an owner restarts native animations.
-   if(viewer!=null&&s.CardRound!=null){
+   // Tayberrs keeps the full set of revealed member rows on each update.
+   if(!s.TayberrsSettlement&&viewer!=null&&s.CardRound!=null){
     if(s.CardRound.PublishedFree.TryGetValue(viewer,out var pf)&&pf.Contains(card))free=-1;
     if(s.CardRound.PublishedPaid.TryGetValue(viewer,out var pp)&&pp.Contains(card))paid=-1;
    }
    b.Add(free<0?(byte)255:(byte)free);b.Add(paid<0?(byte)255:(byte)paid);
    // Native kind-3 uses the same gold-first reward layout as N35.
    b.Add(paid<0?(byte)0:(byte)2);
-   if(paid>=0){Wire.PutU32(b,0);Wire.PutU32(b,0);Wire.PutU32(b,s.CardRound!.PaidRewards[paid]);Wire.PutU32(b,1);}
+   if(paid>=0){Wire.PutU32(b,0);Wire.PutU32(b,0);Wire.PutU32(b,s.CardRound!.PaidRewards[paid]);Wire.PutU32(b,s.CardRound.PaidCounts.GetValueOrDefault(paid,1u));}
    b.Add(0);
   }return b.ToArray();
  }
@@ -98,15 +115,19 @@ public sealed partial class GameServer {
    if(viewer!=s&&round.FreeOwners.Keys.All(free.Contains)&&round.PaidOwners.Keys.All(paid.Contains))continue;
    await SendAsync(viewer.Stream,viewer,1,71,EncodeCardOwners(s,viewer),"settle-party-card71");
    free.UnionWith(round.FreeOwners.Keys);paid.UnionWith(round.PaidOwners.Keys);
+   if(viewer.TayberrsSettlement && round.TayberrsRefreshFrom.Remove(viewer,out var before))
+    await RefreshTayberrsClaimAsync(viewer.Stream,viewer,before);
   }
  }
  // 02FE4350..02FE44B3 不分成功失败，固定遍历八个牌位。FF 表示没有新选牌人。
- private static byte[] CardRejection(byte error){
+ private static byte[] CardRejection(byte error,SettlementCardRound? keepUpper=null){
   var reply=new List<byte>(Packets.Fail(error));
-  for(int i=0;i<8;i++)reply.AddRange([255,255,0,0]);
+  for(int i=0;i<8;i++)reply.AddRange([keepUpper!=null&&keepUpper.FreeOwners.TryGetValue(i,out int owner)?(byte)owner:(byte)255,255,0,0]);
   return reply.ToArray();
  }
  private async Task SelectSettlementCardAsync(Stream stream,GameSession s,byte[] body){
+  if(s.TayberrsSettlement && body.Length is 1 or 2)
+   _log.Write($"DIAG tayberrs-select71 dungeon={s.DungeonId} request={Convert.ToHexString(body)} ready={s.CardLayoutReady} upper={s.FreeCardClaimed} lower={s.PaidCardRevealed}");
   if(EmpireArenaCN.Dungeon(s.DungeonId)||!s.CardLayoutReady||!s.SettlementPublished||s.Phase!="Dungeon"||!CurrentPlayer(s)){
    await SendAsync(stream,s,1,71,CardRejection(20),"card-inactive71");return;
   }
@@ -114,7 +135,13 @@ public sealed partial class GameServer {
   if(!shape){await SendAsync(stream,s,1,71,CardRejection(20),"card-invalid71");return;}
   EnsureCardRound(s);
   bool paid=body.Length==2&&body[0]==1;int card=body[^1];
-  if(paid){if(!await ClaimPaidCardAsync(stream,s,card)){await SendAsync(stream,s,1,71,CardRejection(22),"card-paid-unavailable71");return;}}
+  if(paid){
+   // Only an explicit C71 [1, slot] may consume the Tayberrs paid receipt.
+   bool claimed=s.TayberrsSettlement
+       ? await ClaimTayberrsPaidCardAsync(stream,s,card)
+       : await ClaimPaidCardAsync(stream,s,card);
+   if(!claimed){await SendAsync(stream,s,1,71,CardRejection(22,s.TayberrsSettlement?s.CardRound:null),"card-paid-unavailable71");return;}
+  }
   else if(!await ClaimFreeCardAsync(stream,s,"manual",card,linkPaid:true)){await SendAsync(stream,s,1,71,CardRejection(22),"card-unavailable71");return;}
   await SendCardOwnersAsync(stream,s);
  }
@@ -157,6 +184,7 @@ public sealed partial class GameServer {
   // sequence reward. A late C71 or timer must not create a generic card receipt.
   if(EmpireArenaCN.Dungeon(s.DungeonId))
   {s.AutoCardDue=default;return false;}
+  if(s.TayberrsSettlement)return await ClaimTayberrsFreeCardAsync(stream,s,requested,reason);
   if(s.FreeCardClaimed){
    // Dedicated rewards can be granted before card selection (Oculus/Wisdom).
    // Reveal them once without granting again or moving an already chosen card.
@@ -267,6 +295,12 @@ public sealed partial class GameServer {
  // 自己会跳过），奖励走现有翻牌逻辑，翻完立刻把“谁翻了哪张”同步给全队（op71）。
  private async Task ClaimFreeCardOnExitAsync(Stream stream,GameSession s,string reason){
   if(EmpireArenaCN.Dungeon(s.DungeonId))return;
+  if(s.TayberrsSettlement){
+   if(s.FreeCardClaimed)return;
+   s.CardLayoutReady=true;
+   if(await ClaimTayberrsFreeCardAsync(stream,s,-1,reason))await SendCardOwnersAsync(stream,s);
+   return;
+  }
   // Upper already flipped but the linked lower flip failed earlier (e.g.
   // inventory full): retry it once on exit so the free reward is not lost.
   if(s.FreeCardIndex>=0){

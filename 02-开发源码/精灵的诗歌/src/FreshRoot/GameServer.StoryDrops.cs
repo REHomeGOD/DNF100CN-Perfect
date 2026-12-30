@@ -324,6 +324,8 @@ public sealed partial class GameServer
     private List<DungeonGroundDrop> RollStoryDrops(GameSession s, ushort actor)
     {
         var drops = new List<DungeonGroundDrop>();
+        // 三張正式圖只有終末領主掉碳晶；任務圖維持原本的掉落。
+        if (RiftAdmissionPolicy.IsTayberrsFormal(s.DungeonId)) return RollTayberrsGroundDrops(s, actor);
         if (s.SpecialRunKind != 0 || s.MiangRun != null || s.SiroccoChallenge != null ||
             s.Selected == null || Packets.IsExtendedFriend(s.MapId,actor)) return drops;
         var mob = RoomMonstersFor(s).FirstOrDefault(m => m.Item1 == actor);

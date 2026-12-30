@@ -318,7 +318,8 @@ public sealed partial class GameServer
         uint item=BitConverter.ToUInt32(body,3);
         ushort material=BitConverter.ToUInt16(body,7);
         var last=s.LastRemodel;
-        if (last.Until>Environment.TickCount64 && last.Character==before.Id && last.List==list &&
+        if (GoodsReplay(s,before.Id,1734,body) ||
+            last.Until>Environment.TickCount64 && last.Character==before.Id && last.List==list &&
             last.Slot==slot && last.Item==item && last.Material==material)
         {
             await SendAsync(stream,s,1,1734,Packets.Fail(19),"remodel-repeat1734");
@@ -341,6 +342,7 @@ public sealed partial class GameServer
             await ActivityFeedbackAsync(stream,s,reason+" 未扣除材料和金币。");
             return;
         }
+        GoodsReplay(s,before.Id,1734,body,true);
         s.PendingChangeAbility=null;
         ApplyTicketRow(s,result.Row);
         var ack=new System.Collections.Generic.List<byte>{1,2};
