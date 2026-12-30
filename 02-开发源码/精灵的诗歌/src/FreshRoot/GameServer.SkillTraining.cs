@@ -19,6 +19,7 @@ public sealed partial class GameServer
         var row=s.Selected;
         await SendAsync(stream,s,0,19,SkillPacketFor(s),tag);
         if(row!=null)await SendConversionAsync(stream,s,row.Id);
+        await SendSkillSwitchesAsync(stream,s);
     }
 
     // C439 stores 256 shorts per character. The first two are the conversion

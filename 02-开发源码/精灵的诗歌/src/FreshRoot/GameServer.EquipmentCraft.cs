@@ -222,6 +222,7 @@ public sealed partial class GameServer {
    await SendAsync(stream,s,1,80,ack.ToArray(),"equipment-upgrade80");
    bool portable=method==1 && CharStore.PortableAmplifier(source);
    await SendCraftChangesAsync(stream,s,before,portable && list==0 ? slot : -1);
+   if(result.Result==3 && EpicPieceCN.Material(item)!=0)await SendEpicPieceListAsync(stream,s);
    if(portable && source!=490026301)
    {
       string after=result.Result==3 ? "装备已损坏" : $"当前 +{result.State.Upgrade}";

@@ -62,7 +62,9 @@ public sealed partial class ActivityControl
             new(2637, "萌萌熊猫对对胖", false),
             new(NeoDimensionCN.Event, "魂·异界 - 彼方次元", false),
             new(2646, "圣域降临", false),
-            new(MonsterMockBattleCN.Event, "阿拉德谋略战第二季", false)
+            new(MonsterMockBattleCN.Event, "阿拉德谋略战第二季", false),
+            // 城镇底部的燃烧疲劳勾选框。
+            new(BurningFatigue.Event, "燃烧疲劳", false)
         })
             if (_state.Events.Length < 256 && !_state.Events.Any(e => e.Id == entry.Id))
                 _state = _state with { Events = _state.Events.Append(entry).ToArray() };
@@ -157,7 +159,7 @@ public sealed partial class ActivityControl
     // 使命名稱 Static Text、進度全 0 的空窗口，故一律不下發入口；
     // 開關本身保留在存檔，實裝後把編號加進本表即可開放。
     private static readonly HashSet<ushort> ImplementedEventIds = new()
-    {
+    { BurningFatigue.Event,
         143,312,313,320,322,368,389,414,427,462,482,601,615,851,2107,
         2208,2347,2365,2370,2403,2449,2483,2484,2520,2532,2535,2552,2557,2565,
         2615,2631,2636,2637,2646,4171,4179,4180,4181,4182,4188,10003

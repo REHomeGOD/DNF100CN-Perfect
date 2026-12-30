@@ -133,5 +133,6 @@ public sealed partial class GameServer
         else
             await SendAsync(stream,s,0,13,Packets.AradInventory(_store.AdventureMaterials(s.Selected.AccountId)),"raid-materials13");
         await SendSongCountsAsync(stream,s);
+        await SendRaidTrophiesAsync(stream,s);
     }
 }

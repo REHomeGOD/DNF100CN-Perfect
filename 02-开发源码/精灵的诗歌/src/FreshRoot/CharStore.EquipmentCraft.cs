@@ -45,7 +45,7 @@ public sealed partial class CharStore {
  // Keep other items' metadata intact. On destruction remove only the actual
  // bag or worn instance, including pre-migration durability and seal records.
  private CharRow SaveUpgrade(CharRow row, JsonObject root, CraftBag inv, DateTimeOffset started, int key,
-     CraftState next, bool destroyed = false, int cost = 0, bool creditTitle = false, int passType = -1)
+     CraftState next, bool destroyed = false, int cost = 0, bool creditTitle = false, int passType = -1, bool pieces = false)
  {
   var equipment = GetEquipment(row).ToList();
   var before = GetInventory(row);
@@ -99,7 +99,7 @@ public sealed partial class CharStore {
       (destroyed ? saved != null : saved == null || saved.Item != next.Item ||
        saved.Type != next.Type || saved.Upgrade != next.Upgrade || saved.Forge!=next.Forge || saved.Value!=next.Value ||
        saved.Reinforce11!=next.Reinforce11 || saved.Reinforce12!=next.Reinforce12)) return null;
-  return CommitWithPassFact(row,passType,1,()=>CommitCharacterState(row,state));
+  return CommitWithPassFact(row,passType,1,()=>destroyed && pieces ? CommitBrokenEpic(row,state,next.Item) : CommitCharacterState(row,state));
  }
 
  private static bool LegacyGoldBook(long item) => item is 490020776 or 490022048 or 490025095 or 490026186 or 490710306 or
@@ -376,7 +376,7 @@ public sealed partial class CharStore {
   }
   var next=old with{Upgrade=nextLevel};
   bool credit=!ticketUse && result==0 && nextLevel>=10 && nextLevel>old.Upgrade && rarity is 2 or 3 or 4 or 6 or 7;
-  var saved=SaveUpgrade(expected,root,inv,started,key,next,destroyed,gold,credit,passType:ticketUse ? -1 : 38);
+  var saved=SaveUpgrade(expected,root,inv,started,key,next,destroyed,gold,credit,passType:ticketUse ? -1 : 38,pieces:true);
   if(saved==null)return null;
   long remaining=inv.Where(i=>i.Slot==materialSlot && i.ItemId==material.ItemId).Sum(i=>i.Count);
   return new(saved,materialSlot,remaining,targetSlot,next,(byte)old.Upgrade,result,returns);

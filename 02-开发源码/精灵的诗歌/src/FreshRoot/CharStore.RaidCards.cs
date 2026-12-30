@@ -306,6 +306,7 @@ public sealed partial class CharStore
             // Only the paid final stage above owns this award. A retry returns
             // its saved draw before reaching this point. No EXP for stage one.
             uint raidExp=final && (war || prey || sirocco || s.SpecialRunKind==8) ? 324413u : 0u;
+            if (raidExp!=0 && !PostgresUp) AddRaidTrophy(root,dungeon,now);
             var saved=CommitWithPassFact(row,type,1,()=>CommitRaidStage(s,row,root,growthOpen,booked,raidExp),
                 param,entered.UtcTicks);
             if (saved!=null)

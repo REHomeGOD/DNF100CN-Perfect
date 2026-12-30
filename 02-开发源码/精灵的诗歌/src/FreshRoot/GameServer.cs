@@ -2684,6 +2684,7 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 174, S100LogBytes.Town174.ToArray(), "town-174");
 		await SendAsync(stream, s, 0, 528, S100LogBytes.Town528.ToArray(), "town-528");
 		await SendPcRoomBuffAsync(stream,s,"town-473",DateTimeOffset.UtcNow);
+        if (Activities.Enabled(BurningFatigue.Event)) await SendBurningFatigueAsync(stream,s,"town-burning476");
         await PublishAuctionServicesAsync(stream,s);
 		s.Phase = "Town";
         s.TownAvatarRefreshPending = false;
@@ -4276,6 +4277,18 @@ public sealed partial class GameServer
         case 331:
             await HandleSkillCommandsAsync(stream,s,body);
             break;
+        case 332:
+            await ResetSkillCommandsAsync(stream,s,body);
+            break;
+        case 1904:
+            HandleSkillSwitches(s,body);
+            break;
+        case 554:
+            await HandleBurningFatigueAsync(stream,s,body);
+            break;
+        case 1737:
+            await BuyRaidTrophyAsync(stream,s,body);
+            break;
         case 29:
             await HandleSkillTrainingAsync(stream,s,body);
             break;
@@ -5635,6 +5648,7 @@ public sealed partial class GameServer
                 s.Expedition=expeditionEntry;
             }
             if(entryRule is { Difficulty: >=0 })s.DungeonDifficulty=checked((byte)entryRule.Difficulty);
+            bool burningEntry=false;
             bool entryQuestsChanged=false;
             if(entryBefore!=entryAfter){
                 entryQuestsChanged=!CharStore.GetAcceptedQuests(entryAfter).SequenceEqual(s.AcceptedQuests);
@@ -5653,7 +5667,9 @@ public sealed partial class GameServer
             }
 			else if (destiny==null && forest==null && growth==null && tournament==null && entryRule==null && !StoryEntry.FreeEntry(s.DungeonId) && !TutorialCatalog.IsTutorial(s.DungeonId) && (fiendEpisode || SpecialDungeons.Find(s.DungeonId)==null || BladeSongDungeons.FatiguePerRoom(s.DungeonId)>0) && !ExileRun.IsExileDungeon(s.DungeonId) && !BlackCrowRun.IsBlackCrowDungeon(s.DungeonId) && !AntonRaidCatalog.IsAntonRaidDungeon((int)s.DungeonId) && (object)s.Selected != null)
 			{
-				(int, int) tuple3 = _store.ChargeFatigue(s.Account, s.Selected.Id, BladeSongDungeons.IsBladeSongDungeon(s.DungeonId)?BladeSongDungeons.FatiguePerRoom(s.DungeonId):(storyDoor?.StartCost ?? 1)); // CN100 [use fatigue only start dungeon]
+				int entryCost = BladeSongDungeons.IsBladeSongDungeon(s.DungeonId)?BladeSongDungeons.FatiguePerRoom(s.DungeonId):(storyDoor?.StartCost ?? 1);
+				burningEntry = entryCost>0 && BurningReady(s,entryCost);
+				(int, int) tuple3 = _store.ChargeFatigue(s.Account, s.Selected.Id, burningEntry ? 2*entryCost : entryCost); // CN100 [use fatigue only start dungeon]
 				cargoNewCapacity64 = tuple3.Item1;
 				int item5 = tuple3.Item2;
 				cargoNewStage64 = CharStore.GetFatigueLimit(s.Selected);
@@ -5795,6 +5811,7 @@ public sealed partial class GameServer
             s.FreeCardIndex=s.PaidCardIndex=-1;s.CardRound=null;
             ClearPreviousCards(s);
 			s.DungeonEnteredAt = DateTimeOffset.UtcNow;
+            s.BurningEntry = burningEntry ? s.DungeonEnteredAt : default;
             s.RaidMapOpen=s.SpecialRunKind is 8 or 9 or 10 or 12;
             // 两者都绑定本次入场时间和路线，必须在时间写入之后建立。
             s.RiftVisit=timeRift==null ? null : new TimeRiftVisit(s,timeRift.Mazes[0]);
@@ -6346,6 +6363,7 @@ public sealed partial class GameServer
                 }
             }
 			if (s.AccelerationRun != null || s.DungeonId == CharStore.RevelationDungeon || StoryEntry.NoCombatExp(s.DungeonId) || sceneRemoval || Packets.IsExtendedFriend(s.MapId,sid)) killExp = 0;
+            if (killExp>0 && monCode!=0 && BurningFatigue.Active(s)) killExp=Math.Min(uint.MaxValue,killExp*2uL);
 			if (killExp>0 && monCode!=0 && OpalExp(s)) killExp=OpalExpAmount(killExp,true);
 			if (killExp>0 && s.Selected is {Level:<100} monsterOwner && monCode!=0)
                 killExp=_store.GrowthContractExp(monsterOwner,(uint)killExp,quest:false);
@@ -6775,7 +6793,7 @@ public sealed partial class GameServer
                 }
 				_log.Write($"DIAG next-room45 id={s.Selected?.Id} dungeon={s.DungeonId} tx={b2} ty={b3} roomIdx={num63} mapId={num62}");
                 // DIAG blade-song: 每房间1疲劳, 切房扣1点并刷新 Selected (下方 fatigue36 才准).
-                if(BladeSongDungeons.FatiguePerRoom(s.DungeonId)>0&&s.Selected!=null&&s.Account!=null){var bladeFatigue=_store.ChargeFatigue(s.Account,s.Selected.Id,BladeSongDungeons.FatiguePerRoom(s.DungeonId));var bladeRefreshed=_store.ListCharacters(s.Account).FirstOrDefault((CharRow c)=>c.Id==s.Selected.Id);if(bladeRefreshed!=null){s.Selected=bladeRefreshed;int bladeRi=s.Roster.FindIndex((CharRow c)=>c.Id==bladeRefreshed.Id);if(bladeRi>=0)s.Roster[bladeRi]=bladeRefreshed;}_log.Write($"DIAG blade-song-room-fatigue char={s.Selected.Id} dungeon={s.DungeonId} map={s.MapId} remaining={bladeFatigue.Remaining} used={bladeFatigue.Used}");}
+                if(BladeSongDungeons.FatiguePerRoom(s.DungeonId)>0&&s.Selected!=null&&s.Account!=null){var bladeFatigue=_store.ChargeFatigue(s.Account,s.Selected.Id,BladeSongDungeons.FatiguePerRoom(s.DungeonId)*(BurningFatigue.Active(s)?2:1));var bladeRefreshed=_store.ListCharacters(s.Account).FirstOrDefault((CharRow c)=>c.Id==s.Selected.Id);if(bladeRefreshed!=null){s.Selected=bladeRefreshed;int bladeRi=s.Roster.FindIndex((CharRow c)=>c.Id==bladeRefreshed.Id);if(bladeRi>=0)s.Roster[bladeRi]=bladeRefreshed;}_log.Write($"DIAG blade-song-room-fatigue char={s.Selected.Id} dungeon={s.DungeonId} map={s.MapId} remaining={bladeFatigue.Remaining} used={bladeFatigue.Used}");}
                 room29=BladeSongDungeons.ApplyMonsterLevel(room29,s.DungeonId); // DIAG blade-song: 怪物等级按 basis 改写
 			}
 			s.RoomKills.Clear();
@@ -7752,6 +7770,7 @@ public sealed partial class GameServer
                 if (!DuelChannel(s) && CurrentPlayer(s) && s.Phase is "Town" or "Dungeon" or "DungeonSelect")
                 {
                     await PublishActivityDisplayAsync(stream,s,"changed-activities108",changedOnly:true);
+                    if (s.Phase=="Town") await SendBurningFatigueAsync(stream,s,"changed-burning476");
                     Task pulse03=Task.CompletedTask;
                     PulseActivity03(stream,s,ref pulse03);
                     await pulse03;

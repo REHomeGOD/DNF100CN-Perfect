@@ -199,7 +199,7 @@ public sealed partial class CharStore
         // titlebook_1_specific100: actual destruction during ordinary reinforcement.
         else if (result==3 && EquipmentMetadata.Rarity(item) is 2 or 3 or 4 or 6 or 7)
             TitleBook.Advance(row,root,6589);
-        var saved=SaveUpgrade(row,root,bag,started,key,next,destroyed:result==3,cost:gold,passType:16);
+        var saved=SaveUpgrade(row,root,bag,started,key,next,destroyed:result==3,cost:gold,passType:16,pieces:true);
         return saved==null ? null : new(saved,toolSlot,remaining,targetSlot,next,
             checked((byte)old.Upgrade),result,returns);
     }

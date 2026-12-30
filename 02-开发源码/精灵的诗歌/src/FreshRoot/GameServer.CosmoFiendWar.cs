@@ -210,5 +210,6 @@ public sealed partial class GameServer
         await SendAsync(stream, s, 0, 1295, ticketLimit1295, "raid-ticket-limit1295");
 
         await SendSongCountsAsync(stream,s);
+        await SendRaidTrophiesAsync(stream,s);
     }
 }
