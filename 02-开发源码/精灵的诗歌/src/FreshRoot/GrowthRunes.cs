@@ -31,7 +31,7 @@ public sealed partial class CharStore
 {
     private static TalismanItem GrowthStone(List<TalismanItem> bag,uint id,bool rune)
     {
-        if(!GrowthRunes.Contains(id,rune))return null;
+        if(!GrowthRunes.Contains(id,rune) && (rune || !ModCareers.CareerTalismanActive(id)))return null;
         return NewStone(bag,id,rune);
     }
 

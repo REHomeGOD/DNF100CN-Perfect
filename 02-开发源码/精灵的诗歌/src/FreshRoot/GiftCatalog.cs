@@ -508,8 +508,8 @@ public static partial class GiftCatalog
         string chosen=FindCategory(body[6],body[7]);
         // 分类为职业 5 或 9、第五转职，原礼盒这一栏没有内容。
         if(string.IsNullOrWhiteSpace(chosen) && body[7]==4 && ((row.Job,body[6]) is (5,5) or (14,9)))
-            chosen=(ModCareers.GrowthOption(row,source) is {} lent ? FindCategory(lent.Job,lent.Branch) : null) ??
-                ModCareers.PlatinumSelection(row,source) ?? chosen;
+            chosen=((ModCareers.GrowthOption(row,source) ?? ModCareers.GiftBranch(row,source)) is {} lent ? FindCategory(lent.Job,lent.Branch) : null) ??
+                ModCareers.PlatinumSelection(row,source) ?? ModCareers.StoneSelection(row,source) ?? chosen;
         if(chosen==null && source==490026346 && categories.Count==1)
             chosen=Regex.Replace(categories[0].Groups[1].Value,@"^\s*\d+\s+\d+\s+","");
         if(chosen==null)throw new InvalidDataException("Gift category or color is not in the resource");

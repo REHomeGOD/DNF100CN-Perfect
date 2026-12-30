@@ -31,7 +31,15 @@ internal static class RuneGifts
                 // Branch 0 has its own pool in the source, never fall back to
                 // that pool when a newer branch has no corresponding entry.
                 if(!Groups.TryGetValue(row.Job*16+RuneBook.Branch(row),out int number))
+                {
+                    if(Groups.TryGetValue(row.Job*16+1,out int model) &&
+                        ModCareers.BranchStone(row,Pick(model).Item) is { } own)
+                    {
+                        rewards.Add(own);
+                        return;
+                    }
                     throw new InvalidDataException("此礼盒没有对应转职的奖池。");
+                }
                 rewards.Add(Pick(number));
                 return;
             }
