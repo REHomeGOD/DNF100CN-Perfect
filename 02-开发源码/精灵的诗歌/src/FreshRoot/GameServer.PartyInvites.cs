@@ -71,7 +71,7 @@ public sealed partial class GameServer
         byte kind=body.Length>=3 ? body[2] : (byte)0;
         Task Deny()=>SendAsync(stream,to,1,11,[..Packets.Fail(21),kind],"party-expired11");
         await _partyGate.WaitAsync();try{
-        if(body.Length is not (7 or 9)||kind!=0||!IsPartyAnswerPayload(body)||
+        if(kind!=0||!IsPartyAnswerPayload(body)||
             !CurrentPlayer(to)||!_invitations.TryGetValue((BitConverter.ToUInt16(body,0),to.Selected.Id),out var invite)||invite.To!=to){await Deny();return;}
         _invitations.Remove((BitConverter.ToUInt16(body,0),to.Selected.Id));
         var from=invite.From;
@@ -79,7 +79,7 @@ public sealed partial class GameServer
         // 110cn ReadAnswer: 7B value0/1 = accept (1 is auto-accept);
         // 9B value0 + U16(0x85) = decline. The U32 is not a boolean.
         uint choice=InvitationDecision(body);
-        if(body.Length==9)
+        if(IsPartyDeclinePayload(body))
         {
             await SendAsync(stream,to,1,11,Packets.Ack(body[0],body[1],0),"party-declined11");
             var response=new List<byte>();
@@ -118,13 +118,22 @@ public sealed partial class GameServer
         await SyncRecruitingRaidPartyAsync(leader);
         }finally{_partyGate.Release();}
     }
+    // Canonical C11 is 7B accept / 9B decline; clients may append zero
+    // padding (encryption block tail). Accept a zero tail up to 64B total,
+    // reject any non-zero tail byte. Raid replies (kind 10) never reach here.
+    private static bool ZeroTail(byte[] body,int from)
+        => body.Length<=64&&body.AsSpan(from).IndexOfAnyExcept((byte)0)<0;
+    public static bool IsPartyDeclinePayload(byte[] body)
+        => body.Length>=9&&BitConverter.ToUInt32(body,3)==0&&
+           BitConverter.ToUInt16(body,7)==0x85&&ZeroTail(body,9);
     public static bool IsPartyAnswerPayload(byte[] body)
     {
-        if(body.Length==7)return BitConverter.ToUInt32(body,3)<=1;
-        return body.Length==9&&BitConverter.ToUInt32(body,3)==0&&BitConverter.ToUInt16(body,7)==0x85;
+        if(body.Length<7)return false;
+        if(IsPartyDeclinePayload(body))return true;
+        return BitConverter.ToUInt32(body,3)<=1&&ZeroTail(body,7);
     }
     private static uint InvitationDecision(byte[] body)
-        => body.Length==9 ? BitConverter.ToUInt16(body,7) : 0u;
+        => body.Length>=9 ? BitConverter.ToUInt16(body,7) : 0u; // 團本回覆也用這裡，非零一律算拒絕
 
     // C14 kick / C121 transfer-leader: exactly one stable party slot byte (110cn).
     private async Task HandlePartyKickAsync(Stream stream,GameSession s,byte[] body)
@@ -141,6 +150,10 @@ public sealed partial class GameServer
         if(_online.TryGetValue((int)kicked.Item2,out var target)&&target.PartyId==s.PartyId)
         {
             uint old=target.PartyId;target.PartyId=0;
+            // N10 kick notice [slot,0] must precede the N9 roster removal:
+            // the client resolves the old party slot for the kick dialog
+            // before N9 deletes the roster (0307C240: slot, reason 0 = kicked).
+            await SendToSessionAsync(target,0,10,new byte[]{body[0],0},"party-kicked10");
             await SendToSessionAsync(target,0,9,NativePartyRemoval(target,old),"party-kicked9");
         }
         await RefreshPartyRosterAsync(remaining,"party-after-kick");
@@ -167,6 +180,14 @@ public sealed partial class GameServer
         bool accept1=IsPartyAnswerPayload(new byte[]{5,0,0,1,0,0,0});
         bool decline=IsPartyAnswerPayload(new byte[]{5,0,0,0,0,0,0,0x85,0});
         bool badDecline=!IsPartyAnswerPayload(new byte[]{5,0,0,1,0,0,0,0x85,0});
+        bool padAccept=IsPartyAnswerPayload(new byte[]{5,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0});
+        bool padDecline=IsPartyAnswerPayload(new byte[]{5,0,0,0,0,0,0,0x85,0,0,0,0,0,0,0})
+            &&IsPartyDeclinePayload(new byte[]{5,0,0,0,0,0,0,0x85,0,0,0});
+        bool badPad=!IsPartyAnswerPayload(new byte[]{5,0,0,1,0,0,0,0,0,1})
+            &&!IsPartyAnswerPayload(new byte[]{5,0,0,0,0,0,0,0x85,0,0,1});
+        bool padLeave=IsPartyLeavePayload(new byte[]{0,0,0,0,0,0,0,0,0,0,0,0})
+            &&!IsPartyLeavePayload(new byte[]{0,0,0,0,0,1})&&!IsPartyLeavePayload(new byte[]{0,0,0});
+        bool choices=InvitationDecision(new byte[]{5,0,0,1,0,0,0,0,0,0})==0&&InvitationDecision(new byte[]{5,0,10,1,0,0,0,2,0})==2;
         var hub=new PartyHub();
         var a=hub.Join(0,"a",11);var b=hub.Join(a.PartyId,"b",22);var c=hub.Join(a.PartyId,"c",33);
         var reordered=hub.MakeLeader(a.PartyId,2);
@@ -175,8 +196,8 @@ public sealed partial class GameServer
         bool kick=remaining.Count==2&&remaining.All(m=>m.Item2!=22);
         var realtime=Packets.PartyRealtime(new[]{(11u,(byte)80,(byte)0),(33u,(byte)55,(byte)1)});
         bool rt=realtime.Length==13&&realtime[0]==2&&BitConverter.ToUInt16(realtime,1)==11&&realtime[3]==80&&realtime[5]==0&&BitConverter.ToUInt16(realtime,7)==33&&realtime[9]==55&&realtime[11]==1;
-        bool ok=invite&&accept0&&accept1&&decline&&badDecline&&leader&&kick&&rt;
-        return $"party-selftest {(ok?"PASS":"FAIL")} invite={invite} accept0={accept0} accept1={accept1} decline={decline} leader={leader} kick={kick} realtime={rt}";
+        bool ok=invite&&accept0&&accept1&&decline&&badDecline&&padAccept&&padDecline&&badPad&&padLeave&&choices&&leader&&kick&&rt;
+        return $"party-selftest {(ok?"PASS":"FAIL")} invite={invite} accept0={accept0} accept1={accept1} decline={decline} padAccept={padAccept} padDecline={padDecline} badPad={badPad} padLeave={padLeave} leader={leader} kick={kick} realtime={rt}";
     }
 
     private async Task HandlePartyCreateAsync(Stream stream,GameSession s,byte[] body)
@@ -209,9 +230,12 @@ public sealed partial class GameServer
         await SendAsync(stream,s,1,12,new byte[]{1},"party-created12");await SendAsync(stream,s,0,9,NativePartyInfo(s),"party-created9");
         }finally{_partyGate.Release();}
     }
+    // Canonical C13 is 4B; accept a zero-padded tail (<=64B total).
+    public static bool IsPartyLeavePayload(byte[] body)
+        => body.Length>=4&&body.Length<=64&&body.AsSpan(4).IndexOfAnyExcept((byte)0)<0;
     private async Task HandlePartyLeaveAsync(Stream stream,GameSession s,byte[] body)
     {
-        if(body.Length!=4||!CurrentPlayer(s))
+        if(!IsPartyLeavePayload(body)||!CurrentPlayer(s))
         {
             await SendAsync(stream,s,1,13,Packets.Fail(20),"party-leave-rejected13");
             return;
