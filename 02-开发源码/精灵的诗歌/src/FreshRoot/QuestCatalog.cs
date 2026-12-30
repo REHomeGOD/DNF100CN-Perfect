@@ -387,6 +387,16 @@ public static partial class QuestCatalog
         if (QuestName(8886).Length == 0 || GmInfo(8886).Grade.Length == 0
             || Quests.Value.Any(q => QuestName(q.Id).Length == 0))
             throw new InvalidOperationException("quest-selftest FAIL gm-name");
+        // Completion window rows: 100+30 stack, replaced slot, untouched slot,
+        // spent slot, avatar kept out. 3 header bytes plus 19 per reward.
+        var gains = GameServer.QuestWindowGains(
+            [(121,3037,100),(122,3171,5),(123,3171,9),(124,3037,8)],
+            [(121,3037,130),(122,3037,2),(123,3171,9),(124,3037,3),(9,43158,1)]);
+        var tail = new List<byte>();
+        GameServer.AppendQuestWindowGains(tail, gains);
+        if (gains.Count != 2 || gains[0] != (121,3037L,30L,false) || gains[1] != (122,3037L,2L,true) ||
+            tail.Count != 3+19*2 || tail[2] != 2 || tail[3] != 121 || tail[9] != 30)
+            throw new InvalidOperationException("quest-selftest FAIL window-gains");
         var active = EffectiveAccepted(row, CharStore.GetAcceptedQuests(row));
         foreach (uint id in new uint[]{8886,17004,12450,8665})
             if (!active.Contains(id))

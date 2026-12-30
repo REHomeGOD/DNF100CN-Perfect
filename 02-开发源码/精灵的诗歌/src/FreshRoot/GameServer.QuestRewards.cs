@@ -146,7 +146,15 @@ public sealed partial class GameServer
             await SendAsync(stream,s,0,2,TownUserInfo549For(s),"evolution-actor2");
         }
         else if (awakened) AppendAwakeningState(ack, s, CharStore.GetGrowType(row) >> 4);
-        else ack.AddRange(new byte[3]);
+        else
+        {
+            var gains = QuestWindowGains(CharStore.GetInventory(before), CharStore.GetInventory(row));
+            // A cost may free the very slot the reward lands in. Clear it first,
+            // otherwise the client keeps showing the item that used to be there.
+            foreach (var gain in gains.Where(g => g.Replaces))
+                await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(gain.Slot, uint.MaxValue, 0), "quest-slot-clear14");
+            AppendQuestWindowGains(ack, gains);
+        }
 
         await SendAsync(stream, s, 1, 34, ack.ToArray(), "quest-finish34");
         // Wallet/items after ACK34, matching the native projection order;
@@ -274,6 +282,46 @@ public sealed partial class GameServer
         if (missing.Count>0) return "日常交付 · 还需未锁定的"+string.Join("、",missing)+"。";
         return CharStore.QuestRemaining(row,id)==0
             ? "日常交付 · 材料已齐，交付未完成。请检查背包空位和道具锁后重试。" : null;
+    }
+
+    // ACK34 tail: [U8 handed-in rows=0][U8 state=0][U8 reward rows] then 19 bytes
+    // per reward: U16 slot, U32 item, U32 gained, U8 upgrade, U16 option,
+    // U32 durability/expiry, U8, U8. The completion window draws its icons only
+    // from these rows. The client adds "gained" to the slot, and the op14 rows
+    // sent right after carry the final stack, seal and durability.
+    internal static List<(int Slot, long Item, long Gained, bool Replaces)> QuestWindowGains(
+        List<(int Slot, long ItemId, long Count)> before, List<(int Slot, long ItemId, long Count)> after)
+    {
+        var gains = new List<(int, long, long, bool)>();
+        foreach (var next in after.OrderBy(i => i.Slot))
+        {
+            var old = before.FirstOrDefault(i => i.Slot == next.Slot);
+            long gained = next.Count - (old.ItemId == next.ItemId ? old.Count : 0);
+            if (gained > 0 && gains.Count < byte.MaxValue && ShowsInQuestWindow(next.Slot, next.ItemId))
+                gains.Add((next.Slot, next.ItemId, gained, old.ItemId > 0 && old.ItemId != next.ItemId));
+        }
+        return gains;
+    }
+
+    // The client picks the container from the item kind. Only main-bag kinds may
+    // be listed here; avatars, creatures, charms and account materials live in
+    // other containers and would leave a ghost item behind.
+    private static bool ShowsInQuestWindow(int slot, long item) =>
+        slot is >= 3 and <= 288 && QuestRewards.CategoryRange(item) != null &&
+        GiftCatalog.AvatarSlot(item) < 0 && !CharStore.IsPetTabItem(item) &&
+        item is not (400360008 or 490025698 or 10312875);
+
+    internal static void AppendQuestWindowGains(List<byte> ack,
+        List<(int Slot, long Item, long Gained, bool Replaces)> gains)
+    {
+        ack.AddRange(new byte[] { 0, 0, checked((byte)gains.Count) });
+        foreach (var gain in gains)
+        {
+            Wire.PutU16(ack, checked((ushort)gain.Slot));
+            Wire.PutU32(ack, checked((uint)gain.Item));
+            Wire.PutU32(ack, (uint)Math.Min(gain.Gained, uint.MaxValue));
+            ack.AddRange(new byte[9]);
+        }
     }
 
     private async Task SendQuestInventoryChangesAsync(Stream stream, GameSession s, CharRow before, CharRow row)
