@@ -9,23 +9,27 @@ namespace FreshRoot;
 
 // 魔界大战（超时空漩涡）战况板。客户端 38.9.12.0 用 8D512E8 的独立管理器显示，不读 N570/N572：
 // 017EFC70 N1513 队员 13 字节、017EFBC0 N1516 计时 10 字节、017F04D0 N1518 符号 8 字节。
-// 各包均为 U8 数量加定长行。只发本团真实状态，不虚构地图上没有的游荡敌人。
+// 017EFDC0 N1512 警告 2 字节、017EFA70 N1514 怪物 10 字节、017EF6F0 N1515 敌军 14 字节。
+// 各包均为 U8 数量加定长行。只发本团真实状态。
 internal sealed class FiendBoard
 {
     internal sealed record Snapshot(IReadOnlyDictionary<ushort,byte> Users,
-        IReadOnlyDictionary<byte,(uint End,uint Seconds)> Timers,IReadOnlyDictionary<uint,uint> Symbols);
+        IReadOnlyDictionary<(byte Area,byte Kind),(uint End,uint Seconds)> Timers,IReadOnlyDictionary<uint,uint> Symbols)
+    { internal FiendField.View? Field { get; init; } }
 
     internal readonly SemaphoreSlim Gate=new(1,1);
     private uint raid;
     private Dictionary<ushort,byte> users=new();
-    private Dictionary<byte,(uint End,uint Seconds)> timers=new();
+    private Dictionary<(byte Area,byte Kind),(uint End,uint Seconds)> timers=new();
+    private Dictionary<byte,FiendField.Unit> enemies=new(), monsters=new();
+    private Dictionary<byte,long> warnings=new();
     private Dictionary<uint,uint> symbols=new();
 
     // 每个连接各自保存已发内容。换团或重连后从空白开始，补发完整状态。
     internal List<(ushort Op,byte[] Body)> Update(uint run,Snapshot next)
     {
         var frames=new List<(ushort,byte[])>();
-        if (raid!=run) { raid=run; users=new(); timers=new(); symbols=new(); }
+        if (raid!=run) { raid=run; users=new(); timers=new(); symbols=new(); enemies=new(); monsters=new(); warnings=new(); }
 
         // 017F7060：1 加入区域，2 从指定区域移除。换区要先移除旧的。
         var rows=new List<byte>(); int count=0;
@@ -39,12 +43,38 @@ internal sealed class FiendBoard
             if (!users.TryGetValue(actor,out byte old) || old!=area) User(1,area,actor);
         Add(1513);
 
-        // 017F6DC0：类型 12 是地下城限时。结束秒与 N583 同为 Unix 秒。
-        void Timer(byte area,uint end,uint seconds)
+        if (next.Field is {} field)
         {
-            rows.Add(area); rows.Add(12); Wire.PutU32(rows,end); Wire.PutU32(rows,seconds); count++;
+            foreach (var (area,at) in field.Warnings.OrderBy(p=>p.Value))
+                if (warnings.GetValueOrDefault(area)!=at) { rows.Add(area); rows.Add(1); count++; }
+            Add(1512);
+            monsters=Units(monsters,field.Monsters,false); Add(1514);
+            enemies=Units(enemies,field.Enemies,true); Add(1515);
+            warnings=new(field.Warnings);
         }
-        foreach (byte area in timers.Keys.Where(a=>!next.Timers.ContainsKey(a)).Order()) Timer(area,0,0);
+        // 1 出现，2 消失。017F5D49 移除敌军时会一并清掉该格的推进计时。
+        Dictionary<byte,FiendField.Unit> Units(Dictionary<byte,FiendField.Unit> old,IReadOnlyDictionary<byte,FiendField.Unit> now,bool enemy)
+        {
+            void Unit(byte area,FiendField.Unit unit,uint operation)
+            {
+                rows.Add(area); Wire.PutU32(rows,unit.Serial); rows.Add(unit.Kind); Wire.PutU32(rows,operation);
+                if (enemy) Wire.PutU32(rows,2);
+                count++;
+            }
+            foreach (var (area,unit) in old.OrderBy(p=>p.Key))
+                if (!now.TryGetValue(area,out var after) || after!=unit)
+                { Unit(area,unit,2); if (enemy) timers.Remove((area,0)); }
+            foreach (var (area,unit) in now.OrderBy(p=>p.Key))
+                if (!old.TryGetValue(area,out var before) || before!=unit) Unit(area,unit,1);
+            return new(now);
+        }
+
+        // 017F6DC0：类型 0 是敌军推进，2 是据点增援或重建，12 是地下城限时。结束秒与 N583 同为 Unix 秒。
+        void Timer((byte Area,byte Kind) key,uint end,uint seconds)
+        {
+            rows.Add(key.Area); rows.Add(key.Kind); Wire.PutU32(rows,end); Wire.PutU32(rows,seconds); count++;
+        }
+        foreach (var area in timers.Keys.Where(a=>!next.Timers.ContainsKey(a)).Order()) Timer(area,0,0);
         foreach (var (area,time) in next.Timers.OrderBy(p=>p.Key))
             if (!timers.TryGetValue(area,out var old) || old!=time) Timer(area,time.End,time.Seconds);
         Add(1516);
@@ -84,7 +114,7 @@ public sealed partial class CosmoFiendWarRun
     {
         byte waiting=GuideBoard ? (byte)33 : (byte)2;
         var users=new Dictionary<ushort,byte>();
-        var timers=new Dictionary<byte,(uint,uint)>();
+        var timers=new Dictionary<(byte Area,byte Kind),(uint,uint)>();
         foreach (var (actor,dungeon) in positions)
         {
             byte area=BoardArea(dungeon);
@@ -93,7 +123,7 @@ public sealed partial class CosmoFiendWarRun
                 !entered.TryGetValue(actor,out var visit) || visit.Id!=dungeon || visit.Until<=now) continue;
             var row=((uint)visit.Until.ToUnixTimeSeconds(),(uint)Areas[dungeon].Seconds);
             // 同区先进场的队员决定显示时间。
-            if (!timers.TryGetValue(area,out var old) || row.Item1<old.Item1) timers[area]=row;
+            if (!timers.TryGetValue((area,12),out var old) || row.Item1<old.Item1) timers[(area,12)]=row;
         }
         var symbols=new Dictionary<uint,uint>();
         if (GuideBoard)
@@ -119,7 +149,13 @@ public sealed partial class CosmoFiendWarRun
             }
         }
         symbols[105]=1;
-        return new(users,timers,symbols);
+        var field=Field?.Read(Cleared.Contains(291100349));
+        if (field!=null)
+        {
+            foreach (var (key,row) in field.Timers) timers[key]=row;
+            foreach (var (key,value) in field.States) symbols[key]=value;
+        }
+        return new(users,timers,symbols) {Field=field};
     }
 
     // 多人的黑白两侧。每侧沿用单人已核对的四星流程，首领血量按侧计算。

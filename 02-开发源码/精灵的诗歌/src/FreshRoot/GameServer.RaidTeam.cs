@@ -117,7 +117,7 @@ public sealed partial class GameServer
         var roster = AntonPackets.Modify(raid, leader.Selected, 3, RaidRoster(source, raid));
         foreach (var member in members)
         {
-            await SendToSessionAsync(member, 0, 574, AntonPackets.State(raid), "raid-progress574");
+            await SendToSessionAsync(member, 0, 574, member.CosmoFiend is {Failed:true} ? [(byte)AntonState.Failed,0] : AntonPackets.State(raid), "raid-progress574");
             if (timer != null)
             {
                 await SendToSessionAsync(member, 0, 583, timer, "raid-progress583");

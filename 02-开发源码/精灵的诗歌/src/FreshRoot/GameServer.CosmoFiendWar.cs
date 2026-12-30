@@ -64,6 +64,7 @@ public sealed partial class GameServer
                 await SendAsync(p.Stream, p, 0, 583, run.TimerPacket(now), "cosmofiend-start-timer597");
                 await SendDungeonCountsAsync(p.Stream, p);
             }
+            _ = RunFiendFieldAsync(run);
             return true;
         }
         finally
@@ -102,7 +103,6 @@ public sealed partial class GameServer
         var now = DateTimeOffset.UtcNow;
         var run = s.CosmoFiend;
         if (!CurrentPlayer(s) || !FiendWarBossDefeated(s)) return;
-        bool alerted=run.BaseAlert;
         bool changed = run.MarkCleared(s.DungeonId,(uint)s.Selected.Id,now);
         if (changed && run.Finished)
             run.Admission?.RecordResult(s.DungeonId,0,run.StartedAt,now);
@@ -113,9 +113,6 @@ public sealed partial class GameServer
             await SendPlanetsAsync(s,run,cleared:true);
         if (run.SharedPlanets && s.DungeonId is 291100364 or 291100339) await SendSharedPlanetsAsync(run);
         if (s.DungeonId==291100351) _=EndFiendBatteryAsync(run);
-        foreach (var member in SpecialMembers(s))
-            if (!alerted && run.BaseAlert && member.AcceptedQuests.Contains(7004u))
-                await ActivityFeedbackAsync(member.Stream,member,"我军基地有危险！本轮不计入称号 7004，仍可继续攻坚。");
         if (s.Anton != null) await BroadcastRaidProgressAsync(s, s.DungeonId);
         else foreach (var member in SpecialMembers(s))
             await SendAsync(member.Stream, member, 0, 583, run.TimerPacket(now), "cosmofiend-clear-timer597");

@@ -228,6 +228,9 @@ public static class Program
 			case "fiend-board-selftest":
 			{
 				string result = CosmoFiendWarRun.BoardSelfTest();
+				string fieldResult = CosmoFiendWarRun.FieldSelfTest();
+				Console.WriteLine(fieldResult);
+				if (!fieldResult.Contains(" PASS ")) return 1;
 				Console.WriteLine(result);
 				return result.Contains(" PASS ") ? 0 : 1;
 			}

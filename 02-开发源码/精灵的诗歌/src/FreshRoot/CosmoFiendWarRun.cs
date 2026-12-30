@@ -34,7 +34,7 @@ public sealed partial class CosmoFiendWarRun
     public bool Failed;
     public DateTimeOffset StartedAt;
     public DateTimeOffset ExpiresAt;
-    public readonly HashSet<uint> Cleared = new();
+    public readonly ClearedMaps Cleared = new();
     public readonly Dictionary<uint, byte> Symbols = new();
     public int CoinsUsed;
     // Only the ordinary solo raid has explicit per-map caps (4 or 8).
@@ -45,7 +45,7 @@ public sealed partial class CosmoFiendWarRun
     public int GuideType { get; }
     public uint FinalDungeon { get; private set; }
     private uint firstDungeon;
-    private readonly Dictionary<uint, (uint Id, DateTimeOffset Until)> entered = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<uint, (uint Id, DateTimeOffset Until)> entered = new();
     private readonly HashSet<(uint Character,uint Dungeon)> credit = new();
     private readonly byte[] outposts=[0,1,2];
     private readonly byte[] barracks=[0,1,2];
@@ -64,7 +64,9 @@ public sealed partial class CosmoFiendWarRun
     public void Tick(DateTimeOffset now)
     {
         if (Finished || Failed) return;
+        Field?.Tick(now);
         if (now >= ExpiresAt) Failed = true;
+        else if (Field?.Failed==true) { Failed=true; ExpiresAt=now; }
     }
 
     public uint Remaining(DateTimeOffset now)
@@ -76,7 +78,7 @@ public sealed partial class CosmoFiendWarRun
     // Empty battlefields can be crossed. A live outpost or command centre cannot.
     // Both boss areas become available only after all three command centres fall.
     internal static bool StartReachable(uint id) => Reachable(id,null);
-    private static bool Reachable(uint id,HashSet<uint> cleared)
+    private static bool Reachable(uint id,ClearedMaps cleared)
     {
         if (id is 291100339 or 291100364)
             return cleared!=null && cleared.Contains(291100361) && cleared.Contains(291100362) && cleared.Contains(291100363);
@@ -109,7 +111,9 @@ public sealed partial class CosmoFiendWarRun
     public bool CanEnter(uint id, DateTimeOffset now)
     {
         Tick(now);
-        if (Finished || Failed || Cleared.Contains(id)) return false;
+        if (Finished || Failed) return false;
+        if (Field?.Manages(id)==true) return Reachable(id,Cleared) && Field.CanEnter(id);
+        if (Cleared.Contains(id)) return false;
         if (IsGuideMap(id)) return (firstDungeon==0 || IsGuideMap(firstDungeon)) &&
             now<StartedAt.AddSeconds(GuideSeconds) && GuideNext(id);
         if (IsRaidMap(id)) return (firstDungeon==0 || IsRaidMap(firstDungeon)) && Reachable(id,Cleared);
@@ -122,8 +126,8 @@ public sealed partial class CosmoFiendWarRun
         {
             291100353 => outposts[0], 291100355 => outposts[1], 291100357 => outposts[2],
             >=291100361 and <=291100363 => barracks[id-291100361],
-            // No movement symbol identifying a different roaming enemy has arrived.
-            _ => 0
+            // 普通格的迷宫由正在交战的敌军或怪物决定。
+            _ => Field?.Maze(id) ?? 0
         };
     }
     public SpecialDungeons.Layout Layout(uint id)
@@ -141,6 +145,14 @@ public sealed partial class CosmoFiendWarRun
     public bool Enter(uint id,uint character,DateTimeOffset now)
     {
         if (character==0 || !CanEnter(id,now)) return false;
+        bool roaming=Field?.Manages(id)==true;
+        if (roaming)
+        {
+            if (!Field.Join(id,character,now,Areas[id].Seconds)) return false;
+            // 敌军会再次占领同一格，每次进场都重新认定通关。
+            credit.Remove((character,id));
+            entered.TryRemove(character,out _);
+        }
         if (firstDungeon==0)
         {
             firstDungeon=id;
@@ -157,65 +169,27 @@ public sealed partial class CosmoFiendWarRun
         }
         return true;
     }
-    // FIX-0011 7004. fiendwar_kr/fiendwar.etc: the attack starts at
-    // 14/16/18. The three routes warn the base 5s before the last move.
-    // Use real clear times, not the speed of a client or the number of map loads.
-    private readonly Dictionary<int,double> clearedAt=new();
-    internal bool BaseAlert { get; private set; }
+    // 7004：fiendwar.etc 在敌军进入基地前 5 秒发出警告。以战场上实际的敌军为准。
+    internal bool BaseAlert => Field?.BaseAlert==true;
     internal bool BaseDefended => !BaseAlert && Finished && !Failed &&
         Admission is {Paid:EntryCostItem,Paths:RaidPath.FiendWarRaid} &&
-        clearedAt.ContainsKey(30) && clearedAt.ContainsKey(31);
+        Cleared.Contains(291100339) && Cleared.Contains(291100364);
 
-    private void CheckBase(uint dungeon,DateTimeOffset now)
+    public void Leave(uint character)
     {
-        if (BaseAlert || Admission is not {Paid:EntryCostItem,Paths:RaidPath.FiendWarRaid} ||
-            !Areas.TryGetValue(dungeon,out var area) || !IsRaidMap(dungeon)) return;
-        double elapsed=(now-StartedAt).TotalSeconds;
-        if (elapsed<0) { BaseAlert=true; return; }
-        clearedAt.TryAdd(area.Index,elapsed);
-
-        bool Reached(int[] route,int start,double at)
-        {
-            for (int i=start;i<route.Length;i++) {
-                int cell=route[i];
-                double end=at+(cell is 16 or 11 or 7 ? 130 : 100);
-                if (i==route.Length-1) end-=5;
-                if (clearedAt.TryGetValue(cell,out double won) && won>=at && won<end) return false;
-                at=end;
-            }
-            return elapsed>=at;
-        }
-        bool Warned(int post,int centre,int[] route,int initial)
-        {
-            double stopped=clearedAt.GetValueOrDefault(post,double.PositiveInfinity);
-            double fell=clearedAt.GetValueOrDefault(centre,double.PositiveInfinity);
-            // The outpost sends the initial wave and then one per 300 s.
-            for(double t=0;t<=elapsed && (t==0 || t<stopped);t+=300)
-                if (Reached(route,initial,t)) return true;
-            // When that outpost falls, its command centre sends replacements.
-            for(double t=stopped+300;t<=elapsed && t<fell;t+=300)
-                if (Reached(route,0,t)) return true;
-            // A destroyed command centre restores and sends a wave at 720 s.
-            for(double t=fell+720;t<=elapsed;t+=300)
-                if (Reached(route,0,t)) return true;
-            return false;
-        }
-        BaseAlert=Warned(19,27,[24,20,14,9,10,6],2) ||
-            Warned(21,28,[25,16,11,7],1) || Warned(23,29,[26,22,18,13,12,8],2);
+        entered.TryRemove(character,out _);
+        Field?.Leave(character,DateTimeOffset.UtcNow);
     }
-
-    public void Leave(uint character) => entered.Remove(character);
     public bool Inside(uint id,uint character,DateTimeOffset now) =>
         entered.TryGetValue(character,out var entry) && entry.Id==id &&
-        (Cleared.Contains(id) || now<entry.Until && CanEnter(id,now));
+        (Field?.Manages(id)==true ? !Finished && Field.Inside(id,character,now) : Cleared.Contains(id) || now<entry.Until && CanEnter(id,now));
     public bool Credited(uint id,uint character) => credit.Contains((character,id));
     public bool MarkCleared(uint id,uint character,DateTimeOffset now)
     {
         if (!Inside(id,character,now) || !credit.Add((character,id))) return false;
-        entered.Remove(character);
-        if (!Cleared.Add(id)) return false;
+        entered.TryRemove(character,out _);
+        if (Field?.Manages(id)==true ? !Field.Complete(id,now) : !Cleared.Add(id)) return false;
         clearedOn[id]=now;
-        CheckBase(id,now);
         CoinsUsed=0;
         if (id is 5356 or 5346 || Cleared.Contains(291100339) && Cleared.Contains(291100364))
         {

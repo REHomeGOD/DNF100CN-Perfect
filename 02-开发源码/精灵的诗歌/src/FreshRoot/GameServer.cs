@@ -5767,7 +5767,7 @@ public sealed partial class GameServer
                 !s.AcceptedQuests.Contains(s.SirocoChainQuest) &&
                 !(EpicQuests.ParentOf(s.SirocoChainQuest) is >0 and var storyParent && s.AcceptedQuests.Contains(storyParent)))
                 s.SirocoChainQuest=0; // borrowed leader route: rooms shared, quest credit is not
-            s.MapId = mockRun!=null ? mockRun.World.MapId : destiny!=null ? DestinyBoard.StartMap : forest?.Stage.Start ?? acceleration?.Start ?? growth?.Path.Start.Map ?? tournament?.Rules.Map ?? (s.SpecialRunKind==6&&s.Oculus!=null?s.Oculus.EntryMap:s.SpecialRunKind==11&&s.BlackCrow!=null?(s.BlackCrow.LastMapId!=0?s.BlackCrow.LastMapId:s.BlackCrow.FirstMap):s.SpecialRunKind==12&&s.CosmoFiend!=null?s.CosmoFiend.Layout(s.DungeonId).First:sirocoLayout?.First??Packets.DungeonFirstRoom(s.DungeonId));
+            s.MapId = mockRun!=null ? mockRun.World.MapId : destiny!=null ? DestinyBoard.StartMap : forest?.Stage.Start ?? acceleration?.Start ?? growth?.Path.Start.Map ?? tournament?.Rules.Map ?? (s.SpecialRunKind==6&&s.Oculus!=null?s.Oculus.EntryMap:s.SpecialRunKind==11&&s.BlackCrow!=null?(s.BlackCrow.LastMapId!=0?s.BlackCrow.LastMapId:s.BlackCrow.FirstMap):s.SpecialRunKind==12&&s.CosmoFiend!=null?s.CosmoFiend.Prepare(s.DungeonId,DateTimeOffset.UtcNow).First:sirocoLayout?.First??Packets.DungeonFirstRoom(s.DungeonId));
             var randomSirocco=s.SpecialRunKind==10 ? s.Sirocco?.PrepareRandom(s.DungeonId) : null;
             if (randomSirocco!=null) s.MapId=randomSirocco.Start.Id;
             if(rushEntry!=null) s.MapId=rushEntry.MapId;

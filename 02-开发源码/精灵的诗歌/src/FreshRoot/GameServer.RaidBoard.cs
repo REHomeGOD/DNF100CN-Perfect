@@ -15,13 +15,13 @@ public sealed partial class GameServer
     private static byte[] ModernRaidMaps(GameSession s, RaidAdmission ticket, DateTimeOffset now)
     {
         var open=RaidSelection(s,ticket,now).ToHashSet();
-        var cleared=s.SpecialRunKind switch {
-            8=>s.Ozma.Cleared, 9=>s.Prey.Cleared, 10=>s.Sirocco.Cleared, _=>s.CosmoFiend.Cleared
+        Func<uint,bool> cleared=s.SpecialRunKind switch {
+            8=>s.Ozma.Cleared.Contains, 9=>s.Prey.Cleared.Contains, 10=>s.Sirocco.Cleared.Contains, _=>s.CosmoFiend.Cleared.Contains
         };
         byte State(uint id) => open.Contains(id) ? (byte)0 :
             s.SpecialRunKind==8 && (id is 100000605 or 100000607 or 100000609 ||
                 id==100000593 && s.Ozma.IsArea(id)) ? (byte)2 :
-            cleared.Contains(id) ? (byte)3 : (byte)2;
+            cleared(id) ? (byte)3 : (byte)2;
         return RaidStates(RaidMapIds(s).Order().Select(id=>(id,State(id))).ToArray());
     }
 
