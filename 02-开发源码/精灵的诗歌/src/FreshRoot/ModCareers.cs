@@ -20,9 +20,18 @@ internal static partial class ModCareers
         return (enabled & (1<<job))!=0;
     }
 
+    // 仅供自测：临时视两职业资料已就绪，结束后还原。
+    internal static T WithSupportedCareers<T>(Func<T> run)
+    {
+        _=ModCatalog.Data;
+        int before=enabled;
+        try { enabled|=1<<5|1<<14; return run(); }
+        finally { enabled=before; }
+    }
+
     internal static bool ExclusiveSkill(int job,int id) => job switch {
-        5 => id is >=412 and <=444 or 486 or 495,
-        14 => id is >=284 and <=319 or 486,
+        5 => id is >=412 and <=444 or >=460 and <=469 or 486 or 495,
+        14 => id is >=284 and <=319 or >=340 and <=357 or 486,
         _ => false
     };
 

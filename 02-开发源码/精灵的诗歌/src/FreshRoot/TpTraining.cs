@@ -41,6 +41,7 @@ internal static class TpTraining
         (5,2) => [146,147,160,215,216,217,218,221,232,304,305],
         (5,3) => [157,158,198,222,230,231,284,285],
         (5,4) => [150,156,226,227,228,229,286,287],
+        (5,5) => [460,461,462,463,464,465,466,467,468,469],
         (6,1) => [144,149,160,161,162,163,164,165,166,241,242],
         (6,2) => [129,146,147,151,210,211,212,213,214,215,216,243,279],
         (6,3) => [220,222,223,224,226,227,229,230,232,245,246],
@@ -75,6 +76,7 @@ internal static class TpTraining
         (14,2) => [239,240,250,251,252,255,256,257,258,260,263,264],
         (14,3) => [212,213,214,215,216,217,218,219,265,266],
         (14,4) => [239,267,268],
+        (14,5) => [340,342,343,345,346,347,348,349,350,351,352,353,354,355,356,357],
         (15,0) => [223],
         (15,1) => [234,235,236,237,238,239,240,241,242,243,244,256,257],
         (15,2) => [223,224,225,226,227,228,229,230,258,259],
@@ -82,4 +84,33 @@ internal static class TpTraining
         (15,4) => [247,248,249,250,251,252,253,254,255,262,263],
         _ => []
     };
+
+    // 两个新职业的 TP 由自制资料提供：核对本体、等级上限、点数和转职归属。
+    internal static string SelfTest() => ModCareers.WithSupportedCareers(() =>
+    {
+        void Check(bool ok,string name)
+        { if(!ok)throw new System.InvalidOperationException("tp-training-selftest FAIL "+name); }
+        int total=0;
+        foreach (int job in new[]{5,14})
+        foreach (int id in Skills(job,5))
+        {
+            string name=$"job{job}skill{id}";
+            foreach (int stage in new[]{0,1,2,3})
+            {
+                byte grow=(byte)(stage<<4|5);
+                var def=SkillBranches.Get(job,id,grow);
+                Check(def is {UsesTp:true,Active:false,Prereq.Length:2},name+"def");
+                Check(SkillCatalog.Cap(def!,100)==5,$"{name}cap{stage}");
+                Check(SkillCatalog.Cap(def!,def!.RequiredLevel-1)==0,name+"level");
+                Check(SkillCatalog.Cost(def!,1) is 1 or 2,name+"cost");
+                var body=SkillBranches.Get(job,def!.Prereq[0],grow);
+                Check(body is {UsesTp:false},name+"base");
+            }
+            for (int branch=0;branch<5;branch++)
+                Check(SkillBranches.Get(job,id,(byte)(16|branch))==null,$"{name}branch{branch}");
+            total++;
+        }
+        Check(total==26,"count="+total);
+        return $"tp-training-selftest PASS skills={total}";
+    });
 }
