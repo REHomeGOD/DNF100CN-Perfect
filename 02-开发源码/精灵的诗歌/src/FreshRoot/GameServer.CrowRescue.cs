@@ -54,7 +54,10 @@ public sealed partial class GameServer
         await _partyGate.WaitAsync();
         try
         {
+            // C45 后服务端已持有下一格角色表，N29 发出不代表玩家已进入该格。
+            // 只拦未确认本房的单人使用和重置，不能让上一格的迟报消耗助手次数。
             if(body.Length!=0 || s.PlayerDead || s.BlackCrow is not {} run || !AtCrowBattle(s,run) ||
+                s.PartyId!=0 && s.SpecialRunMembers==1 && (s.MapId==0 || s.SpecialPeerReadyMap!=s.MapId) ||
                 s.Selected is not {} row)
             {
                 await Reject();

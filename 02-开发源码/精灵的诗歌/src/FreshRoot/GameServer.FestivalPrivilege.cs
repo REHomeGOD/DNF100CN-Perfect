@@ -51,7 +51,7 @@ public sealed partial class CharStore
             490708240 => row.Level is >=95 and <=99,
             490013628 or 490013635 => row.Level is >=70 and <=94,
             WeddingCapsuleCN.Item => row.Level is >=30 and <=84,
-            _ => capsule!=null && row.Level>=capsule.Min && row.Level<=capsule.Max
+            _ => capsule!=null && capsule.Allows(row.Job) && row.Level>=capsule.Min && row.Level<=capsule.Max
         };
         if (!allowed || !AllowedBagPosition(row,item,slot) || LockedInBag(row,slot)) return null;
         var root=PrepareBagRemoval(row,[(0u,slot,(long)item,1L)],out var inv);
@@ -113,10 +113,10 @@ public sealed partial class GameServer
             item==490013635 || capsule?.Type==NativeGrowthCN.Kind.Next ? "升级券" : "成长胶囊";
         string range=capsule!=null ? $"{capsule.Min} 至 {capsule.Max}" :
             wedding ? "30 至 84" : item==490708240 ? "95 至 99" : "70 至 94";
-        byte[] request=wedding ? BitConverter.GetBytes(slot) : Array.Empty<byte>();
-        if (wedding && s.Selected is {} owner && GoodsReplay(s,owner.Id,44,request))
+        byte[] request=BitConverter.GetBytes(slot);
+        if (s.Selected is {} owner && GoodsReplay(s,owner.Id,44,request))
         {
-            await SendAsync(stream,s,1,44,Packets.Fail(20),"wedding-capsule-repeat44");
+            await SendAsync(stream,s,1,44,Packets.Fail(20),"capsule-repeat44");
             return;
         }
         int cooldown=item is 490013628 or 490013635 ? 1000 : capsule?.Cooldown ?? 0;
@@ -133,10 +133,12 @@ public sealed partial class GameServer
         {
             await SendAsync(stream,s,1,44,Packets.Fail(20),"privilege-capsule-refused44");
             if (CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,
-                $"{label} · 限 {range} 级在城镇使用，请检查道具锁和有效期。本次未扣道具。");
+                before!=null && capsule!=null && !capsule.Allows(before.Job)
+                    ? "当前职业无法使用这张升级券，已保留。"
+                    : $"{label} · 限 {range} 级在城镇使用，请检查道具锁和有效期。本次未扣道具。");
             return;
         }
-        if (wedding) GoodsReplay(s,row.Id,44,request,true);
+        GoodsReplay(s,row.Id,44,request,true);
         if (cooldown>0) s.PotionReadyAt[key]=Environment.TickCount64+cooldown;
         ApplyTicketRow(s,row);
         var ack=new List<byte>{1};

@@ -40,6 +40,7 @@ internal static partial class PetProgress
         LegacyPair(63224,2747522,180);
         LegacyPair(63226,2747524,181);
 
+        Pair(63157, 122, 63158, 122);           // egg_woodendoll_period.equ 的明确孵化目标
         Pair(2681358, 87, 2681359, 88);         // 黑炭头, not the brown variant
         Pair(2747354, 218, 63291, 219);         // explicit output, stats and period all agree
         Pair(100330807, 20001, 100330806, 20000); // 巫女桔梗, second species tag

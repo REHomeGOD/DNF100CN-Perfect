@@ -7,7 +7,10 @@ namespace FreshRoot;
 internal static class NativeGrowthCN
 {
     internal enum Kind { Fixed, Percent, Next }
-    internal sealed record Rule(Kind Type,int Value,int Min,int Max,int Cooldown,int Stack,int Days,int Reset);
+    internal sealed record Rule(Kind Type,int Value,int Min,int Max,int Cooldown,int Stack,int Days,int Reset,int Jobs=0)
+    {
+        internal bool Allows(int job) => Jobs==0 || job is >=0 and <16 && (Jobs & (1<<job))!=0;
+    }
     private static readonly Dictionary<long,Rule> Active = new()
     {
         [2683276] = new(Kind.Fixed,100000,40,84,0,100,0,0),
@@ -89,6 +92,32 @@ internal static class NativeGrowthCN
         [690001553] = new(Kind.Fixed,10000,20,84,0,1,0,1),
         [690001554] = new(Kind.Fixed,100000,20,84,0,0,0,1),
         [690001555] = new(Kind.Percent,1,20,84,0,0,0,1),
+        // 本版礼包逐页核过 [levelup range] 1。没有附带自动清任务或随机等级。
+        // 五张三觉职业券按 [usable job] 限制，包括男女鬼剑士共用的一张。
+        [490010523] = new(Kind.Next,1,60,85,1000,0,0,0),
+        [490010524] = new(Kind.Next,1,86,89,1000,0,0,0),
+        [490016597] = new(Kind.Next,1,85,99,1000,0,0,0),
+        [490017671] = new(Kind.Next,1,50,99,1000,0,0,0),
+        [490017769] = new(Kind.Next,1,95,99,1000,0,0,0),
+        [490019484] = new(Kind.Next,1,50,99,1000,0,0,0),
+        [490020048] = new(Kind.Next,1,50,99,1000,0,0,0),
+        [490020133] = new(Kind.Next,1,95,99,0,0,0,0),
+        [490021985] = new(Kind.Next,1,50,99,1000,0,0,0),
+        [490022515] = new(Kind.Next,1,50,99,1000,0,0,0),
+        [490022702] = new(Kind.Next,1,95,99,1000,0,0,0),
+        [490023275] = new(Kind.Next,1,95,99,1000,0,0,0),
+        [490705250] = new(Kind.Next,1,85,94,0,0,0,0),
+        [490705658] = new(Kind.Next,1,85,94,0,0,0,0,(1<<0)|(1<<11)),
+        [490706420] = new(Kind.Next,1,85,95,0,0,0,0),
+        [490706650] = new(Kind.Next,1,85,94,0,0,0,0,1<<7),
+        [490706813] = new(Kind.Next,1,85,94,0,0,0,0,1<<2),
+        [490706894] = new(Kind.Next,1,85,94,0,0,0,0,1<<1),
+        [490707123] = new(Kind.Next,1,85,94,0,0,0,0,1<<4),
+        [490707365] = new(Kind.Next,1,85,99,0,0,0,0),
+        [490707494] = new(Kind.Next,1,50,99,0,0,0,0),
+        [490709356] = new(Kind.Next,1,50,99,0,0,0,0),
+        [490709995] = new(Kind.Next,1,50,99,0,0,0,0),
+        [490710436] = new(Kind.Next,1,50,99,0,0,0,0),
     };
     internal static Rule? Find(long item) => Active.GetValueOrDefault(item);
 
@@ -168,5 +197,5 @@ internal static class NativeGrowthCN
         490709729,490709730,490709731,490709734,490709995,490710140,490710436,490710655,490711253,
         690001552,690001553,690001554,690001555,
     };
-    internal static bool Reserved(long item) => All.Contains(item);
+    internal static bool Reserved(long item) => Active.ContainsKey(item) || All.Contains(item);
 }

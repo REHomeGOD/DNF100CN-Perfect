@@ -148,6 +148,16 @@ public static partial class Packets
     {
         // Preserve all MAP placement indices. Negative marks [boss].
         // 450106 uses [ai character] 1250, team monster and rank boss.
+        // 本版 56 张 MAP 中 25 个 [named] 位置使用这 20 种怪物，同组无普通身份复用。
+        static int Rank(uint map,int code) => map==450106 ? 5 : code switch
+        {
+            <0=>3,
+            107013344 or 107013347 or 107013354 or 107013358 or 107013363 or
+            107013369 or 107013381 or 107013388 or 107013394 or 107013396 or
+            107013400 or 107013402 or 107013405 or 107013411 or 107013422 or
+            107013427 or 107013433 or 107013439 or 107013450 or 107013459=>2,
+            _=>0
+        };
         void Add(uint map,byte x,int first,int[] codes)
         {
             var actors=new long[codes.Length][];
@@ -155,7 +165,7 @@ public static partial class Packets
             for(int i=0;i<codes.Length;++i)
             {
                 enemies[i]=first+i;
-                actors[i]=[first+i,Math.Abs(codes[i]),95,map==450106 ? 5 : codes[i]<0 ? 3 : 0,0,255];
+                actors[i]=[first+i,Math.Abs(codes[i]),95,Rank(map,codes[i]),0,255];
             }
             rooms[map]=new(map,x,0,actors,enemies);
         }
