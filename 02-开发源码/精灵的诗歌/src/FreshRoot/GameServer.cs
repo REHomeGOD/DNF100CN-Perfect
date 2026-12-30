@@ -4241,6 +4241,9 @@ public sealed partial class GameServer
         case 1279:
             await HandleDuelArcadeRoundAsync(stream,s,body);
             break;
+        case 943:
+            await RestoreDuelRoomSkillsAsync(stream,s);
+            goto default;
         case 862:
             // 決鬥房建房後客戶端報告(1字節), 無ACK消費者, 吞掉不回。
             break;

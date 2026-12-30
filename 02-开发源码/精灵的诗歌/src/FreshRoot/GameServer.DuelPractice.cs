@@ -381,6 +381,10 @@ public sealed partial class GameServer
             await SendAsync(stream, s, 1, 50, new byte[] { 0, 19, 0 }, "duel-room-reject50");
             return;
         }
+        // 客戶端拖動快捷欄只改目前頁的暫存, 進房重建角色時改用 N19 那一份;
+        // 大廳只在進場時送過一次, 不補就會退回拖動之前的按鍵。
+        await SendSkillSnapshotAsync(stream, s, "duel-room-skills19");
+        s.DuelRoomSkillsPending = kind != DuelFreeKind;
         if (kind == DuelFreeKind)
         {
             await CreateFreeDuelRoomAsync(stream, s, req);
@@ -482,6 +486,7 @@ public sealed partial class GameServer
             await SendAsync(stream, s, 1, 51, new byte[] { 0, 20, 0 }, "duel-free-join-password51");
             return;
         }
+        await SendSkillSnapshotAsync(stream, s, "duel-join-skills19");
         var members = room.Players.Append(s).ToArray();
         empty.Team = room.Mode == 1 ? (byte)0
             : room.Members.Count(x => x.Team == 1) > room.Members.Count(x => x.Team == 2)
@@ -777,6 +782,18 @@ public sealed partial class GameServer
             Packets.UserArea((uint)s.Selected.Id, s.Town, s.Area, s.X, s.Y, s.Dir), "duel-room-area23");
         await SendAsync(stream, s, 0, 24,
             Packets.AreaUsersSelf(s.Town, s.Area, (uint)s.Selected.Id, s.X, s.Y, s.Dir), "duel-room-areausers24");
+        s.DuelRoomSkillsPending = false;
+        await SendSkillSnapshotAsync(stream, s, "duel-room-leave-skills19");
+    }
+
+    // 練習/AI 房場景載入後客戶端送 C943(無ACK), 此時角色已重建完, 再補一次 PK 頁。
+    private async Task RestoreDuelRoomSkillsAsync(Stream stream, GameSession s)
+    {
+        if (!s.DuelRoomSkillsPending) return;
+        s.DuelRoomSkillsPending = false;
+        if (s.DuelPracticeRoom == 0 || !DuelChannel(s) || !CurrentPlayer(s)) return;
+        await SendSkillSnapshotAsync(stream, s, "duel-room-ready-skills19");
+        _log.Write($"DIAG duel-room-skills char={s.Selected?.Id} room={s.DuelPracticeRoom} mode={s.DuelRoomMode}");
     }
 
     // C1279 AI決鬥回合上報(110cn LocalArcadePackets.ReadRound, 無ACK):

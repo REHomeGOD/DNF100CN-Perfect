@@ -145,6 +145,7 @@ public sealed class GameSession
     internal ushort DuelPracticeRoom;
     // 決鬥房模式6練習/10AI決鬥與難度1普通2冒險3勇士, 及AI決鬥回合進度。
     internal byte DuelRoomMode;
+    internal bool DuelRoomSkillsPending; // 房間場景載入後補送 PK 技能頁
     internal byte DuelRoomDifficulty;
     // 上一場決鬥房號, 新房隨機分配時避開, 避免AI對手種子連續重複。
     internal ushort DuelLastRoomId;
