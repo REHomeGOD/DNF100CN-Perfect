@@ -178,8 +178,25 @@ public static partial class QuestCatalog
         id == 12313 && row != null && row.Level >= 100 && (CharStore.GetGrowType(row) >> 4) == 2
         && !EffectiveCompleted(row).Contains(12313u) && !EffectiveCompleted(row).Contains(6413u);
 
+    // 一觉的职业独立路线原前置是北方避难所之后的 3427。已转职角色要到那里只能先走剧情一觉，
+    // 独立路线等于用不到。Lv50 尚未一觉时直接开放本转职独立路线的第一步，后续步骤仍按原顺序。
+    internal static bool FirstAwakeningEntry(CharRow row, uint id)
+    {
+        if (row == null || row.Level < 50 || row.Job is 9 or 10) return false;
+        byte grow = CharStore.GetGrowType(row);
+        return (grow >> 4) == 0 && (grow & 15) != 0 &&
+            AwakeningProfiles.Get(row.Job, grow & 15, 1)?.Routes?.Any(route =>
+                route.Length != 0 && route[0] == id && !NorthmyreChoice(route[^1])) == true;
+    }
+
+    // 黑暗武士和缔造者没有转职，走的是自我觉醒，与上面的职业一觉分开判断。
+    // 2680 两职业共用，缔造者另有专用的 5835，只开放后者，避免列出两个同名任务。
+    internal static bool SelfAwakeningEntry(CharRow row, uint id) =>
+        row is { Level: >= 50 } && (row.Job, id) is (9, 2680) or (10, 5835) &&
+        CharStore.GetGrowType(row) >> 4 == 0;
+
     internal static bool RequirementsMet(CharRow row, uint id) =>
-        ThirdAwakeningEntry(row, id)
+        ThirdAwakeningEntry(row, id) || FirstAwakeningEntry(row, id) || SelfAwakeningEntry(row, id)
         || !ById.Value.TryGetValue(id, out var q) || RequirementsMet(q, EffectiveCompleted(row).ToHashSet());
 
     // 同 RequirementsMet(row,id)，但完成集合由呼叫端算好傳入。
@@ -187,6 +204,7 @@ public static partial class QuestCatalog
     private static bool RequirementsMet(CharRow row, Quest q, HashSet<uint> completed) =>
         (q.Id == 12313 && row.Level >= 100 && (CharStore.GetGrowType(row) >> 4) == 2
             && !completed.Contains(12313u) && !completed.Contains(6413u))
+        || q.Chain == 2 && (FirstAwakeningEntry(row, q.Id) || SelfAwakeningEntry(row, q.Id))
         || RequirementsMet(q, completed);
 
     // This gate only controls new offers. Expiration must not erase a quest
@@ -379,6 +397,24 @@ public static partial class QuestCatalog
         try
         {
             var activities = new ActivityControl(dir);
+            // 没推过主线的 Lv50 角色：每个转职恰好多出独立路线的第一步，49 级和已一觉的不开放。
+            // 自我觉醒是另一套任务，黑暗武士与缔造者各只列一个。
+            for (int job = 0; job < 16; job++)
+                for (int branch = 0; branch <= 5; branch++)
+                {
+                    if (AwakeningProfiles.Get(job,branch,1)?.Routes is not { } routes) continue;
+                    uint[] expected = job switch
+                    {
+                        9 => [2680u], 10 => [5835u],
+                        _ => routes.Where(t => !NorthmyreChoice(t[^1])).Select(t => t[0]).Distinct().Order().ToArray()
+                    };
+                    uint[] Offered(int level, int stage) => Available(new CharRow(1,"selftest",0,"quest-selftest",level,job,
+                        "{\"grow_type\":"+(branch|stage<<4)+"}"),activities)
+                        .Where(id => ById.Value.TryGetValue(id,out var q) && q.Chain == 2).ToArray();
+                    if (expected.Length == 0 || !Offered(50,0).SequenceEqual(expected)
+                        || Offered(49,0).Length != 0 || Offered(50,1).Length != 0)
+                        throw new InvalidOperationException($"quest-selftest FAIL awakening {job}/{branch}");
+                }
             var manual = Available(row, activities);
             foreach (uint id in new uint[]{8886,17004,12450,8665})
                 if (!manual.Contains(id))
