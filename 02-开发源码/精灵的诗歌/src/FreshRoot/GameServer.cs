@@ -3018,6 +3018,7 @@ public sealed partial class GameServer
         case 267 or 268 or 705 or 706: await HandleItemLockAsync(stream,s,op,body);break;
         case 256: await CompoundEmblemsAsync(stream,s,body);break;
         case 823: await HandleMedalGemAsync(stream,s,op,body);break;
+        case 829 or 858: await GuildCompoundAsync(stream,s,op,body);break;
         case 907: case 908: await HandleEquipmentEmblemAsync(stream,s,op,body);break;
         case 1788: await HandleBrightEmblemAsync(stream,s,body);break;
         case 81: case 1538: case 1733: case 1826: await HandleAdjustmentAsync(stream,s,op,body);break;

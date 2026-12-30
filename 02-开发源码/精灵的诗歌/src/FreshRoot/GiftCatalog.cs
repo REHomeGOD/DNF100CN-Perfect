@@ -340,7 +340,7 @@ public static partial class GiftCatalog
             (source.ItemId==490985041 || rewards.Any(r=>ModCatalog.Flag(r.Item)!=null)))
         {
             if(source.ItemId==490985041 && (rewards.Count!=1 ||
-                rewards[0].Item is <260923001 or >260923317 || ModCatalog.Flag(rewards[0].Item)==null))
+                rewards[0].Item is <260923001 or >260923329 || ModCatalog.Flag(rewards[0].Item)==null))
                 throw new InvalidDataException("请选择一枚有效的异界勋章。");
             for(int i=0;i<rewards.Count;i++)
             {

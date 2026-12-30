@@ -21,6 +21,8 @@ internal static partial class ModCareers
     ];
     private static readonly int[] GunnerPlatinum =
         [..Enumerable.Range(10407330,14),..Enumerable.Range(10407347,3)];
+    // 后补的二觉徽章不作为整组开放的条件，旧资料缺少这两枚时其余徽章照常可用。
+    private static readonly int[] ExtraPlatinum = [10407344,10407345];
     private static readonly int[] PriestPlatinum = [..Enumerable.Range(10421963,17)];
 
     // 成长礼盒为位图，下标与 GrowthPaths 相同。其余按职业位。
@@ -67,14 +69,14 @@ internal static partial class ModCareers
     }
 
     private static int PlatinumJob(long item) =>
-        item is >=10407330 and <=10407343 or >=10407347 and <=10407349 ? 5 : item is >=10421963 and <=10421979 ? 14 : -1;
+        item is >=10407330 and <=10407345 or >=10407347 and <=10407349 ? 5 : item is >=10421963 and <=10421979 ? 14 : -1;
 
     internal static bool PlatinumItem(long item) =>
         PlatinumJob(item) is >0 and var job && Release13(job) && (goods.Emblems&(1<<job))!=0;
 
     internal static void AddPlatinumSockets(Dictionary<long,string[]> emblems)
     {
-        foreach (int id in GunnerPlatinum.Concat(PriestPlatinum))
+        foreach (int id in GunnerPlatinum.Concat(ExtraPlatinum).Concat(PriestPlatinum))
             if (PlatinumItem(id)) emblems.TryAdd(id,["[S socket]"]);
     }
 
