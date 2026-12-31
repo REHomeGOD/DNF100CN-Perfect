@@ -1,7 +1,9 @@
 // DnfVending.dll：讓 DNF100 認得兩台新的黑鑽售貨機。
 // 客戶端把「售貨機 NPC → 獎池編號」寫死在程式裡（NPC 80、81/88、112 對應 1、2、3 號獎池），
 // 其他 NPC 不會切換獎池。這裡換掉那一小段，多認 NPC 9051 → 4 號（寵物蛋）、9052 → 5 號（寵物寶珠）。
-// 只改這 139 個位元組；內容和預期不同（別的 DNF.exe 版本）就完全不動。
+// 點擊處理另有一份寫死的「點了直接開」NPC 名單（80、81、88、112 等），不在名單內的售貨機按了沒反應，
+// 所以把名單比對中的 5 個位元組改成跳到上面那段的空位，多認這兩隻。
+// 只改這兩處；內容和預期不同（別的 DNF.exe 版本）就完全不動。
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -36,12 +38,21 @@ const uint8_t kNew[0x8B] = {
     0x5B, 0x23, 0x00, 0x00, 0x74, 0x0C, 0xFF, 0xC2, 0x81, 0xF9, 0x5C, 0x23, 0x00, 0x00, 0x74, 0x02,
     0xEB, 0x64, 0x48, 0x89, 0xC3, 0x52, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x0D, 0xB9, 0x55, 0x66,
     0x05, 0xE8, 0x0C, 0xD3, 0xC2, 0x00, 0x48, 0x83, 0xC4, 0x28, 0x5A, 0x83, 0xFA, 0x03, 0x72, 0x0A,
-    0xC7, 0x80, 0x00, 0x03, 0x00, 0x00, 0x88, 0x53, 0x00, 0x00, 0xEB, 0x2F, 0xCC, 0xCC, 0xCC, 0xCC,
-    0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
-    0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+    0xC7, 0x80, 0x00, 0x03, 0x00, 0x00, 0x88, 0x53, 0x00, 0x00, 0xEB, 0x2F, 0x8D, 0x88, 0xA5, 0xDC,
+    0xFF, 0xFF, 0x83, 0xF9, 0x01, 0x0F, 0x86, 0xE6, 0x20, 0xFF, 0xFF, 0x2D, 0x11, 0x27, 0x00, 0x00,
+    0xE9, 0xFC, 0x1E, 0xFF, 0xFF, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
     0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
 };
 static_assert(sizeof(kOld) == sizeof(kNew), "patch size");
+
+// 點擊名單：eax = NPC 編號。kNew 位移 0x5C 起的 25 個位元組：
+//   9051、9052 → 直接互動（0x371EB7F）；其他補做被蓋掉的 sub eax,2711h，回到 0x371E99F 照原本比對
+constexpr uint32_t kClick = 0x371E99A;
+const uint8_t kClickOld[23] = {
+    0x2D, 0x11, 0x27, 0x00, 0x00, 0x74, 0x5D, 0x83, 0xE8, 0x01, 0x74, 0x3B,
+    0x3D, 0x18, 0x27, 0x00, 0x00, 0x0F, 0x85, 0x69, 0x01, 0x00, 0x00,
+};
+const uint8_t kClickNew[5] = {0xE9, 0xEB, 0xE0, 0x00, 0x00};
 
 HMODULE g_module;
 HANDLE g_log = INVALID_HANDLE_VALUE;
@@ -54,6 +65,15 @@ void Log(const char* text) {
     if (n > 0) WriteFile(g_log, line, static_cast<DWORD>(n), &done, nullptr);
 }
 
+bool Write(uint8_t* site, const uint8_t* code, size_t size) {
+    DWORD old, ignored;
+    if (!VirtualProtect(site, size, PAGE_EXECUTE_READWRITE, &old)) return false;
+    memcpy(site, code, size);
+    VirtualProtect(site, size, old, &ignored);
+    FlushInstructionCache(GetCurrentProcess(), site, size);
+    return true;
+}
+
 const char* Install(uint8_t* base) {
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
     if (dos->e_magic != IMAGE_DOS_SIGNATURE) return "unsupported DNF.exe build";
@@ -61,14 +81,13 @@ const char* Install(uint8_t* base) {
     if (nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.TimeDateStamp != kTimestamp ||
         nt->OptionalHeader.SizeOfImage < kSite + sizeof(kOld)) return "unsupported DNF.exe build";
     uint8_t* site = base + kSite;
-    if (memcmp(site, kNew, sizeof(kNew)) == 0) return "installed vending=1";
-    if (memcmp(site, kOld, sizeof(kOld)) != 0) return "unexpected code, not installed";
-    DWORD old, ignored;
-    if (!VirtualProtect(site, sizeof(kNew), PAGE_EXECUTE_READWRITE, &old)) return "protect failed, not installed";
-    memcpy(site, kNew, sizeof(kNew));
-    VirtualProtect(site, sizeof(kNew), old, &ignored);
-    FlushInstructionCache(GetCurrentProcess(), site, sizeof(kNew));
-    return "installed vending=1";
+    uint8_t* click = base + kClick;
+    if (memcmp(site, kNew, sizeof(kNew)) == 0 && memcmp(click, kClickNew, sizeof(kClickNew)) == 0) return "installed vending=1 click=1";
+    if (memcmp(site, kOld, sizeof(kOld)) != 0 || memcmp(click, kClickOld, sizeof(kClickOld)) != 0) return "unexpected code, not installed";
+    // 先寫被跳到的那段，再接上點擊名單。
+    if (!Write(site, kNew, sizeof(kNew))) return "protect failed, not installed";
+    if (!Write(click, kClickNew, sizeof(kClickNew))) return "installed vending=1 click=0";
+    return "installed vending=1 click=1";
 }
 
 DWORD WINAPI Boot(void*) {
