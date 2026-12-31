@@ -121,6 +121,7 @@ try {
         Invoke-Cxx 'DnfRapid.dll' ($common + @('-shared', 'plugins/DnfRapid/DnfRapid.cpp', 'plugins/DnfRapid/RapidInputHelper.cpp', '-limm32', '-luser32', '-lgdi32'))
         Invoke-Cxx 'DnfNoWeb.dll' ($common + @('-shared', 'plugins/DnfNoWeb/DnfNoWeb.cpp', '-luser32'))
         Invoke-Cxx 'DnfVending.dll' ($common + @('-shared', 'plugins/DnfVending/DnfVending.cpp', '-luser32'))
+        Invoke-Cxx 'DnfAntonRaid.dll' ($common + @('-shared', 'plugins/DnfAntonRaid/DnfAntonRaid.cpp', '-luser32'))
         Invoke-Cxx 'RapidInputHelper.exe' ($common + @('plugins/DnfRapid/RapidInputHelper.cpp', '-luser32', '-Wl,--subsystem,windows'))
         Invoke-Cxx 'DnfCompanion.dll' @('-shared', '-Wl,--image-base,0x202600000', 'plugins/DnfCompanion/DnfCompanion.cpp', 'plugins/DnfCompanion/DnfCompanion.def')
         Write-Host '編譯登入器...'
@@ -137,7 +138,7 @@ try {
     $null = [IO.Directory]::CreateDirectory($debug)
     Copy-Item -LiteralPath (Join-Path $work 'publish/DNF100-Launcher.exe') -Destination $Out
     foreach ($name in '使用說明.txt', '插件說明.txt') { Copy-Item -LiteralPath (Join-Path $work $name) -Destination $Out }
-    foreach ($name in 'DnfIme.dll', 'DnfRapid.dll', 'DnfNoWeb.dll', 'DnfVending.dll', 'DnfCompanion.dll', 'RapidInputHelper.exe', 'plugins/DnfRapid/dnfrapid.ini') {
+    foreach ($name in 'DnfIme.dll', 'DnfRapid.dll', 'DnfNoWeb.dll', 'DnfVending.dll', 'DnfAntonRaid.dll', 'DnfCompanion.dll', 'RapidInputHelper.exe', 'plugins/DnfRapid/dnfrapid.ini') {
         Copy-Item -LiteralPath (Join-Path $work $name) -Destination $debug
     }
     $zip = "$Out.zip"
