@@ -19,8 +19,11 @@ internal static partial class AvatarChangeCN
         using var archive=new GZipStream(input,CompressionMode.Decompress);
         var groups=JsonSerializer.Deserialize<Batch[]>(archive)!;
         var result=new Dictionary<long,Batch>();
-        foreach (var group in groups)
+        foreach (var native in groups)
+        {
+            var group=native.Part==3 ? native with {Options=CareerCoats.ExtendMask(native.Jobs,native.Options)} : native;
             foreach (long key in group.Items)result.Add(key,group);
+        }
         AddOrdinaryCoats(result);
         return result;
     });

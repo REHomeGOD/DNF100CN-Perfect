@@ -5,6 +5,8 @@ public static class AvatarOptionRules {
  private static readonly Lazy<Dictionary<long,Rule>> Rules=new(()=>{
   using var f=typeof(AvatarOptionRules).Assembly.GetManifestResourceStream("FreshRoot.avatar-option-rules.json")!;
   var rules=JsonSerializer.Deserialize<Dictionary<long,Rule>>(f)!;
+  // 先补再推导，后面按样本取表的作品上衣才会一并带上。
+  foreach(var (id,rule) in rules.ToArray())rules[id]=CareerCoats.Extend(rule);
   FixedPackageAvatars.AddLegacyAccessories(rules);
   RestoredEquipmentCN.AddAvatars(rules);
   foreach(var (id,jobs) in MayRewardsCN.PandaJobs)rules.TryAdd(id,new Rule(jobs,Array.Empty<int>()));
@@ -48,6 +50,7 @@ public static class AvatarOptionRules {
   rules.TryAdd(414600001,new Rule(["demonic lancer"],[]));
   rules.TryAdd(415600000,new Rule(["at priest"],[]));
   rules.TryAdd(416600003,new Rule(["gun blader"],[]));
+  foreach(var (id,rule) in rules.ToArray())rules[id]=CareerCoats.Extend(rule);
   return rules;
  });
  // 角色创建序号 0..15。共享关系只由各件装扮的 Jobs 决定。

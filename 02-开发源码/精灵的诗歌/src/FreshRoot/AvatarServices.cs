@@ -58,6 +58,7 @@ internal static partial class AvatarServices
         allowed=false;
         int grade=Find(job,id,out _,out _);
         if (grade==0) return 0;
+        if (GiftCatalog.AvatarSlot(id)==3) option=CareerCoats.Native(job,option);
         var ranges=AdjustmentRanges;
         int left=0,right=ranges.Length/3-1;
         while (left<=right)

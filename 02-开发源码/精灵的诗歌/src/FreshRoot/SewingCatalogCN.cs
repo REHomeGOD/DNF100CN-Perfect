@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO.Compression;
+using System.Linq;
 using System.Text.Json;
 
 namespace FreshRoot;
@@ -15,7 +16,9 @@ internal static class SewingCatalogCN
     {
         using var stream=typeof(SewingCatalogCN).Assembly.GetManifestResourceStream("FreshRoot.sewing-cn.json.gz")!;
         using var raw=new GZipStream(stream,CompressionMode.Decompress);
-        return JsonSerializer.Deserialize<Data>(raw)!;
+        var data=JsonSerializer.Deserialize<Data>(raw)!;
+        foreach(var (id,rule) in data.Options.ToArray())data.Options[id]=CareerCoats.Extend(rule);
+        return data;
     });
     internal static bool Box(long item)=>item is >=490710948 and <=490711008 or 490711011;
     internal static string Label(long item)=>Catalog.Value.Names.TryGetValue(item,out var name)

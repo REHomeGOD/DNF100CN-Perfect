@@ -22,6 +22,8 @@ public static partial class GiftCatalog
         static int Choice(long id,int job)
         {
             if(!ShopCatalogCN.TryRule(id,out var rule) || rule.Options.Length==0)return 255;
+            // 协战师、蓝拳使者的上衣取新增的最后一项，确认新技能也开得了。
+            if(AvatarSlot(id)==3 && (job==5 && rule.Options.Contains(101) || job==14 && rule.Options.Contains(83)))return job==5 ? 124 : 107;
             foreach(int option in rule.Options.OrderBy(x=>x))
                 if(FixedPackageAvatars.SkillFits(job,id,option))return option;
             return rule.Options.Min();
@@ -117,6 +119,32 @@ public static partial class GiftCatalog
             }
             catch(Exception e) when(e is InvalidDataException or InvalidOperationException or FormatException){Fail("解析 "+e.Message,tag);}
         }
+        // 各张表里协战师、蓝拳使者的整表上衣都要有新增技能，原有选项一个不少，基础职业外的表不能多出来。
+        var sampleRow=new CharRow(1,"selftest",0,"test",100,5,CharStore.NewState(5,100));
+        int coats=0;
+        foreach(var (job,sample,count,last) in new[]{(5,1640037L,109,124),(14,415500001L,107,107)})
+        {
+            var who=sampleRow with {Job=job};
+            if(!AvatarOptionRules.TryFind(sample,out var full) || full.Options.Length!=count || full.Options.Max()!=last)Fail("上衣技能表",job.ToString());
+            else for(int option=0;option<255;option++)
+            {
+                bool want=full.Options.Contains(option);
+                if(AvatarOptionRules.CanWear(who,sample,option)!=want)Fail("上衣穿戴",job+":"+option);
+                if(AvatarChangeCN.Allowed(who,2660834,sample,option,out _)!=want)Fail("上衣调整箱",job+":"+option);
+                if(want)coats++;
+            }
+        }
+        if(CareerCoats.Native(13,85)!=85 || AvatarOptionRules.TryFind(414500002,out var lancer) && lancer.Options.Length!=84)Fail("上衣技能表","魔枪士");
+        // 蓝拳使者开「兽人守护神礼包 (女圣职者-3)」的实机请求，上衣选第 92 项。
+        try
+        {
+            var who=new CharRow(1,"selftest",0,"test",100,14,
+                CharStore.NewState(14,100).Replace("\"inventory\":[]","\"inventory\":[[3,490701978,1]]"));
+            var plan=Build(who,Convert.FromHexString("0300085FCAC418036EF1C418037818C518022B55C418021007C4185C182EC41800387CC418044BA3C41800"),510,0,0);
+            if(!plan.Rewards.Any(r=>r.Item==415500048 && r.Ability==92))Fail("实机礼包","上衣属性不符");
+        }
+        catch(InvalidDataException e){Fail("实机礼包",e.Message);}
+        opened+=coats;
         var file=Environment.GetEnvironmentVariable("SHOP_SELFTEST_OUT");
         if(!string.IsNullOrEmpty(file))File.WriteAllLines(file,fails.SelectMany(f=>f.Value.Select(v=>f.Key+"\t"+v)));
         int bad=fails.Sum(f=>f.Value.Count);

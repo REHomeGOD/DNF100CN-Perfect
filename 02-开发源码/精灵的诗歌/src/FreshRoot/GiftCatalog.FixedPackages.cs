@@ -23,7 +23,7 @@ internal static partial class FixedPackageAvatars
         {
             if(group.Period is not (1 or 3) || group.Options.Length==0 || group.Jobs.Length==0 ||
                group.Options.Any(n=>n is <0 or >=255)) throw new InvalidDataException("装扮选项表有误。");
-            var entry=new Entry(new(group.Jobs,group.Options),group.Period,group.Restore);
+            var entry=new Entry(CareerCoats.Extend(new AvatarOptionRules.Rule(group.Jobs,group.Options)),group.Period,group.Restore);
             foreach(int item in group.Items)index.Add(item,entry);
         }
         return index;
