@@ -47,7 +47,10 @@ public sealed partial class GameServer
     // 仅验证当前人物的地图位置。账号、频道、活动、等级、任务、商店和距离另由原入口检查。
     internal static bool InnEventNpc(uint town,uint area,uint npc)
     {
-        if (!SeriaItemRoom(town,area) || town is 47 or 68 or 123 or 126 or 129 or 138) return false;
+        if (!SeriaItemRoom(town,area) || town is 47 or 68 or 123 or 126 or 138) return false;
+        // 森中仙灵在 29 处公用地图没有隐藏条件，129/0 在独立地图另有同一 NPC。
+        if (npc==400001121) return true;
+        if (town==129) return false;
         return npc switch
         {
             20472 or 20325 or 400001218 => true,

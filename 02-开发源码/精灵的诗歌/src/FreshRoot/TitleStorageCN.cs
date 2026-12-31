@@ -36,8 +36,9 @@ public sealed partial class CharStore
         return result;
     }
 
-    internal CharRow? MoveTitle(CharRow row, bool deposit, int kind, ref int slot, uint item, int tab, int cell)
+    internal CharRow? MoveTitle(CharRow row, bool deposit, int kind, ref int slot, uint item, int tab, int cell, out int returned)
     {
+        returned=-1;
         if (kind is not (0 or 3) || tab is <0 or >4 || cell is <0 or >=256 ||
             item is 0 or uint.MaxValue || WornSlotForEquipment(item)!=TitlePart ||
             !TitleBook.FitsPage(tab,cell,item)) return null;
@@ -76,23 +77,34 @@ public sealed partial class CharStore
             if (stored!=0) worn.Add((TitlePart,stored));
         }
         if ((deposit ? carried : stored)!=item || carried==stored ||
-            carried!=0 && (WornSlotForEquipment(carried)!=TitlePart || !TitleBook.FitsPage(tab,cell,carried)) ||
+            carried!=0 && WornSlotForEquipment(carried)!=TitlePart ||
             LockedForCraft(state,location) || LockedForCraft(state,key)) return null;
 
+        // A fixed cell accepts only its own title. On a direct wear request
+        // put the displaced physical title and all its records in a free bag slot.
+        // The character revision is committed only once, after both moves validate.
+        bool needsBag=carried!=0 && !TitleBook.FitsPage(tab,cell,carried);
+        if (needsBag && (deposit || kind!=3 || (returned=FreeEquipmentSlot(row))<0)) return null;
         if (!TransferEquipmentRecords(state,row,location,key,stored!=0)) return null;
         if (kind==3)
         {
             if (AmalgamationCN.NeedsBinding(stored) && !MarkWornBinding(state,location,stored)) return null;
             if (AmalgamationCN.NeedsBinding(carried) && !MarkWornBinding(state,key,carried)) return null;
         }
-        if (carried==0) shelf.Remove(key);
+        if (needsBag)
+        {
+            if (!TransferEquipmentRecords(state,row,returned,key,true)) return null;
+            bag.Add((returned,carried,1));
+        }
+        if (carried==0 || needsBag) shelf.Remove(key);
         else shelf[key]=carried;
         if (shelf.Count==0) state.Remove(ShelfKey);
         else state[ShelfKey]=JsonSerializer.SerializeToNode(shelf);
         var next=state.ToJsonString();
-        next=kind==0 ? WithInventory(next,bag) : WithEquipment(next,worn);
+        if (kind==3) next=WithEquipment(next,worn);
+        if (kind==0 || needsBag) next=WithInventory(next,bag);
         var planned=row with { StateJson=next };
-        if (kind==0 && CrossedBagExpiry(row,started,bag) ||
+        if ((kind==0 || needsBag) && CrossedBagExpiry(row,started,bag) ||
             !GetInventory(planned).OrderBy(i=>i.Slot).SequenceEqual(bag.OrderBy(i=>i.Slot)) ||
             !GetEquipment(planned).OrderBy(i=>i.EquipSlot).SequenceEqual(worn.OrderBy(i=>i.EquipSlot)) ||
             ReadShelf(planned) is not {} after || !after.OrderBy(i=>i.Key).SequenceEqual(shelf.OrderBy(i=>i.Key)))
@@ -147,6 +159,31 @@ public static partial class Packets
 
 public sealed partial class GameServer
 {
+    // 连点时客户端可能重报同一次穿脱，或在 C404 后紧跟从原空格发出的 C405。
+    // 仅在正常操作已拒绝时核对刚刚提交的结果，不把空 ID 解释成新的穿戴请求。
+    private static bool CompletedTitleMove(GameSession s, CharRow row, ushort op, uint item, int tab, int cell)
+    {
+        if (s.LastWornTitleMove is not {} last || Environment.TickCount64-last.Tick>2000 ||
+            !last.After.TryGetTarget(out var committed) || !ReferenceEquals(row,committed) ||
+            last.Tab!=tab || last.Cell!=cell || (item!=0 && last.Item!=item) ||
+            (op!=last.Op && !(last.Op==404 && op==405 && item==0))) return false;
+
+        var shelf=CharStore.ReadShelf(row);
+        if (shelf==null) return false;
+        uint stored=shelf.GetValueOrDefault(CharStore.ShelfBase(tab)+cell);
+        uint worn=CharStore.GetEquipment(row).FirstOrDefault(i=>i.EquipSlot==17).ItemId;
+        return last.Op==404 ? stored==last.Item && worn==0 : worn==last.Item && stored==0;
+    }
+
+    private async Task SendWornTitleSlotAsync(Stream stream, GameSession s, CharRow row, int slot)
+    {
+        var title=CharStore.GetEquipment(row).FirstOrDefault(i=>i.EquipSlot==17);
+        var update=Packets.WornUpdate14(slot,17,title.ItemId,CharStore.GetUnsealed(row),CharStore.GetDurability(row),row);
+        if (title.ItemId!=0)
+            Packets.ApplyCraftAttributes(update,3,65536+17,CharStore.GetCraftState(row),CharStore.GetChangeAbility(row));
+        await SendAsync(stream,s,0,14,update,"title-book-wear");
+    }
+
     private async Task MoveTitleAsync(Stream stream, GameSession s, ushort op, byte[] body)
     {
         // 036BAFFB (bag) and 036B610A (worn) carry the expected source ID.
@@ -157,36 +194,44 @@ public sealed partial class GameServer
         int tab=body.Length==20 ? BitConverter.ToInt32(body,12) : -1;
         int cell=body.Length==20 ? BitConverter.ToInt32(body,16) : -1;
         var before=s.Selected;
-        var after=before!=null && s.Phase=="Town" && CurrentPlayer(s)
-            ? _store.MoveTitle(before,op==404,kind,ref slot,item,tab,cell) : null;
+        int returned=-1;
+        bool wornRequest=kind==3 && slot==13;
+        bool eligible=before!=null && s.Phase=="Town" && CurrentPlayer(s);
+        var after=eligible ? _store.MoveTitle(before!,op==404,kind,ref slot,item,tab,cell,out returned) : null;
         if (after==null)
         {
-            var failure=new List<byte>(Packets.Fail(20));
+            // 03032920 的 2 号分支解除等待。重发成功会让客户端把称号再交换一次。
+            bool repeated=eligible && wornRequest && CompletedTitleMove(s,before!,op,item,tab,cell);
+            var failure=new List<byte>(Packets.Fail(repeated ? (byte)2 : (byte)20));
             Wire.PutU32(failure,kind==3 ? 3u : 0u);
             Wire.PutU32(failure,tab is >=0 and <5 ? (uint)tab : 0u);
-            await SendAsync(stream,s,1,op,failure.ToArray(),"title-book-denied");
+            await SendAsync(stream,s,1,op,failure.ToArray(),repeated ? "title-book-repeat" : "title-book-denied");
+            if (repeated)
+            {
+                await SendWornTitleSlotAsync(stream,s,before!,slot);
+                await SendAsync(stream,s,0,344,Packets.TitleShelf344(before,tab),"title-book-page");
+            }
             return;
         }
         ApplyTicketRow(s,after);
+        s.LastWornTitleMove=wornRequest
+            ? (new WeakReference<CharRow>(after),op,tab,cell,item,Environment.TickCount64) : null;
         var result=new List<byte>{1};
         foreach (int value in new[]{kind,slot,tab,cell}) Wire.PutU32(result,(uint)value);
         await SendAsync(stream,s,1,op,result.ToArray(),"title-book-move");
-        if (kind==0)
+        if (kind==0 || returned>=0)
         {
-            var held=CharStore.GetInventory(after).FirstOrDefault(i=>i.Slot==slot);
-            var update=Packets.UpdateItem14(slot,held.ItemId==0 ? uint.MaxValue : held.ItemId,
+            int bagSlot=kind==0 ? slot : returned;
+            var held=CharStore.GetInventory(after).FirstOrDefault(i=>i.Slot==bagSlot);
+            var update=Packets.UpdateItem14(bagSlot,held.ItemId==0 ? uint.MaxValue : held.ItemId,
                 held.Count,CharStore.GetUnsealed(after),CharStore.GetDurability(after));
             if (held.ItemId!=0)
-                Packets.ApplyCraftAttributes(update,3,slot,CharStore.GetCraftState(after),CharStore.GetChangeAbility(after));
+                Packets.ApplyCraftAttributes(update,3,bagSlot,CharStore.GetCraftState(after),CharStore.GetChangeAbility(after));
             await SendAsync(stream,s,0,14,update,"title-book-bag");
         }
-        else
+        if (kind==3)
         {
-            var title=CharStore.GetEquipment(after).FirstOrDefault(i=>i.EquipSlot==17);
-            var update=Packets.WornUpdate14(slot,17,title.ItemId,CharStore.GetUnsealed(after),CharStore.GetDurability(after),after);
-            if (title.ItemId!=0)
-                Packets.ApplyCraftAttributes(update,3,65536+17,CharStore.GetCraftState(after),CharStore.GetChangeAbility(after));
-            await SendAsync(stream,s,0,14,update,"title-book-wear");
+            await SendWornTitleSlotAsync(stream,s,after,slot);
             await SendAsync(stream,s,0,2,UserInfo637For(s,2),"title-book-worn");
             await SendAsync(stream,s,0,2,TownUserInfo549For(s),"title-book-appearance");
         }

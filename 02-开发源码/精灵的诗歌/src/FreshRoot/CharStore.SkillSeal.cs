@@ -118,6 +118,8 @@ public sealed partial class CharStore
             return null;
         var state = WithInventory(WithEquipment(expected.StateJson, equipment), inventory);
         var root = JsonNode.Parse(state)!.AsObject();
+        // 即使换穿的是同编号的另一件，原背包实物已穿上，退回的装备不继承固定标记。
+        SetPositionPin(root,bag,0);
         if (LockedForCraft(root, bag) || LockedForCraft(root, 65536 + worn) ||
             !TransferEquipmentRecords(root, expected, bag, 65536 + worn)) return null;
         // A sealed item becomes bound when the player actually wears it.
@@ -168,6 +170,14 @@ public sealed partial class CharStore
             var root = JsonNode.Parse(state)!.AsObject();
             if (!TransferEquipmentRecords(root, expected, first, second)) return null;
             state = SkillSwitchCN.Move(root.ToJsonString(),0,first,0,second);
+        }
+        if (expected.StateJson.Contains(PositionPins,StringComparison.Ordinal))
+        {
+            var root=JsonNode.Parse(state)!.AsObject();
+            MovePositionPins(JsonNode.Parse(expected.StateJson)!.AsObject(),root,first,
+                previous.FirstOrDefault(i=>i.Slot==first).ItemId,
+                second,previous.FirstOrDefault(i=>i.Slot==second).ItemId,stacking,inventory.Any(i=>i.Slot==first));
+            state=root.ToJsonString();
         }
         return CommitCharacterState(expected, state);
     }

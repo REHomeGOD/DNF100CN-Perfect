@@ -49,7 +49,7 @@ public sealed partial class CharStore
         if(need!=0)return null;
         var root=PrepareBagRemoval(row,lines,out var inv);
         if(root==null || !PlaceGrant(row,ref root,inv,item,quantity,out var placement))return null;
-        var state=WriteReceivedItems(row,root.ToJsonString(),inv);
+        var state=WriteReceivedItems(row,root.ToJsonString(),inv,newGrant:true);
         if(state==null)return null;
         CharRow? saved;
         if(album)

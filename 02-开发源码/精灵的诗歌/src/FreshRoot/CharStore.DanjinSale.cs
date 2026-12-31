@@ -46,7 +46,7 @@ public sealed partial class CharStore
             !PlaceInBag(row,bag,490711013,potion,out _))) return null;
         if (!PlaceInBag(row,bag,490711014,keys,out _,quickFirst:potion==0)) return null;
         reason="背包或余额已变化，请重新购买";
-        var json=WriteReceivedItems(row,row.StateJson,bag);
+        var json=WriteReceivedItems(row,row.StateJson,bag,newGrant:true);
         if (json==null) return null;
         if (gold!=GetGold(row)) json=WithGold(json,gold);
         if (cera!=GetCera(row)) json=WithCera(json,cera);

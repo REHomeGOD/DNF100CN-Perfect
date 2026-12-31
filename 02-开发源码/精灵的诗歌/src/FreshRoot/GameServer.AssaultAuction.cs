@@ -1,7 +1,6 @@
 #nullable enable annotations
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -110,7 +109,7 @@ public sealed partial class GameServer
                     }
                     await SendAsync(stream,s,0,2067,BidItem(lot.Item,lot.Cost),"raid-auction-start");
                     await ActivityTextAsync(stream,s,
-                        $"竞拍 {i+1}/{bid.Lots.Length} · {lot.Text}×1，起拍{lot.Cost}金币。可在18秒内输入“竞拍 {lot.Cost}”。",shortNotice:true);
+                        $"竞拍 {i+1}/{bid.Lots.Length} · {lot.Text}×1，起拍{lot.Cost}金币。请在18秒内用竞拍窗口出价。",shortNotice:true);
                     _log.Write($"DIAG raid-auction-lot actor={bid.Actor} n={i} item={lot.Item} gold={lot.Cost} kind={lot.Kind}");
                 }
                 finally { _testCommandGate.Release(); }
@@ -158,21 +157,9 @@ public sealed partial class GameServer
         return data.ToArray();
     }
 
-    // Local equivalent for a raid lobby without the original matchmaking UI.
-    // Both input routes require a real paid final and the current timed item.
-    private bool LocalBid(GameSession s,byte[] body,out int price)
+    private async Task HandleBidAsync(Stream stream,GameSession s,byte[] body)
     {
-        price=0;
-        int at=7;
-        if (body.Length<15 || body[0] is not (2 or 3) || !_singleBids.TryGetValue(s,out var bid) ||
-            !AtAuction(s,bid) || !NativeSocialText.Read(body,ref at,24,out var text) || at!=body.Length ||
-            !text.StartsWith("竞拍 ",StringComparison.Ordinal))return false;
-        return int.TryParse(text.AsSpan(3),NumberStyles.None,CultureInfo.InvariantCulture,out price);
-    }
-
-    private async Task HandleBidAsync(Stream stream,GameSession s,byte[] body,int? local=null)
-    {
-        int price=local??(body.Length==5 && body[0] is 0 or 1 ? BitConverter.ToInt32(body,1) : 0);
+        int price=body.Length==5 && body[0] is 0 or 1 ? BitConverter.ToInt32(body,1) : 0;
         var before=s.Selected;
         CharRow? won=null;
         int index=-1;
@@ -201,7 +188,7 @@ public sealed partial class GameServer
         }
         if (won==null)
         {
-            if(local==null)await SendAsync(stream,s,1,1901,Packets.Fail(20),"raid-auction-denied");
+            await SendAsync(stream,s,1,1901,Packets.Fail(20),"raid-auction-denied");
             if(CurrentPlayer(s))await ActivityTextAsync(stream,s,index<0
                 ? "竞拍 · 当前没有可出价的拍品，未扣金币。"
                 : $"竞拍 · 未扣金币，请检查起拍价{lot.Cost}、金币余额和背包空间。");
@@ -209,7 +196,6 @@ public sealed partial class GameServer
         }
         await SendAsync(stream,s,1,1901,BidResult(won,index,price,1),"raid-auction-won");
         await SendQuestInventoryChangesAsync(stream,s,before,won);
-        await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(won)),"raid-auction-wallet");
         await ActivityFeedbackAsync(stream,s,$"竞拍成交 · {lot.Text}×1已入包，扣除{price}金币。");
         _log.Write($"DIAG raid-auction-win actor={won.Id} n={index} item={lot.Item} price={price}");
     }

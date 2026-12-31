@@ -2,6 +2,7 @@
 using System;
 using System.Linq;
 using System.Collections.Generic;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Bag = System.Collections.Generic.List<(int Slot, long ItemId, long Count)>;
 
@@ -232,7 +233,7 @@ public sealed partial class CharStore
         return true;
     }
 
-    internal static string? WriteReceivedItems(CharRow row, string state, Bag inv)
+    internal static string? WriteReceivedItems(CharRow row, string state, Bag inv,bool newGrant=false,bool deferGiftWear=false)
     {
         var before = GetInventory(row);
         if (inv.Select(i=>i.Slot).Distinct().Count() != inv.Count) return null;
@@ -241,6 +242,8 @@ public sealed partial class CharStore
         {
             if (before.Any(old=>old.Slot==item.Slot && old.ItemId==item.ItemId)) continue;
             if (!ClearBagPosition(root,row,item.Slot,!before.Any(o=>o.Slot==item.Slot))) return null;
+            // Old timed item may have just expired; a new copy starts unpinned.
+            SetPositionPin(root,item.Slot,0);
             int maximum = RepairCatalog.MaxDurability((int)item.ItemId);
             if (maximum > 0)
                 (root["durability"] ??= new JsonObject())[item.Slot.ToString()] = maximum;
@@ -255,6 +258,29 @@ public sealed partial class CharStore
                 if (craft is not JsonObject records) return null;
                 records[item.Slot.ToString()]=System.Text.Json.JsonSerializer.SerializeToNode(
                     new CraftState(item.ItemId,Myth:options));
+            }
+            // 041: wear days / initial card only for a genuinely new grant
+            // (newGrant:true at the call site). Moves of an existing copy
+            // (trade, mail claim, cargo, auction return, transforms,
+            // remaining stacks) must not restart the clock or gain a card.
+            // Gift boxes defer to ApplyGiftWearProperties after
+            // grade/upgrade/rental rules.
+            int wearDays=!newGrant || deferGiftWear ? 0 :
+                item.ItemId==400330062 ? 30 :
+                item.Slot is >=9 and <=64 ? NativeWearDays.Days(item.ItemId) : 0;
+            uint initialCard=newGrant && !deferGiftWear && item.Slot is >=9 and <=64 ? NativeInitialCards.Original(item.ItemId) : 0;
+            if (wearDays>0 || initialCard!=0)
+            {
+                var craft=root["equipment_craft"] ??= new JsonObject();
+                if (craft is not JsonObject records) return null;
+                var prior=records[item.Slot.ToString()]?.Deserialize<CraftState>();
+                if (prior!=null && prior.Item!=item.ItemId) return null;
+                records[item.Slot.ToString()]=System.Text.Json.JsonSerializer.SerializeToNode(
+                    (prior ?? new CraftState(item.ItemId)) with {
+                        EnchantCard=prior is {EnchantCard:>0} ? prior.EnchantCard : initialCard,
+                        NoDisassembly=(prior?.NoDisassembly ?? false) || item.ItemId==400330062,
+                        GrowthUntil=prior is {GrowthUntil:>0} ? prior.GrowthUntil :
+                            wearDays>0 ? DateTimeOffset.UtcNow.AddDays(wearDays).ToUnixTimeSeconds() : 0});
             }
         }
         var output = WithInventory(root.ToJsonString(),inv);
@@ -343,7 +369,7 @@ public sealed partial class CharStore
         }
         uint puppet=potion?.Key==100 && lines.Count==1 ? TitleBook.Puppet(lines[0].TemplateId) : 0;
         if(puppet!=0) TitleBook.Advance(row,root,puppet);
-        var state=puppet==0 ? WithInventory(root.ToJsonString(),inv) : WriteReceivedItems(row,root.ToJsonString(),inv);
+        var state=puppet==0 ? WithInventory(root.ToJsonString(),inv) : WriteReceivedItems(row,root.ToJsonString(),inv,newGrant:true);
         var saved = state==null ? null : CommitCharacterState(row,state);
         if (saved != null && potion is { Keep: false, Delay: > 0 }) timers![potion.Key] = next;
         return saved;

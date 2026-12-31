@@ -13,7 +13,9 @@ public sealed partial class GameServer {
   uint code=placement.Item2;
   if(code==0 || placement.Item5==1)return false;
   byte kind=placement.Item4;
-  var rewards=StormMaterials.Roll(s.DungeonId,s.MapId,code,kind,Random.Shared.Next);if(rewards.Count==0)return false;
+  var rewards=StormMaterials.Roll(s.DungeonId,s.MapId,code,kind,Random.Shared.Next);
+  if(kind==3)AppendGrowthDrop(s,rewards);
+  if(rewards.Count==0)return false;
   ushort scene=(ushort)(1000+s.GroundDrops.Count);var drops=new List<DungeonGroundDrop>();foreach(var item in rewards){uint key=(uint)(50000+scene);var drop=new DungeonGroundDrop(key,scene++,item.Item,item.Count,s.MapId);s.GroundDrops[key]=drop;drops.Add(drop);}
   await SendAsync(stream,s,0,38,EnemyGround(s,modEnemy,actor,0,drops),"storm-material-ground38");_log.Write($"DIAG storm-material-ground char={s.Selected.Id} map={s.MapId} actor={actor} monster={code} rewards=[{string.Join(",",rewards)}]");return true;
  }

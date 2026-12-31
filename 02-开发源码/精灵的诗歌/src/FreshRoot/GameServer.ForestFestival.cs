@@ -46,7 +46,7 @@ public sealed partial class GameServer
     private async Task<(CharStore.NpcBuyResult? Item,string Reason)> BuyForestFestivalAsync(
         GameSession s,uint item,uint qty,ForestFestival.Offer offer)
     {
-        if (!InForestShopTown(s) || !DestinyCN.AtInn(s) || s.Selected is not {} row)
+        if (!InForestShopTown(s) || !InnEventNpc(s.Town,s.Area,400001121) || s.Selected is not {} row)
             return (null,"请到赛丽亚房间的森中仙灵处兑换。");
         if (qty is 0 or >ushort.MaxValue || qty>int.MaxValue/offer.Price ||
             (item is not (490710906 or 490710886 or ForestFestival.Background) && !GiftCatalog.Contains(item)))
@@ -56,7 +56,7 @@ public sealed partial class GameServer
         await _auctionLock.WaitAsync();
         try
         {
-            if (s.Selected!=row || !InForestShopTown(s) || !DestinyCN.AtInn(s))
+            if (s.Selected!=row || !InForestShopTown(s) || !InnEventNpc(s.Town,s.Area,400001121))
                 return (null,"角色或地点已变化，请重新打开商店。");
             var old=ReadFestival(state,row.AccountId);
             int used=old.ForestPurchases.GetValueOrDefault(item);

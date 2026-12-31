@@ -79,7 +79,7 @@ public sealed partial class CharStore {
    }
   }
   if(delivery.Count!=0){
-   var json=WriteReceivedItems(expected,petState,inv);
+   var json=WriteReceivedItems(expected,petState,inv,newGrant:true);
    if(json==null)return null;
    if(bound!=null){
     var craft=GetCraftState(expected with { StateJson=json });

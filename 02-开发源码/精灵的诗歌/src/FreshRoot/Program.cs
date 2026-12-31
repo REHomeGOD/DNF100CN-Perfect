@@ -40,6 +40,12 @@ public static class Program
 				appConfig.PublicAddress = IPAddress.Loopback.ToString();
 			switch (text)
 			{
+			case "mileage-selftest":
+			{
+				string mileageTest = GameServer.MileageSelfTest();
+				Console.WriteLine(mileageTest);
+				return mileageTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "channel-selftest":
 			{
 				string channelTest = ChannelTable.SelfTest();
@@ -134,8 +140,11 @@ public static class Program
 				return deleteTest.Contains(" PASS ") ? 0 : 1;
 			}
 			case "friend-selftest":
-				Console.WriteLine(GameServer.FriendSelfTest());
-				return 0;
+			{
+				string friendTest = GameServer.FriendSelfTest();
+				Console.WriteLine(friendTest);
+				return friendTest.Contains(" FAIL") ? 1 : 0;
+			}
 			case "guild-selftest":
 				Console.WriteLine(GameServer.GuildSelfTest());
 				return 0;

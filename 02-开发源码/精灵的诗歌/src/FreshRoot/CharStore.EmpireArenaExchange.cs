@@ -92,7 +92,7 @@ public sealed partial class CharStore
            !PlaceInBag(row,after,item,quantity,out var target) ||
            !AllowedBagPosition(row,item,target.Slot) || LockedInBag(row,target.Slot) ||
            target.Count>StackCapacity(item)) return null;
-        string? state=WriteReceivedItems(row,root.ToJsonString(),after);
+        string? state=WriteReceivedItems(row,root.ToJsonString(),after,newGrant:true);
         if(state==null || !GetInventory(row with {StateJson=state}).OrderBy(e=>e.Slot)
             .SequenceEqual(after.OrderBy(e=>e.Slot))) return null;
 

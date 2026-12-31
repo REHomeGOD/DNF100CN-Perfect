@@ -12,7 +12,7 @@ public sealed partial class GameServer
     // object and gives it a location before presentation. A590 alone only
     // presents an existing local object and closes the placement window.
     private static byte[] ExpertStallScene(ushort owner,byte type,byte machine,uint town,
-        uint area,ushort x,ushort y,uint price)
+        uint area,ushort x,ushort y,uint price,System.Text.Json.Nodes.JsonObject? job=null)
     {
         var scene=new List<byte>(26){type};
         Wire.PutU16(scene,owner);
@@ -24,7 +24,8 @@ public sealed partial class GameServer
         Wire.PutU16(scene,y);
         Wire.PutU32(scene,price);
         scene.Add(0); // Ordinary local stall.
-        if (type==3) scene.Add(0); // N525 enchanter-only optional byte list.
+        // 030861BC..0308625B: 附魔摊须在普通标志位之后写入品级数量及每个品级。
+        if (type==3) ExpertJobs.WriteCardGrades(scene,job??throw new ArgumentNullException(nameof(job)));
         return scene.ToArray();
     }
 
@@ -82,7 +83,7 @@ public sealed partial class GameServer
                     // Do not move the player or use the final option as a coordinate.
                     ushort x=BitConverter.ToUInt16(body,body.Length-6);
                     ushort y=BitConverter.ToUInt16(body,body.Length-4);
-                    var scene=ExpertStallScene((ushort)row.Id,type,(byte)machine,s.Town,s.Area,x,y,price);
+                    var scene=ExpertStallScene((ushort)row.Id,type,(byte)machine,s.Town,s.Area,x,y,price,job);
                     s.ExpertStall=(row.Id,profession,s.Town,s.Area,price);
                     await SendAsync(stream,s,1,op,Packets.Ack(),"expert-stall-open");
                     await SendAsync(stream,s,0,525,scene,"expert-stall-scene");

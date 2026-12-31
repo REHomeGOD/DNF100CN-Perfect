@@ -11,6 +11,7 @@ internal static class PortableReinforcement
 {
     // CN100 etc/upgrade.etc "normal" 24-column rows. Rates are failure
     // numerators on the same 100000 scale used by the amplification table.
+    internal sealed record Tool(int Kind,int Rate,int Reserved,int Limit,int Fee);
     internal sealed record Step(int WeaponFail,int OtherFail,
         int WeaponPenalty,int WeaponLoss,int OtherPenalty,int OtherLoss);
     internal static readonly Step[] Steps =

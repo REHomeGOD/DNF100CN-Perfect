@@ -111,8 +111,7 @@ internal sealed partial class ManualHellPillar
         if (!InRoom(s, s.MapId) || s.Phase != "Dungeon" || s.PendingRoom != null || s.PlayerDead ||
             s.SettlementStarted || s.SettlementPublished ||
             !s.LoadedRooms.TryGetValue((gate.X, gate.Y), out var loaded) || loaded != gate.Id ||
-            !AwakeningTrial.DeathFrame(body) || !CombatDeathFrame.ActorFlag(body) ||
-            CombatDeathFrame.UnownedExit(body) || QuestObjects.IsObjectReport(body) ||
+            !CombatDeathFrame.DefeatReport(body) ||
             !s.KilledByMap.TryGetValue(gate.Id, out var dead) || dead.Contains(actor) ||
             !Actors.Any(a => a.Item1 == actor) || !Cleared(s)) return false;
         return Phase(gate.Id, actor) switch
@@ -127,4 +126,9 @@ internal sealed partial class ManualHellPillar
     internal bool Cleared(GameSession s) =>
         s.KilledByMap.TryGetValue(gate.Id, out var dead) &&
         Packets.BaseRoomMonsters(gate.Id).All(a => dead.Contains(a.Item1));
+
+    internal bool LastEnemy(GameSession s,ushort actor) =>
+        InRoom(s,s.MapId) && Phase(gate.Id,actor)!=0 &&
+        s.KilledByMap.TryGetValue(gate.Id,out var dead) && !dead.Contains(actor) &&
+        Actors.Any(a=>a.Item1==actor) && Actors.All(a=>a.Item1==actor || dead.Contains(a.Item1));
 }

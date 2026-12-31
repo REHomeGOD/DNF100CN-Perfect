@@ -121,7 +121,7 @@ public sealed partial class CharStore
             queue.Remove(pair.Key);
             if (queue.Count==0) root.Remove(WeeklyRetries);
             // The queue and the Thursday ticket must refer to the same week.
-            if (WriteReceivedItems(row,root.ToJsonString(),bag) is not {} state ||
+            if (WriteReceivedItems(row,root.ToJsonString(),bag,newGrant:true) is not {} state ||
                 CrossedBagExpiry(row,now,bag)) return null;
             item=ticket;slot=grant.Slot;
             return CommitCharacterState(row,state);

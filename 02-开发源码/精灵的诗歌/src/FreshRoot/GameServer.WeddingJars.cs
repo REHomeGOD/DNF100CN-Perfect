@@ -80,7 +80,7 @@ public sealed partial class CharStore
         reason="婚礼谢礼罐未能保存，未扣罐子。";
         // Normal receipt processing removes stale seal data and sets durability
         // for the new gear. No unseal operation and no second character write.
-        if (WriteReceivedItems(row,root.ToJsonString(),bag) is not {} next) return null;
+        if (WriteReceivedItems(row,root.ToJsonString(),bag,newGrant:true) is not {} next) return null;
         next=DropMissingSwitchItems(row,next);
         if (GetGold(row with {StateJson=next})!=prior+gold) return null;
         var saved=CommitCharacterState(row,next);

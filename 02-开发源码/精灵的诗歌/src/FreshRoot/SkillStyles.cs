@@ -15,6 +15,7 @@ public sealed partial class CharStore
     // training, combat, quests and shortcuts continue to read a single source.
     private const string OtherStyleKey="skill_style_other";
     private const string StyleKey="skill_style";
+    private const string ChainKey="combo_chains";
 
     internal static byte StyleIndex(CharRow? row)
     {
@@ -42,6 +43,8 @@ public sealed partial class CharStore
         WriteSkills(result,fresh?StartingSkills(row.Job,grow,row.Level):GetSkills(row),fresh?0:GetSpSpent(row));
         if (!fresh && JsonNode.Parse(row.StateJson)?[CommandKey] is {} commands)
             result[CommandKey]=commands.DeepClone();
+        if (!fresh && row.Job==9 && JsonNode.Parse(row.StateJson)?[ChainKey] is {} chains)
+            result[ChainKey]=chains.DeepClone();
         return result;
     }
 
@@ -66,6 +69,8 @@ public sealed partial class CharStore
         root.Remove(CommandKey);
         if (other[CommandKey] is {} commands) root[CommandKey]=commands.DeepClone();
         // Check the original page ledger before catch-up can grant free ranks.
+        root.Remove(ChainKey);
+        if (row.Job==9 && other[ChainKey] is {} chains) root[ChainKey]=chains.DeepClone();
         // A new level-85 rank would otherwise inflate the full-price comparison.
         // Reprice only needs this page's learned skills, SP and original career.
         if (row.Level>=100 && (grow>>4)>=2 && (old!=grow || row.Level!=level) && AwakeningSp.Enabled(row))

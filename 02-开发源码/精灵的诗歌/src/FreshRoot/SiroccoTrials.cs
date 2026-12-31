@@ -31,6 +31,27 @@ internal static class SiroccoTrials
         return (uint)(total - Math.Clamp(have, 0, total));
     }
 
+    internal static bool TryPlanHandIn(CharRow row,out uint[] pending)
+    {
+        pending=Array.Empty<uint>();
+        var required=EpicQuests.RequiredSubs(Parent);
+        if (row.Level<100 || required is not [8737,8738,8739,8740,8741,8742,8743] ||
+            !QuestCatalog.RequirementsMet(row,Parent) || !QuestCatalog.CharacterEligible(row,Parent))
+            return false;
+        var active=CharStore.GetAcceptedQuests(row);
+        var done=CharStore.GetCompletedQuests(row);
+        if (!active.Contains(Parent) || done.Contains(Parent)) return false;
+        var steps=required.Where(id=>!done.Contains(id)).ToArray();
+        foreach (var id in steps)
+        {
+            if (EpicQuests.ParentOf(id)!=Parent || !active.Contains(id) ||
+                !EpicQuests.CanUseStep(id,active,done) || !QuestCatalog.CharacterEligible(row,id) ||
+                CharStore.QuestRemaining(row,id)!=0) return false;
+        }
+        pending=steps;
+        return true;
+    }
+
     private static uint SceneActor(uint quest, uint dungeon, uint map) => (quest, dungeon, map) switch
     {
         // tra_tana/ballgame_fail, hanier/attack_19, vita and nex/etc_2

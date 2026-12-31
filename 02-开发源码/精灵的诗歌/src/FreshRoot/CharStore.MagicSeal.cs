@@ -5,9 +5,15 @@ using System.Text.Json.Nodes;
 
 namespace FreshRoot;
 
+public static partial class SealCatalog
+{
+
+}
+
 public sealed partial class CharStore
 {
     private const int UnsealFeeGold=150;
+
 
     internal CharRow? UnsealEquipment(CharRow expected,int slot)
     {

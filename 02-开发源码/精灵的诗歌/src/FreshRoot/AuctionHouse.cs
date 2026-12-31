@@ -7658,9 +7658,8 @@ public sealed partial class GameServer
     // 0 封时 6 字节 00 00 00 00 00 00。S100 的格式里只有金币字段，没有单独的点券字段；
     // 点券信的金额暂放金币位（正文里写明是点券），op95 按邮件记录发点券。
     // ---- op22 出售：请求 [U32 Npc][U32 ShopCtx][U8 数量][每项 11B：U8 list][U16 slot][U32 count][U32 校验和=(list+slot+count)*2]；
-    // 回 Sold [U8 1][U32 卖后金币][U32 行数][每行 U8 list+U16 slot+U32 count]，再发 noti op13 刷新背包（S100 CommerceProtocolHandler:3397 / CommercePackets:36）----
-    // 卖价：S100 读 PVF `value` x pricetable rate；本地无 PVF 值，暂用扁平价（装备 1000 金/件，其他 10 金/个），DIAG 可见，待 PVF 校准。
-    // DIAG fix3-sell
+    // 同版单件 04486E1D、多件 04486FE1。R22 在 0302590A 按栏、格、数量读回，0361CE95 处理 46 栏。
+    // 回 Sold [U8 1][U32 卖后金币][U32 行数][每行 U8 list+U16 slot+U32 count]，再刷新相应背包。
     private async Task HandleSellAsync(Stream stream, GameSession s, byte[] body)
     {
         if (!CurrentPlayer(s)) { await SendAsync(stream, s, 1, 22, Packets.Fail(20), "sell-unauth"); return; }
@@ -7679,19 +7678,24 @@ public sealed partial class GameServer
             uint checksum = BitConverter.ToUInt32(body, off + 7);
             off += 11;
             uint expect = (uint)(list + slot + cnt) * 2;
-            if (list != 0 || cnt == 0 || (checksum != expect && checksum != expect + 1) || !seen.Add((list, slot)))
+            if (list is not (0 or 46) || cnt == 0 || (checksum != expect && checksum != expect + 1) || !seen.Add((list, slot)))
             { await SendAsync(stream, s, 1, 22, Packets.Fail(20), "sell-baditem"); return; }
             items.Add((list, slot, cnt));
         }
+        bool stones = items.Any(i=>i.List==46);
+        if (stones && s.Phase!="Town")
+        { await SendAsync(stream,s,1,22,Packets.Fail(20),"sell-stone-outside-town"); return; }
         int charId = s.Selected!.Id;
         string account = s.Account!;
-        var row0 = _store.FindCharacter(charId);
+        // C22 不带物品号。以当前会话的实物快照提交，格位被并发替换时由 CommitSale 拒绝。
+        var row0 = stones ? s.Selected : _store.FindCharacter(charId);
         if (row0 == null) { await SendAsync(stream, s, 1, 22, Packets.Fail(20), "sell-nochar"); return; }
         // A retransmitted C22 must not sell the next stack/stone left in the
         // same slot. Only a committed sale earns a receipt; rejection never does.
         if (GoodsReplay(s,charId,22,body))
         { await SendAsync(stream,s,1,22,Packets.Fail(20),"sell-replay"); return; }
-        if (row0.AccountId == account && await TrySellTerraniumAsync(stream,s,body,row0,items)) return;
+        // 时空石专窗仅接受主背包。混售时由普通销售校验整单拒绝其中的时空石。
+        if (!stones && row0.AccountId == account && await TrySellTerraniumAsync(stream,s,body,row0,items)) return;
         if (row0.AccountId != account || !CharStore.TryPrepareSale(row0, items, out var state, out var total, out var detail))
         { await SendAsync(stream, s, 1, 22, Packets.Fail(20), "sell-invalid"); return; }
         var after = _store.CommitSale(row0, state);
@@ -7711,7 +7715,8 @@ public sealed partial class GameServer
             Wire.PutU32(w, cnt);
         }
         await SendAsync(stream, s, 1, 22, w.ToArray(), "sell-sold");
-        await SendItemMain13Async(stream, s);
+        if (items.Any(i=>i.List==0)) await SendItemMain13Async(stream, s);
+        if (stones) await SendAsync(stream,s,0,13,TalismanInventory(after),"sell-stone46");
         _log.Write($"DIAG fix3-sell char={charId} sold={sold.Count} gold+{total} goldAfter={goldAfter} items={detail}");
     }
 

@@ -6,10 +6,10 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 namespace FreshRoot;
 
-public static class EquipmentAdjustments {
+public static partial class EquipmentAdjustments {
  public const long TreeMyth=490025681, TreeGold=490025682, SingleMyth=490710880;
  public const long AdventureMaster=10319312, DanjinSilver=490711025;
- public static bool MythBox(long item) => item is TreeMyth or SingleMyth;
+ public static bool MythBox(long item) => item is 10325870 or 490017880 or 490023782 or 490024499 or TreeMyth or SingleMyth;
  public sealed record QualityRule(int MinimumPercent,int MaximumPercent,int MinimumLevel,string[] Jobs,string[] Parts,int[] ExcludedRarities,int MinimumItemLevel,int MaximumItemLevel,int Kind,int RequiredRarity);
  public sealed record Catalog(Dictionary<long,QualityRule> Quality,Dictionary<long,byte[][]> Myth,Dictionary<long,long[]> Texture,Dictionary<int,Dictionary<long,int>> TextureCosts);
  public static readonly Lazy<Catalog> Data=new(()=>{using var f=typeof(EquipmentAdjustments).Assembly.GetManifestResourceStream("FreshRoot.equipment-adjustments.json")!;var data=JsonSerializer.Deserialize<Catalog>(f)!;

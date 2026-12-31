@@ -59,7 +59,7 @@ public sealed partial class CharStore
         reason="请为成品留出一个可用的装备栏空位。";
         if(!PlaceInBag(before,inv,recipe.Equipment,1,out var gain,gear:true)) return null;
         reason="背包已发生变化，请重新打开图纸再试。";
-        if(WriteReceivedItems(before,root.ToJsonString(),inv) is not {} state) return null;
+        if(WriteReceivedItems(before,root.ToJsonString(),inv,newGrant:true) is not {} state) return null;
         var after=before with {StateJson=state};
         // The native callback reads the recipe class before removing the
         // recipe, subtracts each quantity, then installs the 153-byte result.

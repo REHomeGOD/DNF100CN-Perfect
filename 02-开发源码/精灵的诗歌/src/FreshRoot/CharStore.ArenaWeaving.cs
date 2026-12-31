@@ -107,7 +107,7 @@ public sealed partial class CharStore
             (paid[WeavingKey]??=new JsonObject())[plan.Profession]=next;
         }
         reason="背包已变化，请重新选择图纸。";
-        if(WriteReceivedItems(row,paid.ToJsonString(),bag) is not {} state) return null;
+        if(WriteReceivedItems(row,paid.ToJsonString(),bag,newGrant:true) is not {} state) return null;
         var after=row with {StateJson=state};
         if(GetUnsealed(after).ContainsKey(gear.Slot) || GetCraftState(after).ContainsKey(gear.Slot))
             return null;
@@ -156,7 +156,7 @@ public sealed partial class CharStore
         // Keep only the stated attributes and existing restrictions. No new
         // quality roll, random enhancement, enchantment or socket is synthesized.
         bag.Add((from,plan.Output,1));
-        if(WriteReceivedItems(row,paid.ToJsonString(),bag) is not {} state) return null;
+        if(WriteReceivedItems(row,paid.ToJsonString(),bag,newGrant:true) is not {} state) return null;
         var target=new CraftState(plan.Output,Type:donor.Type,Value:donor.Value,Upgrade:donor.Upgrade,
             Emblems:donor.Emblems?.ToArray(),EnchantCard:donor.EnchantCard,EnchantStage:donor.EnchantStage,
             Reinforce11:donor.Reinforce11,Reinforce12:donor.Reinforce12,Inherited:donor.Inherited,

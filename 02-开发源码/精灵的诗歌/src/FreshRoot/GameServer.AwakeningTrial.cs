@@ -14,8 +14,8 @@ public sealed partial class GameServer {
  private async Task TrialDeathEchoAsync(Stream stream,GameSession s,ushort actor){var list=new List<byte>();Wire.PutU16(list,actor);Wire.PutU32(list,0);list.Add(255);Wire.PutU16(list,0);await SendAsync(stream,s,0,38,list.ToArray(),"awakening-trial-death38");}
  private async Task<bool> HandleAwakeningTrialDeathAsync(Stream stream,GameSession s,byte[] body){
   if(s.DungeonId!=AwakeningTrial.Dungeon)return false;
-  if(!CurrentPlayer(s)||s.Phase!="Dungeon"||s.Op31Sent||!AwakeningDialogue.Eligible(s.Selected,6422)||!AwakeningTrial.DeathFrame(body))return true;
-  uint actor=BitConverter.ToUInt32(body,0);ushort owner=BitConverter.ToUInt16(body,4);byte reason=body[68+14*body[30]];
+  if(!CurrentPlayer(s)||s.Phase!="Dungeon"||s.Op31Sent||!AwakeningDialogue.Eligible(s.Selected,6422)||!CombatDeathFrame.TryActorReason(body,out byte reason))return true;
+  uint actor=BitConverter.ToUInt32(body,0);ushort owner=BitConverter.ToUInt16(body,4);
   if(s.MapId==AwakeningTrial.Battle&&actor is >=403 and <=405&&owner==s.Selected.Id&&reason==0){
    if(s.KilledByMap.TryGetValue(s.MapId,out var prior)&&prior.Contains(actor))return true;
    RecordTrialDeath(s,s.MapId,actor);s.Kills++;

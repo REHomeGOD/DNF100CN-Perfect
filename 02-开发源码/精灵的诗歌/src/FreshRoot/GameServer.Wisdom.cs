@@ -24,6 +24,7 @@ public sealed partial class GameServer {
   if(body[10]==1){
    if(x!=2||y!=0)return true;
    if(s.MapId==100000485u){target=100000656u;transition=1;}
+
    else if(s.MapId==100000656u){target=100000485u;transition=2;}
    else return true;
   }else{
@@ -41,4 +42,5 @@ public sealed partial class GameServer {
   await SendAsync(stream,s,0,29,packet,"wisdom-layer29");
   _log.Write($"DIAG wisdom-room char={s.Selected.Id} map={target} transition={transition}");return true;
  }
+
 }

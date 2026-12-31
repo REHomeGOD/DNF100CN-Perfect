@@ -39,7 +39,7 @@ public sealed partial class CharStore
             options[RandomNumberGenerator.GetInt32(options.Length)];
         if(outfit && !GiftCatalog.Contains(reward))return default;
         if(!PlaceInBag(row,inv,reward,1,out var added,gear:!outfit))return default;
-        string state=WriteReceivedItems(row,root.ToJsonString(),inv);
+        string state=WriteReceivedItems(row,root.ToJsonString(),inv,newGrant:true);
         if(state==null)return default;
         if(ElfRewards.SetJar(source))
         {

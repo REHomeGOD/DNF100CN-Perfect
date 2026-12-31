@@ -74,7 +74,7 @@ public sealed partial class CharStore
 
         reason="背包已发生变化，请重新打开设计图再试。";
         bool success=RandomNumberGenerator.GetInt32(OculusDrawingCN.Scale)<OculusDrawingCN.SuccessRate;
-        if(WriteReceivedItems(before,paid.ToJsonString(),success?gearBag:bag) is not {} state) return null;
+        if(WriteReceivedItems(before,paid.ToJsonString(),success?gearBag:bag,newGrant:true) is not {} state) return null;
         var after=before with {StateJson=state};
         int rank=0;
         if(success)

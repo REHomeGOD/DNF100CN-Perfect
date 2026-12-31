@@ -45,7 +45,7 @@ public sealed partial class CharStore
         var (free,extra)=LandLeft(root,day);
         if(free<0 || extra!=0) return null;
         root[LandKey]=new JsonObject {["day"]=day,["used"]=free==0,["ticket"]=true};
-        var state=WriteReceivedItems(row,root.ToJsonString(),bag);
+        var state=WriteReceivedItems(row,root.ToJsonString(),bag,newGrant:true);
         return state==null ? null : CommitCharacterState(row,state);
     }
 
@@ -59,7 +59,7 @@ public sealed partial class CharStore
         // [need material] is the NPC shop price. Opening a chest or earning
         // a consumable directly must not impose that price on its later use.
         var root=PrepareBagRemoval(row,[(0u,slot,item,1L)],out var bag);
-        return root==null ? null : WriteReceivedItems(row,root.ToJsonString(),bag);
+        return root==null ? null : WriteReceivedItems(row,root.ToJsonString(),bag,newGrant:true);
     }
 
     internal CharRow? UseLandSupply(CharRow row,LostLandCN.Run run,ushort slot,long item,Dictionary<int,long> timers)

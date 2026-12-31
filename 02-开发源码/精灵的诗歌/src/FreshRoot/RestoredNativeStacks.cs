@@ -32,7 +32,31 @@ internal static class RestoredNativeStacks
         using var input=new GZipStream(file,CompressionMode.Decompress);
         return JsonSerializer.Deserialize<T>(input) ?? throw new InvalidDataException("物品规则为空 "+name);
     }
-    private static readonly Lazy<Rules> Source=new(()=>Load<Rules>("restored-native-stacks"));
+    // 只恢复实际已取消绝对截止日、整盒所有奖励与子盒都能核实的条目。
+    // 原池和每行权重原样读取，保留空白页的编号，不替换缺失奖励。
+    private sealed record VerifiedBox(string Text,int Town,int Delay,long[] Stacks,long[] Fixed);
+    private static readonly Lazy<Dictionary<long,VerifiedBox>> Additional=new(()=>
+    {
+        var boxes=Load<Dictionary<long,VerifiedBox>>("native-gift-complements-cn");
+        foreach(long id in CharStore.GeneralRosterBoxes)
+            boxes.Add(id,new(CharStore.GeneralRosterDefinition,0,0,[],[]));
+        return boxes;
+    });
+    private static readonly Lazy<Rules> Source=new(()=>
+    {
+        var data=Load<Rules>("restored-native-stacks");
+        foreach(var (id,box) in Additional.Value)
+        {
+            if(!data.Held.Remove(id) || data.Items.GetValueOrDefault(id) is not {Tab:65,Days:0,Daily:false} ||
+               box.Town is <0 or >1 || box.Delay<0 || string.IsNullOrWhiteSpace(box.Text) ||
+               box.Text.Contains("[expiration date]",StringComparison.Ordinal) || !data.Recovered.Add(id))
+                throw new InvalidDataException("旧礼盒规则与本版原始清单不一致。");
+            data.Calendar.Add(id);
+            if(box.Text.Contains("[booster select category]",StringComparison.Ordinal))
+                data.Selection[id]=[box.Delay,box.Town];
+        }
+        return data;
+    });
     internal static Item? Find(long id)=>Source.Value.Items.GetValueOrDefault(id);
     internal static bool Calendar(long id)=>Source.Value.Calendar.Contains(id);
     internal static bool Parent(long id)=>Source.Value.Parents.Contains(id);
@@ -59,6 +83,8 @@ internal static class RestoredNativeStacks
     {
         foreach(var (id,text) in Load<Dictionary<long,string>>("restored-native-pools"))
             gifts.TryAdd(id,text);
+        foreach(var (id,box) in Additional.Value)
+            if(!gifts.TryAdd(id,box.Text))throw new InvalidDataException("新核的旧礼盒与原奖励表重复。");
     }
     internal static void AddReinforcement(Dictionary<long,ReinforcementTickets.Ticket> entries)
     {

@@ -39,6 +39,6 @@ internal readonly record struct Amplifier100(int Low, int High, int From, int Th
         490710299 => new(55,100,0,30,1000),
         490710877 => new(55,100,0,30,1000),
         490711027 => new(55,100,0,30,1000),
-        _ => default
+        _ => PortableCraftCN.Amplifier(id)
     };
 }

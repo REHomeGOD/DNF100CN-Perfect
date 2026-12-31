@@ -237,7 +237,7 @@ public sealed partial class CharStore
         }
         var bag=GetInventory(row);
         if(!PlaceInBag(row,bag,item,amount,out var grant) || LockedInBag(row,grant.Slot)||
-            WriteReceivedItems(row,row.StateJson,bag) is not {} state)return null;
+            WriteReceivedItems(row,row.StateJson,bag,newGrant:true) is not {} state)return null;
         slot=grant.Slot;total=grant.Count;
         return row with {StateJson=state};
     }

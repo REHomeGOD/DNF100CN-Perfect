@@ -53,7 +53,7 @@ public sealed partial class CharStore
         if (!PlaceInBag(row,inv,ElfForest.Spice,1,out var received,quickFirst:true) ||
             !received.IsNew || received.Count!=1) return null;
         root[SpiceDay]=day;
-        var state=WriteReceivedItems(row,root.ToJsonString(),inv);
+        var state=WriteReceivedItems(row,root.ToJsonString(),inv,newGrant:true);
         return state==null ? null : CommitCharacterState(row,state);
     }
 

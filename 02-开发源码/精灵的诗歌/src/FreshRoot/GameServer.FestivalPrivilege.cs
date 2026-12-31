@@ -20,7 +20,7 @@ public sealed partial class CharStore
             item is not (490709062 or >=490708182 and <=490708184)) return null;
         var inv=GetInventory(row);
         if (!PlaceInBag(row,inv,item,count,out var receipt) || !receipt.IsNew) return null;
-        var saved=WriteReceivedItems(row,row.StateJson,inv);
+        var saved=WriteReceivedItems(row,row.StateJson,inv,newGrant:true);
         if (saved==null) return null;
         var root=JsonNode.Parse(saved)!.AsObject();
         if (item!=490709062)
@@ -73,7 +73,7 @@ public sealed partial class CharStore
         ulong next=Math.Min(oldExp+add,TotalExpForLevel(100));
         if (next<=oldExp) return null;
         int level=LevelForTotalExp(next);
-        var state=WriteReceivedItems(row,root.ToJsonString(),inv);
+        var state=WriteReceivedItems(row,root.ToJsonString(),inv,newGrant:true);
         if (state==null || CrossedBagExpiry(row,started,inv)) return null;
         lock (_gate)
         {

@@ -51,7 +51,7 @@ public sealed partial class CharStore
         root[GatheringRonPurchases]=refund ? Math.Max(0,used-count) : used+count;
         if(!PlaceGrant(row,ref root,after,item,count,out var destination) || !IsPetTabItem(item) && LockedInBag(row,destination.Slot))
             return null;
-        string? state=WriteReceivedItems(row,root.ToJsonString(),after);
+        string? state=WriteReceivedItems(row,root.ToJsonString(),after,newGrant:true);
         if(state==null || !GetInventory(row with {StateJson=state}).OrderBy(e=>e.Slot)
             .SequenceEqual(after.OrderBy(e=>e.Slot))) return null;
         return CommitCharacterState(row,state) is {} saved

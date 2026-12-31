@@ -7,6 +7,7 @@ internal static class EpicPieceCN
 {
     internal readonly record struct Recipe(uint Piece, int Legendary, int Epic);
     internal static Recipe For(long equipment) => Recipes.GetValueOrDefault(equipment);
+    internal static IEnumerable<long> Equipment => Recipes.Keys;
     internal static uint Material(long equipment) => For(equipment).Piece;
     internal static bool SelectBox(long source) => source is >=10159810 and <=10159813
         or >=10159815 and <=10159818 or >=10316041 and <=10316044

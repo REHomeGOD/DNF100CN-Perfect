@@ -89,7 +89,7 @@ public sealed partial class CharStore
         uint output=pool[RandomNumberGenerator.GetInt32(pool.Length)];
         if (!AllowedBagPosition(before,output,target)) return null;
         bag.Add((target,output,1));
-        string? state=WriteReceivedItems(before,root.ToJsonString(),bag);
+        string? state=WriteReceivedItems(before,root.ToJsonString(),bag,newGrant:true);
         if (state==null || CrossedBagExpiry(before,started,inv)) return null;
         if (RepairCatalog.MaxDurability((int)output) is >0 and var full) state=WithDurability(state,target,full);
         int quality=RandomNumberGenerator.GetInt32(101);

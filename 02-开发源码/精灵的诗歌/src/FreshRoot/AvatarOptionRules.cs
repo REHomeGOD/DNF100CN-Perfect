@@ -121,6 +121,7 @@ public static class AvatarOptionRules {
   if(extra && !ExtraOption(item,out r) && !FixedPackageAvatars.TryRule(item,out r))return true;
   bool job=r.Jobs.Length==0||r.Jobs.Contains("all")||
            row.Job>=0&&row.Job<Jobs.Length&&r.Jobs.Contains(Jobs[row.Job]);
+  if(extra && !ModCatalog.Data.Avatars.ContainsKey(item) && !AvatarChangeCN.CanWearCash(item,row.Job))return false;
   return job&&(r.Options.Length==0||r.Options.Contains(option)||extra&&option==0);
  }
 }

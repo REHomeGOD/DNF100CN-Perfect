@@ -30,7 +30,7 @@ public sealed partial class CharStore
         int gold=GetGold(row);
         var bag=GetInventory(row);
         if (gold<price || !PlaceInBag(row,bag,KingContractBox,1,out var grant)) return null;
-        string? state=WriteReceivedItems(row,WithGold(row.StateJson,gold-price),bag);
+        string? state=WriteReceivedItems(row,WithGold(row.StateJson,gold-price),bag,newGrant:true);
         if (state==null || GetGold(row with {StateJson=state})!=gold-price) return null;
         string week=ShopWeek(at);
         var saved=CommitService(row,at,service=>

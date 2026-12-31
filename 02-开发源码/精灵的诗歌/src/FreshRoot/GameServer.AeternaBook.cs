@@ -22,7 +22,7 @@ public sealed partial class CharStore
             reason=$"无法放入{AeternaCN.ItemName(item)}，请整理消耗品栏再领";
             if(!PlaceInBag(row,bag,item,1,out _)) return null;
             reason="保存失败，请重新领取";
-            var state=WriteReceivedItems(row,row.StateJson,bag);
+            var state=WriteReceivedItems(row,row.StateJson,bag,newGrant:true);
             return state==null ? null : CommitTeamAndCharacter(row,
                 team with {Expedition=progress with {Book=claimed}},state,row.Level);
         }

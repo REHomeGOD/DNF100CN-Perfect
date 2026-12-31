@@ -106,8 +106,14 @@ public sealed partial class CharStore
             (!MonsterCardsCN.Cards.TryGetValue(card.ItemId,out var cardRule) ||
              !CardStateValid(marks,card.Slot,card.ItemId,card.Count,cardRule,out cardStage))) return default;
         var previous=marks.GetValueOrDefault(target.Slot)??new CraftState(target.ItemId);
-        if (previous.Item!=target.ItemId || previous.EnchantCard!=0 || previous.EnchantStage!=0 || previous.TitleEnchant!=0 ||
-            previous.Type>=128 || previous.GrowthUntil!=0) return default;
+        // 本版 C593 在客户端确认覆盖后才发出。普通附魔只覆盖卡号和阶数，
+        // 不能吞掉同阶重复提交、降阶同卡、异常阶数或租赁装备上的附魔。
+        if (previous.Item!=target.ItemId || previous.TitleEnchant!=0 ||
+            previous.Type>=128 || previous.GrowthUntil!=0 || previous.PrivilegeLease!=0 ||
+            PcRoomRental.IsRental(target.ItemId) || PrivilegeRentals.Contains(target.ItemId) ||
+            previous.EnchantCard==card.ItemId && previous.EnchantStage>=cardStage ||
+            previous.EnchantStage>0 && (!MonsterCardsCN.Cards.TryGetValue(previous.EnchantCard,out var oldRule) ||
+                previous.EnchantStage>oldRule.MaxStage)) return default;
         int gold=GetGold(row);
         if (!ConsumeQuestItems(row,inv,formula.Costs,ref gold) || gold!=GetGold(row)) return default;
         bool success=chance==100 || Random.Shared.Next(100)<chance;
@@ -223,6 +229,7 @@ public sealed partial class CharStore
         var job = ExpertJobs.Paths.SingleOrDefault(p => p.Id == id);
         var root = JsonNode.Parse(row.StateJson)!.AsObject();
         if (job == null || root["expert_job"] is not JsonObject prior) return null;
+        if (WearingExpertGear(row)) return null;
         int changes = prior["giveups"]?.GetValue<int>() ?? 0;
         if (changes is < 0 or >= 255) return null;
         int price = changes switch { 0 => 1000, 1 => 10000, 2 => 100000, _ => 1000000 };

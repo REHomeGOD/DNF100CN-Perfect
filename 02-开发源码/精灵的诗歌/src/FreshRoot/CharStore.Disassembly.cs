@@ -99,7 +99,7 @@ public sealed partial class CharStore
                 .GroupBy(r=>r.ItemId).Any(g=>g.Sum(r=>(long)r.Qty)>=50))
             TitleBook.Advance(expected,root,6537);
         reason = "未能保存分解结果，请刷新背包后重试。";
-        var state = WriteReceivedItems(expected, root.ToJsonString(), inv);
+        var state = WriteReceivedItems(expected, root.ToJsonString(), inv,newGrant:true);
         if (state == null) return (null,null);
         // Count the accepted input slots exactly once, irrespective of the
         // number of materials returned. The pass excludes extraction.

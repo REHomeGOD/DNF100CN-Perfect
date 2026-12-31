@@ -138,11 +138,12 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,1395,new byte[]{run.ActiveRole},"dtt-survivor1395");
     }
 
-    private async Task DefeatEmpireArenaAsync(Stream stream,GameSession s,byte[] body)
+    private async Task DefeatEmpireArenaAsync(Stream stream,GameSession s,byte[] body,EncounterDeath report)
     {
         if(!CurrentPlayer(s) || !EmpireArenaChannel(s) || s.EmpireFight is not {} run ||
-           !run.Active(s) || s.SettlementPublished || s.Room==0 || !AwakeningTrial.DeathFrame(body) ||
-           !CombatDeathFrame.ActorFlag(body) || CombatDeathFrame.UnownedExit(body)) return;
+           !run.Active(s) || s.SettlementPublished || s.Room==0 || s.PendingRoom!=null ||
+           !s.LoadedRooms.TryGetValue(((byte)s.Room,0),out uint current) || current!=s.MapId ||
+           !CombatDeathFrame.DefeatReport(body)) return;
         uint id=BitConverter.ToUInt32(body,0);
         if(id>ushort.MaxValue || !TryGetRoomMonsterFor(s,(ushort)id,out uint code,out _,out _)) return;
         if(!s.KilledByMap.TryGetValue(s.MapId,out var dead)) s.KilledByMap[s.MapId]=dead=new();
@@ -182,9 +183,13 @@ public sealed partial class GameServer
             // This arena has a fixed empty N38. Use the same independent
             // roll as other non-pickup maps, only on a first confirmed kill.
             // The round's two N1390 rewards and their limits stay separate.
-            if (code!=0 && body[68+14*body[30]]!=7 && !QuestObjects.IsObjectReport(body) &&
+            if (code!=0 && !CombatDeathFrame.IsSceneExit(body) &&
                 !Packets.IsExtendedFriend(s.MapId,id))
+            {
+                // 两个 Parumeru_Dummy 是地图中的 fixture，不算参战击杀。
+                if (code is not (107002861 or 107002866)) ConfirmEncounterDeath(s,report);
                 await DirectModDropsAsync(stream,s,id);
+            }
         }
         if(!dead.Contains(id)) return;
         await SendAsync(stream,s,0,38,Packets.GroundDeath((ushort)id,0,[]),"dtt-death38");

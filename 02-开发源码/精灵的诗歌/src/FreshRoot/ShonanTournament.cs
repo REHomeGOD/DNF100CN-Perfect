@@ -140,7 +140,7 @@ public sealed partial class CharStore
 public sealed partial class GameServer
 {
     private async Task HandleShonanVictoryAsync(Stream stream, GameSession s, SoulTournament run,
-        uint actor, byte[] body)
+        uint actor, byte[] body, EncounterDeath report)
     {
         if (!CurrentPlayer(s) || !run.Current(s) || s.SoulTournament!=run || s.PlayerDead ||
             run.Crowned || s.SettlementStarted || s.SettlementPublished || actor!=401u+run.Wins ||
@@ -157,6 +157,7 @@ public sealed partial class GameServer
         ApplyTicketRow(s,winner);
         s.Kills++;
         bool end=run.Crowned || xp>0;
+        ConfirmEncounterDeath(s,report);
         if (end) s.SettlementStarted=s.SettlementPublished=s.FreeCardClaimed=true;
         else if (s.EntryPetSerial!=0 && PetProgress.Equipped(winner)?.Serial==s.EntryPetSerial)
             s.PetFatiguePaid+=GmPanelRates.Cost(SoulTournament.RoundFatigue);

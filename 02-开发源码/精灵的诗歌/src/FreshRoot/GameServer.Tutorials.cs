@@ -52,10 +52,16 @@ public sealed partial class GameServer {
      TutorialCatalog.Map(s.MapId) is {} room && Array.IndexOf(room.Enemies, (int)actor) >= 0;
  }
 
+ // 同版教学 MAP 的 ACT 中，只有八处在演出或按键后发出 [TUTORIAL ITEM] 38。
+ // C143 只有旗标，不带地图。其他房间不得提前耗掉这名角色的一次性领取记录。
+ private static bool TutorialPotionScene(GameSession s) => (s.DungeonId,s.MapId) is
+  (7110,53120) or (7112,53125) or (7115,53129) or (7117,53137) or
+  (7118,91209) or (7145,70578) or (10005,61033) or (100002493,100003372);
+
  private async Task<bool> HandleTutorialPotionAsync(Stream stream,GameSession s,byte[] body){
-  if(s.Phase!="Dungeon" || !CurrentPlayer(s) || !TutorialCatalog.IsTutorial(s.DungeonId) ||
-     (s.DungeonId==7115 && s.Room!=2) || body.Length!=6 || body[0]!=0 || body[5]!=1 ||
-     BitConverter.ToUInt32(body,1)!=38u)return false;
+  if(s.Phase!="Dungeon" || !CurrentPlayer(s) || s.PendingRoom!=null || s.DungeonEnteredAt==default ||
+     s.PlayerDead || s.SettlementStarted || s.SettlementPublished || !TutorialPotionScene(s) ||
+     body.Length!=6 || body[0]!=0 || body[5]!=1 || BitConverter.ToUInt32(body,1)!=38u)return false;
   var gift=_store.ReceiveTutorialPotion(s.Selected);
   if(gift.Row==null){
    await SendAsync(stream,s,1,143,Packets.Fail(20),"tutorial-potion-full143");

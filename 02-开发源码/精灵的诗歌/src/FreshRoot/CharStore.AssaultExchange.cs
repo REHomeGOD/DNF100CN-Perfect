@@ -61,7 +61,7 @@ public sealed partial class CharStore
                 int delta=price.Refund!=0 ? -Math.Min(total,(int)quantity) : (int)quantity;
                 root[key]=new JsonObject {["period"]=reset,["bought"]=own+delta};
             }
-            var next=WriteReceivedItems(row,root.ToJsonString(),bag);
+            var next=WriteReceivedItems(row,root.ToJsonString(),bag,newGrant:true);
             if (next==null || CommitCharacterState(row,next) is not {} after)return null;
             return new(after,gain.Slot,item,gain.Count);
         }
@@ -72,39 +72,45 @@ public sealed partial class CharStore
 internal static partial class AssaultExchange
 {
     internal static bool BoundGift(long source) => source is 490019788 or 490019789 or 490021382 or >=10325863 and <=10325865
-        or >=490021538 and <=490021562 or 490023449;
+        or >=490021538 and <=490021562 or 490023029 or 490023449;
 }
 
 public sealed partial class CharStore
 {
+    private static uint RollTopGrade()
+    {
+        int percent=System.Security.Cryptography.RandomNumberGenerator.GetInt32(86,101);
+        return percent==100 ? 999999998u : 999999893u+(uint)percent;
+    }
+
     // The raid boxes only specify "set epic exchange instance type".
     // Other restrictions, e.g. no disassembly, do not apply to these boxes.
     private static string? MarkAssaultGift(CharRow before,GiftCatalog.Plan plan,string state)
     {
         var occupied=GetInventory(before).Select(i=>i.Slot).ToHashSet();
         var gear=GetCraftState(before with {StateJson=state});
+        bool eventMyth=GiftCatalog.EventMythBox(plan.Source);
+        if(eventMyth && (plan.OpenCount!=plan.Rewards.Count ||
+            plan.Rewards.Any(r=>r.Kind!="equipment" || r.Count!=1 || !EquipmentAdjustments.Data.Value.Myth.ContainsKey(r.Item))))
+            return null;
         foreach(var drop in plan.Rewards)
         {
             if(drop.Count!=1)return null;
-            if(plan.Source==490023449 && drop.Item==10316033 && drop.Kind=="stackable")continue;
+            if(plan.Source is 490023029 or 490023449 && drop.Item==10316033 && drop.Kind=="stackable")continue;
             var piece=plan.Inventory.FirstOrDefault(i=>i.ItemId==drop.Item && i.Count==1 &&
                 i.Slot is >=9 and <=64 && !occupied.Contains(i.Slot));
             if(piece.ItemId==0 || drop.Kind!="equipment" || !occupied.Add(piece.Slot))return null;
-            if(plan.Source is 490019788 or 490019789 && EquipmentMetadata.Rarity(piece.ItemId)==7)
+            if((eventMyth || plan.Source is 490019788 or 490019789) && EquipmentMetadata.Rarity(piece.ItemId)==7)
             {
                 if(!gear.TryGetValue(piece.Slot,out var fresh) || fresh.Item!=piece.ItemId ||
                     fresh.Myth is not {Length:10})return null;
-                gear[piece.Slot]=fresh with {NoEpicExchange=true};
+                // 保留实际抽出的五字节神话属性。来源标记随这一件移动，不影响同号旧装备。
+                gear[piece.Slot]=fresh with {NoEpicExchange=true,MythBoxSource=eventMyth?(int)plan.Source:0};
                 continue;
             }
             string? option=EpicChoiceCN.OzmaOption(piece.ItemId,false);
             if(plan.Source is >=490021538 and <=490021562 && option==null)return null;
-            uint quality=0;
-            if(plan.Source is >=10325863 and <=10325865)
-            {
-                int percent=System.Security.Cryptography.RandomNumberGenerator.GetInt32(86,101);
-                quality=percent==100 ? 999999998u : 999999893u+(uint)percent;
-            }
+            uint quality=plan.Source is >=10325863 and <=10325865 ? RollTopGrade() : 0;
             if(!gear.TryAdd(piece.Slot,new CraftState(piece.ItemId,Quality:quality,NoEpicExchange:true,Myth:option??"")))return null;
         }
         return WithCraftState(state,gear);

@@ -99,7 +99,8 @@ public sealed partial class CharStore
         10306033 or 490703917 or 490704392 or 490703099;
 
     private static bool TimeRiftQuestItems(long item) => item is
-        8247 or 2682582 or 2749911 or 10002090 or 10002586 or 490000338;
+        8247 or 2682582 or 2749911 or 10002090 or 10002586 or 490000338 or
+        10305616 or 10305617 or 10305893 or 10306750 or 10309040 or 10309041;
 
     // Quote only. GetInventory filters expired daily/weekly stock. The normal
     // C16 transaction rechecks the unlocked stacks before its single commit.

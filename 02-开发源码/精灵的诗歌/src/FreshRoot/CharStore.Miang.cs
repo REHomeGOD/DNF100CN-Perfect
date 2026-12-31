@@ -131,7 +131,7 @@ public sealed partial class CharStore
             }
             if(!PlaceGrant(row,ref root,inv,item,quantity,out var grant))return null;
             root["gold"]=GetGold(row)-(int)cost;
-            string? state=WriteReceivedItems(row,root.ToJsonString(),inv);
+            string? state=WriteReceivedItems(row,root.ToJsonString(),inv,newGrant:true);
             if(state==null || shop==400000109 && !ActivitySwitches.Enabled(2535))return null;
             var saved=account==null ? CommitCharacterState(row,state) : CommitTeamAndCharacter(row,account,state,row.Level);
             return saved==null ? null : new(saved,grant.Slot,item,grant.Count);
@@ -166,7 +166,7 @@ public sealed partial class CharStore
             if(!PlaceInBag(expected,inv,matId,qty,out var part))return (null,null);
             granted.Add(((ushort)part.Slot, matId, qty));
         }
-        var bag=WriteReceivedItems(expected,expected.StateJson,inv);
+        var bag=WriteReceivedItems(expected,expected.StateJson,inv,newGrant:true);
         if(bag==null)return (null,null);
         string nextState=JadeInventory.WriteState(bag,jades);
         if(!ActivitySwitches.Enabled(2535))return (null,null);

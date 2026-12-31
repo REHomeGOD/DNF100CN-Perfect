@@ -54,7 +54,7 @@ public sealed partial class CharStore
             if(!Spend(10099775,recipe.Legendary) || !Spend(10158124,recipe.Epic) ||
                 !PlaceInBag(row,bag,equipment,1,out var product,gear:true) ||
                 !product.IsNew || LockedInBag(row,product.Slot))return null;
-            var state=WriteReceivedItems(row,root.ToJsonString(),bag);
+            var state=WriteReceivedItems(row,root.ToJsonString(),bag,newGrant:true);
             if(state==null || CrossedBagExpiry(row,started,bag) ||
                 !GetInventory(row with {StateJson=state}).OrderBy(i=>i.Slot).SequenceEqual(bag.OrderBy(i=>i.Slot)))return null;
             var next=new Dictionary<uint,long>(data.EpicPieces!);

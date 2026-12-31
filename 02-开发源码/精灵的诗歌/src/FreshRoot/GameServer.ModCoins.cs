@@ -42,7 +42,7 @@ public sealed partial class CharStore
             item=count>0 ? offer.Material : uint.MaxValue;
         }
         if (old.Sum(i=>i.Count)-inv.Where(i=>i.ItemId==offer.Material).Sum(i=>i.Count)!=cost ||
-            WriteReceivedItems(row,grantState,inv) is not {} next) return null;
+            WriteReceivedItems(row,grantState,inv,newGrant:true) is not {} next) return null;
         if (added>0) next=WithCera(next,cera+(int)added);
         var check=row with {StateJson=next};
         if (GetGold(check)!=GetGold(row) || GetCera(check)!=cera+added ||

@@ -71,7 +71,7 @@ public sealed partial class CharStore
         }
         if (!inv.Any(i=>i.Slot==slot) && !ClearBagPosition(root,row,slot,false)) return null;
         root["wedding_points"]=old+1;
-        var state=WriteReceivedItems(row,root.ToJsonString(),inv);
+        var state=WriteReceivedItems(row,root.ToJsonString(),inv,newGrant:true);
         message="心意点保存失败，未扣心意通。";
         return state==null ? null : CommitCharacterState(row,state);
     }
@@ -109,7 +109,7 @@ public sealed partial class CharStore
             !AllowedBagPosition(row,item,grant.Slot) || grant.Count>StackCapacity(item)) return null;
         root["gold"]=gold-(int)total;
         root["wedding_points"]=old-(int)debit;
-        var state=WriteReceivedItems(row,root.ToJsonString(),inv);
+        var state=WriteReceivedItems(row,root.ToJsonString(),inv,newGrant:true);
         reason="购买未能保存，未扣金币或心意点。";
         var updated=state==null ? null : CommitCharacterState(row,state);
         return updated==null ? null : new(updated,grant.Slot,item,grant.Count);

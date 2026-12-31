@@ -290,7 +290,7 @@ public sealed partial class GameServer
         finally { _auctionLock.Release(); }
     }
 
-    private async Task GraveDefeatAsync(Stream stream,GameSession s,byte[] body)
+    private async Task GraveDefeatAsync(Stream stream,GameSession s,byte[] body,EncounterDeath report)
     {
         if(body.Length<4 || s.Grave is not {} run || !CurrentPlayer(s) || !run.Matches(s)) return;
         uint actor=BitConverter.ToUInt32(body,0);
@@ -329,6 +329,7 @@ public sealed partial class GameServer
         // N2053 advances the client's floor. A replay must only acknowledge the actor.
         if(stage!=null)
         {
+            ConfirmEncounterDeath(s,report);
             await DirectModDropsAsync(stream,s,actor,run.Floor);
             await SendAsync(stream,s,0,2053,stage,"grave-floor2053");
         }

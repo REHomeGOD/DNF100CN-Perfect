@@ -10,6 +10,12 @@ namespace FreshRoot;
 
 public sealed partial class CharStore
 {
+    internal static ReadOnlySpan<long> GeneralRosterBoxes => [10305479,10306027,10308058,10309766];
+    internal const string GeneralRosterDefinition =
+        "[usable job]\n`[all]`\n[/usable job]\n[attach type]\n`[account]`\n[minimum level]\n1\n" +
+        "[stackable type]\n`[booster]` 0\n[booster info]\n[etc]\n1 2660239 1000 1\n[/etc]\n[/booster info]\n" +
+        "[item category]\n`event`\n[/item category]\n[action usable server type]\n`[general server]`\n[/action usable server type]\n";
+
     // C295 has two namespaces. The ordinary key is an index in the last N2,
     // while favorite slots are one-based, including the empty destinations.
     private sealed record RosterOrder(int[] Ordinary, Dictionary<int,int> Favorites);

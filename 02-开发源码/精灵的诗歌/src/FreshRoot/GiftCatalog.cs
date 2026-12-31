@@ -12,6 +12,7 @@ namespace FreshRoot;
 // Frozen from this server's Script.pvf. No reward IDs supplied by a client are trusted.
 public static partial class GiftCatalog
 {
+    internal static bool EventMythBox(long box) => box is 490022753 or 490023777 or 490025070;
     private static readonly Lazy<Dictionary<long,string>> Definitions = new(() => Load("gift-resources"));
     private static readonly Lazy<Dictionary<long,string>> Kinds = new(() => Load("equipment-kinds"));
     private static Dictionary<long,string> Load(string name)
@@ -140,8 +141,10 @@ public static partial class GiftCatalog
     [Flags]
     internal enum ChoiceRule
     {
-        None=0,NoDisassembly=1,NoEpicExchange=2,NoAssault=4,Attributes=8,DelayOneSecond=16,PerfectGrade=32
+        None=0,NoDisassembly=1,NoEpicExchange=2,NoAssault=4,Attributes=8,DelayOneSecond=16,PerfectGrade=32,
+        NoSynthesis=64,Artifact=128,TopGrade=256
     }
+    private const string MissingPool = "礼盒奖励池与原版定义不一致，未扣除礼盒。";
     // 禮盒/stackable 定義的 [rarity]，供自動拾取判材料品級；無定義回 -1。
     private static readonly Lazy<Dictionary<long,int>> DefinitionRarities=new(() =>
     {
@@ -243,8 +246,12 @@ public static partial class GiftCatalog
             throw new InvalidDataException("此支援礼盒仅供女格斗家使用。");
         if(CharStore.LockedInBag(row,slot))
             throw new InvalidDataException("礼盒所在格已锁定。");
+        bool stageGear=RestrictedGearPool(source.ItemId);
+        if(stageGear)CheckStageScript(source.ItemId,text,now);
         foreach(var policy in new[]{"usable date","enable period","usable count","use limit","set epic exchange instance type","set disjoint instance type","set ban transport stone"})
         {
+            if(stageGear && (policy=="set disjoint instance type" ||
+                policy=="set epic exchange instance type" && StageExchangeLimit(source.ItemId)))continue;
             if(RestrictedChoiceBox(source.ItemId) && policy is "set disjoint instance type" or "set ban transport stone")continue;
             if(policy=="set disjoint instance type" && (source.ItemId==ElfRewards.SetBox||GrowingRelic.Box(source.ItemId)||GrowthBoundGear(source.ItemId)||runeBox!=null||PcRoomRental.Box(source.ItemId)||SanctuaryWeaponBox(source.ItemId)))continue;
             if(policy=="set epic exchange instance type" && (BlockEpicExchange(source.ItemId) || AssaultExchange.BoundGift(source.ItemId)))continue;
@@ -301,6 +308,7 @@ public static partial class GiftCatalog
             }
             else throw new InvalidDataException("Item is not a booster gift");
         }
+        if(stageGear)CheckStageDelivery(row,source.ItemId,rewards);
         // 490023517 lists the permanent aura under [etc]. Never send it to
         // the tradable, disassemblable equipment bag if the avatar index is absent.
         if (source.ItemId==490023517 && (rewards.Count!=1 ||
@@ -795,8 +803,9 @@ public static partial class GiftCatalog
         if(!craft.Values.Any(c=>c.Item==400340428 && c.Upgrade==1 &&
             c.GrowthUntil>now+29*86400 && c.GrowthUntil<=now+30*86400))
             return "gift-selftest FAIL stamp";
-        // Random upgrade (255 + probability table) draws 1..5.
-        var random=Build(Row(10012555),Body(101000159),160,0,0);
+        // Random upgrade (255 + probability table) draws 1..5 in the plan.
+        var randomRow=Row(10012555);
+        var random=Build(randomRow,Body(101000159),160,0,0);
         if(random.Rewards.Count!=1 || random.Rewards[0].Upgrade is <1 or >5)
             return "gift-selftest FAIL random-upgrade";
         // Grade label + fixed upgrade/forge category.

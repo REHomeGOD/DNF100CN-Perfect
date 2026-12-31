@@ -8,6 +8,10 @@ public static class EquipmentCraftCatalog {
 public sealed partial class CharStore {
  public sealed record CraftState(long Item,int Type=0,int Value=0,int Upgrade=0,uint Quality=0,string Myth="",string Gems="",uint[]? Emblems=null,uint EnchantCard=0,byte EnchantStage=0,
      byte Forge=0,bool NoDisassembly=false,bool NoEpicExchange=false,long GrowthUntil=0,
+     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+     bool NoSynthesis=false,
+     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+     int MythBoxSource=0,
      bool PurifiedSoul=false,
      [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
      int Reinforce11=0,

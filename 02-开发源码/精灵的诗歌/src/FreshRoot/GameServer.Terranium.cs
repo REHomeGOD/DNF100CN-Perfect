@@ -89,7 +89,7 @@ public sealed partial class CharStore
                 if(!inv.Any(i=>i.Slot==prior.Slot) && !ClearBagPosition(state,row,prior.Slot,false))return null;
             if(!PlaceInBag(row,inv,item,n,out var added) || LockedForCraft(state,added.Slot))return null;
             state["gold"]=gold;
-            var json=WriteReceivedItems(row,state.ToJsonString(),inv);
+            var json=WriteReceivedItems(row,state.ToJsonString(),inv,newGrant:true);
             if(json==null || CommitCharacterState(row,json) is not {} saved)return null;
             return new(saved,added.Slot,item,added.Count);
         }

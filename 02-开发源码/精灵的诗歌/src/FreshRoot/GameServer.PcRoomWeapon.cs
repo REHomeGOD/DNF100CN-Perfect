@@ -74,7 +74,7 @@ public sealed partial class CharStore
         reason="请在装备栏留出一格，原网吧武器已保留";
         if(!PlaceInBag(cleared,bag,item,1,out var receipt,gear:true) || !receipt.IsNew)return null;
         reason="租赁未保存，请重新选择武器";
-        string? next=WriteReceivedItems(cleared,state,bag);
+        string? next=WriteReceivedItems(cleared,state,bag,newGrant:true);
         if(next==null)return null;
         var craft=GetCraftState(row with {StateJson=next});
         // 本表 76 个职业选项均为 7、3、1，属性成长由原装备脚本控制。

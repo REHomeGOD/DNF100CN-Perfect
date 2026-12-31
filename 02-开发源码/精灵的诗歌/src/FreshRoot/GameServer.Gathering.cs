@@ -141,7 +141,7 @@ public sealed partial class CharStore
             var items=run.Prize();
             var inventory=GetInventory(row);
             bool fits=items.All(p=>PlaceInBag(row,inventory,p.Key,p.Value,out var slot) && !LockedInBag(row,slot.Slot));
-            string? state=fits ? WriteReceivedItems(row,row.StateJson,inventory) : null;
+            string? state=fits ? WriteReceivedItems(row,row.StateJson,inventory,newGrant:true) : null;
             if (state==null)
             {
                 var root=JsonNode.Parse(row.StateJson)!.AsObject();
@@ -177,21 +177,24 @@ public sealed partial class GameServer
         return null;
     }
 
-    private async Task DefeatGatheringAsync(Stream stream,GameSession s,byte[] body)
+    private async Task DefeatGatheringAsync(Stream stream,GameSession s,byte[] body,EncounterDeath report)
     {
         // 9608 的开场没有敌人。C45 按本路线坐标下发 N29，C37 确认后才认这一格。
         // 和帝国竞技场相同，排除物件和无归属退场，来源号不限定为登录角色号。
         if (s.Gathering is not {} run || !CurrentPlayer(s) || !run.Active(s) || s.SettlementPublished ||
             s.Room==0 || s.PendingRoom!=null ||
             !s.LoadedRooms.TryGetValue(((byte)s.Room,0),out uint loaded) || loaded!=s.MapId ||
-            !AwakeningTrial.DeathFrame(body) || !CombatDeathFrame.ActorFlag(body) ||
-            CombatDeathFrame.UnownedExit(body)) return;
+            !CombatDeathFrame.DefeatReport(body)) return;
         uint id=BitConverter.ToUInt32(body,0);
         if (id>ushort.MaxValue || !TryGetRoomMonsterFor(s,(ushort)id,out uint code,out _,out _) ||
             code is <109008152 or >109008159) return;
         if (!s.KilledByMap.TryGetValue(s.MapId,out var killed)) s.KilledByMap[s.MapId]=killed=new();
         bool fresh=!s.SettlementStarted && killed.Add(id);
-        if (fresh) s.Kills++;
+        if (fresh)
+        {
+            s.Kills++;
+            ConfirmEncounterDeath(s,report);
+        }
         if (!killed.Contains(id)) return;
         if (run.Won(s))
         {

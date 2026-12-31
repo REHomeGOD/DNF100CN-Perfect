@@ -33,6 +33,7 @@ public sealed partial class CharStore
             int goal=SoulTournament.SeriesGoal(id);
             if (!SoulTournament.EligibleLesson(row,id)) return (uint)Math.Max(1,goal);
             if (goal>0) return (uint)(goal-SeriesWins(row,id));
+            if (DuelTrainingTargets(id)!=0) return DuelTrainingRemaining(row,id);
             if (id is 4742 or 4744)
             {
                 // 4742 要決鬥9級、4744 要8級。段位枚舉 0=10級、1=9級、
@@ -168,7 +169,12 @@ public sealed partial class CharStore
         if (petStep && !QuestCatalog.RequirementsMet(row,id)) return null;
         // A normal hand-in must agree with the active quest counter. Only the
         // verified room/object callbacks above can finish a step directly.
-        if (!mapStep && !objectStep && QuestRemaining(row, id) != 0) return null;
+        uint[] trialSteps=Array.Empty<uint>();
+        if (id==SiroccoTrials.Parent)
+        {
+            if (!handIn || !SiroccoTrials.TryPlanHandIn(row,out trialSteps)) return null;
+        }
+        else if (!mapStep && !objectStep && QuestRemaining(row, id) != 0) return null;
 
         var inventory = GetInventory(row);
         var costs = PetProgress.Cost(id) ?? ExpertJobs.Cost(id) ?? (NpcQuests.Handles(id) ? NpcQuests.Items(id)
@@ -192,10 +198,23 @@ public sealed partial class CharStore
         if (!reward.HasValue) return null;
         var (exp, coins, items) = reward.Value;
         if (id is 6405 or 8714 && !ModCareers.TalismanHandIn(row,id,handIn,costs,items)) return null;
-        // CN100 [sub reward] names the manual. Pay once at the regular
-        // hand-in, so giving up and repeating a fight cannot duplicate it.
-        if (id==2674 && !items.Any(x=>x.Item==10158452))
-            items.Add((10158452L,1L));
+        // 8737–8743 原表无经验、无物品，金币按原表逐项解析。
+        // 与 8736 共用一次容量检查和提交，任何一步失败都不修改角色。
+        foreach (uint child in trialSteps)
+        {
+            var sub=QuestRewards.Resolve(row,child,ushort.MaxValue);
+            if (!sub.HasValue || sub.Value.Exp!=0 || sub.Value.Items.Count!=0 ||
+                sub.Value.Gold>uint.MaxValue-coins) return null;
+            coins+=sub.Value.Gold;
+            completed.Add(child);
+        }
+        // 2674 [sub reward] 在 C1261 补入过的秘籍不可再发。保留旧角色手动交付领取。
+        if (id==2674)
+        {
+            if (DojoManualClaimed(row) || inventory.Any(i=>i.ItemId==10158452))
+                items.RemoveAll(x=>x.Item==10158452);
+            else if (!items.Any(x=>x.Item==10158452)) items.Add((10158452L,1L));
+        }
         if (TitleBook.Handles(id) && (costs.Length != 0 || !TitleBook.CorrectReward(id, items))) return null;
         exp = GrowthContractExp(row, exp, quest:true);
         if (coins > int.MaxValue - gold) return null;
@@ -262,12 +281,14 @@ public sealed partial class CharStore
         {
             if (root[key] is not JsonObject progress) continue;
             progress.Remove(id.ToString());
+            foreach (uint child in trialSteps) progress.Remove(child.ToString());
             if (id is 12384 or 12401) progress.Remove("12372");
             if (id == 12384) progress.Remove("12373");
         }
         if (id == SirocoStory.Quest) (root["story_map_ready"] as JsonObject)?.Remove(id.ToString());
         if (EpicQuests.IsDaily(id)) root["quest_daily_day"] = FatigueDay(DateTimeOffset.UtcNow);
         if (id == BoardAirshipQuest) root.Remove("quest_airship_used");
+        if (DuelTrainingTargets(id)!=0) (root["dojo_allocated"] as JsonObject)?.Remove(id.ToString());
         if (SoulTournament.Drill(id)) (root["solo_duel_drills"] as JsonObject)?.Remove(id.ToString());
         if (SoulTournament.Chain(id)>0) { (root["solo_duel_autoadd"] as JsonObject)?.Remove(id.ToString());
             (root["solo_duel_combo"] as JsonObject)?.Remove(id.ToString());
@@ -418,7 +439,7 @@ public sealed partial class CharStore
             }
             if (!IsPetTabItem(item) && LockedInBag(row,receipt.Slot)) return false;
         }
-        var received = WriteReceivedItems(row, state, inventory);
+        var received = WriteReceivedItems(row, state, inventory,newGrant:true);
         if (received == null) return false;
         state = received;
         return true;

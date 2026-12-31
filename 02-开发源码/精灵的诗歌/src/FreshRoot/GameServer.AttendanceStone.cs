@@ -55,7 +55,7 @@ public sealed partial class CharStore
         var transferStarted=DateTimeOffset.UtcNow;
         var paid=PrepareBagRemoval(row,[(0u,stone,used,1L)],out var bag);
         if (paid==null || paid[AdventureExpiry] is JsonObject timers && timers.ContainsKey(gear.ToString()) ||
-            WriteReceivedItems(row,paid.ToJsonString(),bag) is not {} state) return default;
+            WriteReceivedItems(row,paid.ToJsonString(),bag,newGrant:true) is not {} state) return default;
         var staging=AccountCargoVirtual(row with {StateJson=state},snapshot);
         reason="请确认账号金库有空位，装备状态正常。";
         var plan=PlanPersonalCargo(staging,true,gear,ushort.MaxValue,1,item,capacity,transferStarted);

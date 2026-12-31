@@ -33,7 +33,7 @@ public sealed partial class CharStore
             balance -= (int)offer.Cera * group.Count();
         }
         error="购买未保存，请重新打开商城。";
-        string? state = WriteReceivedItems(expected, expected.StateJson, inv);
+        string? state = WriteReceivedItems(expected, expected.StateJson, inv,newGrant:true);
         if (state == null) return null;
         state = WithCera(state, balance);
         if (!ActivitySwitches.Enabled(427)) { error="活动已关闭。";return null; }
@@ -107,7 +107,7 @@ public sealed partial class CharStore
         else if (group.Kind != 1) return default;
 
         error="成品未保存，请重新打开缝纫机。";
-        var state = WriteReceivedItems(expected, root.ToJsonString(), inv);
+        var state = WriteReceivedItems(expected, root.ToJsonString(), inv,newGrant:true);
         if (state == null) return default;
         if (group.Kind == 1)
         {

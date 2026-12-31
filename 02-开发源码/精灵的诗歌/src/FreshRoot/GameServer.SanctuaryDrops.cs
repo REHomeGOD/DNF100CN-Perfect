@@ -161,7 +161,7 @@ public sealed partial class CharStore
             var state=root.ToJsonString();
             if (drop.Item==Sanctuary.MaterialBag)
             {
-                var written=WriteReceivedItems(row,state,bag);
+                var written=WriteReceivedItems(row,state,bag,newGrant:true);
                 if (written==null) return (null,-1);
                 state=written;
             }

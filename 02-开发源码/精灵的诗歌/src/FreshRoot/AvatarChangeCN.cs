@@ -21,8 +21,24 @@ internal static partial class AvatarChangeCN
         var result=new Dictionary<long,Batch>();
         foreach (var group in groups)
             foreach (long key in group.Items)result.Add(key,group);
+        AddOrdinaryCoats(result);
         return result;
     });
+
+    // 只补本版商城实物。八部位已有逐件职业表，独立部位单独登记。
+    // 可交易装扮允许代买。职业限制仅在装备时生效，原作品自带装扮沿用其规则。
+    private static readonly Lazy<Dictionary<long,int>> CashJobs=new(() =>
+    {
+        var roles=new Dictionary<long,int>();
+        var groups=Rules.Value;
+        foreach(var offer in CashShopCatalog.AvatarOffers.Values)
+            if(groups.TryGetValue(offer.Item,out var group))roles.TryAdd(offer.Item,group.Jobs);
+        AddIndependentJobs(roles);
+        return roles;
+    });
+
+    internal static bool CanWearCash(long item,int job) =>
+        !CashJobs.Value.TryGetValue(item,out int mask) || job is >=0 and <16 && (mask & (1<<job))!=0;
 
     // 原版天空和龙袍已在同版调整箱表中，含职业掩码、上衣技能表与逐件下装选项。
     internal static bool CollectionOptions(long item,out int jobs,out int[] options)
@@ -48,7 +64,6 @@ internal static partial class AvatarChangeCN
             return false;
         }
         // 本版装扮报价中表外的 240 款皮肤各有 0、1 两项，56 款武器无可选项。
-        // 另 704 款普通上衣只声明外部能力组，保留原购买路径。
         return GiftCatalog.AvatarSlot(item) switch
         {
             8 => option is 0 or 1,

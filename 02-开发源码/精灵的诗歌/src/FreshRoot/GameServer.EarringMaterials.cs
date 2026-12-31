@@ -58,7 +58,7 @@ public sealed partial class CharStore
             if(!PlaceInBag(row,inv,10158964,price.Quantity,out var added) ||
                 LockedInBag(row,added.Slot))return null;
             root["gold"]=gold;
-            var state=WriteReceivedItems(row,root.ToJsonString(),inv);
+            var state=WriteReceivedItems(row,root.ToJsonString(),inv,newGrant:true);
             return state==null?null:CommitCharacterState(row,state);
         }
     }

@@ -36,7 +36,7 @@ public sealed partial class CharStore
         reason="无法保存变换结果，原装备和变换器已保留。";
         if(output==0 || opt==null || !AllowedBagPosition(before,output,slot))return null;
         bag.Add((slot,output,1L));
-        string? state=WriteReceivedItems(before,root.ToJsonString(),bag);
+        string? state=WriteReceivedItems(before,root.ToJsonString(),bag,newGrant:true);
         if(state==null || CrossedBagExpiry(before,started,bag) ||
             CrossedBagExpiry(before,started,[(payment,ticket,1L)]))return null;
         if(output==item && RepairCatalog.MaxDurability((int)output) is >0 and var full)
@@ -93,7 +93,7 @@ public sealed partial class CharStore
         if(root==null)return null;
         uint target=(uint)RandomNumberGenerator.GetInt32(490021205,490021208);
         if(!PlaceInBag(before,bag,target,1,out var gain))return null;
-        string? state=WriteReceivedItems(before,root.ToJsonString(),bag);
+        string? state=WriteReceivedItems(before,root.ToJsonString(),bag,newGrant:true);
         if(state==null || CrossedBagExpiry(before,started,bag))return null;
         var check=GetInventory(before with {StateJson=state});
         foreach(long id in new long[]{ticket,490021205,490021206,490021207})

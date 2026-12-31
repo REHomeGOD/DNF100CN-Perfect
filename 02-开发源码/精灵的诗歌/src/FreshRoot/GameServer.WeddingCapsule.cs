@@ -83,7 +83,7 @@ public sealed partial class CharStore
                 if (!PlaceInBag(row,inv,WeddingCapsuleCN.Item,1,out var grant) ||
                     !AllowedBagPosition(row,WeddingCapsuleCN.Item,grant.Slot) ||
                     LockedInBag(row,grant.Slot) || grant.Count>StackCapacity(WeddingCapsuleCN.Item)) return null;
-                var state=WriteReceivedItems(row,WithWeddingCapsule(row,book with {Incoming=book.Incoming-1}),inv);
+                var state=WriteReceivedItems(row,WithWeddingCapsule(row,book with {Incoming=book.Incoming-1}),inv,newGrant:true);
                 reason=conflict;
                 return state==null ? null : CommitCharacterState(row,state);
             default:

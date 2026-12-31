@@ -137,8 +137,7 @@ internal static partial class AradRoster
     private static int GrowthCardValue(uint id, byte stage, int slot)
         => GrowthCardFame.TryGetValue(id, out var rule) && rule.Slot == slot && stage < rule.Values.Length
             ? rule.Values[stage]
-            : stage==0 && ModCatalog.Data.CardFame.TryGetValue(id,out int fame) &&
-              ModCatalog.Data.Beads.Values.Any(x=>x.Card==id && ((x.Parts==(1<<17))?17:0)==slot) ? fame : 0;
+            : NativeEnchantmentsCN.Fame(id,stage,slot);
 
     private static int LookupGrowthFame(ReadOnlySpan<int> source, uint item)
     {

@@ -91,7 +91,7 @@ public sealed partial class CharStore
                     return null;
                 }
             }
-            var written=WriteReceivedItems(expected,json,inventory);
+            var written=WriteReceivedItems(expected,json,inventory,newGrant:true);
             if(written==null)return null;
             next=expected with {StateJson=written};
         }

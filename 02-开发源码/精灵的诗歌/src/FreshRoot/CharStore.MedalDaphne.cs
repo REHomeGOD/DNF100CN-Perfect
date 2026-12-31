@@ -19,9 +19,10 @@ public static class MedalDaphne {
  internal static bool HasSockets(string text)=>text is {Length:16} && text.All(Uri.IsHexDigit);
  internal static bool ValidSockets(string text)=>text=="" || HasSockets(text);
  public static bool Dedicated(long item)=>Data.Value.Flags.ContainsKey(item)||Data.Value.Gems.ContainsKey(item);
- // stackable/flaggem 13 类各 4 档。命运勋章的专属守护珠不共用这组上限。
+ // 两版脚本核过公会 52 种与命运专属 1416 种，均为 1000 枚一格。只共用分堆，不共用合成资格。
  internal const int GuildGemLimit=1000;
- internal static bool GuildGem(long item)=>item is >=90000 and <=90123 && item%10<=3;
+ internal static bool FateGem(long item)=>Data.Value.Gems.TryGetValue(item,out var gem) && gem.Medals is [500380000];
+ internal static bool StackableGem(long item)=>item is >=90000 and <=90123 && item%10<=3 || FateGem(item);
 }
 public sealed partial class CharStore {
  public sealed record MedalItem(int Slot,long Item,long Count,string Gems="",int Upgrade=0);
@@ -34,7 +35,7 @@ public sealed partial class CharStore {
  }
  private static string WithMedals(string state,List<MedalItem> items){var root=JsonNode.Parse(state)!.AsObject();root["medal_inventory"]=JsonSerializer.SerializeToNode(items);return root.ToJsonString();}
  private static int MedalSlot(List<MedalItem> bag,long item)=>Enumerable.Range(MedalDaphne.Data.Value.Flags.ContainsKey(item)?0:56,56).FirstOrDefault(i=>bag.All(b=>b.Slot!=i),-1);
- private static bool TryPlaceGuildGem(List<MedalItem> bag,long item,long count,
+ private static bool TryPlaceMedalGem(List<MedalItem> bag,long item,long count,
      out int slot,out long total,out bool fresh)
  {
   slot=-1;
@@ -69,9 +70,9 @@ public sealed partial class CharStore {
  }
  private static (string State,int Slot,long NewCount,bool IsNew) PlanMedal(CharRow row,long item,long count){
   if(count is <1 or >int.MaxValue||!MedalDaphne.Dedicated(item))return(null,-1,0,false);var bag=GetMedals(row);bool flag=MedalDaphne.Data.Value.Flags.ContainsKey(item);int slot=-1;long total=0;
-  if(MedalDaphne.GuildGem(item))
+  if(MedalDaphne.StackableGem(item))
   {
-   if(!TryPlaceGuildGem(bag,item,count,out slot,out total,out bool fresh))return(null,-1,0,false);
+   if(!TryPlaceMedalGem(bag,item,count,out slot,out total,out bool fresh))return(null,-1,0,false);
    return(WithMedals(row.StateJson,bag),slot,total,fresh);
   }
   if(flag){if(count>56)return(null,-1,0,false);for(int i=0;i<count;i++){slot=MedalSlot(bag,item);if(slot<0)return(null,-1,0,false);bag.Add(new(slot,item,1));}total=1;}
@@ -108,9 +109,9 @@ public sealed partial class CharStore {
     level=saved.Upgrade;
     gems=saved.Gems;
    }
-   if(MedalDaphne.GuildGem(item.ItemId))
+   if(MedalDaphne.StackableGem(item.ItemId))
    {
-    if(!TryPlaceGuildGem(bag,item.ItemId,item.Count,out _,out _,out _))continue;
+    if(!TryPlaceMedalGem(bag,item.ItemId,item.Count,out _,out _,out _))continue;
     moves.Add((0u,item.Slot,item.ItemId,item.Count));
     continue;
    }
@@ -129,31 +130,6 @@ public sealed partial class CharStore {
  }
  private static bool UniqueMedalSlots(List<MedalItem> bag) =>
   bag.Select(x=>x.Slot).Distinct().Count()==bag.Count;
- // C19 的移动量独立于源堆总数。守护珠只可在列表 38 后半段移动。
- internal CharRow? MoveGuildGem(CharRow row,ushort source,uint srcCode,ushort target,uint dstCode,uint count)
- {
-  if(source is <56 or >=112 || target is <56 or >=112 || source==target ||
-     !MedalDaphne.GuildGem(srcCode) || count>MedalDaphne.GuildGemLimit)return null;
-  var bag=GetMedals(row);
-  if(!UniqueMedalSlots(bag))return null;
-  var src=bag.FirstOrDefault(m=>m.Slot==source);
-  var dst=bag.FirstOrDefault(m=>m.Slot==target);
-  if(src==null || src.Item!=srcCode || src.Count is <1 or >MedalDaphne.GuildGemLimit ||
-     count>src.Count || src.Gems!="" || src.Upgrade!=0 || (dst?.Item??0)!=dstCode)return null;
-  // 零数量沿用整格对调。异种只允许整堆换位，保留专属珠原有的单件换位限制。
-  if(count==0 || dst!=null && dst.Item!=src.Item)
-  {
-   if(count!=0 && (count!=src.Count || count>1 && !MedalDaphne.GuildGem(dstCode)))return null;
-   return MoveMedal(row,38,source,38,target);
-  }
-  if(dst!=null && (dst.Count<1 || dst.Count>MedalDaphne.GuildGemLimit-count ||
-     dst.Gems!="" || dst.Upgrade!=0))return null;
-  bag.Remove(src);
-  if(src.Count>count)bag.Add(src with {Count=src.Count-count});
-  if(dst!=null)bag.Remove(dst);
-  bag.Add(src with {Slot=target,Count=(dst?.Count??0)+count});
-  return CommitCharacterState(row,WithMedals(row.StateJson,bag));
- }
  public CharRow? MoveMedal(CharRow row,byte from,ushort source,byte to,ushort target){
   var bag=GetMedals(row);var eq=GetEquipment(row).ToList();var states=GetCraftState(row);var worn=eq.FirstOrDefault(e=>e.EquipSlot==32);
   // A same-cell move used to insert both ends of the swap as copies.
@@ -203,7 +179,16 @@ public sealed partial class CharStore {
   if(!MedalDaphne.ValidSockets(state.Gems))return null;
   var bytes=state.Gems.Length==16?Convert.FromHexString(state.Gems):new byte[8];
   if(state.Item!=medal||BitConverter.ToInt16(bytes,socket*2)==gem-89999)return null;
-  for(int i=0;i<4;i++)if(i!=socket){int old=BitConverter.ToInt16(bytes,i*2);if(old>0&&MedalDaphne.Data.Value.Gems.TryGetValue(old+89999,out var existing)&&existing.Attributes.Intersect(rule.Attributes).Any())return null;}
+  for(int i=0;i<4;i++)
+  {
+   if(i==socket)continue;
+   int code=BitConverter.ToInt16(bytes,i*2);
+   if(code==0)continue;
+   long other=code+89999;
+   if(!MedalDaphne.Data.Value.Gems.TryGetValue(other,out var existing))return null;
+   if(medal==500380000 ? FateJewelCN.Conflicts(other,gem)
+      : existing.Attributes.Intersect(rule.Attributes).Any())return null;
+  }
   BitConverter.GetBytes(checked((short)(gem-89999))).CopyTo(bytes,socket*2);states[65568]=state with{Gems=Convert.ToHexString(bytes)};bag.Remove(source);if(source.Count>1)bag.Add(source with{Count=source.Count-1});return CommitCharacterState(row,WithCraftState(WithMedals(row.StateJson,bag),states));
  }
  public sealed record NpcBuyResult(CharRow Row,int Slot,long Item,long Count);

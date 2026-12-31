@@ -48,7 +48,7 @@ public sealed partial class CharStore
             }
         }
         reason="背包或余额已变化，请重新购买";
-        string? state=WriteReceivedItems(row,row.StateJson,bag);
+        string? state=WriteReceivedItems(row,row.StateJson,bag,newGrant:true);
         if(state==null)return null;
         state=WithCera(state,cera-cost);
         var next=row with {StateJson=state};

@@ -39,22 +39,33 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,537,count,"land-count537");
     }
 
-    private async Task UseLandTicketAsync(Stream stream,GameSession s,ushort slot,uint instance,long item)
+    private const uint LandTicketAction=104;
+    private async Task UseLandTicketAsync(Stream stream,GameSession s,ushort slot,uint instance,long item,byte[]? action=null)
     {
-        var saved=CurrentPlayer(s) && s.Phase=="Town" && s.SpecialRunKind==0 && s.SpecialRunPartyId==0 &&
+        var saved=LostLandCN.Ticket(item) && CurrentPlayer(s) && s.Phase=="Town" && s.SpecialRunKind==0 && s.SpecialRunPartyId==0 &&
             s.PotionReadyAt.GetValueOrDefault(checked(-(int)item))<=Environment.TickCount64 &&
             s.Selected is {} row && s.Land==null ?
             _store.AddLandTicket(row,FestivalDay(DateTimeOffset.UtcNow),slot,item) : null;
         if(saved==null)
         {
-            await SendAsync(stream,s,1,44,Packets.Fail(20),"land-ticket-denied44");
+            if (action!=null) await SendTicket507FailAsync(stream,s,slot,LandTicketAction);
+            else await SendAsync(stream,s,1,44,Packets.Fail(20),"land-ticket-denied44");
             if(CurrentPlayer(s)) await ActivityFeedbackAsync(stream,s,
                 "遗忘之地 · 请在城镇使用未锁定且冷却结束的船票，已有追加次数请先用完。本次未扣票。");
             return;
         }
         ApplyTicketRow(s,saved);
         s.PotionReadyAt[checked(-(int)item)]=Environment.TickCount64+10000;
-        await ConfirmLandItemAsync(stream,s,slot,instance,item);
+        if (action==null) await ConfirmLandItemAsync(stream,s,slot,instance,item);
+        else
+        {
+            GoodsReplay(s,saved.Id,507,action,true);
+            var ack=new byte[8];
+            ack[0]=1;
+            BitConverter.GetBytes(slot).CopyTo(ack,1);
+            BitConverter.GetBytes(LandTicketAction).CopyTo(ack,4);
+            await SendAsync(stream,s,1,507,ack,"land-ticket507");
+        }
         long left=CharStore.GetInventory(saved).FirstOrDefault(i=>i.Slot==slot && i.ItemId==item).Count;
         await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,left>0?item:uint.MaxValue,left),"land-ticket14");
         await PublishLandCountAsync(stream,s);

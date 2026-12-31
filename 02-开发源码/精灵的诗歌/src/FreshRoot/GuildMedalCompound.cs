@@ -66,7 +66,7 @@ public sealed partial class CharStore
                 CareerMedal(item)!=(career&&tier==GuildCompoundTableCN.CareerGrade))return null;
             if(gem)
             {
-                if(!TryPlaceGuildGem(bag,item,1,out _,out _,out _))return null;
+                if(!TryPlaceMedalGem(bag,item,1,out _,out _,out _))return null;
             }
             else
             {

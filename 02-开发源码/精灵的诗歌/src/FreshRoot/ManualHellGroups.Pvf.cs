@@ -2,7 +2,7 @@
 
 namespace FreshRoot;
 
-// 同版 32 张 MAP 的 [hellparty] 与 etc/hellparty.etc。保留原行、重复成员和原相对权重。
+// 同版 38 张 MAP 的 [hellparty] 与 etc/hellparty.etc。保留原行、重复成员和原相对权重。
 // 每组成员是原代码和 N29 类型。普通怪物用 0，敌方 APC 用 5。
 internal sealed partial class ManualHellPillar
 {
@@ -86,6 +86,12 @@ internal sealed partial class ManualHellPillar
     private static readonly Group G216 = new(30,[(107010514,0),(107010515,0),(107010516,0)]);
     private static readonly Group G217 = new(30,[(107010517,0),(107010518,0),(107010519,0)]);
     private static readonly Group G218 = new(40,[(107000273,0),(107000274,0),(107000275,0)]);
+    private static readonly Group G219 = new(16,[(107010514,0),(107010515,0),(107010516,0),(107000276,0)]);
+    private static readonly Group G220 = new(16,[(107010517,0),(107010518,0),(107010519,0),(107000276,0)]);
+    private static readonly Group G221 = new(16,[(107000273,0),(107000274,0),(107000275,0),(107000276,0)]);
+    private static readonly Group G222 = new(16,[(107010514,0),(107010515,0),(107010516,0),(107000277,0)]);
+    private static readonly Group G223 = new(16,[(107010517,0),(107010518,0),(107010519,0),(107000277,0)]);
+    private static readonly Group G224 = new(20,[(107000273,0),(107000274,0),(107000275,0),(107000277,0)]);
 
     // 依次为 A 第一段、A 第二段、B 第一段。没有 B 的门只接受 A。
     private static readonly Pools Ghent = new(
@@ -124,6 +130,10 @@ internal sealed partial class ManualHellPillar
         [G125,G125,G126,G126,G127,G127,G128,G128],
         [G216,G217,G218],
         []);
+    private static readonly Pools HarlemStar = new(
+        Harlem.First,
+        [G219,G220,G221,G222,G223,G224],
+        []);
 
     // 旧 11 门沿用原号段。新 21 门分开三段，每格按 8 个席位留号。
     private static readonly Gate Gate21451 = new(8960,30528,Ghent); // 追击歼灭战
@@ -159,6 +169,13 @@ internal sealed partial class ManualHellPillar
     private static readonly Gate Gate313165 = new(8768,30528,Harlem); // 皇家娱乐
     private static readonly Gate Gate313166 = new(8832,30528,Harlem); // 搏击俱乐部
 
+    private static readonly Gate Gate313167 = new(11648,30528,HarlemStar);
+    private static readonly Gate Gate313168 = new(11712,30528,HarlemStar);
+    private static readonly Gate Gate313169 = new(11776,30528,HarlemStar);
+    private static readonly Gate Gate313170 = new(11840,30528,HarlemStar);
+    private static readonly Gate Gate313171 = new(11904,30528,HarlemStar);
+    private static readonly Gate Gate313172 = new(11968,30528,HarlemStar);
+
     private static Gate? Lookup(uint map) => map switch
     {
         21451 => Gate21451,
@@ -193,6 +210,12 @@ internal sealed partial class ManualHellPillar
         313164 => Gate313164,
         313165 => Gate313165,
         313166 => Gate313166,
+        313167 => Gate313167,
+        313168 => Gate313168,
+        313169 => Gate313169,
+        313170 => Gate313170,
+        313171 => Gate313171,
+        313172 => Gate313172,
         _ => null
     };
 }

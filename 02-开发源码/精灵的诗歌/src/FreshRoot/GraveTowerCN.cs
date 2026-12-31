@@ -43,9 +43,11 @@ internal static partial class GraveTowerCN
             s.ActiveDungeonRoute==Route && s.MapId==Room.Id && s.Room==RoomIndex &&
             s.Phase is "DungeonSelect" or "Dungeon";
         internal bool CanAdvance(GameSession s,byte[] body) =>
+            body.Length>=2 && CanAdvanceTo(s,body[0],body[1]);
+        // 以本层可走的上门作为目标。每十层复用地图时，新层坐标并不相邻。
+        internal bool CanAdvanceTo(GameSession s,int x,int y) =>
             Matches(s) && !Ended && !s.PlayerDead && !s.SettlementStarted && Loaded &&
-            s.Phase=="Dungeon" && Floor==Cleared && Floor<Max && body.Length>=2 &&
-            body[0]==0 && body[1]==Room.Y-1;
+            s.Phase=="Dungeon" && Floor==Cleared && Floor<Max && x==0 && y==Room.Y-1;
 
         internal void EnterNext(GameSession s,bool bonus)
         {

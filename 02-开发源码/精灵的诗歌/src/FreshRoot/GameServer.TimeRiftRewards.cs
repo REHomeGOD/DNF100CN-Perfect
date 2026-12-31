@@ -81,7 +81,10 @@ public sealed partial class GameServer
 public sealed partial class CharStore
 {
     // Both bag and pending-mail delivery use one committed receipt.
-    internal CharRow? SaveTimeRiftStone(CharRow row, string receipt, out bool mailed)
+    internal CharRow? SaveTimeRiftStone(CharRow row, string receipt, out bool mailed) =>
+        SaveSceneMaterial(row,receipt,3341,1,out mailed);
+
+    internal CharRow? SaveSceneMaterial(CharRow row,string receipt,int item,int quantity,out bool mailed)
     {
         mailed = false;
         var root = JsonNode.Parse(row.StateJson)!.AsObject();
@@ -90,14 +93,14 @@ public sealed partial class CharStore
 
         var started = DateTimeOffset.UtcNow;
         var inventory = GetInventory(row);
-        bool fits = PlaceInBag(row, inventory, 3341, 1, out var slot) && !LockedInBag(row, slot.Slot);
-        if (fits && WriteReceivedItems(row, row.StateJson, inventory) is { } state &&
+        bool fits = PlaceInBag(row, inventory, item, quantity, out var slot) && !LockedInBag(row, slot.Slot);
+        if (fits && WriteReceivedItems(row, row.StateJson, inventory,newGrant:true) is { } state &&
             !CrossedBagExpiry(row, started, inventory))
             root = JsonNode.Parse(state)!.AsObject();
         else
         {
             if ((root[WeeklyMailQueue] ??= new JsonObject()) is not JsonObject queue) return null;
-            queue.Add(Guid.NewGuid().ToString("N"), new JsonObject { ["3341"] = 1 });
+            queue.Add(Guid.NewGuid().ToString("N"), new JsonObject { [item.ToString()] = quantity });
             mailed = true;
         }
         if ((root["dungeon_reward_receipts"] ??= new JsonObject()) is not JsonObject receipts)

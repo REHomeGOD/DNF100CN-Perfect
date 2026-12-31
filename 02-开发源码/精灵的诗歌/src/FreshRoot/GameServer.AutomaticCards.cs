@@ -10,6 +10,7 @@ public sealed class SettlementCardRound {
  public readonly Dictionary<int,uint> Rewards;
  internal readonly Dictionary<int,uint> DaybreakCounts = new();
  internal readonly Dictionary<int,uint> HopeCounts = new();
+ internal readonly Dictionary<int,MetroGoldCard> MetroCards = new();
  // Capture eligibility before the next selection can replace the dungeon id.
  internal readonly HashSet<int> FieldCardMail = new();
  internal readonly Dictionary<int,RaidRewardPages> PublishedRaidLoot = new();

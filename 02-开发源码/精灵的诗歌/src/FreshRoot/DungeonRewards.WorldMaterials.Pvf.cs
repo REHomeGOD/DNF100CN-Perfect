@@ -25,4 +25,40 @@ public static partial class DungeonRewards
         (3303,63,72,5000),
         (3332,73,110,500),
     ];
+
+    private static readonly (int Item,int Rate,bool Platinum)[] WorldEmblems =
+    [
+        (2500051,2,false),
+        (2500054,2,false),
+        (2500057,6,false),
+        (2500060,6,false),
+        (2500061,6,false),
+        (2510057,2,false),
+        (2510060,6,false),
+        (2510062,6,false),
+        (2510065,2,false),
+        (2510067,6,false),
+        (2520057,2,false),
+        (2520060,6,false),
+        (2520063,2,false),
+        (2520066,6,false),
+        (2520069,6,false),
+        (2530057,2,false),
+        (2530060,2,false),
+        (2530063,6,false),
+        (2530066,6,false),
+        (2530069,6,false),
+        (2540102,1,true),
+        (2550116,6,false),
+        (2550119,6,false),
+        (2550120,6,false),
+        (2540103,1,true),
+        (2540104,1,true),
+        (2540105,1,true),
+        (2540106,1,true),
+        (2540107,1,true),
+    ];
+
+    internal static bool IsWorldEmblem(long item) =>
+        item is 2500051 or 2500054 or 2500057 or 2500060 or 2500061 or 2510057 or 2510060 or 2510062 or 2510065 or 2510067 or 2520057 or 2520060 or 2520063 or 2520066 or 2520069 or 2530057 or 2530060 or 2530063 or 2530066 or 2530069 or 2540102 or 2540103 or 2540104 or 2540105 or 2540106 or 2540107 or 2550116 or 2550119 or 2550120;
 }

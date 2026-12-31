@@ -315,7 +315,7 @@ public sealed partial class CharStore
             }
         }
         if (!changed) return true;
-        string? next = WriteReceivedItems(row, player, inventory);
+        string? next = WriteReceivedItems(row, player, inventory,newGrant:true);
         if (next == null) return false;
         player = next;
         return true;

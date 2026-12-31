@@ -18,6 +18,7 @@ public sealed partial class CharStore {
       (raidExpired && RaidWeeklyItem(item)))continue;
    result.Add((n[0]!.GetValue<int>(),item,n[2]!.GetValue<long>()));
   }
+  TrimPositionPins(root,result,CargoBase);
   return result;
  }
  public static List<(int Slot,long ItemId,long Count)> GetPersonalCargo(CharRow row){
@@ -115,6 +116,7 @@ public sealed partial class CharStore {
   SetMonthlyStamp(root,MonthCargoKey,cargo.Any(i=>MonthlyCashItem(i.ItemId)));
   int from=deposit?sourceSlot:131072+sourceSlot,to=deposit?131072+targetSlot:targetSlot;
   if(gear&&!MoveSortedAttributes(expected,root,new Dictionary<int,int>{[from]=to}))return(null,0);
+  MovePositionPins(JsonNode.Parse(expected.StateJson)!.AsObject(),root,from,item.ItemId,to,other.ItemId,true,item.Count>count);
   string state=root.ToJsonString();
   if(SharedStone(item.ItemId))
   {

@@ -59,7 +59,7 @@ public sealed partial class CharStore
             if(compasses.Length>0)state=JadeInventory.WriteCompassState(state,list48);
             if(jades.Length>0)state=JadeInventory.WriteState(state,list47);
         }
-        state=WriteReceivedItems(expected,state,invClean);
+        state=WriteReceivedItems(expected,state,invClean,deferGiftWear:true,newGrant:true);
         if(state==null)return null;
         // Generated from native gift definitions. A new copy in another slot
         // gets its own roll even if the character already owns the same gear.
@@ -108,6 +108,7 @@ public sealed partial class CharStore
         if(plan.Rewards.Any(r=>r.Kind=="growth-medal") || plan.Source==10302653 || RuneGifts.Box(plan.Source)!=null || plan.Source==490021625 || PassItems.MedalBox(plan.Source) || GiftCatalog.GrowthBoundGear(plan.Source) ||
            GiftCatalog.GrowthItem(plan.Source) || GrowingRelic.Box(plan.Source) || PcRoomRental.Box(plan.Source))
         {
+            if(NativeCouponsCN.Find(plan.Source) is {Page:4} coupon && !MatchesCoupon(expected,plan.Slot,plan.Source,coupon))return null;
             state=ApplyGrowthGift(expected,plan,state);
             if(state==null)return null;
         }
@@ -126,6 +127,11 @@ public sealed partial class CharStore
            !PcRoomRental.Box(plan.Source) && !GrowingRelic.Box(plan.Source) && plan.Source!=10302653)
         {
             state=ApplyGiftCraft(expected,plan,state);
+            if(state==null)return null;
+        }
+        if (plan.Rewards.Any(p=>NativeGiftProperties(p,plan.Source)))
+        {
+            state=ApplyGiftWearProperties(expected,plan,previous,state,DateTimeOffset.UtcNow);
             if(state==null)return null;
         }
         state=ApplyInstanceLocks(expected,plan,state);

@@ -89,7 +89,10 @@ public sealed partial class GameServer {
     // this PVF (duel hall town10 has no NPC anchors), so their meet
     // goes through the 请教 chat command. Keep the C33 gate permissive
     // for plaza/duel-hall clicks if a client ever fires it.
-    return (BesideAisha(s) || (DuelChannel(s) && s.Phase=="Town" && s.Town==10)) &&
+    // 客户端任务引导把人带到广场 (2226,285) 就发 C33（朋友 log
+    // 2026-12-29 quest=4743 两次被拒），BesideAisha 的小框太窄；
+    // 与聊天请教同一范围：广场全区或决斗大厅。
+    return LessonMeetPlace(s) &&
       SoulTournament.EligibleLesson(s.Selected,quest);
   if(!handIn && AeternaStory.Episode(quest)){
     if(!CurrentPlayer(s) || s.Phase!="Town" || s.Selected.Level<100 ||

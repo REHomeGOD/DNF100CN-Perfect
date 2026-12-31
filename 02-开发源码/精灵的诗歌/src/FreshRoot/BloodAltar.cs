@@ -577,7 +577,7 @@ public sealed partial class CharStore
                     bagFull=true;
                     return null;
                 }
-                if (WriteReceivedItems(expected,state,inventory) is not {} updated) return null;
+                if (WriteReceivedItems(expected,state,inventory,newGrant:true) is not {} updated) return null;
                 state=updated;
             }
             return CommitCharacterState(expected,state);

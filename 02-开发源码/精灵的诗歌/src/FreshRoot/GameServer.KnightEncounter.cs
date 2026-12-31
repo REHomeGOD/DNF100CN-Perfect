@@ -76,10 +76,11 @@ public sealed partial class GameServer
         return packet;
     }
 
-    private async Task<bool> KnightDeathAsync(Stream stream,GameSession s,uint actor)
+    private async Task<bool> KnightDeathAsync(Stream stream,GameSession s,uint actor,EncounterDeath report)
     {
         if (s.KnightTrip is not { Present:true } pick || pick.Actor!=actor ||
             pick.Map!=s.MapId || !pick.Current(s) || !CurrentPlayer(s)) return false;
+        if (s.PendingRoom!=null || s.DungeonEnteredAt==default || !CombatDeathFrame.DefeatReport(report.Packet)) return true;
         // The visitor is never part of the required kill count, story triggers,
         // combat EXP, normal rolls or progress from the underlying map.
         DungeonGroundDrop[] drops=[];
@@ -88,6 +89,7 @@ public sealed partial class GameServer
             drops=await DefeatKnight03Async(s,pick.Actor);
         if (!pick.Current(s) || s.MapId!=pick.Map) return true;
         s.KnightTrip=pick with {Gone=true};
+        if (defeated) ConfirmEncounterDeath(s,report);
         await SendAsync(stream,s,0,38,EnemyGround(s,defeated,pick.Actor,0,drops),"joust-knight38");
         return true;
     }

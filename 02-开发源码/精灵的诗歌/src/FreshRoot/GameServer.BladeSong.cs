@@ -905,8 +905,12 @@ public sealed partial class GameServer
             // [enable mission reward] 前置：按前置任务已达标（完成）读，
             // 还是要前置已领才解锁，原文没写，待实测。
             bool prerequisiteOk = GrowthPrerequisiteMet(state, mission);
+            // 任务 17 无奖励物品（阶段进度行）：进度满即可确认领取，
+            // 只标记 claimed、不寄邮件；否则按钮永远被拒（朋友 log
+            // 2026-12-27 mission=17 progress=100/100 item=0x0 ok=False x6）。
+            bool progressOnly = mission.RewardItem <= 0 || mission.RewardCount <= 0;
             bool ok = participating && !row.Claimed && row.Progress >= mission.Target
-                && mission.RewardItem > 0 && mission.RewardCount > 0 && prerequisiteOk;
+                && prerequisiteOk;
             _log.Write($"DIAG blade-song claim account={s.Account} char={s.Selected.Id} mission={missionId} participating={participating} progress={row.Progress}/{mission.Target} claimed={row.Claimed} prerequisite={mission.EnableMissionReward}/{prerequisiteOk} item={mission.RewardItem}x{mission.RewardCount} ok={ok}");
             if (!ok)
             {
@@ -919,6 +923,22 @@ public sealed partial class GameServer
                     row.Progress<mission.Target ? $"当前进度 {row.Progress}/{mission.Target}，尚未达成。" :
                     "这项条件用于阶段进度，没有单独奖励。";
                 await ActivityFeedbackAsync(stream,s,"成长加速 · "+reason);
+                return;
+            }
+
+            if (progressOnly)
+            {
+                row.Claimed = true;
+                if (!_store.SaveBladeSong(state))
+                {
+                    row.Claimed = false;
+                    await SendBladeSongReplyAsync(stream, s, 680, false);
+                    await ActivityFeedbackAsync(stream,s,"成长加速 · 未能保存阶段进度，请刷新任务窗口后重试。");
+                    return;
+                }
+                _log.Write($"DIAG blade-song progress-claimed char={s.Selected.Id} mission={missionId} progress={row.Progress}/{mission.Target} mail=false");
+                await SendBladeSongInfoAsync(stream, s, state);
+                await SendBladeSongReplyAsync(stream, s, 680, true);
                 return;
             }
 
