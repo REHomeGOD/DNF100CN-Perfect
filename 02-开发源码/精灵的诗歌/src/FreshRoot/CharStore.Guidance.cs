@@ -149,11 +149,16 @@ public sealed partial class CharStore
                       : Stone(i.Slot,i.ItemId)))
             .OrderBy(i => Order(i.Slot,i.ItemId))
             .ThenBy(i => i.Slot).ToArray();
-        if (dungeon == EndDungeon)
+        // 裂縫的積分怪也要讀寫餘額。異常時在入場前拒絕，不能等扣票後才卡在擊殺環節。
+        if (dungeon is WatcherDungeon or EndDungeon)
         {
             int gauge = ReadWatcherGauge(state);
-            if (gauge < EndCost) return null;
-            state["watcher_gauge"] = gauge - EndCost;
+            if (gauge < 0) return null;
+            if (dungeon == EndDungeon)
+            {
+                if (gauge < EndCost) return null;
+                state["watcher_gauge"] = gauge - EndCost;
+            }
         }
         if (unlimited || GmPanelRates.FreeTickets)
             return unlimited && !GmPanelRates.FreeTickets && CrossedBagExpiry(row,started,inv)

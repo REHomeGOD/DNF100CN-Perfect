@@ -65,6 +65,13 @@ public sealed partial class GameServer {
         s.PendingRoom = (packet[0], packet[1], s.MapId);
         return packet;
     }
+    // 已清格只複用本局首訪時確認的地圖，不會再有 C37。
+    // 同步本局所在格，避免下一扇門仍按剛離開的房間驗人。
+    if ((s.Abaddon!=null || s.Neo!=null) && StoryRoomCleared(s,loaded))
+    {
+        s.Abaddon?.Loaded(s);
+        s.Neo?.Loaded(s);
+    }
     byte[] revisit = new byte[16];
     Array.Copy(packet, revisit, 13);
     revisit[15] = byte.MaxValue;

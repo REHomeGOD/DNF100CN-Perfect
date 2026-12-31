@@ -36,8 +36,9 @@ internal static partial class SkillSwitchCN
 public sealed partial class CharStore
 {
     // 发放、成长、换位都走相同的 pet_inventory。只清理由本版记下确切期限的实例。
-    internal CharRow? RefreshPetTerms(CharRow expected,long now)
+    internal CharRow? RefreshPetTerms(CharRow expected,long now,out bool wornChanged)
     {
+        wornChanged=false;
         var view=ReadState(expected.StateJson);
         long deadline=Volatile.Read(ref view.NextPetDeadline);
         if(deadline>now)return expected;
@@ -53,6 +54,7 @@ public sealed partial class CharStore
             Volatile.Write(ref view.NextPetDeadline,deadline);
             if(deadline>now)return expected;
         }
+        wornChanged=all.Any(p=>p.Slot is 1000 or 1001 && p.Expires && p.PetUntil<=now);
         if(all.Select(p=>p.Slot).Distinct().Count()!=all.Count)return null;
         if(all.RemoveAll(p=>p.Expires && p.PetUntil<=now)==0)return expected;
         string state;
@@ -67,10 +69,16 @@ public sealed partial class GameServer
     private async Task RefreshPetTermsAsync(Stream stream,GameSession s,long now)
     {
         if(s.Selected is not {} before || !CurrentPlayer(s))return;
-        var after=_store.RefreshPetTerms(before,now);
+        var after=_store.RefreshPetTerms(before,now,out bool wornChanged);
         if(after==null || ReferenceEquals(before,after))return;
         ApplyTicketRow(s,after);
-        await SendPetsAsync(stream,s);
+        // 到期只刪實例。重發存活寵物的 N105 會清除客戶端正在計時的飼料加成。
+        await SendPetsAsync(stream,s,sendDetails:false);
+        if(wornChanged)
+        {
+            await SendAsync(stream,s,0,2,UserInfo637For(s,2),"pet-term-scene2");
+            await SendPetQuestsAsync(stream,s);
+        }
         if(SkillSwitchCN.Has(before))
             await SendSwitchInventoryAsync(stream,s,"pet-term-switch1361");
         if(s.Phase=="Town")

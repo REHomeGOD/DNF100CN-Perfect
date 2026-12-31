@@ -46,6 +46,12 @@ public static class Program
 				Console.WriteLine(mileageTest);
 				return mileageTest.Contains(" PASS ") ? 0 : 1;
 			}
+			case "guide-6404-selftest":
+			{
+				string guideTest = CharStore.GuideQuestSelfTest();
+				Console.WriteLine(guideTest);
+				return guideTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "channel-selftest":
 			{
 				string channelTest = ChannelTable.SelfTest();
@@ -100,6 +106,12 @@ public static class Program
 				string comboTest = GameServer.ComboSelfTest();
 				Console.WriteLine(comboTest);
 				return comboTest.Contains(" PASS ") ? 0 : 1;
+			}
+			case "weapon-glow-selftest":
+			{
+				string glowTest = GameServer.WeaponGlowSelfTest();
+				Console.WriteLine(glowTest);
+				return glowTest.Contains(" PASS ") ? 0 : 1;
 			}
 			case "avatar-selftest":
 			{
@@ -230,6 +242,18 @@ public static class Program
 				Console.WriteLine(pickupTest);
 				return pickupTest.Contains(" PASS ") ? 0 : 1;
 			}
+			case "acceleration-guide-selftest":
+			{
+				string result = CharStore.AccelerationGuideSelfTest();
+				Console.WriteLine(result);
+				return result.Contains(" PASS ") ? 0 : 1;
+			}
+			case "acceleration-drop-selftest":
+			{
+				string result = DungeonRewards.AccelerationDropSelfTest();
+				Console.WriteLine(result);
+				return result.Contains(" PASS ") ? 0 : 1;
+			}
 			case "skill-switch-selftest":
 			{
 				string result = CharStore.SkillSwitchSelfTest();
@@ -304,6 +328,12 @@ public static class Program
 				string petTest = CharStore.PetSelfTest();
 				Console.WriteLine(petTest);
 				return petTest.Contains(" PASS ") ? 0 : 1;
+			}
+			case "arad-conquest-selftest":
+			{
+				string aradTest = AradCampaign.ConquestSelfTest();
+				Console.WriteLine(aradTest);
+				return aradTest.Contains(" PASS ") ? 0 : 1;
 			}
 						case "convenience-selftest":
 			{

@@ -12,6 +12,11 @@ namespace FreshRoot;
 // sent at character selection carry different data from the account table.
 internal sealed record NativeCharacterOptions(byte[]? Values = null, byte[]? Bindings = null)
 {
+    // 技能自身是否關閉（C1904/N2079）。無記錄時保留客戶端原選擇，顯式 false 表示玩家重新開啟。
+    // 鍵含職業與技能頁（SkillSealsCN.PageKey | 技能號）。舊存檔缺此欄位時為 null。
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<int,bool>? SkillSeals { get; init; }
+
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public System.Text.Json.JsonElement Companions { get; init; }
 
@@ -272,8 +277,13 @@ internal sealed record NativeGameOptions
         else if (op==198 && NativeCharacterOptions.UsableBindings(block) && !block.SequenceEqual(old.Bindings))
             changed=old with { Bindings=block.ToArray() };
         else return this;
+        return WithCharacter(id.Value,changed);
+    }
+
+    internal NativeGameOptions WithCharacter(int id, NativeCharacterOptions changed)
+    {
         var next=Characters==null ? new Dictionary<int,NativeCharacterOptions>() : new(Characters);
-        next[id.Value]=changed;
+        next[id]=changed;
         return this with { Characters=next };
     }
 }
@@ -285,7 +295,10 @@ public sealed partial class CharStore
         lock(_gate) return _file.NativeOptions?.GetValueOrDefault(account) ?? new NativeGameOptions();
     }
 
-    internal bool SaveNativeOptions(string account, int? character, ushort op,byte[] body)
+    internal bool SaveNativeOptions(string account, int? character, ushort op,byte[] body) =>
+        UpdateNativeOptions(account,character,old=>old.WithInput(op,character,body));
+
+    internal bool UpdateNativeOptions(string account, int? character, Func<NativeGameOptions,NativeGameOptions> change)
     {
         if (PostgresUp || string.IsNullOrEmpty(account)) return false;
         lock(_gate)
@@ -294,7 +307,7 @@ public sealed partial class CharStore
                 ? !_file.Characters.Any(r=>r.Id==character.Value && r.AccountId==account)
                 : !_file.Accounts.Any(a=>a.Id==account)) return false;
             var old=_file.NativeOptions?.GetValueOrDefault(account) ?? new NativeGameOptions();
-            var updated=old.WithInput(op,character,body);
+            var updated=change(old);
             if (ReferenceEquals(old,updated)) return false;
             var next=_file.Stage();
             next.NativeOptions=_file.NativeOptions==null ? new(StringComparer.Ordinal)

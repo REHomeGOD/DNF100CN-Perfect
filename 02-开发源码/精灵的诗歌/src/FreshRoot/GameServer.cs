@@ -699,6 +699,9 @@ public sealed partial class GameServer
         for (int slot = 0; slot < 14; slot++)
             BitConverter.GetBytes(avatars.TryGetValue(slot, out uint item) ? item : uint.MaxValue)
                 .CopyTo(packet, rows + slot * 25 + 1);
+        // 固定行階段先寫主武器光效。光環擴展、染色與變長角色名會整體移動這行，
+        // 但位元組跟著行走，不受位移影響。
+        WriteWeaponEffect(packet.AsSpan(rows + 12 * 25, 25), session.Selected);
         // Client 0x3365760 reads a separate visual item at row+12. For slot 9,
         // a positive visual item also requires a length-prefixed payload after
         // row+19 (0x33658db..0x33658f9 -> 0x35f9f50 -> 0x4954320).
@@ -714,6 +717,81 @@ public sealed partial class GameServer
             return expanded;
         }
         return packet;
+    }
+
+    // DNF.exe 0x3365920..37 拆武器行第 9 位元組：等級=byte>>1 存入
+    // [actor+slot*8+0x28]，改造標誌=byte&1 存入 [actor+slot*4+0x284]；
+    // 0x3771DB1..C5 把等級與標誌交給 0x3690E30 畫光效。強化與增幅共用
+    // grade 表，低位僅選擇 remodel 表。行佈局：0 槽、1-4 物品、5-8 空字串長度、
+    // 9 光效、10-11、12-15 視覺物品、16-19、20-23、24。
+    private static void WriteWeaponEffect(Span<byte> weapon, CharRow owner)
+    {
+        uint id = BitConverter.ToUInt32(weapon.Slice(1, 4));
+        weapon[9] = 0;
+        if (id is 0 or uint.MaxValue ||
+            !owner.StateJson.Contains("\"equipment_craft\"", StringComparison.Ordinal))
+            return;
+        // 穿戴武器 craft key = 65536 + equipSlot 11（actor slot 12）。
+        var craft = CharStore.GetCraftState(owner).GetValueOrDefault(65536 + 11);
+        if (craft?.Item != id || craft.Upgrade is <= 0 or > 31) return;
+        weapon[9] = (byte)((craft.Upgrade << 1) | (RemodelCN.Group(id) != 0 ? 1 : 0));
+    }
+
+    // 封包證明：仿客戶端 0x3365760 順序走 14 行（slot、物品、字串、
+    // 光效 byte、兩 byte、視覺物品、U32、光環 payload 字串、U32、byte），
+    // 在光環擴展、染色插入與變長角色名之後，武器行光效仍在行首+9。
+    public static string WeaponGlowSelfTest()
+    {
+        static byte[] Build(string state, string name)
+        {
+            var row = new CharRow(1, "selftest", 0, name, 100, 0, state);
+            var session = new GameSession { Selected = row };
+            byte[] packet = FillTownAvatarSummary(S100LogBytes.TownUserInfo637.ToArray(), session);
+            packet = PetInventory.Scene(packet, row);
+            packet = AvatarTintRows.Scene(packet, row);
+            return FillActorName(packet, session);
+        }
+        static (int Start, int GlowAt, uint Item, byte Glow, string Hex) WeaponRow(byte[] p)
+        {
+            int at = 151 + BitConverter.ToInt32(p, 147) + 5;
+            if (p[at++] != 14) throw new InvalidDataException("row count");
+            for (int i = 0; i < 14; i++)
+            {
+                int start = at;
+                byte slot = p[at++];
+                uint item = BitConverter.ToUInt32(p, at); at += 4;
+                int strLen = BitConverter.ToInt32(p, at); at += 4 + strLen;
+                int glowAt = at; byte glow = p[at]; at += 3;
+                uint visual = BitConverter.ToUInt32(p, at); at += 4;
+                at += 4;
+                if (visual > 0 && slot == 9) at += 4 + BitConverter.ToInt32(p, at);
+                at += 4 + 1;
+                if (slot == 12)
+                    return (start, glowAt, item, glow,
+                        Convert.ToHexString(p.AsSpan(start, at - start)));
+            }
+            throw new InvalidDataException("no weapon row");
+        }
+        static string State(uint weapon, int upgrade, uint craftItem, bool extras) =>
+            "{\"equipment\":[[11," + weapon + "]]," +
+            (extras ? "\"worn_avatars\":[[0,777001,1,0,0],[9,777009,1,0,0]]," +
+                      "\"avatar_dyes\":{\"65536\":{\"Item\":777001,\"Period\":1,\"Started\":0,\"Color\":5}}," : "") +
+            "\"equipment_craft\":{\"65547\":{\"Item\":" + craftItem +
+            ",\"Upgrade\":" + upgrade + "}}}";
+        var remodel = WeaponRow(Build(State(100050952, 13, 100050952, true), "WeaponGlowTestLongName"));
+        var normal = WeaponRow(Build(State(123456, 13, 123456, false), "Glow"));
+        var zero = WeaponRow(Build(State(100050952, 0, 100050952, false), "Glow"));
+        var mismatch = WeaponRow(Build(State(100050952, 13, 999, false), "Glow"));
+        bool ok = remodel.Item == 100050952 && remodel.Glow == 27 &&
+            remodel.GlowAt - remodel.Start == 9 &&
+            normal.Glow == 26 && normal.GlowAt - normal.Start == 9 &&
+            zero.Glow == 0 && mismatch.Glow == 0;
+        return $"weapon-glow-selftest {(ok ? "PASS" : "FAIL")} " +
+            $"remodel+13 start={remodel.Start} glowAt={remodel.GlowAt} " +
+            $"rel={remodel.GlowAt - remodel.Start} byte=0x{remodel.Glow:X2} " +
+            $"level={remodel.Glow >> 1} flag={remodel.Glow & 1} row={remodel.Hex} " +
+            $"normal+13 byte=0x{normal.Glow:X2} rel={normal.GlowAt - normal.Start} " +
+            $"zero=0x{zero.Glow:X2} mismatch=0x{mismatch.Glow:X2}";
     }
 
     private static byte[] FillActorName(byte[] packet, GameSession session)
@@ -2761,7 +2839,11 @@ public sealed partial class GameServer
         if (!DuelChannel(s) && s.Phase == "Town" && s.Selected is { } actor && _clocks03.TryGetValue(s, out var growthClock) &&
             growthClock.Character == actor.Id && growthClock.AccelerationOffered &&
             (actor.Level >= 100 || growthClock.AccelerationPending &&
-                growthClock.AccelerationEligible != CanOfferAcceleration(s)))
+                growthClock.AccelerationEligible != CanOfferAcceleration(s) ||
+             !growthClock.AccelerationPending && before!=null && before.Id==actor.Id &&
+                !ReferenceEquals(before,actor) && (before.Level!=actor.Level ||
+                CharStore.GetGrowType(before)!=CharStore.GetGrowType(actor) ||
+                CharStore.GetEquipSlotStat(before)!=CharStore.GetEquipSlotStat(actor))))
             await PublishAccelerationEntryAsync(stream,s,refreshActor:actor.Level >= 100);
         await MaybeRefreshDevilAsync(stream,s);
         if (!DuelChannel(s) && s.Phase=="Town" && (op is 42 or 72 || !ReferenceEquals(before,s.Selected)))
@@ -2851,7 +2933,7 @@ public sealed partial class GameServer
               -CharStore.GetInventory(before).Where(i=>i.ItemId==490020105).Sum(i=>i.Count);
           if(stones>0)await MileageProgressAsync(stream,s,4,stones); }
         if(before==null||s.Selected?.Id!=before.Id||!CurrentPlayer(s)||!BattlePassOpen()||op is 1767 or 1768 or 1772)return;
-        if(op is 34 or 507 || townHandIn)
+        if(op is 34 or 507 or 1595 || townHandIn)
         {
             if(!_store.PostgresUp)await RefreshPassViewAsync(stream,s);
             else
@@ -3091,6 +3173,7 @@ public sealed partial class GameServer
         case 1920:await PrepareDestinyAsync(stream,s,body);break;
         case 1921:await ReportDestinyAsync(stream,s,body);break;
         case 1593: case 1594:await HandleAccelerationEntryAsync(stream,s,op,body);break;
+        case 1595:await ConfirmAccelerationStepAsync(stream,s,body);break;
         case 681:await RouteFestivalRequestAsync(stream,s,body);break;
         case 1919:await ClaimWeeklyButtonAsync(stream,s,body);break;
         case 1610: await ClaimEmpireTimeAsync(stream,s,body); break;
@@ -4300,7 +4383,7 @@ public sealed partial class GameServer
             await ResetSkillCommandsAsync(stream,s,body);
             break;
         case 1904:
-            HandleSkillSwitches(s,body);
+            await SaveSkillSealsAsync(stream,s,body);
             break;
         case 554:
             await HandleBurningFatigueAsync(stream,s,body);
@@ -6022,9 +6105,21 @@ public sealed partial class GameServer
                 s.RoomLoad = null;
                 timing.LogReady(s, _log);
             }
-			await SendSkillSnapshotAsync(stream,s,"finish-skill19");
-			await SendSwitchInventoryAsync(stream,s,"finish-1361");
-			await SendAsync(stream, s, 0, 120, S100LogBytes.TownOp120Noti.ToArray(), "finish-noti120");
+            // N29 已按職業恢復過門狀態。C37 只確認載入，不能再發入口的 N120：
+            // 客戶端 0x3040964 調角色 +F70，男聖職 0x40C9657 會把意念驅動的
+            // 武器重新拿回手中（藍拳武器狀態被重置）。N19 重建技能頁、N1361
+            // 重綁換裝只在首房各同步一次，過門、折返與重送 C37 都保留現狀。
+            if (s.DungeonEnteredAt!=default && s.DungeonId!=0 && s.MapId!=0 &&
+                s.Selected is {} skillOwner && CurrentPlayer(s))
+            {
+                var entry=(skillOwner.Id,s.DungeonEnteredAt.UtcTicks);
+                if (s.RoomSkillsSent!=entry)
+                {
+                    await SendSkillSnapshotAsync(stream,s,"finish-skill19");
+                    await SendSwitchInventoryAsync(stream,s,"finish-1361");
+                    s.RoomSkillsSent=entry;
+                }
+            }
 			await SendAsync(stream, s, 0, 36, FatiguePacketFor(s), "finish-fatigue36");
 			byte[] array2 = S100LogBytes.DungeonOp3.ToArray();
 			array2[1] = (byte)(s.Selected.Id & 0xFF);
@@ -6312,6 +6407,23 @@ public sealed partial class GameServer
                 ((s.DarkRun!=null || s.SanctuaryRun!=null || KurunCN.Is(s.DungeonId)) && Packets.IsExtendedFriend(s.MapId,sid)) ||
                 (s.ActiveDungeonRoute is { Quest: > 0 } storyRoute && storyRoute.Quest == s.SirocoChainQuest &&
                  storyRoute.Dungeon == s.DungeonId && Packets.IsExtendedFriend(s.MapId,sid));
+            // 3470 原目標只認本局 70349 的 75100 退場。仍是機關，不發戰鬥收益。
+            if (sceneRemoval && sid==402 && s.DungeonId==160 && s.MapId==70349 &&
+                s.SirocoChainQuest==3470 && s.ActiveDungeonRoute is {Quest:3470,Dungeon:160,Boss:70349} &&
+                s.AcceptedQuests.Contains(3470u) && StoryBoss.NoReward(s,sid))
+            {
+                if (s.SpecialRunKind!=0 || s.Phase!="Dungeon" || !CurrentPlayer(s) || s.Selected==null ||
+                    s.PendingRoom!=null || s.PlayerDead || s.SettlementStarted || s.SettlementPublished ||
+                    !CombatDeathFrame.ActorReport(body,out _)) break;
+                var markerProgress=_store.RecordEpicHuntKill(s.Selected,160,75100,s.DungeonDifficulty,1,true,onlyQuest:3470);
+                if (markerProgress.Row==null || EpicQuests.HuntRemaining(markerProgress.Row,3470)!=0) break;
+                if (markerProgress.Changed)
+                {
+                    ApplyTicketRow(s,markerProgress.Row);
+                    await SendAsync(stream,s,0,561,Packets.ActiveQuestList(
+                        QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"mirror-marker561");
+                }
+            }
             if (s.DungeonId==PreyStoryTower.Dungeon &&
                 !await AllowTowerRemovalAsync(stream,s,sid,body)) break;
             DungeonGroundDrop conquestDrop=null;
@@ -6446,8 +6558,17 @@ public sealed partial class GameServer
                 await SendAsync(stream,s,0,38,EnemyGround(s,modEnemy,(ushort)sid,0,WatcherDungeons.GroundDrops(s,(ushort)sid)),"watcher-ground38");
             else if (s.BastetToken>0 && s.DungeonId==WeeklyRift.Dungeon)
                 await SendAsync(stream,s,0,38,EnemyGround(s,modEnemy,(ushort)sid,0,BastetGround(s,monCode)),"bastet-ground38");
-            else if (s.AccelerationRun != null || s.DungeonId==CharStore.RevelationDungeon)
-                await SendAsync(stream,s,0,38,EnemyGround(s,modEnemy,(ushort)sid,0,Array.Empty<DungeonGroundDrop>()),"level-acc-ground38");
+            else if (s.AccelerationRun != null)
+            {
+                var loot=modEnemy && !s.PlayerDead
+                    ? DungeonRewards.AccelerationDrop(s,monLevel,
+                        StoryDropGrade(s.MapId,(ushort)sid,monCode,
+                            RoomMonstersFor(s).FirstOrDefault(m=>m.Item1==sid).Item4))
+                    : Array.Empty<DungeonGroundDrop>();
+                await SendAsync(stream,s,0,38,EnemyGround(s,modEnemy,(ushort)sid,0,loot),"level-acc-ground38");
+            }
+            else if (s.DungeonId==CharStore.RevelationDungeon)
+                await SendAsync(stream,s,0,38,EnemyGround(s,modEnemy,(ushort)sid,0,Array.Empty<DungeonGroundDrop>()),"revelation-ground38");
             else if (s.GrowthRun != null)
             {
                 var loot = RollGrowthDrops(s, (ushort)sid);
@@ -7108,7 +7229,10 @@ public sealed partial class GameServer
             }
             EnsureCardRound(s);
             // EnsureCardRound freezes rewards for every member before anyone sees N35.
-            if(s.MiangRun!=null || s.DungeonId==100000151u || WatcherDungeons.Handles(s.DungeonId) || StoryEntry.NoResultCard(s.DungeonId))s.FreeCardClaimed=true;
+            // 禁用的是通用牌。奧茲瑪等副本已單獨存下的階段牌仍須經 C71 / C652 實領。
+            if(s.MiangRun!=null || s.DungeonId==100000151u || WatcherDungeons.Handles(s.DungeonId) ||
+               StoryEntry.NoResultCard(s.DungeonId) && !(CharStore.UsesSavedRaidCard(s) &&
+                   CharStore.RaidCardSaved(s.Selected,s.DungeonEnteredAt)))s.FreeCardClaimed=true;
             if(s.CardRound!=null)s.CardRound.Rewards[CardMemberSlot(s)]=s.CardEquipment;
 			// Native result rank is U8 at offset 10 (42+7*n / 46+7*n).
 			byte rankPoint = clearScore;
@@ -7838,6 +7962,7 @@ public sealed partial class GameServer
 			break;
 		case 26:
 		case 235:
+		case 408:
 			await HandleDisassembleAsync(stream, s, body, op);
 			break;
         case 9:

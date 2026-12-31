@@ -7790,19 +7790,42 @@ public sealed partial class GameServer
 
     // C26  [list][tool][npc][count][slots...]
     // C235 [shop owner][list][count][slots...] for the native player machine.
+    // C408 [job][extractor slot U16][target list][target slot U16]：單件提取。
+    // 送包 0x36b9a21 起依序寫 U8/U16/U8/U16；ACK408 handler 0x300eb30
+    // 讀 [list U8][slot U16][count U8][slot U16,item U32,count U32]...，
+    // 最後移除該 list/slot 一件，所以 ACK 回目標欄格，不是提取器格。
+    internal static byte[] ExtractorAck408(byte list,ushort target,
+        List<(ushort Slot,uint ItemId,uint Granted)> rewards)
+    {
+        var w=new List<byte>{1,list};
+        Wire.PutU16(w,target);
+        w.Add((byte)rewards.Count);
+        foreach (var (slot,itemId,granted) in rewards)
+        {
+            Wire.PutU16(w,slot);
+            Wire.PutU32(w,itemId);
+            Wire.PutU32(w,granted);
+        }
+        return w.ToArray();
+    }
+
     private async Task HandleDisassembleAsync(Stream stream, GameSession s, byte[] body, ushort op = 26)
     {
-        bool self = op == 235;
+        bool self = op == 235, single = op == 408;
         int start = self ? 4 : 8;
-        if (!CurrentPlayer(s) || body.Length < start)
+        if (!CurrentPlayer(s) || (single
+                ? body.Length != 6 || body[0] is not (1 or 2 or 4) || body[3] != 0
+                : body.Length < start))
         { await SendAsync(stream, s, 1, op, Packets.Fail(20), "disjoint-invalid"); return; }
-        byte list = body[self ? 2 : 0];
-        if (!self && list == 47) { await HandleMiangDisassembleAsync(stream, s, body); return; }
-        int count = body[start-1];
-        ushort reference = BitConverter.ToUInt16(body, self ? 0 : 1);
+        byte list = single ? (byte)0 : body[self ? 2 : 0];
+        if (!self && !single && list == 47) { await HandleMiangDisassembleAsync(stream, s, body); return; }
+        int count = single ? 1 : body[start-1];
+        ushort reference = BitConverter.ToUInt16(body, single ? 1 : self ? 0 : 1);
         int extractor = !self && reference != ushort.MaxValue ? reference : -1;
         var row = s.Selected!;
-        if (list != 0 || count is < 1 or > 56 || body.Length != start + 2 * count)
+        if (single && body[0] != ExpertJobs.Current(row))
+        { await RejectDisassemblyAsync(stream,s,op,"请选择自己副职业的提取器。","extractor-invalid"); return; }
+        if (list != 0 || count is < 1 or > 56 || (!single && body.Length != start + 2 * count))
         { await RejectDisassemblyAsync(stream,s,op,"请重新选择装备栏中要分解的物品。","disjoint-invalid-selection"); return; }
         if (self && (s.Phase != "Town" || reference != (ushort)row.Id))
         { await RejectDisassemblyAsync(stream,s,op,"请在城镇使用自己的分解机。","disjoint-owner"); return; }
@@ -7814,8 +7837,16 @@ public sealed partial class GameServer
         if (extractor >= 0)
         {
             tool = inv.FirstOrDefault(i => i.Slot == extractor && i.Count == 1).ItemId;
-            if (!ExpertJobs.CanExtract(row,tool))
-            { await RejectDisassemblyAsync(stream,s,op,"提取器不存在或与当前副职业不符。","disjoint-tool"); return; }
+            if (!ExpertJobs.CanExtract(row,tool) || !CharStore.AllowedBagPosition(row,tool,extractor))
+            { await RejectDisassemblyAsync(stream,s,op,"请选择自己副职业的提取器。","extractor-invalid"); return; }
+            // 三種提取器各六級均為 unlimited town and dungeon。C26 與 C408 共用使用條件；
+            // NPC 分解（extractor<0）與自己分解機（C235，城鎮限定）不受此段影響。
+            if (s.Phase != "Town" && (s.Phase != "Dungeon" || s.PlayerDead || s.SettlementStarted ||
+                s.Grief != null || s.Grave != null ||
+                s.MiangRun is {} run && (!run.AllowStackables || !run.Active(s))))
+            { await RejectDisassemblyAsync(stream,s,op,"当前场景不能使用提取器。","extractor-location"); return; }
+            if (s.PotionReadyAt.TryGetValue(checked((int)tool),out long until) && until > Environment.TickCount64)
+            { await RejectDisassemblyAsync(stream,s,op,"提取器正在冷却，请稍后再试。","extractor-cooldown"); return; }
         }
         int machine = self ? ExpertJobs.State(row)?["machine_level"]?.GetValue<int>() ?? 0 : 0;
         var slots = new List<ushort>();
@@ -7823,7 +7854,7 @@ public sealed partial class GameServer
         int gain = 0;
         for (int i = 0; i < count; ++i)
         {
-            ushort slot = BitConverter.ToUInt16(body, start + 2*i);
+            ushort slot = BitConverter.ToUInt16(body, single ? 4 : start + 2*i);
             var item = inv.FirstOrDefault(v => v.Slot == slot);
             if (slots.Contains(slot))
             { await RejectDisassemblyAsync(stream,s,op,"同一件装备不能重复选择。","disjoint-repeated"); return; }
@@ -7850,8 +7881,20 @@ public sealed partial class GameServer
         if (committed.Row == null)
         { await RejectDisassemblyAsync(stream,s,op,reason,"disjoint-transaction-rejected"); return; }
         ApplyTicketRow(s, committed.Row);
+        if (extractor >= 0) s.PotionReadyAt[checked((int)tool)] = Environment.TickCount64 + 1000;
         // The local equipment transaction already owns both accepted counts.
         if(_store.PostgresUp && extractor<0)await BattlePassFactAsync(stream,s,17,slots.Count);
+        if (single)
+        {
+            await SendAsync(stream, s, 1, op,
+                ExtractorAck408(body[3],slots[0],committed.Rewards), "extractor-done408");
+            await SendItemMain13Async(stream, s);
+            if (epicPieces.Count > 0) await SendEpicPieceListAsync(stream,s);
+            await SendExpertProgressAsync(stream,s,row);
+            await PublishJourneyAsync(stream,s,rollover:true);
+            _log.Write($"DIAG extractor408 char={row.Id} slot={slots[0]} tool={tool} exp={gain}");
+            return;
+        }
         var w = new List<byte> { 1, (byte)slots.Count };
         foreach (ushort slot in slots) Wire.PutU16(w, slot);
         w.Add(list);

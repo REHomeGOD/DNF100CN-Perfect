@@ -18,7 +18,9 @@ public sealed partial class CharStore
              items.GetValueOrDefault(AradCampaign.SoryunReward)==1)) &&
             items.GetValueOrDefault(raid.Reward)==raid.Quantity &&
             items.GetValueOrDefault(raid.Ruby)==raid.Rubies &&
-            items.GetValueOrDefault(raid.Box)==1);
+            // 只校验已落定的附件，旧邮件的一盒原样寄出，重试不按新等级重新生成。
+            items.GetValueOrDefault(raid.Box) is >=1 and var boxes &&
+            boxes<=AradCampaign.ConquestBoxes(raid,4));
 
     // Return just the plan. The caller commits the pending delivery together
     // with the account's conquest claim, including its weekly usage.

@@ -91,7 +91,7 @@ public static partial class Packets
             AradInt(row, 184, raid.Box);
             AradInt(row, 188, raid.Quantity);
             AradInt(row, 192, raid.Rubies);
-            AradInt(row, 196, 1);
+            AradInt(row, 196, AradCampaign.ConquestBoxes(raid,run.Rank));
         }
         return output;
     }

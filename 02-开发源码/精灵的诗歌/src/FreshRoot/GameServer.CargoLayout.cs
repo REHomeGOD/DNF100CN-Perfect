@@ -157,6 +157,13 @@ public sealed partial class CharStore
         int target,uint targetItem,uint count,out uint moved)
     {
         moved=0;
+        // 同倉 C19 整格交換也會先寫放下的空格，再寫原物品格。
+        // 只在數量為零時調整計劃方向。後面仍要確認空格、物品實例和兩端的鎖，回執沿用原順序。
+        if (sourceItem==0 && count==0 && targetItem is >0 and <uint.MaxValue)
+        {
+            (source,target)=(target,source);
+            (sourceItem,targetItem)=(targetItem,sourceItem);
+        }
         if (source==target || source<0 || target<0 || sourceItem is 0 or uint.MaxValue) return null;
         var started=DateTimeOffset.UtcNow;
         var snapshot=account ? AccountCargoSnapshot(expected.AccountId) : null;

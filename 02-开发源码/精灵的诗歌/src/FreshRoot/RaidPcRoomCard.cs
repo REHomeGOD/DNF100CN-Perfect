@@ -9,7 +9,7 @@ namespace FreshRoot;
 // 网吧特权的额外奖励。1249（史诗）与 1250（传说）各有自己的发奖脚本。
 // 攻坚表的 pcroom_card、dungeonspecialreward.etc 第 1 类。脚本和数量在通关时一起保存，
 // 翻牌和断线补领都沿用同一份记录，不再抽取。
-internal sealed record RaidPcRoomCard(uint Source,uint Count)
+internal sealed partial record RaidPcRoomCard(uint Source,uint Count)
 {
     // 资格必须由调用方确认。stage 只供黑鸦周常使用，difficulty 只供黑鸦日常使用。
     private static uint Script(uint dungeon,bool epic,uint stage=0,int difficulty=0) => dungeon switch
@@ -63,7 +63,7 @@ internal sealed record RaidPcRoomCard(uint Source,uint Count)
         10317443 or 10318320 or 490022672 or 490022673 => 10317419,
         10319610 or 10319617 or 10319628 or 10320240 or 10321187 or 10321193 or
             490020689 or 490020690 or >=490022674 and <=490022680 => 10319615,
-        _ => 0
+        _ => SpecialPools.TryGetValue(Source,out var pool) ? pool.Material : 0
     };
 
     internal string Name => Item switch
@@ -107,6 +107,7 @@ internal sealed record RaidPcRoomCard(uint Source,uint Count)
 
     internal bool Valid(uint dungeon)
     {
+        if (ValidSpecial(dungeon)) return true;
         if (Item==0 || !Amounts(Source).Any(a=>a.Count==Count)) return false;
         foreach (bool epic in new[]{true,false})
             for (uint stage=0;stage<=4;stage++)
@@ -166,6 +167,19 @@ internal sealed record RaidPcRoomCard(uint Source,uint Count)
             DrawWeekly(100000002,0,new SoloPerks(0,true))==null,"grade-none");
         Check(!new RaidPcRoomCard(490018825,8).Valid(100000007) &&
             !new RaidPcRoomCard(490018825,9).Valid(400000389),"reject-wrong");
+        // Special 表按 (副本,難度,階段) 精確鍵：難度不符不發，存檔驗證同鍵。
+        var epic=new SoloPerks(2,true); var legend=new SoloPerks(1,true);
+        Check(DrawSpecial(100000007,4,epic) is {Source:490018825,Count:9,Item:10313061},"special-oculus");
+        Check(DrawSpecial(100000007,2,epic)==null && DrawSpecial(100000213,4,epic)==null,"special-oculus-key");
+        Check(DrawSpecial(100000381,4,legend) is {Source:490022672,Count:1},"special-exile");
+        Check(DrawSpecial(100002668,4,epic) is {Source:10317443},"special-exile-solo");
+        Check(DrawSpecial(100000521,2,epic,stage:2) is {Source:10319628} &&
+              DrawSpecial(100000521,2,epic,stage:5)==null,"special-crow-stage");
+        Check(DrawSpecial(100000522,0,legend) is {Source:490022680,Count:1} &&
+              DrawSpecial(100000522,1,legend)==null,"special-crow-daily");
+        Check(DrawSpecial(100000002,0,epic) is {Source:490014461,Count:8},"special-weekly");
+        Check(new RaidPcRoomCard(490018825,9).Valid(100000007) &&
+              !new RaidPcRoomCard(490018825,9).Valid(100000381),"special-valid");
     }
 }
 

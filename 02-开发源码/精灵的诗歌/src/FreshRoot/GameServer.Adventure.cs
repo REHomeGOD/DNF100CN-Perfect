@@ -282,7 +282,7 @@ public sealed partial class GameServer
         {
             // #37 must remember Lv11 before C239 can clear this profession.
             // Production, enchanting and disassembly do not level the player.
-            bool expertCap = changed && op is (26 or 235 or 238 or 593) &&
+            bool expertCap = changed && op is (26 or 235 or 238 or 408 or 593) &&
                 ExpertJobs.State(row)?["level"]?.GetValue<int>() == 11 &&
                 ExpertJobs.State(before)?["level"]?.GetValue<int>() != 11;
             await SyncAdventureChallengesAsync(stream, s,

@@ -201,7 +201,10 @@ public sealed partial class CharStore
             3 when p.Target<=10=>worn.Any(x=>x.Slot==p.Slot && x.ItemId==p.Item &&
                 x.PurchasedAt==p.Mark && x.Period==p.Period && x.Ability==p.Ability),
             3 when p.Target!=26=>equip.Any(x=>x.EquipSlot==InternalSlotForActorSlot(p.Slot) && x.ItemId==p.Item),
-            7 or 3=>pets.Any(x=>x.Slot==(p.List==3 ? 1000 : p.Slot) && x.Serial==p.Mark && x.Item==p.Item),
+            // 已登記的寵物移去幻化時仍是同一隻。SwitchPart 仍只允許出戰位或背包生效。
+            3 when p.Slot is 26 or 33=>pets.Any(x=>x.Slot==(p.Slot==33 ? 1001 : 1000) &&
+                x.Serial==p.Mark && x.Item==p.Item),
+            7=>pets.Any(x=>x.Slot==p.Slot && x.Serial==p.Mark && x.Item==p.Item),
             _=>false
         };
         var kept=data.Parts.Where(Present).ToArray();

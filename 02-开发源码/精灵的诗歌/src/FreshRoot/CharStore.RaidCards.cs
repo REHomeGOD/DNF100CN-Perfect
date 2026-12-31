@@ -288,9 +288,12 @@ public sealed partial class CharStore
                 final && (evildom || exile || oculusBonus || crowBonus) &&
                 FestivalRules.WeeklyRewardType(dungeon)!=0 ? missionWeek : 0,
                 final && privilege ? PrivilegeCard.FinalSource(s,oculusBonus,crowBonus) : 0,
-                final && (sirocco || prey || war || exile || oculusBonus || crowBonus)
-                    ? RaidPcRoomCard.Draw(crow ? s.BlackCrow!.EntryDungeon : dungeon,s.Perks,
-                        s.BlackCrow?.RewardStage??0,s.DungeonDifficulty) : null));
+                final && (sirocco || prey || war)
+                    ? RaidPcRoomCard.Draw(dungeon,s.Perks) :
+                final && (oculusBonus || exile || crowBonus)
+                    ? RaidPcRoomCard.DrawSpecial(dungeon,exile ? 4 : s.DungeonDifficulty,s.Perks, // 流放者只有難度 4 的獎勵列
+                        crow && BlackCrowRun.IsChargedDungeon(dungeon) ? s.BlackCrow!.RewardStage : 0u)
+                    : null));
             // These are final outcomes verified above. The first stage, ordinary
             // daily Crow visits and Oculus clears without a bonus grant no such fact.
             // Stage progress, quest/card, pass counter and receipt share one save.

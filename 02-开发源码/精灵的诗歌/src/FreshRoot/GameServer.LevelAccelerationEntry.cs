@@ -79,7 +79,6 @@ public sealed partial class GameServer
         // 未参加、满级、关闭、换角时同步不可用，清掉客户端全局管理器上个角色的资格。
         var account = new byte[14];
         // 014E20B0: 转换提示、向导偏好、6 个独立进度字节、u32 个数及其列表。
-        // 本补丁只同步偏好，不虚报六项完成状态或额外进度。
         var character = new byte[12];
         if (active || clock.AccelerationEligible)
         {
@@ -94,12 +93,22 @@ public sealed partial class GameServer
             character[0] = ModCatalog.CollectionEnabled && clock.AccelerationPending && !clock.AccelerationDismissed
                 ? (byte)0 : state.AccelerationPrompt;
             character[1] = (byte)(state.AccelerationGuideManual ? 1 : 0);
+            if (active)
+                for (int i=0;i<6;i++) character[i+2]=CharStore.AccelerationStep(s.Selected,i);
         }
         await SendAsync(stream,s,0,1605,account,"level-acc-account1605");
         if (refreshActor)
         {
             await SendAsync(stream,s,0,2,UserInfo637For(s,2),"level-acc-summary");
             await SendAsync(stream,s,0,2,TownUserInfo549For(s),"level-acc-character");
+        }
+        // 014E21CF：首次收包只建表，已有格从 0 到 1 才排入原生提示。
+        // 已转换的旧角色重选时先初始化待办格，保留已完成格和手动向导偏好。
+        if (active && reopen && character[1]==0 && Array.IndexOf(character,(byte)1,3,5)>=0)
+        {
+            var initial=(byte[])character.Clone();
+            for (int i=3;i<=7;i++) if (initial[i]==1) initial[i]=0;
+            await SendAsync(stream,s,0,1606,initial,"level-acc-init1606");
         }
         await SendAsync(stream,s,0,1606,character,"level-acc-character1606");
         if (explain)
@@ -157,5 +166,23 @@ public sealed partial class GameServer
             await PublishAccelerationEntryAsync(stream,s,refreshActor:true);
             await ActivityTextAsync(stream,s,"成长加速 · 已转换。请重新打开当前等级的地下城选图，若提示转职请先完成转职。");
         }
+    }
+
+    // 014E8390：項目、選擇值、材料數及每份材料的槽/編號/數量。
+    // 本版嚮導的五項均無材料。01DD1CE1 發覺醒階段，012C66B6 發 0。
+    private async Task ConfirmAccelerationStepAsync(Stream stream, GameSession s, byte[] body)
+    {
+        if (body is [>=1 and <=5, var choice, 0,0,0,0] &&
+            (choice==0 || body[0]<=2 && choice==body[0]) &&
+            CurrentPlayer(s) && CanOfferAcceleration(s) && !BladeSongRestricted(s) &&
+            BladeSongOpen() && s.Selected is {} row && row.AccountId==s.Account &&
+            _store.ConfirmAccelerationStep(row,body[0],out var quests) is {} saved)
+        {
+            ApplyTicketRow(s,saved);
+            await SendAsync(stream,s,1,1595,[1],"level-acc-step1595");
+            await ProjectCompletionTicketsAsync(stream,s,quests);
+            return;
+        }
+        await SendAsync(stream,s,1,1595,Packets.Fail(1),"level-acc-step-denied1595");
     }
 }

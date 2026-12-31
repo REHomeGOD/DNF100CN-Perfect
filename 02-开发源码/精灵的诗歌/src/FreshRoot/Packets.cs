@@ -12035,7 +12035,8 @@ public static partial class Packets
 	// cleared room stays empty when the player walks back into it.
 	public static byte[] StartMap(uint mapId, uint seed, HashSet<uint>? excludeActors, byte wisdomType = 0, (ushort,uint,byte,byte,byte,byte)[]? placements=null,
         (ushort Actor,uint Code,byte Level,ushort Anchor)? visitor=null,uint? watcherPlacement=null,uint? raidBossPlacement=null,
-        byte manualDifficulty=2,bool hellFlag=false,(byte ObjectIndex,uint ObjectKey,uint ItemId,uint StackCount)[]? extraItems=null)
+        byte manualDifficulty=2,bool hellFlag=false,(byte ObjectIndex,uint ObjectKey,uint ItemId,uint StackCount)[]? extraItems=null,
+        bool miangEnemies=false)
 	{
 		List<byte> list = new List<byte>();
 		(byte, byte, (ushort, uint, byte, byte, byte, byte)[]) tuple = ((byte, byte, (ushort, uint, byte, byte, byte, byte)[]))(StartMapRooms.TryGetValue(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) value) ? (((int, int, (ushort, uint, byte, byte, byte, byte)[]))value) : (0, 0, Array.Empty<(ushort, uint, byte, byte, byte, byte)>()));
@@ -12097,8 +12098,10 @@ public static partial class Packets
 			PutU8(list, 0);
 			PutU8(list, manualPhase!=0?(byte)1:monsters[i].Item5);
 			PutU8(list, monsters[i].Item6);
-			Wire.PutU32(list, manualPhase!=0?100u:NativeMonsterTeam(mapId,triggerActor));
-			PutU8(list, phase==0&&IsExtendedFriend(mapId,monsters[i].Item1)?(byte)1:(byte)0);
+			// 司南生成的戰鬥名單獨立於固定地圖表。常規怪、祭壇怪、寶箱和領主均須擊破才能過門。
+			// DNF.exe N29 030456D4 讀 U32、030456E1 讀 U8，兩者作參數傳入 036D8B10 建怪。
+			Wire.PutU32(list, manualPhase!=0 || miangEnemies ? 100u : NativeMonsterTeam(mapId,triggerActor));
+			PutU8(list, !miangEnemies && phase==0&&IsExtendedFriend(mapId,monsters[i].Item1)?(byte)1:(byte)0);
 		}
 		// Tail: extra item count + 21B rows binding ground items to a
 		// special passive object ordinal, then specialFlag (1 = hell

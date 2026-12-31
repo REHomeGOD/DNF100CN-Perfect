@@ -107,6 +107,21 @@ public sealed partial class CharStore {
       _=>false,(s,i)=>0);
   Check("capacity-split",over.Count==2&&over.Sum(i=>i.Count)==cap*2&&
       over.All(i=>i.Count<=cap));
+  // 郵件/退拍整行分堆：2749134 上限 1000，兩疊 900 且其餘格全滿時
+  // 退回 200 應分 100+100；空包退回 2500 應分三疊，總量不變。
+  var mailRow=new CharRow(1,"selftest",0,"selftest",100,0,"{}");
+  var full=new List<(int,long,long)>();
+  for(int slot=3;slot<=8;++slot)full.Add((slot,2749134,1000));
+  for(int slot=65;slot<=96;++slot)full.Add((slot,2749134,slot<=66?900:1000));
+  long beforeTotal=full.Sum(i=>i.Item3);
+  bool splitOk=PlaceReturnedItems(mailRow,full,2749134,200,out _)
+      && full.Sum(i=>i.Item3)==beforeTotal+200 && full.All(i=>i.Item3<=1000)
+      && full.Count(i=>i.Item2==2749134&&i.Item3==1000)>=2;
+  Check("returned-split",splitOk);
+  var empty=new List<(int,long,long)>();
+  bool overOk=PlaceReturnedItems(mailRow,empty,2749134,2500,out _)
+      && empty.Sum(i=>i.Item3)==2500 && empty.All(i=>i.Item3<=1000) && empty.Count==3;
+  Check("returned-overcap",overOk);
   int failed=checks.Count(c=>!c.Ok);
   return $"stack-merge-selftest {(failed==0?"PASS":"FAIL")} "+
       string.Join(" ",checks.Select(c=>$"{c.Name}={(c.Ok?1:0)}"));

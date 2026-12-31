@@ -68,7 +68,7 @@ public sealed partial class CharStore
            MedalDaphne.Dedicated(item) || AdventureRules.Currency(item)!=TeamCurrency.None)return null;
         var started=DateTimeOffset.UtcNow;
         var inv=GetInventory(row);
-        if(!PlaceInBag(row,inv,item,count,out _,quickFirst:CategoryRange(item).Start==65))return null;
+        if(!PlaceReturnedItems(row,inv,item,count,out _))return null;
         string? state=WriteReceivedItems(row,row.StateJson,inv);
         return state==null || CrossedBagExpiry(row,started,inv) ? null : row with {StateJson=state};
     }

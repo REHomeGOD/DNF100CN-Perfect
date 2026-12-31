@@ -248,8 +248,13 @@ public sealed partial class GameServer {
    await RefreshPassViewAsync(stream,s);
    if(list==3)
    {
-    if (result.Result!=3)
-        await SendAsync(stream,s,0,14,Packets.WornUpdate14(slot,CharStore.InternalSlotForActorSlot(slot),item,
+    // 主武器強化等級變了（或銷毀）要重送 mode0 外觀，城鎮光效才會即時更新；
+    // 銷毀時 N14 帶 0 清掉穿戴槽。
+    if (slot==12 && (result.Result==3 || result.Previous!=result.State.Upgrade))
+        await SendAsync(stream,s,0,2,UserInfo637For(s,2),"upgrade-weapon-appearance2");
+    if (result.Result!=3 || slot==12)
+        await SendAsync(stream,s,0,14,Packets.WornUpdate14(slot,CharStore.InternalSlotForActorSlot(slot),
+            result.Result==3 ? 0 : item,
             CharStore.GetUnsealed(result.Row),CharStore.GetDurability(result.Row)),"upgrade-worn14");
     await SendAsync(stream,s,0,2,TownUserInfo549For(s),"upgrade-worn2");
    }

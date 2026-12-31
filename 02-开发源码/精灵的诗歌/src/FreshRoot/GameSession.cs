@@ -183,6 +183,7 @@ public sealed class GameSession
     internal readonly Dictionary<int,long> PotionReadyAt = new();
 
 	public string Phase = "CharacterList";
+    internal (int Character,int Page,Dictionary<int,bool> Entries)? LastSkillSeals;
 	// 副本日誌記憶體緩衝（Boss結算/回城/斷線/上限才落檔）。
 	internal FileLog.DungeonLogBuffer? DungeonLog;
 	internal bool DungeonLogSettlementFlushed;
@@ -248,6 +249,9 @@ public sealed class GameSession
 	// DIAG fix-settle31: UTC time the current dungeon run started (stamped
 	// in op16). op46 uses it for the PLAY_RESULT clear time (elapsed ms).
 	public DateTimeOffset DungeonEnteredAt;
+    // 同一次進圖可能多次進入 DungeonSelect，也可能折返第 0 房；只按本人本局
+    // 記首房技能同步，過門不再重送技能頁與換裝登記。
+    internal (int Character, long Entry) RoomSkillsSent;
     internal ushort? EpicMachineSeq;
     internal long EpicMachineFrame;
     internal readonly Queue<(int Char,ushort Op,ushort Seq,long Frame,byte[] Data)> EpicMachineOpens=new();

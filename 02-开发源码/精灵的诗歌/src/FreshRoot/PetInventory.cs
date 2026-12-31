@@ -161,10 +161,10 @@ public static class PetInventory
 
 public sealed partial class GameServer
 {
-    private async System.Threading.Tasks.Task SendPetsAsync(Stream stream, GameSession s)
+    private async System.Threading.Tasks.Task SendPetsAsync(Stream stream, GameSession s,bool sendDetails=true)
     {
         if(s.Selected==null)return;var pets=PetInventory.Read(s.Selected);
-        await SendAsync(stream,s,0,105,PetInventory.Details(pets),"pet-details");
+        if(sendDetails)await SendAsync(stream,s,0,105,PetInventory.Details(pets),"pet-details");
         await SendAsync(stream,s,0,13,PetInventory.Bag(pets),"pet-bag");
         await SendAsync(stream,s,0,14,PetInventory.Worn(pets,(CharStore.GetEquipSlotStat(s.Selected)&32)!=0),"pet-worn14");
     }

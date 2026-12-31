@@ -57,7 +57,12 @@ public sealed partial class CharStore
         var donor=craft.GetValueOrDefault(from) ?? new CraftState(material);
         var receiver=upgrade ? donor : craft.GetValueOrDefault(to) ?? new CraftState(target);
         reason="请检查装备租期、改造、融合、净化和使用限制。";
-        if (!CanInherit(donor,material) || donor.Forge>8 ||
+        // 杜羅西的百級傳說升級只替換原格模板。成長禮盒的不可分解、不可兌換
+        // 仍隨原件保留（craft[to] 由 receiver with{...} 帶著），不作為銘刻材料檢查。
+        // 期限（GrowthUntil）、租賃、改造和融合限制照舊。本版 CraftState 無
+        // NoTransportStone 欄位，故只驗 NoDisassembly/NoEpicExchange/NoSynthesis。
+        var checkSource=legendary ? donor with { NoDisassembly=false,NoEpicExchange=false } : donor;
+        if (!CanInherit(checkSource,material) || donor.Forge>8 ||
             donor.Fusion!=null && (!upgrade || !AmalgamationCN.Match(target,donor.Fusion.Item)) ||
             GetChangeAbility(row).ContainsKey(from) ||
             !upgrade && !CanInherit(receiver,target)) return null;
@@ -117,6 +122,8 @@ public sealed partial class CharStore
         if (!GetInventory(check).OrderBy(i=>i.Slot).SequenceEqual(bag.OrderBy(i=>i.Slot)) ||
             !read.TryGetValue(to,out var done) || done.Item!=target || done.Upgrade!=level || done.Forge!=forge ||
             done.EnchantCard!=donor.EnchantCard || done.Myth!=receiver.Myth ||
+            (legendary && (done.NoDisassembly!=donor.NoDisassembly || done.NoEpicExchange!=donor.NoEpicExchange ||
+                           done.NoSynthesis!=donor.NoSynthesis)) ||
             (!upgrade && read.GetValueOrDefault(from)?.Item!=material)) return null;
         var saved=CommitCharacterState(row,state);
         return saved==null ? null : new(saved,to,target,ore,crystals,stones);

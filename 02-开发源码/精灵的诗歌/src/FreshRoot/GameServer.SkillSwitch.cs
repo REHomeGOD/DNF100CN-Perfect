@@ -85,7 +85,9 @@ public sealed partial class GameServer
             await RecordGrowthMissionActionAsync(stream,s,15);
         if (skillOnly)
             await ActivityTextAsync(stream,s,current.Skill==0
-                ? "Buff 强化已取消技能选择。" : "Buff 强化已保存技能。已登记的部位在地下城施放时生效。");
+                ? "Buff 强化已取消技能选择。" : current.Parts.Length==0
+                    ? "Buff 强化已选技能，尚未登记换装装备，施放时使用当前穿戴。"
+                    : $"Buff 强化已保存技能，已登记 {current.Parts.Length} 个部位。");
         else
             await ActivityTextAsync(stream,s,body[3]==49
                 ? "该部位已取消登记，将使用当前穿戴的物品。"

@@ -44,13 +44,14 @@ public sealed partial class GameServer {
   if (s.HellPillar is {} pillar && pillar.InRoom(s,map))
    return Packets.StartMap(map,523124044u,dead,placements:pillar.Actors,manualDifficulty:pillar.Difficulty);
   if (RubyFloor03.Find(s) is {} ruby && ruby.Actors.ContainsKey(map)) return ruby.Map(map,dead);
-  var custom=s.MiangRun!=null && s.MiangRun.RoomMonsters.TryGetValue(s.Room,out var mm)
-      ? mm : s.SpecialRunKind==6 && s.Oculus!=null ? s.Oculus.Monsters(map) :
-        s.SpecialRunKind==11 ? Packets.BaseRoomMonsters(map) : FiendSharedRoom(s,map);
+  var palace=s.MiangRun?.RoomMonsters.GetValueOrDefault(s.Room);
+  var custom=palace ?? (s.SpecialRunKind==6 && s.Oculus!=null ? s.Oculus.Monsters(map) :
+        s.SpecialRunKind==11 ? Packets.BaseRoomMonsters(map) : FiendSharedRoom(s,map));
   var random=SiroccoRandom.Current(s);
   if (random?.Boss.Id==map) custom=random.Guards(map);
   var pkt=Packets.StartMap(map,523124044u,dead,wisdomType,custom,visitor:CrowVisitFor(s,map,dead),
-      raidBossPlacement:random?.Boss.Id==map ? random.Anchor : null);
+      raidBossPlacement:random?.Boss.Id==map ? random.Anchor : null,
+      miangEnemies:palace!=null && map==s.MapId && ReferenceEquals(custom,palace));
   if (s.MiangRun!=null)
   {
    var r=s.MiangRun.Template.Rooms.FirstOrDefault(rm=>rm.Index==s.Room && (uint)rm.MapId==map);

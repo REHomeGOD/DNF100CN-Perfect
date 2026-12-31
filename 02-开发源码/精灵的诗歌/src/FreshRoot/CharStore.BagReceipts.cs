@@ -105,7 +105,7 @@ public sealed partial class CharStore
             else
             {
                 if(mailGear!=null&&(mailGear.Item!=item||!EditableGear(item)||count!=1||gearSlot!=-1))return null;
-                if (!PlaceInBag(row,inv,item,count,out var placed,quickFirst:true,gear:mailGear!=null))
+                if (!PlaceReturnedItems(row,inv,item,count,out var placed,gear:mailGear!=null))
                 {
                     int tab=BagRange(row,item).Start;
                     issue=(item,tab,tab==65 ? "请检查该栏和快捷栏的空位、锁定格及叠加上限"
@@ -156,6 +156,18 @@ public sealed partial class CharStore
         }
         issue=(0,0,"到账记录未能保存，请重新打开邮箱后重试");
         return CommitCharacterState(row,root.ToJsonString());
+    }
+
+    // 玩家郵件、退拍直入和滿包轉寄復用相同的原表容量。整行可以分堆，放不全則
+    // 丟棄本次計劃（呼叫者的 inv 都是本地計劃，失敗整筆不寫）。有打造、獨立
+    // 實例、期限或專欄的物品保留原來的入包規則。搬移舊物，不傳 newGrant。
+    private static bool PlaceReturnedItems(CharRow row,List<(int Slot,long ItemId,long Count)> bag,
+        long item,long count,out (int Slot,long Count,bool IsNew) grant,bool gear=false)
+    {
+        if (!gear && !SeparateCopies(item) && StackCapacity(item) is >1 and var cap &&
+            BagRange(row,item).Start is 65 or 121 or 177 or 233)
+            return PlaceShopStacks(row,bag,item,count,out grant,out _,quickFirst:true,stackLimit:cap);
+        return PlaceInBag(row,bag,item,count,out grant,quickFirst:true,gear:gear);
     }
 
     internal sealed record PurchasedItem(CharRow Row, int Slot, long Count, bool IsNew, long Timestamp,

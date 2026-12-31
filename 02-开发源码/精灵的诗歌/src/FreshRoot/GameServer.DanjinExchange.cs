@@ -33,12 +33,12 @@ public sealed partial class CharStore
         return next==null ? null : new(next,gains[0].Slot,box,gains[0].Count);
     }
 
-    internal NpcBuyResult? UnpackDanjin(CharRow row,ushort slot,long source,int count=1)
+    internal NpcBuyResult? UnpackDanjin(CharRow row,ushort slot,long source,int count=1,int? keySlot=null)
     {
         var (item,quantity)=DanjinContents(source);
         if(quantity<=0 || row.Level<1 || count is <1 or >100) return null;
         quantity*=count;
-        var edit=FestivalExchange(row,[(source,count,slot),(490711014,count,null)],item,quantity);
+        var edit=FestivalExchange(row,[(source,count,slot),(490711014,count,keySlot)],item,quantity);
         if(edit==null || edit.FestivalCost!=null) return null;
         var bag=GetInventory(row);
         var gains=GetInventory(edit.After).Where(i=>i.ItemId==item && !bag.Contains(i)).ToArray();
@@ -123,16 +123,43 @@ public sealed partial class GameServer
         return ack.ToArray();
     }
 
+    // 原生 RANDOMBOX 的雙材料確認（03428266、0342870E）按格發送，
+    // 鑰匙和筆記本都必須在本次指定的格。不能誤交給同用 C208 的縫紉機。
+    internal static bool DanjinNotebookSlots(byte[] body,
+        List<(int Slot,long ItemId,long Count)> bag,out ushort source,out ushort key)
+    {
+        source=0;key=0;
+        if (body.Length!=5 || body[0]!=0) return false;
+        ushort a=BitConverter.ToUInt16(body,1), b=BitConverter.ToUInt16(body,3);
+        if (!bag.Any(i=>i.Slot==a && i.ItemId==490711013))
+        {
+            if (!bag.Any(i=>i.Slot==b && i.ItemId==490711013)) return false;
+            (a,b)=(b,a);
+        }
+        source=a;key=b;
+        return true;
+    }
+
+    private async Task<bool> TryDanjinNotebookAsync(Stream stream,GameSession s,byte[] body)
+    {
+        if (!CurrentPlayer(s) || s.Selected is not {} row ||
+            !DanjinNotebookSlots(body,CharStore.GetInventory(row),out ushort source,out ushort key))
+            return false;
+        await OpenDanjinRandomBoxAsync(stream,s,208,source,key,1,body);
+        return true;
+    }
+
     private async Task OpenDanjinRandomBoxAsync(Stream stream,GameSession s,ushort op,
-        ushort sourceSlot,ushort keySlot,int count)
+        ushort sourceSlot,ushort keySlot,int count,byte[]? seal=null)
     {
         var row=s.Selected;
         var inv=row!=null && CurrentPlayer(s) ? CharStore.GetInventory(row) : null;
         bool slotsOk=inv!=null
             && inv.Count(i=>i.Slot==sourceSlot && i.ItemId==490711013 && i.Count>=count)==1
-            && inv.Any(i=>i.Slot==keySlot && i.ItemId==490711014 && i.Count>0);
+            && inv.Any(i=>i.Slot==keySlot && i.ItemId==490711014 && i.Count>0)
+            && (seal==null || !GoodsReplay(s,row!.Id,208,seal));
         var result=slotsOk && CanUseDanjin(s) && SupplyAvailable(s,490711013)
-            ? _store.UnpackDanjin(row!,sourceSlot,490711013,count) : null;
+            ? _store.UnpackDanjin(row!,sourceSlot,490711013,count,seal!=null ? keySlot : null) : null;
         if(row==null || result==null)
         {
             await SendAsync(stream,s,1,op,Packets.Fail(20),"danjin-randombox-rejected"+op);
@@ -144,6 +171,7 @@ public sealed partial class GameServer
             _log.Write($"DIAG danjin-randombox-rejected op={op} char={row?.Id} source={sourceSlot} key={keySlot} count={count} slotsOk={slotsOk}");
             return;
         }
+        if (seal!=null) GoodsReplay(s,row.Id,208,seal,true);
         ApplyTicketRow(s,result.Row);
         if(op==1122)
             await SendAsync(stream,s,1,1122,
@@ -152,8 +180,9 @@ public sealed partial class GameServer
         else
         {
             var ack=new List<byte>{1,0,0};
-            Wire.PutU16(ack,sourceSlot);
-            Wire.PutU16(ack,keySlot);
+            // ACK 沿用客戶端送來的兩格順序（筆記本在第二格時亦然）。
+            Wire.PutU16(ack,seal!=null ? BitConverter.ToUInt16(seal,1) : sourceSlot);
+            Wire.PutU16(ack,seal!=null ? BitConverter.ToUInt16(seal,3) : keySlot);
             Wire.PutU16(ack,1);
             ack.AddRange(Packets.UpdateItem14(result.Slot,result.Item,result.Count).AsSpan(3).ToArray());
             await SendAsync(stream,s,1,208,ack.ToArray(),"danjin-randombox208");
@@ -247,9 +276,25 @@ public sealed partial class GameServer
                 new CharStore.CraftState(100180699,GrowthUntil:until),until-3600)==until
             && Packets.ExpiryProjection(400090157,
                 new CharStore.CraftState(400090157,GrowthUntil:until),until+10)==0;
+        // C208 筆記本在第二格也要認出並交換來源/鑰匙格；無筆記本不攔縫紉機。
+        var seal=new byte[5];
+        BitConverter.GetBytes((ushort)70).CopyTo(seal,1);
+        BitConverter.GetBytes((ushort)71).CopyTo(seal,3);
+        bool notebookSwap=DanjinNotebookSlots(seal,
+                [(70,490711014,1),(71,490711013,1)],out ushort nbSource,out ushort nbKey)
+            && nbSource==71 && nbKey==70
+            && !DanjinNotebookSlots(seal,[(70,490711014,1)],out _,out _);
+        // ACK408：[1][目標欄][目標格 U16][獎勵數][格 U16,物品 U32,數量 U32]。
+        var ack408=ExtractorAck408(0,42,[(121,3037,5)]);
+        bool ack408Ok=ack408.Length==5+10 && ack408[0]==1 && ack408[1]==0
+            && BitConverter.ToUInt16(ack408,2)==42 && ack408[4]==1
+            && BitConverter.ToUInt16(ack408,5)==121
+            && BitConverter.ToUInt32(ack408,7)==3037
+            && BitConverter.ToUInt32(ack408,11)==5;
         bool ok=parse && forgeRejected && ackOk && capsule && capsuleForge && exp
-            && rentalWear && contractUse && ticketLevels && rentalExpiry;
-        return $"consumable-selftest {(ok?"PASS":"FAIL")} notebook1122-parse={parse} forge-rejected={forgeRejected} ack1122={ackOk} capsule193-parse={capsule} capsule-forge-rejected={capsuleForge} capsule-exp95={exp} rental-wear={rentalWear} contract-use={contractUse} ticket-levels={ticketLevels} rental-expiry={rentalExpiry}";
+            && rentalWear && contractUse && ticketLevels && rentalExpiry
+            && notebookSwap && ack408Ok;
+        return $"consumable-selftest {(ok?"PASS":"FAIL")} notebook1122-parse={parse} forge-rejected={forgeRejected} ack1122={ackOk} capsule193-parse={capsule} capsule-forge-rejected={capsuleForge} capsule-exp95={exp} rental-wear={rentalWear} contract-use={contractUse} ticket-levels={ticketLevels} rental-expiry={rentalExpiry} notebook208-swap={notebookSwap} ack408={ack408Ok}";
     }
 
     internal static byte[] CapsuleActionBody(ushort slot,uint action=193)
