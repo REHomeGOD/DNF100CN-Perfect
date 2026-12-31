@@ -37,7 +37,7 @@ public static partial class DungeonRewards
 
     internal static bool IsDropMaterial(long item) =>
         IndependentMaterials.Any(r => r.Item == item) || StoryMaterials.Any(r => r.Item == item) ||
-        IsStoryIndependentMaterial(item) || IsStoryFragment(item) || item is 3330 or 3331 or 3341 or 10159142;
+        IsStoryIndependentMaterial(item) || IsStoryFragment(item) || item is 3311 or 3326 or 3330 or 3331 or 3341 or 10159142 or 10159144 || SceneMaterials.Material(item) || RegionalSalvage.Material(item);
 
     // Use the existing solo campaign's ordinary drop scale. The CN100
     // world table specifies per-level entries, separate from monster-specific
@@ -48,13 +48,35 @@ public static partial class DungeonRewards
         foreach (var rule in StoryMaterials)
             if (level >= rule.Min && level <= rule.Max && rng.Next(StoryRollScale) < GmPanelRates.Scale(rule.Rate,GmPanelRates.World,StoryRollScale))
                 loot.Add((rule.Item,1));
+        // 世界徽章是不同欄位，按原表每條非零權重獨立判定（1.5 #93/#181）。
+        if (level is >=25 and <=200 && GmPanelRates.World>0)
+            foreach (var row in WorldEmblems)
+                if (!row.Platinum || level>=99 || (level&1)!=0)
+                    if (rng.Next(1_000_000) < GmPanelRates.Scale(row.Rate*100,GmPanelRates.World,1_000_000))
+                        loot.Add((row.Item,1));
     }
 
-    internal static void AppendIndependentMaterials(List<(long Item,long Count)> loot, uint monster, Random rng)
+    internal static void AppendIndependentMaterials(List<(long Item,long Count)> loot, uint monster, int difficulty, Random rng)
     {
         if (monster is not (56107 or 56410 or 56411 or 56418 or 56419 or 61007 or 61116 or 61153 or 61400 or 61401 or 61421 or 61424)) return;
         foreach (var row in IndependentMaterials)
             if (rng.Next(1000000) < row.Rate) loot.Add((row.Item,1));
+        // 12 個通用來源中只有 8 個列出挑戰書 3331，保留同怪多條概率行（1.5 #181）。
+        if (difficulty is <0 or >4) return;
+        void Book(int rate,int count=1){ if (rng.Next(1_000_000)<rate) loot.Add((3331,count)); }
+        if (monster is 56107 or 56410 or 56418 or 56419)
+            Book(new[]{39200,44800,50400,56000,56000}[difficulty]);
+        else if (monster==56411)
+            Book(new[]{9800,11200,12600,14000,14000}[difficulty]);
+        else if (monster is 61007 or 61153 or 61424)
+        {
+            Book(new[]{65333,74667,84000,93333,93333}[difficulty]);
+            Book(new[]{65333,74667,84000,93333,93333}[difficulty]);
+            Book(new[]{0,93333,186667,373333,373333}[difficulty]);
+            Book(new[]{0,46667,93333,186667,186667}[difficulty]);
+            if (rng.Next(1_000_000)<new[]{116667,233333,350000,583333,583333}[difficulty])
+                loot.Add((3229,2));
+        }
     }
 
     // CN100 stackable [creation rate] uses the same relative-weight selection as gear.
@@ -246,42 +268,89 @@ public sealed partial class GameServer
         ActivityRecommended(s,row,clear:false) &&
         VisibleTogether(4181) && GiftCatalog.Contains(JewelPouch);
 
-    // The local CN100 description links carbon to a paid Lv55+ boss.
-    // Quest 2112 names Grand Flores. Keep its flower bound to the pet
-    // that entered and never generate more than the remaining five.
-    private static int OriginalGrowthDrop(GameSession s)
+    // 10163135 以地下城等級和疲勞為準；每場至多一顆（1.5 #181）。
+    private static bool AtMaterialBoss(GameSession s) =>
+        s.ActiveDungeonRoute is {} route
+            ? route.Dungeon==s.DungeonId && route.Boss==s.MapId && SirocoQuestChain.CurrentRoom(route,s)!=null
+            : Packets.IsBossRoom(s.MapId);
+
+    internal void AppendGrowthDrop(GameSession s,List<(long Item,long Count)> loot)
     {
-        if(!s.MaterialRunPaid || s.SpecialRunKind!=0 || s.MiangRun!=null ||
-           s.SiroccoChallenge!=null || s.SirocoChainQuest!=0 || s.ActiveDungeonRoute!=null ||
-           !Packets.IsBossRoom(s.MapId) || s.Selected is not {} row || row.AccountId!=s.Account ||
-           StoryEntry.FreeEntry(s.DungeonId) || StoryEntry.ForSelection(row,s.DungeonId) is not {} door)
-            return 0;
-        if(door.Level>=55 && row.Level>=55)return 10163135;
-        if(door.Gate==2 && s.DungeonId is 3 or 5 or 6 or 7 or 8 or 9 &&
+        if (loot.Count>=byte.MaxValue || s.SpecialRunKind!=0 || s.MiangRun!=null ||
+            s.SiroccoChallenge!=null || !AtMaterialBoss(s) || s.Selected is not {} row ||
+            row.AccountId!=s.Account || s.PartyId!=0 && !SoloGuideParty(s) ||
+            StoryEntry.FreeEntry(s.DungeonId)) return;
+        var door=StoryEntry.ForSelection(row,s.DungeonId);
+        if (!s.MaterialRunPaid && !(GmPanelRates.FreeFatigue &&
+            (EpicQuests.DungeonEntry(s.DungeonId)?.Fatigue>0 || door?.StartCost>0 ||
+             TimeRifts.OnRoute(s)))) return;
+        int level=Packets.ExperienceDungeonLevel(s.DungeonId);
+        if (level==0) level=door?.Level ?? 0;
+        if (level>=55 && row.Level>=55 && !s.CarbonDropped)
+        {
+            s.CarbonDropped=true;
+            if (!loot.Any(x=>x.Item==10163135)) loot.Add((10163135,1));
+        }
+        // 任務 2112 仍只認入場寵物、格蘭之森原普通圖和未湊齊五朵花。
+        if (s.SirocoChainQuest==0 && s.ActiveDungeonRoute==null && door?.Gate==2 &&
+            s.DungeonId is 3 or 5 or 6 or 7 or 8 or 9 &&
            s.EntryPetSerial!=0 && PetProgress.Equipped(row)?.Serial==s.EntryPetSerial &&
            CharStore.GetAcceptedQuests(row).Contains(2112u) && PetProgress.Eligible(row,2112) &&
-           CharStore.GetInventory(row).Where(i=>i.ItemId==1065).Sum(i=>i.Count)<5)return 1065;
-        return 0;
+            CharStore.GetInventory(row).Where(i=>i.ItemId==1065).Sum(i=>i.Count)<5 &&
+            !s.GroundDrops.Values.Any(x=>x.Item==1065) && !loot.Any(x=>x.Item==1065))
+            loot.Add((1065,1));
     }
 
-    // CN100 explain_10161610 names Pandemonium dungeons. The source tables
-    // here have no usable field drop rate. For a solo quest, one normal Metro
-    // Center boss can supply the smallest entry fee, up to one pending entry.
-    private static int MetroQuestSeeds(GameSession s)
+    private static bool BirthSeedField(uint dungeon) => dungeon is
+        >=310 and <=314 or 317 or 5406 or 5407 or 9611 or 9612 or 9613 or
+        291100318 or 291100331 or 291100332 or 7155 or 7322 or
+        291100268 or 291100293 or 291100308 or 291100309 or 291100317 or 291100319;
+
+    // 仍須拾取；C43 以同一地面物收據入包或寄信（1.5 #181，突襲段因無 AssaultCN 未移）。
+    internal static bool RegionalMaterialMail(GameSession s,DungeonGroundDrop drop) => drop.Item switch
+    {
+        10163135 => s.CarbonDropped && drop.Count==1,
+        10159144 => s.DungeonId==7155 && drop.Count is >=5 and <=11,
+        10161610 => BirthSeedField(s.DungeonId) && drop.Count is >=1 and <=13,
+        _ => false
+    };
+
+    private void AppendRegionalMaterials(GameSession s,ushort actor,byte type,
+        List<(long Item,long Count)> loot,Random rng)
+    {
+        if (loot.Count>=byte.MaxValue || type==5 || !BirthSeedField(s.DungeonId) ||
+            s.Phase!="Dungeon" || s.DungeonEnteredAt==default || s.PendingRoom!=null ||
+            s.SettlementStarted || s.SettlementPublished || !CurrentPlayer(s) ||
+            s.PartyId!=0 && !SoloGuideParty(s) || ManualHellPillar.Phase(s.MapId,actor)!=0) return;
+        if (s.ActiveDungeonRoute is {} route &&
+            (route.Dungeon!=s.DungeonId || SirocoQuestChain.CurrentRoom(route,s)==null)) return;
+        // 適配值，非官方概率：普通擊殺獨立判定一顆誕生之芽。
+        int seeds=rng.Next(10000)<GmPanelRates.Scale(200,GmPanelRates.World,10000) ? 1 : 0;
+        if (type==3 && AtMaterialBoss(s))
+        {
+            if (s.DungeonId==7155 && !s.GroundDrops.Values.Any(d=>d.Item==10159144))
+                loot.Add((10159144,rng.Next(5,12)));
+            else if (s.DungeonId==7322)
+                seeds+=rng.Next(9,13);
+            else if (s.DungeonId is >=310 and <=314)
+                seeds+=MetroQuestSeeds(s,actor,seeds);
+        }
+        if (seeds>0 && loot.Count<byte.MaxValue) loot.Add((10161610,seeds));
+    }
+
+    // 單人額外補給只補尚缺任務材料/首張門票；持有 25 顆不阻斷自然掉落。
+    private static int MetroQuestSeeds(GameSession s,ushort actor,int natural)
     {
         const int seed = 10161610;
-        if (s.DungeonId is < 310 or > 314 || s.SpecialRunKind != 0 || s.PartyId != 0 ||
-            s.SirocoChainQuest != 0 || !Packets.IsBossRoom(s.MapId) ||
-            s.Selected is not { Level: >= 90 } row || s.Account != row.AccountId ||
-            s.GroundDrops.Values.Any(d => d.Item == seed)) return 0;
-
+        if (s.Selected is not { Level: >= 90 } row) return 0;
+        if (s.KilledByMap.TryGetValue(s.MapId,out var dead) &&
+            dead.Any(id=>id!=actor && id<=ushort.MaxValue && Packets.IsRoomBossActor(s.MapId,(ushort)id))) return 0;
         var accepted = CharStore.GetAcceptedQuests(row);
         bool Pending(uint id) => accepted.Contains(id) && CharStore.QuestRemaining(row, id) > 0;
         int fee = Pending(6085) || Pending(8711) ? 20 : Pending(6084) ? 10 : Pending(2942) ? 5 : 0;
         if (fee == 0) return 0;
-        // Locked stacks still count toward the limit. The original entry
-        // transaction is solely responsible for checking locks and payment.
-        long held = CharStore.GetInventory(row).Where(i => i.ItemId == seed).Sum(i => (long)i.Count);
+        long held = CharStore.GetInventory(row).Where(i => i.ItemId == seed).Sum(i => (long)i.Count)
+            + natural + s.GroundDrops.Values.Where(d=>d.Map==s.MapId && !d.Picked && d.Item==seed).Sum(d=>d.Count);
         return held < 0 || held >= fee ? 0 : (int)Math.Min(5L, fee - held);
     }
 
@@ -343,7 +412,7 @@ public sealed partial class GameServer
             ? DungeonRewards.StoryLoot(mob.Item3,StoryDropGrade(s.MapId,actor,mob.Item2,mob.Item4),s.DungeonDifficulty,
                 s.PartyId == 0 ? 1 : _parties.Members(s.PartyId).Count,Random.Shared,allowItems)
             : new List<(long Item,long Count)>();
-        if (allowItems) DungeonRewards.AppendIndependentMaterials(loot,mob.Item2,Random.Shared);
+        if (allowItems) if (mob.Item4!=5) DungeonRewards.AppendIndependentMaterials(loot,mob.Item2,s.DungeonDifficulty,Random.Shared);
         if (allowItems && LukeNormal.OnRoute(s) && LukeNormal.Roots(mob.Item2) is >0 and var roots &&
             s.ActiveDungeonRoute!.Rooms.Any(r=>r.Id==s.MapId))
             loot.Add((10159142,roots));
@@ -386,14 +455,15 @@ public sealed partial class GameServer
                 DungeonRewards.AppendApcItems(loot,s.MapId,mob.Item2,s.DungeonDifficulty,Random.Shared);
             DungeonRewards.AppendStoryBooks(loot,s.MapId,mob.Item2,mob.Item4 == 5,Random.Shared);
         }
-        if(allowItems && mob.Item4==3 && loot.Count<byte.MaxValue &&
-           (s.PartyId==0 || _parties.Members(s.PartyId).Count==1) &&
-           OriginalGrowthDrop(s) is >0 and var material &&
-           !loot.Any(x=>x.Item==material) && !s.GroundDrops.Values.Any(x=>x.Item==material))
-            loot.Add((material,1));
-        if (allowItems && mob.Item4 == 3 && loot.Count < byte.MaxValue &&
-            !loot.Any(x => x.Item == 10161610) && MetroQuestSeeds(s) is > 0 and var seeds)
-            loot.Add((10161610, seeds));
+        if (allowItems && mob.Item4!=5)
+        {
+            AppendHellVisitLoot(s,actor,mob.Item2,loot,Random.Shared);
+            AppendRegionalSubstituteLoot(s,actor,mob.Item2,mob.Item4,loot,Random.Shared);
+            AppendRegionalMaterials(s,actor,mob.Item4,loot,Random.Shared);
+        }
+        if (allowItems && Packets.RoomBossPlacement(s.MapId,actor,mob.Item2,mob.Item4) &&
+            loot.Count<byte.MaxValue)
+            AppendGrowthDrop(s,loot);
         if (allowItems && loot.Count<byte.MaxValue && mob.Item4!=5 &&
             mob.Item2 is not (KnightMonster03 or 56718) &&
             EligibleJewelPouch(s) &&

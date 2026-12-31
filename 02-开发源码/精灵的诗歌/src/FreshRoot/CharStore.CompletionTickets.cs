@@ -7,7 +7,9 @@ public sealed partial class CharStore {
   if(expected==null || slot<3 || quests==null || quests.Length==0 || LockedInBag(expected,slot) ||
      !CompletionTickets.Active.TryGetValue(ticket,out var rule) || expected.Level<rule.Level ||
      !CompletionTickets.JobAllowed(rule.Jobs,expected.Job) ||
-     slotBit!=rule.SlotBit || !AllowedBagPosition(expected,ticket,slot)) return(null,0);
+     slotBit!=rule.SlotBit || !CompletionTickets.JobAllowed(ticket,expected.Job) ||
+     NativeCouponsCN.Find(ticket) is {Page:0} coupon && !MatchesCoupon(expected,slot,ticket,coupon) ||
+     !AllowedBagPosition(expected,ticket,slot)) return(null,0);
   // The store also serves the adventure shop. Recheck the exact native route
   // here so a different handler cannot spend a ticket on the wrong objective.
   if(rule.Stage==0) {
@@ -21,7 +23,7 @@ public sealed partial class CharStore {
   }
   var inv=GetInventory(expected);
   int index=inv.FindIndex(i=>i.Slot==slot && i.ItemId==ticket && i.Count>0);
-  if(index<0 || inv.Count(i=>i.Slot==slot)!=1) return(null,0);
+  if(index<0 || inv.Count(i=>i.Slot==slot)!=1 || rule.Single && inv[index].Count!=1) return(null,0);
   if(AdventureRules.Product(ticket) is {} product &&
      (inv[index].Count!=1 || !AdventureItemUsable(expected,slot,product)))return(null,0);
   var completed=GetCompletedQuests(expected);
@@ -58,6 +60,9 @@ public sealed partial class CharStore {
   string state=WithCompletedQuests(WithAcceptedQuests(WithInventory(root.ToJsonString(),inv),accepted),complete);
   if(slotBit!=0)state=WithEquipSlotStat(state,GetEquipSlotStat(expected)|slotBit);
   if(MonthlyCashItem(ticket) && !MonthlyMachineCurrent(expected))return(null,0);
+  // 最后一张在新背包中已经移除，提交前再按原槽期限确认，防止跨秒过期。
+  if(VoucherDays(ticket)>0 &&
+      VoucherExpired(ReadState(expected.StateJson).RootElement,slot,ticket,DateTimeOffset.UtcNow.ToUnixTimeSeconds()))return(null,0);
   // Different native item actions share this one consumption. Login
   // reconciliation has a separate path and must not count a second use.
   int newlyCompleted=complete.Except(completed).Count(id=>rule.Stage!=3 || id!=6413);

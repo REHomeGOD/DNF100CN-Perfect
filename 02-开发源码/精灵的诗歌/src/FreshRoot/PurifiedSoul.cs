@@ -108,7 +108,7 @@ public sealed partial class CharStore
         var plan=PrepareBagRemoval(before,lines,out var bag);
         if (plan==null) return null;
         bag.Add((pos,output,1));
-        var state=WriteReceivedItems(before,plan.ToJsonString(),bag);
+        var state=WriteReceivedItems(before,plan.ToJsonString(),bag,newGrant:true);
         if (state==null) return null;
         var option=group==5 ? EpicChoiceCN.OzmaOption(output,false) : "";
         if (option==null) return null;

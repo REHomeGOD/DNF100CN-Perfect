@@ -87,8 +87,7 @@ internal sealed class WeddingFlight
     internal bool Retire(byte[] body,out ushort actor)
     {
         actor=0;
-        if (!AwakeningTrial.DeathFrame(body) || !CombatDeathFrame.ActorFlag(body) ||
-            QuestObjects.IsObjectReport(body)) return false;
+        if (!CombatDeathFrame.ActorReport(body,out _)) return false;
         uint scene=BitConverter.ToUInt32(body,0);
         if (scene<FirstGuest || scene>=nextGuest) return false;
         actor=(ushort)scene;
@@ -333,7 +332,7 @@ public sealed partial class CharStore
         if (!reward) return row;
         if (!PlaceInBag(row,bag,plan.Gift,plan.GiftCount,out var added) || LockedInBag(row,added.Slot))
             return null;
-        var state=WriteReceivedItems(row,root.ToJsonString(),bag);
+        var state=WriteReceivedItems(row,root.ToJsonString(),bag,newGrant:true);
         return state==null ? null : row with {StateJson=state};
     }
 
@@ -393,8 +392,7 @@ public sealed partial class GameServer
             s.MapId!=WeddingCN.Room || s.DungeonDifficulty!=2 || s.SpecialRunKind!=0 ||
             s.DungeonEnteredAt==default || s.PartyId!=0 || s.PlayerDead ||
             s.SettlementStarted || s.SettlementPublished || !CharStore.WeddingMarried(row) ||
-            !AwakeningTrial.DeathFrame(body) || !CombatDeathFrame.ActorFlag(body) ||
-            QuestObjects.IsObjectReport(body) || CombatDeathFrame.UnownedExit(body)) return false;
+            !CombatDeathFrame.DefeatReport(body)) return false;
         uint actor=BitConverter.ToUInt32(body,0);
         if (actor is <402 or >404 || !TryGetRoomMonsterFor(s,(ushort)actor,out uint code,out _,out _) ||
             code!=64760u+(actor-402)) return false;

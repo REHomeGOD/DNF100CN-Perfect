@@ -117,7 +117,7 @@ public sealed partial class CharStore
         var bag=GetInventory(current);
         // 装包与实际写入都成功才算发到背包，任一失败都沿用同一只已抽取的箱子寄送。
         if (PlaceInBag(current,bag,box,1,out _) &&
-            WriteReceivedItems(current,current.StateJson,bag) is {} received)
+            WriteReceivedItems(current,current.StateJson,bag,newGrant:true) is {} received)
         {
             root=JsonNode.Parse(received)!.AsObject();
             return true;

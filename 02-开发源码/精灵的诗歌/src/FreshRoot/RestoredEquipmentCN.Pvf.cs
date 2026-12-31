@@ -6,7 +6,7 @@ namespace FreshRoot;
 // FIX-0009。来自本版 equipment_expire.lst 及 equipment_avatar_expire.lst 的固定历史期限物品。
 // 仅收录查实的旧编号。保留原部位、职业、材料要求、物种、物品限制和按件计时。
 // 部位为 FreshRoot 内部位置。-1 表示不走装备穿戴栏。技能 -1 表示按职业检查光剑技能。
-// 限制位沿用 NativeGearLimitsCN。打造等级 -1 表示该操作不可用。缺少售价的物品不允许出售。
+// 限制位沿用禮盒來源限制。打造等级 -1 表示该操作不可用。缺少售价的物品不允许出售。
 internal static class RestoredEquipmentCN
 {
     internal sealed record Spec(string Kind,int Slot,string Attach,int Rarity,int Level,int Durability,

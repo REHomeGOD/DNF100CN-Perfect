@@ -34,8 +34,11 @@ internal static partial class PetProgress
         for (int i=0;i<data.Length;i+=8)
             map[(uint)data[i]] = new(data[i+1],data[i+2]!=0,(byte)data[i+3],(byte)data[i+4],
                 (uint)data[i+5],data[i+6],data[i+7]!=0);
-        // 400990493 (极跃宠物·女神枪手) is [creature] in equipment-kinds and
+        // 先装入本版旧期限表恢复的成宠。木偶蛋 63157 指向其中的 63158。
         RestoredEquipmentCN.AddPets(map);
+        // 极跃宠物（女神枪手）与 10444 的 CRE 均在两份原件中，按其独立物种成长。
+        map.TryAdd(400990493,new Form(10444,false,1,50,0,0,false));
+        // 400990493 (极跃宠物·女神枪手) is [creature] in equipment-kinds and
         // referenced by gift 490017201, but missing from the generated growth
         // table (species sequence 10443, _, 10445). Register it so it can be
         // summoned/grown like its neighbours instead of a definition-less pet.
@@ -49,10 +52,15 @@ internal static partial class PetProgress
     internal static bool Known(long item) => item is > 0 and <= uint.MaxValue && Forms.ContainsKey((uint)item);
     internal static Form? Definition(uint item) => Forms.GetValueOrDefault(item);
     private static uint Floor(int level) => level <= 1 ? 0 : Thresholds[Math.Min(level-2,Thresholds.Length-1)];
-    internal static PetItem New(int slot,uint item,uint serial)
+    internal static PetItem New(int slot,uint item,uint serial,long? receivedAt=null)
     {
         int level = Definition(item) is {Egg:false, Max:>0} f ? f.Start : 1;
-        return new PetItem(slot,item,serial,Level:(byte)level,Exp:Floor(level));
+        // 发到宠物栏才开始计时。孵化、穿脱和升级沿用原实例的到期秒，不重置旧物。
+        if(item==100990022 && Definition(item) is not {Max:>0})
+            throw new System.IO.InvalidDataException("该宠物缺少本版物种资料，未发放。");
+        int days=TermDays(item);
+        long until=days>0 ? checked((receivedAt??DateTimeOffset.UtcNow.ToUnixTimeSeconds())+days*86400L) : 0;
+        return new PetItem(slot,item,serial,Level:(byte)level,Exp:Floor(level)){PetUntil=until};
     }
 
     internal static PetItem? Equipped(CharRow? row)
@@ -101,13 +109,22 @@ internal static partial class PetProgress
         return pet with { Item=next,Level=level,Exp=Math.Max(pet.Exp,Floor(level)) };
     }
 
+    // 发放前和实际孵化必须使用相同的物种、等级与输出判断。
+    // 保持旧物品身份可识别，不能把未配套的蛋落到普通背包。
+    private static uint HatchTarget(uint item)
+    {
+        if (Definition(item) is not { Egg:true, Max:>0, Output:>0 } source ||
+            Definition(source.Output) is not { Egg:false, Max:>0 } target ||
+            source.Kind != target.Kind) return 0;
+        return source.Output;
+    }
+
+
     internal static PetItem? Hatch(PetItem egg)
     {
-        if (egg.Slot is <0 or >=160 || egg.Serial == 0 ||
-            Definition(egg.Item) is not { Egg:true, Max:>0, Output:>0 } source ||
-            Definition(source.Output) is not { Egg:false, Max:>0 } target ||
-            source.Kind != target.Kind) return null;
-        return ChangeForm(egg,source.Output);
+        if (egg.Slot is <0 or >=160 || egg.Serial == 0) return null;
+        uint output=HatchTarget(egg.Item);
+        return output==0 ? null : ChangeForm(egg,output);
     }
 
     internal static string? Evolve(CharRow row,string state,uint id)

@@ -1,4 +1,4 @@
-﻿// 100CN FIX-0007 / FIX-0008. See 41-任务完成券.tsv for the original entries.
+// 100CN FIX-0007 / FIX-0008. See 41-任务完成券.tsv for the original entries.
 // Retain the existing solo growth tickets. Limited events are not reactivated.
 using System.Collections.Generic;
 namespace FreshRoot;
@@ -54,7 +54,28 @@ internal static class CompletionTickets
             foreach (long item in row.Items)
                 Active.TryAdd(item, new(row.Level, row.Stage, row.SlotBit, row.Quests, false, row.Jobs));
         foreach (long item in TicketTablesCN.Kept) Reserved.Add(item);
+        foreach(var (item,extra) in NativeCouponsCN.Data)
+        {
+            if(extra.Page!=0)continue;
+            Active.TryAdd(item,new(extra.Level,extra.Stage,extra.Slot,extra.Quests,extra.Single));
+            Reserved.Remove(item);
+        }
     }
+
+    internal static bool VillageOnly(long item) => item is
+        10158900 or 10314891 or >=10303916 and <=10303919 or
+        >=10318999 and <=10319003 or 490009878 or 490025823 or 490025824 or 490025829 or
+        >=490710143 and <=490710145 or >=490711256 and <=490711258 or
+        10150752 or 10150753 or 10157473 or 10157835 or 10159052 or 10308253 or
+        >=490023160 and <=490023163 or 490704510 or 490704511 or 490704545 or
+        >=490705636 and <=490705638;
+
+    internal static bool JobAllowed(long item,int job) => item switch
+    {
+        10006633 => job is >=0 and <=7,
+        10150753 => job!=15,
+        _ => true
+    };
 
     internal static bool JobAllowed(uint jobs, int job) => jobs == 0 || (jobs >> job & 1) != 0;
     internal static bool Kept(long item) => Reserved.Contains(item);

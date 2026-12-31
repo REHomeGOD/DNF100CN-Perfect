@@ -3,7 +3,17 @@ namespace FreshRoot;
 internal static class PassItems
 {
     internal const int Expansion=490710285, WatcherPass=490710281;
-    internal static int CargoTool(long item) => item switch {490710286=>110,490710287=>68,_=>0};
+    internal static bool InventoryStep(long item) => NativeCouponsCN.Find(item)?.Page==1 || item is 2660298 or 10005280 or 490025819 or Expansion or
+        10164965 or 490002123 or 490006980 or 490704516 or 490013842 or
+        490016592 or 490700946 or 490707491 or 490709106 or 490709683 or 490709997 or 490710394;
+    internal static bool NextCargo(long item) => NativeCouponsCN.Find(item)?.Page==2 || item is 10302218 or 490001934 or 490002122 or
+        2660417 or 10008055 or 10093791 or 10099155 or 10147637 or 10318918 or 490024914 or 490710632;
+    internal static bool NextSharedCargo(long item) => NativeCouponsCN.Find(item)?.Page==3 || item is 10318919 or 490024915 or 490710633;
+    internal static bool ExpansionTool(long item) => InventoryStep(item) || NextCargo(item) || NextSharedCargo(item);
+    internal static bool StreetOnly(long item) => NativeCouponsCN.Find(item)?.Street==true || item is 10164965 or 10302218 or 10099155 or 10147637 or 10318918;
+    internal static bool NoRaid(long item) => NativeCouponsCN.Find(item)?.NoRaid==true || item is Expansion or 490024914 or 490024915 or
+        490709683 or 490709997 or 490710394 or 490710632;
+    internal static int CargoTool(long item) => item switch {490710286 or 10088432 or 10088648 or 10313705=>110,490710287=>68,_=>NativeCouponsCN.Find(item)?.Tool??0};
     internal static int CargoStage(long tool) => tool switch {110=>2,68=>4,_=>0};
     internal static bool MedalBox(long item) => item is 490710291 or 490710293 or 490710317;
     internal static bool Material(long item) => item is

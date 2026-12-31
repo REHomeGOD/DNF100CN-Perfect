@@ -105,8 +105,17 @@ public sealed partial class GameServer {
      }
      pickupKey=receipt;
     }
-    var specialBefore=CharStore.GetTalismanItems(s.Selected);var before=CharStore.GetInventory(s.Selected);var petsBefore=PetInventory.Read(s.Selected);var row=_store.GrantDungeonLoot(s.Selected,pickupKey,new List<(long,long)>{(drop.Item,drop.Count)});if(row==null){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-full43");return true;}ApplyTicketRow(s,row);
-    if(CharStore.IsPetTabItem(drop.Item)){
+    var specialBefore=CharStore.GetTalismanItems(s.Selected);var before=CharStore.GetInventory(s.Selected);var petsBefore=PetInventory.Read(s.Selected);bool mailed=false;
+    bool emblem=drop.Count==1 && DungeonRewards.IsWorldEmblem(drop.Item) && IsStoryDropRoom(s);
+    var row=(emblem || RegionalMaterialMail(s,drop) || RegionalSalvage.CanMail(s,drop)) && CurrentPlayer(s)
+        ? _store.SaveSceneMaterial(s.Selected,pickupKey,checked((int)drop.Item),checked((int)drop.Count),out mailed)
+        : _store.GrantDungeonLoot(s.Selected,pickupKey,new List<(long,long)>{(drop.Item,drop.Count)});
+    if(row==null){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-full43");return true;}ApplyTicketRow(s,row);
+    if(mailed){
+     s.GroundDrops[drop.Key]=drop=drop with{Picked=true,Slot=-1};
+     await FlushAdventureQueueAsync(s,CharStore.WeeklyMailQueue);
+     await ActivityFeedbackAsync(stream,s,emblem ? "徽章欄無法放入，已轉交郵件系統，請留意收件箱。" : "材料欄無法放入，已轉交郵件系統，請留意收件箱。");
+    }else if(CharStore.IsPetTabItem(drop.Item)){
      var pet=PetInventory.Read(row).FirstOrDefault(p=>p.Item==drop.Item&&petsBefore.All(old=>old.Slot!=p.Slot));
      drop=drop with{Picked=true,Slot=pet?.Slot??0};
      s.GroundDrops[drop.Key]=drop;

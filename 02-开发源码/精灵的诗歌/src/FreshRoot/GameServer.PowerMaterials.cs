@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace FreshRoot;
@@ -73,10 +74,14 @@ public sealed partial class GameServer
         return count + 1;
     }
 
+
     private async Task<bool> HandlePowerObjectAsync(Stream stream, GameSession s, uint code, byte[] body)
     {
+        if (!QuestObjects.IsObjectReport(body)) return false;
+        if (SceneMaterials.Rooms.TryGetValue((s.DungeonId,s.MapId,code),out var rule))
+            return await HandleSceneMaterialObjectAsync(stream,s,code,body,rule);
         int total = PowerObjectCount(s.DungeonId, s.MapId, code);
-        if (total == 0 || !QuestObjects.IsObjectReport(body)) return false;
+        if (total == 0) return await HandleRegionalObjectAsync(stream,s,code);
         if (s.Phase != "Dungeon" || s.DungeonEnteredAt == default || s.PlayerDead ||
             s.SpecialRunKind != 0 || s.SirocoChainQuest != 0 ||
             s.SettlementStarted || s.SettlementPublished || !CurrentPlayer(s) ||
@@ -105,6 +110,54 @@ public sealed partial class GameServer
         await SendQuestInventoryChangesAsync(stream, s, before, saved);
         _log.Write($"DIAG power-object dungeon={s.DungeonId} map={s.MapId} code={code} used={used}/{total} item={item} party={s.PartyId}");
         return true;
+    }
+
+    private async Task<bool> HandleSceneMaterialObjectAsync(Stream stream,GameSession s,uint code,
+        byte[] body,SceneMaterials.Rule rule)
+    {
+        if (s.Phase!="Dungeon" || s.DungeonEnteredAt==default || s.PlayerDead || s.PendingRoom!=null ||
+            s.SpecialRunKind!=0 || !CurrentPlayer(s) || s.Selected is not {} before ||
+            s.PartyId!=0 && !SoloGuideParty(s) ||
+            s.ActiveDungeonRoute is {} route &&
+            (route.Dungeon!=s.DungeonId || SirocoQuestChain.CurrentRoom(route,s)==null))
+            return false;
+        bool handled = QuestObjects.Find(s.DungeonId,s.MapId,code)==null;
+        var key=(s.MapId,code);
+        int used=s.HarvestedObjects.GetValueOrDefault(key);
+        bool pending=used<0;
+        if (pending) used=~used;
+        if (used>=rule.Quantities.Length) return handled;
+        byte[] report=new byte[sizeof(long)+body.Length];
+        BitConverter.TryWriteBytes(report,s.DungeonEnteredAt.UtcTicks);
+        body.CopyTo(report,sizeof(long));
+        if (GoodsReplay(s,before.Id,39,report)) return handled;
+        int quantity=rule.Quantities[used];
+        if (!pending && Random.Shared.Next(10000)>=rule.Rate)
+        {
+            GoodsReplay(s,before.Id,39,report,true);
+            s.HarvestedObjects[key]=used+1;
+            return handled;
+        }
+        s.HarvestedObjects[key]=~used;
+        string receipt=$"power:{s.DungeonEnteredAt.UtcTicks}:{s.MapId}:{code}:{used+1}";
+        var saved=_store.SaveSceneMaterial(before,receipt,rule.Item,quantity,out bool mailed);
+        if (saved==null)
+        {
+            await ActivityFeedbackAsync(stream,s,"場景材料暫未保存，請重試。");
+            return handled;
+        }
+        GoodsReplay(s,before.Id,39,report,true);
+        s.HarvestedObjects[key]=used+1;
+        if (ReferenceEquals(saved,before)) return handled;
+        ApplyTicketRow(s,saved);
+        if (mailed)
+        {
+            await FlushAdventureQueueAsync(s,CharStore.WeeklyMailQueue);
+            await ActivityFeedbackAsync(stream,s,"材料欄無法放入，已轉交郵件系統，請留意收件箱。");
+        }
+        else await SendQuestInventoryChangesAsync(stream,s,before,saved);
+        _log.Write($"DIAG scene-object dungeon={s.DungeonId} map={s.MapId} code={code} used={used+1}/{rule.Quantities.Length} item={rule.Item} count={quantity} mail={mailed}");
+        return handled;
     }
 
     internal static string PowerObjectSelfTest()

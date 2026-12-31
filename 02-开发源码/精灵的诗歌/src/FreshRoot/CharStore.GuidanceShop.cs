@@ -43,7 +43,7 @@ public sealed partial class CharStore
             if (!PlanLandMaterial(row,price.Material,(long)quantity*price.Price,take) ||
                 PrepareBagRemoval(row,take,out var bag) is not {} root ||
                 !PlaceGrant(row,ref root,bag,item,quantity,out var grant) || !IsPetTabItem(item) && LockedInBag(row,grant.Slot) ||
-                WriteReceivedItems(row,root.ToJsonString(),bag) is not {} state) return null;
+                WriteReceivedItems(row,root.ToJsonString(),bag,newGrant:true) is not {} state) return null;
             if(item==10309050 && (CrossedBagExpiry(row,now,bag) ||
                 LimitPeriodKey("daily",now)!=LimitPeriodKey("daily",DateTimeOffset.UtcNow))) return null;
             var saved=account==null ? CommitCharacterState(row,state) :

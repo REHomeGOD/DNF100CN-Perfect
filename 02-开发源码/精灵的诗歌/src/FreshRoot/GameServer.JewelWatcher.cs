@@ -250,7 +250,7 @@ public sealed partial class GameServer
         return true;
     }
 
-    private async Task<bool> WatcherGuestDeathAsync(Stream stream,GameSession s,uint actor)
+    private async Task<bool> WatcherGuestDeathAsync(Stream stream,GameSession s,uint actor,EncounterDeath report)
     {
         if (s.WatcherRun is not {} run || s.MapId!=run.Layout.Boss ||
             !_watcherGuests.TryGetValue(run,out var guest) || !guest.Present ||
@@ -274,6 +274,7 @@ public sealed partial class GameServer
         if (after==null) return true;
         ApplyTicketRow(s,after);
         guest.Defeated=true;
+        ConfirmEncounterDeath(s,report);
         var drop=new DungeonGroundDrop(key,scene,item,1,s.MapId);
         s.GroundDrops.Add(key,drop);
         await SendAsync(stream,s,0,38,EnemyGround(s,true,guest.Actor,0,new[]{drop}),

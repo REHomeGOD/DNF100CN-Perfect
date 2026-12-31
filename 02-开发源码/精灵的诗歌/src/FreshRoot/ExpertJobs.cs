@@ -102,6 +102,20 @@ internal static partial class ExpertJobs
         (10015132,3), (10015151,4), (10159564,6)
     ];
 
+    // N205 本人窗口和 N525 附魔摊均按已学配方与当前等级配置品级。
+    internal static void WriteCardGrades(List<byte> body, JsonObject job)
+    {
+        int rank=job["level"]?.GetValue<int>() ?? 0;
+        int count=body.Count;
+        body.Add(0);
+        if (job["recipes"] is not JsonArray learned) return;
+        foreach (var (recipe,rarity) in CardGrades)
+            if (EnchantCards.Formulas.TryGetValue(recipe,out var rule) && rank>=rule.Learn &&
+                learned.Any(r=>r?.GetValue<int>()==recipe))
+                body.Add(rarity);
+        body[count]=checked((byte)(body.Count-count-1));
+    }
+
     internal static byte[] Details(CharRow? row)
     {
         var job = State(row);
@@ -117,14 +131,7 @@ internal static partial class ExpertJobs
             {
                 // N205: a separate byte list after the ordinary recipe ids.
                 // 02D5A319 checks this list before the client can send C593.
-                int rank = job!["level"]?.GetValue<int>() ?? 0;
-                int count = body.Count;
-                body.Add(0);
-                foreach (var (recipe, rarity) in CardGrades)
-                    if (Array.BinarySearch(recipes, recipe) >= 0 &&
-                        EnchantCards.Formulas.TryGetValue(recipe, out var rule) && rank >= rule.Learn)
-                        body.Add(rarity);
-                body[count] = checked((byte)(body.Count - count - 1));
+                WriteCardGrades(body,job!);
             }
         }
         if (id is 1 or 3)

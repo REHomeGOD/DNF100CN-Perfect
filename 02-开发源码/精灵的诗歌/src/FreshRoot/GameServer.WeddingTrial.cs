@@ -30,41 +30,12 @@ public sealed partial class GameServer
         return Invitations(s,row).Any(v=>Active(v) && v.Book.Guest(row) is {Gift:>0});
     }
 
-    private static bool PriestRequest(GameSession s,byte[] body)
-    {
-        int at=7;
-        return AtWeddingPriest(s) && body.Length==19 && body[0] is 2 or 3 &&
-            NativeSocialText.Read(body,ref at,8,out var text) && at==body.Length &&
-            text is "考验接取" or "考验交付";
-    }
-
-    private async Task SpeakToPriestAsync(Stream stream,GameSession s,string remote,byte[] body)
-    {
-        if (!CurrentPlayer(s) || !AtWeddingPriest(s) || s.Selected is not {} row) return;
-        int at=7;
-        if (!NativeSocialText.Read(body,ref at,8,out var text)) return;
-        var completed=QuestCatalog.EffectiveCompleted(row);
-        ushort id=(ushort)(completed.Contains(20737u) ? 20738 : 20737);
-        if (completed.Contains(20738u))
-        { await ActivityFeedbackAsync(stream,s,"大司祭 · 两项考验均已交付。输入“婚礼指引”了解订婚、婚礼和婚房。"); return; }
-        if (!s.AcceptedQuests.Contains(id))
-        {
-            if (text!="考验接取" || row.Level<30 || !QuestCatalog.CanAccept(row,id,Activities) ||
-                !QuestCatalog.Available(row,Activities).Contains((uint)id))
-            { await ActivityFeedbackAsync(stream,s,"大司祭 · 30 级起，满足前置后在我旁边输入“考验接取”。"); return; }
-            await DispatchCoreAsync(stream,s,remote,31,new byte[]{31,0,(byte)id,(byte)(id>>8)});
-            return;
-        }
-        if (text=="考验交付" && CharStore.QuestRemaining(row,id)==0)
-            await FinishRegularQuestAsync(stream,s,id,ushort.MaxValue);
-        else await ExplainWeddingAsync(stream,s,id);
-    }
 
     private async Task ExplainWeddingAsync(Stream stream,GameSession s,uint id)
     {
         if (s.Selected is not {} row) return;
         string message=CharStore.QuestRemaining(row,id)==0 ?
-            "目标已达成，请在我旁边手动交付或输入“考验交付”。若交付失败，请检查背包空位和锁定状态。" :
+            "目标已达成，请在我旁边选择交付考验。若交付失败，请检查背包空位和锁定状态。" :
             id==20737 ? $"请独自通关普通地下城 5 次，已完成 {CharStore.WeddingWins(row)}/5。可选格兰之森普通图，剧情、活动和训练图不计。" :
             "请交付 1 个心意娃娃。真爱考验箱在我这里有售，也能用 5 个绝情娃娃换 1 个心意娃娃。";
         await ActivityFeedbackAsync(stream,s,"大司祭 · "+message);
@@ -151,7 +122,7 @@ public sealed partial class CharStore
         if (!PlaceInBag(row,inv,item,quantity,out var grant) || LockedInBag(row,grant.Slot) ||
             !AllowedBagPosition(row,item,grant.Slot)) return null;
         root["gold"]=gold;
-        string state=WriteReceivedItems(row,root.ToJsonString(),inv);
+        string state=WriteReceivedItems(row,root.ToJsonString(),inv,newGrant:true);
         var saved=state==null ? null : CommitCharacterState(row,state);
         return saved==null ? null : new(saved,grant.Slot,item,grant.Count);
     }

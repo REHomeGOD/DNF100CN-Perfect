@@ -124,7 +124,7 @@ public sealed partial class CharStore
         bool gear=EquipmentMetadata.WornSlot(prize.Item)>=0;
         if(!PlaceInBag(row,bag,prize.Item,prize.Count,out var placed,gear:gear,
             emblem:BlackDiamondVending.IsEmblem(prize.Item))) return null;
-        var state=WriteReceivedItems(row,root.ToJsonString(),bag);
+        var state=WriteReceivedItems(row,root.ToJsonString(),bag,newGrant:true);
         if(state==null) return null;
         if(gear && prize.Days>0)
         {

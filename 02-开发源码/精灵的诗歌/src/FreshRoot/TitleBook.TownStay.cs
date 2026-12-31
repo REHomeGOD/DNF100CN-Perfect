@@ -54,6 +54,14 @@ public sealed partial class GameServer
         if (s.AcceptedQuests.Contains(6595u))
             await SendAsync(stream,s,0,561,Packets.ActiveQuestList(
                 QuestCatalog.EffectiveAccepted(saved,s.AcceptedQuests),saved),"title-town-stay561");
+        else
+        {
+            // The pre-dispatch clock ticks before the outer command snapshot.
+            await SyncTitleBookAfterCommandAsync(stream,s,row,0);
+            if (s.Selected is {} current && CharStore.GetCompletedQuests(current).Contains(6595u))
+                await ActivityTextAsync(stream,s,"您已在城镇连续停留 5 小时，对应称号已收入称号簿。");
+            return;
+        }
         await ActivityTextAsync(stream,s,"已在城镇连续停留 5 小时，可在称号簿领取对应称号。");
     }
 }

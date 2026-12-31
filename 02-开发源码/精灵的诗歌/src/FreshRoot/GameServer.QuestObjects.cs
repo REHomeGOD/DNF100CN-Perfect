@@ -25,6 +25,18 @@ internal static partial class QuestObjects
     internal static Placement Find(uint dungeon, uint map, uint code) =>
         Rooms.GetValueOrDefault((dungeon, map, code));
 
+    // 原 QST 的物件狩猎或收集来源确实还出现在首领房。击破和延迟演出可能晚于 C46，
+    // 例如 3577 的三台 10199 全在终房，5947 的 Thank.act 最后才销毁计数器。
+    // 只允许该次剧情末房内已有的目标，仍用 Rooms 的原版位置上限，回城后不再受理。
+    internal static bool FinalRoomTarget(uint quest,uint map,uint code) => (quest,map,code) switch
+    {
+        (3455,70229,18568) or (3519,92200,8824) or (3545,92396,8963) or
+        (3577,57857,10197 or 10198 or 10199) or (3646,91907,10624) or
+        (3735,76518,16111 or 16112) or (3738,76537,16120) or
+        (5947,292105339,109034854) or (5964,59597,109022849) => true,
+        _ => false
+    };
+
     // CN100's passive-object C39 starts with the object code and FFFF owner.
     // It has no damage totals. The byte following the variable actor flag is
     // one, where the regular monster report writes zero in a longer layout.
@@ -70,10 +82,10 @@ public sealed partial class GameServer
             s.SirocoChainQuest!=report.Route || s.DungeonId!=report.Dungeon || s.MapId!=report.Map ||
             s.ActiveDungeonRoute is not {} route || route.Quest!=report.Route ||
             route.Dungeon!=s.DungeonId || SirocoQuestChain.CurrentRoom(route,s)==null) return;
-        await HandleQuestObjectAsync(stream,s,report.Code,report.Body);
+        await HandleQuestObjectAsync(stream,s,report.Code,report.Body,held:true);
     }
 
-    private async Task<bool> HandleQuestObjectAsync(Stream stream, GameSession s, uint code, byte[] body)
+    private async Task<bool> HandleQuestObjectAsync(Stream stream, GameSession s, uint code, byte[] body, bool held=false)
     {
         if (await HandleTimeRiftObjectAsync(stream,s,code,body)) return true;
         if (await HandlePowerObjectAsync(stream,s,code,body)) return true;
@@ -87,10 +99,10 @@ public sealed partial class GameServer
         // monster XP, or publish its 32-bit code as a truncated N38 actor.
         var layout = s.ActiveDungeonRoute;
         var before = s.Selected;
-        // The altar and Nonora's event are quest objectives independent of
-        // the last enemy. The report can follow the result window in this room.
+        bool finalTarget = layout!=null && layout.Quest==point.Quest && layout.Boss==s.MapId &&
+            QuestObjects.FinalRoomTarget(point.Quest,s.MapId,code);
         if (layout == null || layout.Dungeon != s.DungeonId || layout.Quest!=s.SirocoChainQuest ||
-            (s.SettlementPublished && point.Quest is not (3258 or 3425)) ||
+            (s.SettlementPublished && point.Quest is not (3258 or 3425) && !finalTarget) ||
             s.Phase!="Dungeon" || s.PlayerDead || !CurrentPlayer(s) || before == null ||
             SirocoQuestChain.CurrentRoom(layout,s)==null ||
             !s.AcceptedQuests.Contains(point.Quest) || !QuestObjects.IsObjectReport(body)) return true;
@@ -98,13 +110,20 @@ public sealed partial class GameServer
         if (layout.Quest != point.Quest && (parent == 0 || layout.Quest != parent)) return true;
         var key = (s.MapId, code);
         int previous = s.DestroyedQuestObjects.GetValueOrDefault(key);
-        if (previous >= point.Count) return true;
+        // 同房同种物件的正文可以完全相同。只拒绝已经处理过的同序号原包，
+        // 不按时间或物件号去重。C37 恢复的单次演出不能借用 C37 的序号。
+        if (previous >= point.Count || (!held && GoodsReplay(s,before.Id,39,body))) return true;
+        void CountObject()
+        {
+            if (!held) GoodsReplay(s,before.Id,39,body,true);
+            s.DestroyedQuestObjects[key] = previous + 1;
+        }
 
         if (parent != 0)
         {
             var result = _store.FinishObjectStep(before, point.Quest, s.DungeonId, s.DungeonDifficulty, code);
             if (result == null) return true;
-            s.DestroyedQuestObjects[key] = previous + 1;
+            CountObject();
             ApplyTicketRow(s, result.Row);
             await SendAsync(stream, s, 0, 342, QuestCatalog.Completed(result.Row, AccelerationAreaUnlocks(s, result.Row)), "object-step342", compressed:true);
             await SendAsync(stream, s, 0, 21, Packets.QuestList(result.Row.Level, QuestCatalog.Available(result.Row, Activities)), "object-next21");
@@ -115,7 +134,7 @@ public sealed partial class GameServer
             // A failed write or a full quest tab may be retried. A valid
             // roll with no drop still consumes the object for this room.
             if (drops.Row == null) return true;
-            s.DestroyedQuestObjects[key] = previous + 1;
+            CountObject();
             if (drops.Updates.Count == 0) return true;
             ApplyTicketRow(s, drops.Row);
             await SendQuestInventoryChangesAsync(stream, s, before, drops.Row);
@@ -124,7 +143,7 @@ public sealed partial class GameServer
         {
             var result = _store.RecordEpicHuntKill(before, s.DungeonId, code, s.DungeonDifficulty, 3, false, point.Quest);
             if (result.Row == null) return true;
-            s.DestroyedQuestObjects[key] = previous + 1;
+            CountObject();
             if (result.Changed) ApplyTicketRow(s, result.Row);
             else if (point.Quest is not (3205 or 3210 or 3446)) return true;
         }

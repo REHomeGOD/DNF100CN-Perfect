@@ -81,7 +81,7 @@ public sealed partial class CharStore
                 return null;
             }
             root[StormWeekly.Key]=(page with { Claimed=true }).Write();
-            var state=WriteReceivedItems(row,root.ToJsonString(),items);
+            var state=WriteReceivedItems(row,root.ToJsonString(),items,newGrant:true);
             // One compare-and-save for both the new bag slot and the weekly receipt.
             if (state==null || CommitCharacterState(row,state) is not {} saved)
             {

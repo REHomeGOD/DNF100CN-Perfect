@@ -835,7 +835,7 @@ public sealed partial class CharStore
         }
         if (lines.Count > 0 || bagGranted)
         {
-            var written = WriteReceivedItems(row, state, bag);
+            var written = WriteReceivedItems(row, state, bag,newGrant:true);
             if (written == null) return null;
             state = written;
         }

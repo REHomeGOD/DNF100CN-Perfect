@@ -7,13 +7,15 @@ namespace FreshRoot;
 
 public static partial class Packets
 {
-    // 手动选择普通深渊。WDM 的区域与前置、DGN 迷宫 0 和门图的 [monster] 逐项对应。
+    // 手动选择普通深渊或哈林星空裂缝。WDM 的区域与前置、DGN 迷宫 0 和门图的 [monster] 逐项对应。
     // 普通图和任务迷宫不替换房间。Grid 是 [greed] 每格首字母，给现有双向门检查使用。
     private sealed record HellGate(uint Dungeon, uint Area, uint Quest, int Level, int Basis,
         int Fixed, uint Ordinary, uint Door, uint Boss, string[] Grid, uint[]? Monsters=null)
     {
         // 024F96B1、04CC9DF0。正数为固定票数，同版普通选图的 N27 折扣为 0。
         internal int Tickets => Fixed>0 ? Fixed : 10+(Basis-45)*40/100;
+        // 六份 DGN 的 [seal door legend map index] 与普通门一一对应。
+        internal uint StarDoor => Area==49 && Door is >=313161 and <=313166 ? Door+6 : 0;
     }
 
     private static readonly HellGate[] ManualGates =
@@ -66,6 +68,8 @@ public static partial class Packets
                     (checked((ushort)(last+1+i)),code,checked((byte)gate.Basis),(byte)0,(byte)0,byte.MaxValue)).ToArray();
             }
             StartMapRooms.Add(gate.Door,source);
+            // S_hell 与 A_hell 的本地固定怪相同，柱内第二组和房间本身不同。
+            if (gate.StarDoor!=0) StartMapRooms.Add(gate.StarDoor,source);
         }
     }
 
@@ -73,7 +77,35 @@ public static partial class Packets
     {
         if (layout.Quest!=0 || layout.Maze!=0) return null;
         var gate=ManualGates.FirstOrDefault(g=>g.Dungeon==layout.Dungeon);
-        return gate!=null && layout.Rooms.Any(r=>r.Id==gate.Door) ? gate.Grid : null;
+        return gate!=null && layout.Rooms.Any(r=>r.Id==gate.Door || gate.StarDoor!=0 && r.Id==gate.StarDoor)
+            ? gate.Grid : null;
+    }
+
+    // WDM 49 的六张图依原顺序轮流开放。原表没有服务区日历，单机采用本版疲劳日界。
+    private static readonly HellGate[] StarDoors = ManualGates.Where(g=>g.StarDoor!=0).ToArray();
+    internal static uint HarlemStarToday(DateTimeOffset now)
+    {
+        int day=DateOnly.FromDateTime(now.ToOffset(TimeSpan.FromHours(8)).AddHours(-6).Date).DayNumber;
+        return StarDoors[day%StarDoors.Length].Dungeon;
+    }
+
+    internal static bool HarlemStarRoom(SirocoQuestChain.Layout layout) =>
+        layout.Quest==0 && layout.Maze==0 && StarDoors.Any(g=>g.Dungeon==layout.Dungeon &&
+            layout.Rooms.Any(r=>r.Id==g.StarDoor));
+
+    internal static uint ManualHellArea(uint dungeon,uint map) =>
+        ManualGates.FirstOrDefault(g=>g.Dungeon==dungeon && (g.Door==map || g.StarDoor!=0 && g.StarDoor==map))?.Area ?? 0;
+
+    // N27 的开头是两个 U32、一个变长列表和星空地图号。本版普通选图列表为空。
+    // 03088D71 将此值交给 049348A0，049212D0 在 C16 写入时对选中地图做等值判断。
+    internal static byte[] HarlemSelector(GameSession s,byte[] info)
+    {
+        if (s.Phase!="Town" || s.SpecialRunKind!=0 || s.Selected is not {Level:>=90} row ||
+            info.Length!=47 || info[8]!=0 || StoryEntry.At(s.Town,s.Area)?.Id!=49 ||
+            !QuestCatalog.EffectiveCompleted(row).Contains(6081u)) return info;
+        uint current=HarlemStarToday(DateTimeOffset.UtcNow);
+        if (StarDoors.Any(g=>g.Dungeon==current && row.Level>=g.Level)) BitConverter.GetBytes(current).CopyTo(info,9);
+        return info;
     }
 
     // 0492D1D1 / 024F95FF 普通入场模式 1。0492D3CC 另写星空选择。
@@ -82,9 +114,10 @@ public static partial class Packets
     {
         entry=null;
         reason="";
-        if (selection.Length<8 || selection[7]!=1 ||
-            ManualGates.FirstOrDefault(g=>g.Dungeon==dungeon) is not {} gate) return true;
-        if (selection.Length!=25 || selection[20]!=0 || s.Selected is not {} row ||
+        if (ManualGates.FirstOrDefault(g=>g.Dungeon==dungeon) is not {} gate) return true;
+        bool star=selection.Length>20 && selection[20]==1 && gate.StarDoor!=0;
+        if (!star && (selection.Length<8 || selection[7]!=1)) return true;
+        if (selection.Length!=25 || selection[7]!=1 || selection[20]!=(star?1:0) || s.Selected is not {} row ||
             s.Phase!="Town" || s.SpecialRunKind!=0 || StoryEntry.At(s.Town,s.Area)?.Id!=gate.Area ||
             row.Level<gate.Level) {
             reason="请从对应地区的入口选择普通深渊派对。";
@@ -100,6 +133,21 @@ public static partial class Packets
                 ? "请先到雷米迪亚大圣堂找歌兰蒂斯，依次完成深渊派对任务至 Ep3，再选择根特深渊。"
                 : "请先完成本地区的深渊派对任务。";
             return false;
+        }
+
+        if (star)
+        {
+            if (!QuestCatalog.EffectiveCompleted(row).Contains(6081u))
+            {
+                reason="请先完成哈林的星空裂缝开启任务。";
+                return false;
+            }
+            if (dungeon!=HarlemStarToday(DateTimeOffset.UtcNow))
+            {
+                reason="今日星空裂缝入口已变更，请重新打开选图界面。";
+                return false;
+            }
+            gate=gate with {Door=gate.StarDoor};
         }
 
         // 使用普通图实际选用的首房、领主和复用坐标。77 的两处 15310 要按坐标保留。
@@ -126,7 +174,7 @@ public static partial class Packets
     internal static void ApplyHarlemHell(byte[] info,EpicQuests.Entry entry)
     {
         var gate=ManualGates.Single(g=>g.Dungeon==entry.Dungeon);
-        var door=entry.Mazes[0].Rooms.Single(r=>r.Id==gate.Door);
+        var door=entry.Mazes[0].Rooms.Single(r=>r.Id==gate.Door || gate.StarDoor!=0 && r.Id==gate.StarDoor);
         info[10]=door.X;
         info[11]=door.Y;
     }

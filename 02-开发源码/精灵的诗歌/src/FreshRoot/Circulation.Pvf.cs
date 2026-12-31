@@ -27,10 +27,9 @@ internal static class Circulation
     internal static bool AcceptDeath(GameSession s, uint actor, byte[] body)
     {
         if (s.ActiveDungeonRoute is not {} route || !Active(s, route) ||
-            !AwakeningTrial.DeathFrame(body) || !CombatDeathFrame.ActorFlag(body) ||
-            QuestObjects.IsObjectReport(body) || actor > ushort.MaxValue) return false;
+            !CombatDeathFrame.ActorReport(body, out bool leaving) || actor > ushort.MaxValue) return false;
         // 物件与无归属的首领退场不算战胜。保留本人、召唤物、队友和持续伤害的正常回报。
-        if (!CombatDeathFrame.UnownedExit(body)) return true;
+        if (!leaving) return true;
         return !Packets.BaseRoomMonsters(s.MapId).Any(m => m.Item1 == actor &&
             Packets.RoomBossPlacement(s.MapId, m.Item1, m.Item2, m.Item4));
     }

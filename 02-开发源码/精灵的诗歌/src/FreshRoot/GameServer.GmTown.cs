@@ -159,6 +159,7 @@ public sealed partial class GameServer
             // 統整清單新增的亡者峽谷/哈林/希望等次數同樣在線重發，不踢人。
             await PublishAltarEntriesAsync(stream,s);
             await PublishHarlemEntriesAsync(stream,s);
+            await SyncTitleBookAfterCommandAsync(stream,s,before,0);
             await PublishEkernCountsAsync(stream,s);
             if (row.Level>=25)
             {

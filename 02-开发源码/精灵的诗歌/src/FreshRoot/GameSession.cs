@@ -135,6 +135,13 @@ public sealed class GameSession
     internal uint TitleRejectLogged;
     internal long DuelAutoAddUntil;
     internal (int Character,uint Dungeon,DateTimeOffset Entered)? AwakeningTitleReport;
+    internal (int Character,bool StreetReady)? TutorialTownSync;
+    internal (WeakReference<CharRow> After, ushort Op, int Tab, int Cell, uint Item, long Tick)? LastWornTitleMove;
+    internal readonly Dictionary<(uint Map, uint Code), int> HarvestedObjects = new();
+    internal bool CarbonDropped;
+    internal readonly Dictionary<int,int> RegionalHarvest = new();
+    internal readonly DeathReplayGuard ConfirmedDeaths = new();
+    internal object? PendingStoryLayerDeath;
     internal bool AdventureRosterSent;
 
     public bool EntryQuestSyncPending;

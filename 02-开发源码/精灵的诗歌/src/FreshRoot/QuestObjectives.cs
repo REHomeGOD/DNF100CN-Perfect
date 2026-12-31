@@ -222,7 +222,7 @@ public sealed partial class CharStore
         var root = JsonNode.Parse(WithAcceptedQuests(row.StateJson, active)).AsObject();
         foreach (uint q in clear)
         {
-            foreach (string field in new[] { "npc_quest_ready", "epic_hunt_counts", "wisdom_map_ready",
+            foreach (string field in new[] { "npc_quest_ready", "epic_hunt_counts", "wisdom_map_ready", "dojo_allocated",
                 "quest_hunt_ready", "quest_clear_counts", "story_map_ready" })
                 (root[field] as JsonObject)?.Remove(q.ToString());
         }

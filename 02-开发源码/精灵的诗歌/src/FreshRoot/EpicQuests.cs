@@ -136,6 +136,7 @@ public static partial class EpicQuests
         if (quest == 355) return row != null && CharStore.GetCompletedQuests(row).Contains(2674u);
         if (row == null || !QuestClearMap.Value.TryGetValue(quest, out var def) || def.Required.Length == 0) return false;
         var completed = QuestCatalog.EffectiveCompleted(row).ToHashSet();
+        if (quest==SiroccoTrials.Parent) return SiroccoTrials.TryPlanHandIn(row,out _);
         return def.Required.All(completed.Contains);
     }
 

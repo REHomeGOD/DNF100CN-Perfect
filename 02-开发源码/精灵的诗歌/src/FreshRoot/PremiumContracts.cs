@@ -87,8 +87,10 @@ public sealed partial class GameServer {
      return body.ToArray();
  }
 
+
  // Rebuild after all fixed-offset town and tutorial writes. ACK4 originally
  // contains one hardcoded nine-byte S row, even before N1755 arrives.
+ // Type 131 belongs exclusively to the season contract (N1632).
  private static byte[] SelectPerks(byte[] packet,SoloPerks perks)
  {
      if(packet.Length<27 || packet[17]!=1 || packet[18]!=128)
@@ -103,7 +105,7 @@ public sealed partial class GameServer {
      if(s.Selected==null || s.Account==null) return;
      long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
      var active=_store.PremiumExpirations(s.Account)
-         .Where(p=>p.Value>now && p.Key is not (56 or 128 or 129 or 130)).OrderBy(p=>p.Key).ToList();
+         .Where(p=>p.Value>now && p.Key is not (56 or 128 or 129 or 130 or 131)).OrderBy(p=>p.Key).ToList();
      var list=new List<(byte Type,ulong Remaining)>();
      foreach(var p in active) list.Add((p.Key,(ulong)(p.Value-now)));
      AddSoloPerks(list,s.Perks);

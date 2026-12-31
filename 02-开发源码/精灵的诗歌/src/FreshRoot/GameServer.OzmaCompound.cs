@@ -63,7 +63,7 @@ public sealed partial class CharStore
         if(!AllowedBagPosition(row,item,slot) || item<=0 || item>uint.MaxValue ||
             !EpicChoiceCN.CompoundPool.Contains(imported?OzmaChange.Basic((uint)item):(uint)item))return false;
         var mark=GetCraftState(row).GetValueOrDefault(slot)??new CraftState(item);
-        return mark.Item==item && !mark.PurifiedSoul && mark.PrivilegeLease==0 && !mark.Inherited &&
+        return mark.Item==item && !mark.NoSynthesis && !mark.PurifiedSoul && mark.PrivilegeLease==0 && !mark.Inherited &&
             mark.Fusion==null && mark.GrowthUntil==0 && mark.Type==0 && mark.Value==0 &&
             mark.Upgrade==0 && mark.Forge==0 && mark.EnchantCard==0 && mark.EnchantStage==0 &&
             mark.Emblems is not {Length:>0} && string.IsNullOrEmpty(mark.Gems) &&

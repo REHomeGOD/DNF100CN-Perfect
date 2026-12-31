@@ -111,10 +111,20 @@ public static class SirocoQuestChain {
   if(at<0)return null;
   return at+1<layers.Length?layers[at+1]:layout.Rooms.FirstOrDefault(r=>r.X==current.X && r.Y==current.Y && !r.Layer);
  }
+ private static int MazeIndex(Layout layout) {
+  if(layout.Maze!=byte.MaxValue)return layout.Maze;
+  // 旧剧情只存任务号，沿用原表中的顺序。不能把无匹配解释为首个迷宫。
+  int index=0;
+  foreach(var source in Layouts.Value) {
+   if(source.Dungeon!=layout.Dungeon)continue;
+   if(source.Quest==layout.Quest)return index;
+   ++index;
+  }
+  return -1;
+ }
  public static void ApplyDungeonInfo(byte[] packet, Layout layout){
   if(layout==null)return;
-  var mazes=Layouts.Value.Where(l=>l.Dungeon==layout.Dungeon).ToArray();
-  packet[7]=layout.Maze!=255?layout.Maze:checked((byte)Array.FindIndex(mazes,l=>l.Quest==layout.Quest));
+  packet[7]=checked((byte)MazeIndex(layout));
   var boss=layout.Rooms.First(r=>r.Id==layout.Boss);
   packet[8]=boss.X;packet[9]=boss.Y;
  }

@@ -109,7 +109,7 @@ public sealed partial class CharStore
                         reason=$"{AeternaCN.CraftName(result.Item)}暂时无法放入背包，成品已保留，请整理后重试";
                         return null;
                     }
-                    state=WriteReceivedItems(row,row.StateJson,bag);
+                    state=WriteReceivedItems(row,row.StateJson,bag,newGrant:true);
                     if(state==null) return null;
                     if(progress.Level>=AeternaDaily.Unlock)
                     {

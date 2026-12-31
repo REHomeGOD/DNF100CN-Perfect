@@ -8,6 +8,14 @@ namespace FreshRoot;
 
 public sealed partial class GameServer
 {
+    private static bool TicketNeedsStreet(GameSession s,long ticket) =>
+        s.Phase=="Town" && (CompletionTickets.VillageOnly(ticket) || NativeCouponsCN.Find(ticket) is {Page:0,Street:true}) &&
+        SeriaItemRoom(s.Town,s.Area);
+    private bool TicketInAssault(GameSession s,long ticket) =>
+        (ticket is >=490705636 and <=490705638 || NativeCouponsCN.Find(ticket) is {Page:0,NoRaid:true}) &&
+        (s.SpecialRunKind!=0 || s.SpecialRunPartyId!=0 || IsAnyRaidChannel(s));
+    private const string TicketStreetHint="请走出赛丽亚房间，在城镇使用任务完成券。道具已保留。";
+
     // C44 is the PVF use-item route for slot tickets. Older handlers also send
     // C507 action 130. Both must commit the same native quests exactly once.
     private async Task<bool> UseGrowthTicketAsync(Stream stream, GameSession s, CharRow row,
@@ -21,7 +29,21 @@ public sealed partial class GameServer
             return true;
         }
         if (!CompletionTickets.Active.TryGetValue(ticket,out var rule)) return false;
+        if (TicketNeedsStreet(s,ticket))
+        {
+            if (command==507) await SendTicket507FailAsync(stream,s,slot,130);
+            else await SendAsync(stream,s,1,44,Packets.Fail(20),"completion-ticket-room44");
+            await ActivityFeedbackAsync(stream,s,TicketStreetHint);
+            return true;
+        }
         if (command == 44 && AdventureRules.Product(ticket) != null) return false;
+        if (TicketInAssault(s,ticket))
+        {
+            if (command==507) await SendTicket507FailAsync(stream,s,slot,130);
+            else await SendAsync(stream,s,1,44,Packets.Fail(20),"completion-ticket-assault44");
+            await ActivityFeedbackAsync(stream,s,"请在普通频道的城镇中使用该券。道具已保留。");
+            return true;
+        }
         var quests = rule.Quests;
         int minLevel = rule.Level, bit = rule.SlotBit;
         // Awakening requires action 119, 122 or 241. Never spend those tickets via C44.

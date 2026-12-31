@@ -121,7 +121,7 @@ public sealed partial class CharStore
                     return null;
                 }
             reason="保存失败，请重新领取";
-            var json=WriteReceivedItems(row,row.StateJson,bag);
+            var json=WriteReceivedItems(row,row.StateJson,bag,newGrant:true);
             if(json==null) return null;
             var taken=daily with {Claims=daily.Claims|(1<<slot)};
             var saved=CommitTeamAndCharacter(row,team with {Expedition=progress with {Daily=taken}},json,row.Level);

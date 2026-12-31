@@ -397,7 +397,7 @@ public sealed partial class CharStore
                     buys[key]=day;
                     state=root.ToJsonString();
                 }
-                var next = WriteReceivedItems(row,state,inv);
+                var next = WriteReceivedItems(row,state,inv,newGrant:true);
                 if (next == null) return null;
                 state = next;
             }

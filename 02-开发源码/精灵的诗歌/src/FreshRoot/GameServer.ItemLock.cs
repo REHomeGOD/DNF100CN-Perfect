@@ -99,7 +99,7 @@ public sealed partial class CharStore
         if (!PlaceInBag(row, bag, item, quantity, out var gain) || gain.Slot != FixedCubeSlot(item)) return null;
         var root = JsonNode.Parse(row.StateJson)!.AsObject();
         root["gold"] = (int)(gold - total);
-        var state = WriteReceivedItems(row, root.ToJsonString(), bag);
+        var state = WriteReceivedItems(row, root.ToJsonString(), bag,newGrant:true);
         if (state == null || CommitCharacterState(row, state) is not { } saved) return null;
         long held = GetInventory(saved).FirstOrDefault(i => i.Slot == gain.Slot).Count;
         return new(saved, gain.Slot, item, held);
@@ -208,10 +208,17 @@ public sealed partial class GameServer
     private async Task RestoreItemLocksAsync(Stream stream, GameSession s)
     {
         s.ItemLockRestorePending = false;
-        if (s.Selected is not { } row || !CharStore.HasItemLocks(row.StateJson)) return;
+        if (s.Selected is not { } row) return;
         var gear = CharStore.ItemLocks(row, false);
         if (gear.Count != 0) await SendAsync(stream, s, 0, 251, ItemLockStates(gear, 1), "item-lock-restore251");
         foreach (int slot in CharStore.ItemLocks(row, true))
             await SendAsync(stream, s, 1, 705, ItemLockAck(slot), "item-lock-restore705");
+        // ALT 鎖位（inventory_position_pins）：N13/N14 row 無此欄位，
+        // 逐格重送 ACK705 成功格式 [1,list,slotU16] 補回圖示。
+        foreach (var (list,slot) in _store.SavedPositionPins(row))
+        {
+            byte[] ack=[1,list,(byte)slot,(byte)(slot>>8)];
+            await SendAsync(stream, s, 1, 705, ack, "position-pin-restore705");
+        }
     }
 }

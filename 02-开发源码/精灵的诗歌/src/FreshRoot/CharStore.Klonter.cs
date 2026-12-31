@@ -18,7 +18,7 @@ public sealed partial class CharStore
         var root = PrepareBagRemoval(row,payment,out var bag);
         if (root == null || !PlaceInBag(row,bag,crystal,quantity,out var gain,gear:false) ||
             LockedInBag(row,gain.Slot)) return null;
-        var state = WriteReceivedItems(row,root.ToJsonString(),bag);
+        var state = WriteReceivedItems(row,root.ToJsonString(),bag,newGrant:true);
         return state != null && !CrossedBagExpiry(row,started,bag) && CommitCharacterState(row,state) is {} saved
             ? new(saved,gain.Slot,crystal,gain.Count) : null;
     }

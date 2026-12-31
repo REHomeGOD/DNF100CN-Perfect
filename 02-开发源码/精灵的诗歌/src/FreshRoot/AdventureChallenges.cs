@@ -249,7 +249,7 @@ public sealed partial class CharStore
             var inventory = GetInventory(row);
             if (!PlaceInBag(row, inventory, rule.Item, rule.Quantity, out var grant) ||
                 LockedInBag(row, grant.Slot)) return null;
-            string? result = WriteReceivedItems(row, row.StateJson, inventory);
+            string? result = WriteReceivedItems(row, row.StateJson, inventory,newGrant:true);
             return result == null ? null : CommitTeamAndCharacter(row, next, result, row.Level);
         }
     }

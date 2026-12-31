@@ -61,7 +61,7 @@ public sealed partial class CharStore
                 account=account with {PalacePurchases=totals};
             }
             if(!PlaceInBag(row,bag,item,quantity,out var grant) || LockedInBag(row,grant.Slot) ||
-               WriteReceivedItems(row,root.ToJsonString(),bag) is not {} state ||
+               WriteReceivedItems(row,root.ToJsonString(),bag,newGrant:true) is not {} state ||
                !ActivitySwitches.Enabled(2514) || DungeonCountsWeek(DateTimeOffset.UtcNow)!=week) return null;
             var saved=account==null ? CommitCharacterState(row,state) :
                 CommitTeamAndCharacter(row,account,state,row.Level);

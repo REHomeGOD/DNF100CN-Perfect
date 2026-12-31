@@ -84,7 +84,7 @@ public sealed partial class CharStore {
    }
   }
   if(!changed)return(expected,new());
-  var state=WriteReceivedItems(expected,expected.StateJson,inv);
+  var state=WriteReceivedItems(expected,expected.StateJson,inv,newGrant:true);
   if(state==null)return(null,new());
   return(expected with { StateJson=state },updates.Values.ToList());
  }

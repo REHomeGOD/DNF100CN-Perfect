@@ -94,6 +94,9 @@ public sealed class ChannelTable
         // 組號/類型對照服務端判定（IsOculusChannel 103/63、DarkChannel
         // 104/71、RevelationChannel 106/74、安徒恩 112/23），副本表取各玩法
         // 已登記的入場圖，不改磁盤腳本。
+        // 本版 etc/channel_info.etc 的 99 组有 51、55。单机压缩表只保留了
+        // 10..14。只补本组缺项，已有编号与本地配置均保留。
+        text = WithDuelChannels(text);
         // 類型以 100CN 客戶端的頻道名稱表為準：69 MIANG_DEVIL_PALACE、
         // 72 MT_RANGE_OF_EXILE、73 BLACK_PURGATORY。編號錯位時客戶端會用
         // 另一個玩法的建隊介面，隊伍一定建不起來。征戰（舊 110/73）在客戶端
@@ -181,6 +184,7 @@ public sealed class ChannelTable
 					list.Add(new ChanDef(group, id, result, text2, dungeon));
 				}
 			}
+
 		}
 		Channels = list;
 		List<ChanEndpoint> list2 = new List<ChanEndpoint>();
@@ -198,6 +202,10 @@ public sealed class ChannelTable
 		{
 			list2.Add(new ChanEndpoint(item4, Assign(item4)));
 		}
+        // Append after every existing endpoint to preserve their port assignments.
+        foreach(var channel in source.Where(d=>d.Group==99 && d.Dungeon=="[none]" &&
+            ((d.Id==51 && d.Type==4) || (d.Id==55 && d.Type==5) || d.Type is 8 or 13)))
+            list2.Add(new ChanEndpoint(channel,Assign(channel)));
 		Endpoints = list2;
 		DirectoryEndpoints = list2.Where((ChanEndpoint e) => e.Def.Group != 98 && e.Def.Dungeon != "[stormpass]").ToArray();
 		GroupOrder = DirectoryGroupOrder.Where((uint g) => DirectoryEndpoints.Any((ChanEndpoint e) => e.Def.Group == g))
@@ -440,4 +448,26 @@ public sealed class ChannelTable
 		}
 		return list.ToArray();
 	}
+    private static string WithDuelChannels(string text)
+    {
+        var group=Regex.Match(text,@"(?ms)^\[server\]\r?\n99\r?\n(?<rows>.*?)^\[/server\]");
+        if(!group.Success)return text;
+        var rows=group.Groups["rows"];
+        string add="";
+        if(!Regex.IsMatch(rows.Value,@"(?m)^[ \t]*51[ \t]"))
+            add+="51 `新手决斗场` 4 `[none]` 0 0 0 0 0 0 0 0 0 0 0 ``\n";
+        if(!Regex.IsMatch(rows.Value,@"(?m)^[ \t]*55[ \t]"))
+            add+="55 `自由练习场` 5 `[none]` 0 0 0 0 0 0 0 0 0 0 0 ``\n";
+        // 031A4F17 按类型 8 选频道，0219C041 仅在类型 8 为 10/4 加载风铃道场。
+        // 99 组原表没有该类型，54 只用作本机空位，不覆盖原表或管理者的自定义行。
+        if(!Regex.IsMatch(rows.Value,@"(?m)^[ \t]*54[ \t]") &&
+           !Regex.IsMatch(rows.Value,@"(?m)^[ \t]*\d+[ \t]+`[^`]+`[ \t]+8[ \t]"))
+            add+="54 `决斗场` 8 `[none]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.50~100`\n";
+        // 022F3B26..022F3BE4 的自由决斗分支另取类型 13。56 也只是本地空位。
+        if(!Regex.IsMatch(rows.Value,@"(?m)^[ \t]*56[ \t]") &&
+           !Regex.IsMatch(rows.Value,@"(?m)^[ \t]*\d+[ \t]+`[^`]+`[ \t]+13[ \t]"))
+            add+="56 `自由决斗场` 13 `[none]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.50~100`\n";
+        return text.Insert(rows.Index+rows.Length,add);
+}
+
 }

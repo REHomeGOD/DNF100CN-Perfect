@@ -103,7 +103,7 @@ public sealed partial class CharStore
         else if (result!=0 && !PlaceInBag(row,bag,result,quantity,out _)) return null;
         if (lines.Count>0 || result!=0 && !bamboo)
         {
-            var written=WriteReceivedItems(row,state,bag);
+            var written=WriteReceivedItems(row,state,bag,newGrant:true);
             if (written==null) return null;
             state=written;
         }

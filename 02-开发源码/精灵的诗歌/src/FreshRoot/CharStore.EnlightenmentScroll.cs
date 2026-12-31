@@ -24,7 +24,7 @@ public sealed partial class CharStore {
   // PVF stackable type quest0, stack limit1: a reward is its own quest-bag row.
   inventory.Add((slot,EnlightenmentItem,1));var completed=GetCompletedQuests(expected).Concat(new uint[]{EnlightenmentQuest,6413}).Distinct().ToList();
   var active=GetAcceptedQuests(expected).Except(completed).ToList();
-  var received=WriteReceivedItems(expected,expected.StateJson,inventory);
+  var received=WriteReceivedItems(expected,expected.StateJson,inventory,newGrant:true);
   if(received==null)return(null,-1);
   string state=WithCompletedQuests(WithAcceptedQuests(received,active),completed);
   var root=JsonNode.Parse(state)!.AsObject();

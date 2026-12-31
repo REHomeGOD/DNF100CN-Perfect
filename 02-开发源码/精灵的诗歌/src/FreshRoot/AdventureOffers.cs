@@ -122,7 +122,7 @@ public sealed partial class CharStore
                 failure?.Invoke("请检查背包对应栏的可用空间和物品锁定状态。");
                 return null;
             }
-            var state = WriteReceivedItems(row, grantState, inventory);
+            var state = WriteReceivedItems(row, grantState, inventory,newGrant:true);
             return state == null ? null : CommitTeamAndCharacter(row, next, state, row.Level);
         }
     }

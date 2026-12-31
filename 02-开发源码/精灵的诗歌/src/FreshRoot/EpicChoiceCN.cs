@@ -19,7 +19,7 @@ internal static partial class EpicChoiceCN
     // definition (or its imported original), and is not sent as the value.
     internal static string? OzmaOption(long item,bool perfect)
     {
-        if (item is <=0 or >uint.MaxValue || !OzmaRewards.TryGetValue((uint)item,out var result) ||
+        if (item is <=0 or >uint.MaxValue || !OzmaRewards.TryGetValue(OzmaChange.Basic((uint)item),out var result) ||
             result.RandomGroup is <1 or >25) return null;
         // Every referenced list has IDs 1,2,3. Only the perfect tool has
         // [max random option enchant]. No roll weights found for normal drops.
@@ -73,7 +73,7 @@ public sealed partial class CharStore
         if (root==null) return null;
         bag.Add((slot,output,1L));
         reason="新装备未能完整保存。";
-        string? state=WriteReceivedItems(before,root.ToJsonString(),bag);
+        string? state=WriteReceivedItems(before,root.ToJsonString(),bag,newGrant:true);
         if (state==null) return null;
         // The dark converter restriction and the metamon flag are distinct.
         // An Ozma raid drop can carry NoEpicExchange without being a metamon.

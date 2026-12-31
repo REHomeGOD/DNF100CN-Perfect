@@ -101,7 +101,7 @@ public sealed partial class CharStore
             // One jar counts once even if the selected service grants two draws.
             if (loot[0].Quest!=0) TitleBook.Advance(row,root,loot[0].Quest);
             if (cost>0) root["gold"]=GetGold(row)-cost;
-            string? state=WriteReceivedItems(row,root.ToJsonString(),bag);
+            string? state=WriteReceivedItems(row,root.ToJsonString(),bag,newGrant:true);
             if (state==null || GetGold(row with {StateJson=state})!=GetGold(row)-cost) return null;
             if (source is 490022008 or 490022009 or 490022042 or 490023030)
             {

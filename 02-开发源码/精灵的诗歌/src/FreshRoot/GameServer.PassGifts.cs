@@ -20,7 +20,25 @@ public sealed partial class GameServer
     {
         int stage=source is 490710286 or 490710287
             ? (source==490710286 ? 2 : 4) : PassItems.CargoStage(source);
-        if(stage==0 || !CurrentPlayer(s) || s.Selected is not {} row)return Task.CompletedTask;
+        if(!CurrentPlayer(s) || s.Selected is not {} row)return Task.CompletedTask;
+        if(PassItems.ExpansionTool(source))
+        {
+            string hint=source switch
+            {
+                _ when PassItems.StreetOnly(source) && SeriaItemRoom(s.Town,s.Area) => "请先走出赛丽亚房间，在城镇使用。",
+                _ when !SupplyAllowed(s,source) => "请在普通频道的城镇使用。",
+                490700946 when row.Job!=8 => "此券限男魔法师使用。",
+                490006980 when row.Level<50 => "此券需要达到 50 级。",
+                _ when PassItems.NextSharedCargo(source) && row.Level<60 => "使用账号金库需要达到 60 级。",
+                _ when PassItems.NextSharedCargo(source) && _store.AccountCargoCapacity(row.AccountId)==0 => "请先开通账号金库。",
+                _ when PassItems.NextSharedCargo(source) && _store.AccountCargoCapacity(row.AccountId)>=240 => "账号金库已扩展到 240 格。",
+                _ when PassItems.NextCargo(source) && CharStore.GetCargoStage(row)>=16 => "个人金库已扩展到 264 格。",
+                _ when PassItems.InventoryStep(source) && CharStore.GetExpansionStage(row)>=3 => "物品栏已扩展到 56 格。",
+                _ => "请检查道具锁、可用次数和有效期。"
+            };
+            return ActivityFeedbackAsync(stream,s,hint+"本次未扣扩展券。");
+        }
+        if(stage==0)return Task.CompletedTask;
         string reason=CharStore.GetCargoStage(row)>=stage
             ? $"金库已有 {CharStore.GetCargoCapacity(row)} 格，无需扩展。"
             : "金库未扩展，请在城镇检查道具锁和道具所在格后重试。";

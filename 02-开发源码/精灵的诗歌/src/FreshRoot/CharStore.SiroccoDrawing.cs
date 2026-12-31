@@ -50,7 +50,7 @@ public sealed partial class CharStore
         if(!PlaceInBag(before,gearBag,design.Item,1,out var gear,gear:true) || !gear.IsNew) return null;
         reason="背包已发生变化，请重新打开设计图再试。";
         bool success=RandomNumberGenerator.GetInt32(SiroccoDrawingCN.Scale)<SiroccoDrawingCN.SuccessRate;
-        if(WriteReceivedItems(before,paid.ToJsonString(),success?gearBag:bag) is not {} state) return null;
+        if(WriteReceivedItems(before,paid.ToJsonString(),success?gearBag:bag,newGrant:true) is not {} state) return null;
         // 03008160 processes the charge list first. A zero result count at
         // 0300833D reaches 0300886D, then 0458F680, without an inventory row.
         var ack=new List<byte>(4+7*costs.Count+(success?154:0)){1,(byte)costs.Count};

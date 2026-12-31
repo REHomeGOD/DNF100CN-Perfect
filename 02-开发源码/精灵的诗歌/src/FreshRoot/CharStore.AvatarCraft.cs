@@ -162,7 +162,7 @@ public sealed partial class CharStore
             sockets[product.Slot]=carried with {Item=product.ItemId,Period=product.Period,Started=product.PurchasedAt};
         avatars.Add(product);
         if (extraItem is {} gift) avatars.Add(gift);
-        var next=WriteReceivedItems(row,root.ToJsonString(),bag);
+        var next=WriteReceivedItems(row,root.ToJsonString(),bag,newGrant:true);
         if (next==null) return null;
         string state=WithAvatarInventory(PersistAvatarCapacity(next,last),avatars);
         state=WriteSockets(WriteTints(state,tints),sockets);

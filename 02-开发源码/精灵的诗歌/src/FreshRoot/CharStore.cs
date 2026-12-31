@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
@@ -21,6 +21,8 @@ public sealed partial class CharStore
 	private sealed class StateView(string state)
 	{
 		internal readonly JsonElement RootElement = JsonElement.Parse(state);
+        // 只缓存这个不可变状态中最早的宠物到期秒。到期判定仍使用本次时间。
+        internal long NextPetDeadline;
 		internal volatile string? CheckedDay;
 		// 任務清單每次檢查都要用，1300 多筆的 JSON 走訪約 1ms。解析結果
 		// 跟著同一份不可變快照保存，getter 仍回傳新的 List，呼叫端可自由修改。
@@ -360,7 +362,45 @@ public sealed partial class CharStore
             if (!logged.Contains("save-selftest marker") ||
                 !logged.Contains("save-selftest-op"))
                 throw new InvalidOperationException("save-selftest FAIL log");
-            return "save-selftest PASS debounce-flush reopen async-log";
+            // 033: 新增存檔欄位舊檔相容。舊 JSON 無新鍵可讀、預設值寫回不出現新鍵、
+            // 刪掉新鍵再讀也不出錯（NoSynthesis/MythBoxSource/PetUntil 皆
+            // WhenWritingDefault；inventory_position_pins/title_book_recent 為可選鍵）。
+            var oldCraft=System.Text.Json.JsonSerializer.Deserialize<CraftState>("{\"Item\":100}"); 
+            string craftOut=System.Text.Json.JsonSerializer.Serialize(oldCraft);
+            if(oldCraft==null || oldCraft.NoSynthesis || oldCraft.MythBoxSource!=0 ||
+               craftOut.Contains("NoSynthesis") || craftOut.Contains("MythBoxSource"))
+                throw new InvalidOperationException("save-selftest FAIL craft-fields");
+            var newCraft=System.Text.Json.JsonSerializer.Deserialize<CraftState>(
+                "{\"Item\":100,\"NoSynthesis\":true,\"MythBoxSource\":3}");
+            if(newCraft is not {NoSynthesis:true,MythBoxSource:3})
+                throw new InvalidOperationException("save-selftest FAIL craft-new");
+            var oldPet=System.Text.Json.JsonSerializer.Deserialize<PetItem>(
+                "{\"Slot\":0,\"Item\":1,\"Serial\":2}");
+            string petOut=System.Text.Json.JsonSerializer.Serialize(oldPet);
+            if(oldPet==null || oldPet.PetUntil!=0 || petOut.Contains("PetUntil"))
+                throw new InvalidOperationException("save-selftest FAIL pet-fields");
+            var stateNode=System.Text.Json.Nodes.JsonNode.Parse("{}")!.AsObject();
+            if(stateNode.ContainsKey("inventory_position_pins") ||
+               stateNode.ContainsKey("title_book_recent"))
+                throw new InvalidOperationException("save-selftest FAIL optional-keys");
+            // 041: an old permanent copy (401000100 has 30 wear days and an
+            // initial card when newly granted) moved through the shared
+            // receive path without newGrant (trade/mail/cargo/wear class)
+            // must not gain GrowthUntil/EnchantCard; a new grant must.
+            var wearRow=new CharRow(1,"save-selftest",0,"wear",100,0,
+                NewState(0,100).Replace("\"inventory\":[]",
+                    "\"inventory\":[[9,401000100,1]]"));
+            var movedInv=GetInventory(wearRow);
+            movedInv[0]=(10,401000100,1);
+            string? moved=WriteReceivedItems(wearRow,wearRow.StateJson,movedInv);
+            if(moved==null || moved.Contains("GrowthUntil") || moved.Contains("EnchantCard"))
+                throw new InvalidOperationException("save-selftest FAIL wear-move");
+            var emptyRow=wearRow with {StateJson=NewState(0,100)};
+            string? granted=WriteReceivedItems(emptyRow,emptyRow.StateJson,
+                [(9,401000100,1)],newGrant:true);
+            if(granted==null || !granted.Contains("GrowthUntil") || !granted.Contains("EnchantCard"))
+                throw new InvalidOperationException("save-selftest FAIL wear-grant");
+            return "save-selftest PASS debounce-flush reopen async-log new-fields-compat wear-move";
         }
         finally { try { Directory.Delete(root, true); } catch { } }
     }
@@ -1476,7 +1516,8 @@ public sealed partial class CharStore
                         if (MondayCashItem(num2) && OldMondayBag(jsonDocument.RootElement)) continue;
                         if (MonthlyCashItem(num2) && OldMonthlyBag(jsonDocument.RootElement)) continue;
                         if ((VoucherDays(num2)>0 || SharedStone(num2)) && VoucherExpired(jsonDocument.RootElement,num,num2,DateTimeOffset.UtcNow.ToUnixTimeSeconds())) continue;
-						if (num2 >= 100000000 && GrowthGearExpired(jsonDocument.RootElement, num, num2)) continue;
+						if ((num2 >= 100000000 || num is >=9 and <=64) &&
+							GrowthGearExpired(jsonDocument.RootElement, num, num2)) continue;
 						int fixedSlot = FixedCubeSlot(num2);
 						if (fixedSlot >= 369)
 						{
@@ -1532,6 +1573,7 @@ public sealed partial class CharStore
 			SetSpiritWeek(jsonObject, SpiritBagWeek, items.Any(i => i.ItemId == SpiritStone));
 			SetRaidWeek(jsonObject, RaidBagWeek, items.Any(i => RaidWeeklyItem(i.ItemId)));
             SetPcDay(jsonObject, PcBagDay, items.Any(i => DailyShopItem(i.ItemId)));
+            TrimPositionPins(jsonObject,items,0);
             SetSpiritWeek(jsonObject,SpecialBagWeek,items.Any(i=>SpecialWeekly(i.ItemId)));
             SetMondayWeek(jsonObject,MondayBagWeek,items.Any(i=>MondayCashItem(i.ItemId)));
             SetMonthlyStamp(jsonObject,MonthBagKey,items.Any(i=>MonthlyCashItem(i.ItemId)));
@@ -2185,7 +2227,7 @@ public sealed partial class CharStore
 		var inv = GetInventory(row);
 		if (!PlaceInBag(row,inv,itemId,count,out var grant,
 			quickFirst:preferQuickbar || CategoryRange(itemId).Start == 65)) return (null,-1,0,false);
-		var state = WriteReceivedItems(row,row.StateJson,inv);
+		var state = WriteReceivedItems(row,row.StateJson,inv,newGrant:true);
 		var saved = state == null ? null : CommitCharacterState(row,state);
 		return saved == null ? (null,-1,0,false) : (saved,grant.Slot,grant.Count,grant.IsNew);
 	}

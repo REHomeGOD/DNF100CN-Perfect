@@ -6,7 +6,7 @@ namespace FreshRoot;
 
 public sealed partial class CharStore
 {
-    // Validate the complete request against one snapshot, then commit slots and gold together.
+
     public static bool TryPrepareSale(CharRow row, IReadOnlyList<(byte List, ushort Slot, uint Count)> lines,
         out string state, out long total, out string detail)
     {
@@ -28,7 +28,7 @@ public sealed partial class CharStore
             if (index < 0) return false;
             var item = bag[index];
             // 失效实物只保留格位。不能把其占位视作默认 10 金币杂物。
-            if (item.ItemId<=0) return false;
+            if (item.ItemId<=0 || IsRune(item.ItemId) || IsTalisman(item.ItemId)) return false;
             if (RestoredEquipmentCN.Charm(item.ItemId)) return false; // 无原售价值的符咒不走杂物售价。
             // 圣域之痕和待开盒没有本版可核实的售价，不能落入 10 金币的普通杂物分支。
             if (item.ItemId == Sanctuary.Mark || Sanctuary.DelayedGift(item.ItemId)) return false;

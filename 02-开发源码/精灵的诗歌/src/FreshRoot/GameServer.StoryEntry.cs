@@ -18,6 +18,7 @@ internal static partial class StoryEntry
     internal static bool FreeEntry(uint dungeon) => dungeon is WeddingCN.Dungeon or 522 or 100000157 or 100000158
         or (>= 400000898 and <= 400000916);
 
+
     // CN100: these exact 46 field ids are interleaved with unrelated DGNs.
     private static bool AeternaField(uint dungeon) => dungeon is
         400001053 or 400001058 or 400001063 or 400001073 or 400001078 or 400001083

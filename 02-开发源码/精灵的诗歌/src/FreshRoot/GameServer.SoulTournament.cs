@@ -30,7 +30,8 @@ public sealed partial class CharStore
 
 public sealed partial class GameServer
 {
-    private async Task HandleTournamentDefeatAsync(Stream stream, GameSession s, SoulTournament run, uint actor)
+    private async Task HandleTournamentDefeatAsync(Stream stream, GameSession s, SoulTournament run, uint actor,
+        EncounterDeath report)
     {
         if (!run.Current(s) || s.PlayerDead || s.SettlementPublished || actor is <401 or >404) return;
         bool advanced = run.Defeat(actor);
@@ -38,6 +39,8 @@ public sealed partial class GameServer
         if (advanced)
         {
             s.Kills++;
+            // 爱莎的个人对练只防重报。二觉赛的最后一胜等材料成功保存后登记。
+            if (!run.Crowned || run.Practice) ConfirmEncounterDeath(s,report,!run.Practice);
             // Defeat advanced exactly once for this opponent. FinishSoloLessonAsync
             // processes the final opponent and the two whole-bracket modes.
             if (!run.Crowned && SoulTournament.RoundWin(run.Quest) &&
@@ -62,7 +65,7 @@ public sealed partial class GameServer
             return;
         }
         await SendAsync(stream,s,0,38,EnemyGround(s,advanced,(ushort)actor,0,[]),"tournament-death38");
-        if (!run.Crowned || run.Practice) return;
+        if (!run.Crowned || run.Practice || actor!=404) return;
 
         // No normal loot, kill XP, clear XP, paid cards or pet fatigue here.
         var before = s.Selected;
@@ -73,6 +76,7 @@ public sealed partial class GameServer
             return;
         }
         ApplyTicketRow(s,winner);
+        ConfirmEncounterDeath(s,report);
         s.SettlementStarted = s.SettlementPublished = s.FreeCardClaimed = true;
         await SendQuestInventoryChangesAsync(stream,s,before,winner);
         await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(winner,s.AcceptedQuests),winner),"tournament-ready561");

@@ -27,9 +27,42 @@ public sealed partial class GameServer
         {
             await FlushAutoPickupAsync(session, op);
             await RefreshDailyFatigueAsync(stream, session);
+            await RefreshPetTermsAsync(stream,session,System.DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             TracePlayerInteraction(session, op, body);
             await ReconcileTicketProjectionAsync(stream, session, op);
-            // 用原始帧区分玩家再次购买与同一包重送。拒绝和异常都不能占用成功凭据。
+            // C120 相容入口可能已發完首房；同一教學 C15/C16 此時才到，不能二次入場（1.5 #120）。
+            if ((op==15 && body.Length==4 || op==16 && body.Length==25) &&
+                session.Phase is "DungeonSelect" or "Dungeon" && session.DungeonEnteredAt!=default &&
+                TutorialCatalog.IsTutorial(session.DungeonId) && CurrentPlayer(session) &&
+                System.BitConverter.ToUInt32(body,0)==session.DungeonId)
+                return;
+            // 只認直接從城鎮發來的原始 C16 重送（公會/婚禮另有流程，不在此攔）。
+            var entry=op==16 && body.Length>=5 && session.Phase=="Town" && session.SpecialRunKind==0 &&
+                CurrentPlayer(session) && System.BitConverter.ToUInt32(body,0)!=WeddingCN.Dungeon &&
+                !GuildDungeonCN.Is(System.BitConverter.ToUInt32(body,0)) ? session.Selected : null;
+            if (entry!=null && GoodsReplay(session,entry.Id,16,body))
+            {
+                await SendAsync(stream,session,1,16,Packets.Fail(20),"town-entry-replay16");
+                return;
+            }
+            var originalEntry=entry==null ? null : (byte[])body.Clone();
+            var enteredAt=session.DungeonEnteredAt;
+            if (op is 4 or 7) session.TutorialTownSync=null;
+            if (session.TutorialTownSync is { } sync && session.Phase=="Town" &&
+                session.Selected?.Id==sync.Character && CurrentPlayer(session) &&
+                !session.TownAvatarRefreshPending && !session.ChannelEntryAreaPending &&
+                (op==1715 && body.Length>=16 || AcceptedTownMovement(session,op,body)))
+            {
+                bool inn=DestinyCN.AtInn(session);
+                if (inn || !sync.StreetReady)
+                {
+                    await PublishActivityDisplayAsync(stream,session,"tutorial-town-activities108");
+                    await SendAsync(stream,session,0,13,Packets.PersonalCargo13(session.Selected),"tutorial-personal13");
+                    await SendAsync(stream,session,0,13,AccountCargo13(session),"tutorial-account13");
+                    session.TutorialTownSync=inn ? null : (sync.Character,true);
+                }
+            }
+            // 用原始幀區分玩家再次購買與同一包重送。拒絕和異常都不能佔用成功憑據。
             if (op == 64 && CurrentPlayer(session) && session.Selected is { } buyer)
             {
                 if (GoodsReplay(session, buyer.Id, op, body))
@@ -45,6 +78,9 @@ public sealed partial class GameServer
                 session.PendingCashOrder = (buyer.Id, body);
             }
             await DispatchAsync(stream, session, remote, op, body);
+            if (entry!=null && session.Selected?.Id==entry.Id && session.DungeonEnteredAt!=default &&
+                session.DungeonEnteredAt!=enteredAt && session.Phase is "DungeonSelect" or "Dungeon")
+                GoodsReplay(session,entry.Id,16,originalEntry,true);
         }
         finally
         {

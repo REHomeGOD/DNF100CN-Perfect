@@ -39,7 +39,7 @@ public sealed partial class CharStore
             queued=true;
             return CommitCharacterState(row,root.ToJsonString());
         }
-        string? saved=WriteReceivedItems(row,root.ToJsonString(),inv);
+        string? saved=WriteReceivedItems(row,root.ToJsonString(),inv,newGrant:true);
         return saved==null ? null : CommitCharacterState(row,saved);
     }
 

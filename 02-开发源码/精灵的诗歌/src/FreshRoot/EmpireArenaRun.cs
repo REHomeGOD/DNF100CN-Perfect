@@ -229,7 +229,7 @@ public sealed partial class CharStore
             var started=DateTimeOffset.UtcNow;
             var inventory=GetInventory(row);
             bool fits=rewards.All(p=>PlaceInBag(row,inventory,p.Key,p.Value,out var slot) && !LockedInBag(row,slot.Slot));
-            string? state=fits ? WriteReceivedItems(row,row.StateJson,inventory) : null;
+            string? state=fits ? WriteReceivedItems(row,row.StateJson,inventory,newGrant:true) : null;
             if(state==null || CrossedBagExpiry(row,started,inventory))
             {
                 var root=JsonNode.Parse(row.StateJson)!.AsObject();

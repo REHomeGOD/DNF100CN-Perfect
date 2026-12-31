@@ -9,7 +9,9 @@ namespace FreshRoot;
 public sealed partial class CharStore
 {
     internal sealed record EmblemGain(int Slot,uint Item,int Count);
-    internal sealed record EmblemChange(CharRow Row,List<EmblemGain> Gains);
+    internal sealed record EmblemChange(CharRow Row,List<EmblemGain> Gains)
+    {
+    }
 
     private EmblemChange? SaveEmblemGains(CharRow row,JsonObject root,
         List<(int Slot,long ItemId,long Count)> bag,Dictionary<uint,int> rewards,int fact,out string error)
@@ -29,7 +31,7 @@ public sealed partial class CharStore
             gains.Add(new(result.Slot,item,count));
         }
         error="物品已变化或保存没有完成，请重新打开窗口。";
-        string? state=WriteReceivedItems(row,root.ToJsonString(),bag);
+        string? state=WriteReceivedItems(row,root.ToJsonString(),bag,newGrant:true);
         if (state==null) return null;
         var saved=CommitWithPassFact(row,fact,1,()=>CommitCharacterState(row,state));
         return saved==null ? null : new(saved,gains);

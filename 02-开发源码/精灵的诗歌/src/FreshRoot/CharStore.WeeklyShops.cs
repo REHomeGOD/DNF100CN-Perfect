@@ -72,7 +72,7 @@ public sealed partial class CharStore
                 price.Other>0 && !PlanLandMaterial(row,price.Second,(long)quantity*price.Other,take) ||
                 PrepareBagRemoval(row,take,out var bag) is not {} root ||
                 !PlaceGrant(row,ref root,bag,item,quantity,out var grant) || !IsPetTabItem(item) && LockedInBag(row,grant.Slot) ||
-                WriteReceivedItems(row,root.ToJsonString(),bag) is not {} state) return null;
+                WriteReceivedItems(row,root.ToJsonString(),bag,newGrant:true) is not {} state) return null;
             var saved=account==null ? CommitCharacterState(row,state) :
                 CommitTeamAndCharacter(row,account,state,row.Level);
             return saved==null ? null : new(saved,grant.Slot,item,grant.Count);

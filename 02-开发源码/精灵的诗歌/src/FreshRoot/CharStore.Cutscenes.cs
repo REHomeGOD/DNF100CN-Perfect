@@ -59,7 +59,7 @@ public sealed partial class CharStore
             inventory.Add((slot,8474,count));
         }
         root["watched_cutscenes"] = JsonSerializer.SerializeToNode(seen.Append((byte)38).Order().Select(i=>(int)i).ToArray());
-        string? next = WriteReceivedItems(row,root.ToJsonString(),inventory);
+        string? next = WriteReceivedItems(row,root.ToJsonString(),inventory,newGrant:true);
         return (next == null ? null : CommitCharacterState(row,next),slot,count,available.Length==0);
     }
     public byte[] GetAccountTutorialFlags(string accountId)

@@ -12,6 +12,11 @@ public sealed record PetItem(int Slot, uint Item, uint Serial, string Name = "",
     // Personal carry in hundredths of one point. Old saves start at zero.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public byte ExpHundredths { get; init; }
+    // 未记领取时间的旧宠物不凭编号补设期限。63430 在 EQU 标有到期仍可用。
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public long PetUntil { get; init; }
+    internal bool Expires => PetUntil is >0 and <=uint.MaxValue && Item!=63430 &&
+        PetInventory.IsCreatureSlot(Slot) && PetProgress.TermDays(Item)>0;
 }
 
 public static class PetInventory
@@ -27,7 +32,11 @@ public static class PetInventory
             (p.Slot<0 || p.Slot>271) && p.Slot!=1000 && p.Slot!=1001 && !PetArtifacts.Worn(p.Slot))
             || pets.Select(p=>p.Slot).Distinct().Count()!=pets.Count || creatures.Select(p=>p.Serial).Distinct().Count()!=creatures.Length)
             throw new InvalidDataException("Invalid pet inventory");
-        var json=JsonNode.Parse(state)!.AsObject();json["pet_inventory"]=JsonSerializer.SerializeToNode(pets);return json.ToJsonString();
+        var json=JsonNode.Parse(state)!.AsObject();
+        if(state.Contains("\"PetUntil\"",StringComparison.Ordinal))
+            SkillSwitchCN.RemoveEndedPet(json,creatures);
+        json["pet_inventory"]=JsonSerializer.SerializeToNode(pets);
+        return json.ToJsonString();
     }
     public static byte[] Core(PetItem p, int? slot=null)
     {
@@ -191,6 +200,14 @@ public sealed partial class CharStore
 {
     // Reuse the immutable JSON only. Every caller gets its own mutable list.
     internal static List<PetItem> ReadPetItems(CharRow row)
+    {
+        var items=AllPetItems(row);
+        long at=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        items.RemoveAll(p=>p.Expires && p.PetUntil<=at);
+        return items;
+    }
+
+    private static List<PetItem> AllPetItems(CharRow row)
     {
         var root = ReadState(row.StateJson).RootElement;
         return root.TryGetProperty("pet_inventory", out var pets)

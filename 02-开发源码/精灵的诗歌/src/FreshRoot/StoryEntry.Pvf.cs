@@ -32,6 +32,7 @@ internal static partial class StoryEntry
         (35, 1) => new Gate(48, 90, 2941),
         (54, 2) => new Gate(49, 90, 5936),
         (55, 1) => new Gate(50, 90, 8665),
+        (54, 4) => new Gate(77, 95, 6170),
         (38, 5) => new Gate(100, 1, 3280),
         (60, 2) => new Gate(148, 93, 6201, 6212),
         (63, 0) => new Gate(149, 94, 6301),

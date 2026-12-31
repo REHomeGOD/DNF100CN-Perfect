@@ -36,6 +36,7 @@
     <EmbeddedResource Include="reserved-use.json.gz" LogicalName="FreshRoot.reserved-use.json.gz" />
     <EmbeddedResource Include="growth-rune-pools.json" />
     <EmbeddedResource Include="rune-book.json.gz" LogicalName="FreshRoot.rune-book.json.gz" />
+    <EmbeddedResource Include="native-coupons-cn.json.gz" LogicalName="FreshRoot.native-coupons-cn.json.gz" />
     <EmbeddedResource Include="attendance-names.json.gz" LogicalName="FreshRoot.attendance-names.json.gz" />
     <EmbeddedResource Include="rune-gifts.json.gz" LogicalName="FreshRoot.rune-gifts.json.gz" />
     <EmbeddedResource Include="level-acceleration.json" LogicalName="FreshRoot.level-acceleration.json" />
@@ -49,7 +50,9 @@
     <EmbeddedResource Include="equipment-price.json.gz" />
     <EmbeddedResource Include="restored-native-stacks.json.gz" LogicalName="FreshRoot.restored-native-stacks.json.gz" />
     <EmbeddedResource Include="restored-native-pools.json.gz" LogicalName="FreshRoot.restored-native-pools.json.gz" />
+    <EmbeddedResource Include="native-enchantments-cn.json.gz" LogicalName="FreshRoot.native-enchantments-cn.json.gz" />
     <EmbeddedResource Include="avatar-sockets-cn.json.gz" LogicalName="FreshRoot.avatar-sockets-cn.json.gz" />
+    <EmbeddedResource Include="native-gift-complements-cn.json.gz" LogicalName="FreshRoot.native-gift-complements-cn.json.gz" />
     <EmbeddedResource Include="collection-roles-cn.json.gz" LogicalName="FreshRoot.collection-roles-cn.json.gz" />
   </ItemGroup>
 </Project>

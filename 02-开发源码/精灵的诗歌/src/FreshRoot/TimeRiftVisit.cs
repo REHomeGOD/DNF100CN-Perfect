@@ -98,6 +98,11 @@ internal sealed class TimeRiftVisit
     internal bool PillarComplete(GameSession s) => pillar == 0 || DeadThrough(s, 8);
     internal bool MayLeave(GameSession s) => s.MapId != pillar || PillarComplete(s);
 
+    internal bool LastSummon(GameSession s, ushort actor) =>
+        summons.Count == 8 && actor >= FirstActor && actor < FirstActor+8 &&
+        InPillarRoom(s) && s.KilledByMap.TryGetValue(pillar,out var dead) && !dead.Contains(actor) &&
+        Actors.All(a=>a.Item1==actor || dead.Contains(a.Item1));
+
     internal bool IsSummoned(GameSession s, uint actor, byte[] body) =>
         actor >= FirstActor && actor - FirstActor < summons.Count && InPillarRoom(s) &&
         !s.PlayerDead && !s.SettlementStarted && !s.SettlementPublished &&

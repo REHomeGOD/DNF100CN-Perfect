@@ -42,7 +42,7 @@ public sealed partial class CharStore
                     return null;
                 }
             reason="保存失败，请重新领取";
-            var state=WriteReceivedItems(row,row.StateJson,inventory);
+            var state=WriteReceivedItems(row,row.StateJson,inventory,newGrant:true);
             return state==null ? null : CommitTeamAndCharacter(row,
                 team with { Expedition=progress.WithClaim(level) },state,row.Level);
         }
@@ -64,7 +64,7 @@ public sealed partial class CharStore
             var root=PrepareBagRemoval(row,[(0u,slot,item,1L)],out var inventory);
             if(root==null) return null;
             reason="保存失败，请稍后重试";
-            var state=WriteReceivedItems(row,root.ToJsonString(),inventory);
+            var state=WriteReceivedItems(row,root.ToJsonString(),inventory,newGrant:true);
             return state==null ? null : CommitTeamAndCharacter(row,
                 team with { Expedition=progress.Gain(gain) },state,row.Level);
         }

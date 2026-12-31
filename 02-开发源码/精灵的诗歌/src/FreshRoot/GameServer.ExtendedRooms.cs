@@ -3,6 +3,7 @@ namespace FreshRoot;
 public sealed partial class GameServer {
  private const uint MiangPrologue = 400000186u, MiangPrologueBoss = 400000708u, MiangPrologueScene = 400000709u;
 
+
  // PVF [greed] AAAAJMA / BFFFGDE. The surface maps in DungeonRooms are
  // already in door order. (4,1) and (5,1) are adjacent but have no direct
  // door. The only way between them is through (4,0) and (5,0).
@@ -62,7 +63,7 @@ public sealed partial class GameServer {
   }
   s.MapId=target;s.Room=index;s.RoomKills.Clear();s.Phase="DungeonSelect";s.KilledByMap.TryGetValue(target,out var killed);
   var packet=Packets.StartMap(target,523124044u,killed);packet[2]=transition;
-  await SendAsync(stream,s,1,45,new byte[]{1},"extended-move45");await SendAsync(stream,s,0,29,RoomVisitPacket(s,packet),"extended-map29");
+  await SendAsync(stream,s,1,45,new byte[]{1},"extended-move45");await SendAsync(stream,s,0,29,StoryVisitPacket(s,packet),"extended-map29");
   _log.Write($"DIAG extended-room char={s.Selected.Id} dungeon={s.DungeonId} map={target} transition={transition}");return true;
  }
 }

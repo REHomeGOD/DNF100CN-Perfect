@@ -58,7 +58,7 @@ internal static partial class LevelShops
     internal static Offer? Find(CharRow row, uint town, uint area, uint npc, uint shop, uint item)
     {
         if (row.Job < 0 || row.Job >= 16 ||
-            !(InForestShop(npc,shop) ? town==38 && area==1 : Located(npc,town,area))) return null;
+            !(InForestShop(npc,shop) ? GameServer.InnEventNpc(town,area,npc) : Located(npc,town,area))) return null;
         if (!Catalog.Value.TryGetValue((npc,shop,item),out var offer)) return null;
         return (offer.Jobs & (1 << row.Job)) != 0 ? offer : null;
     }
@@ -223,7 +223,7 @@ public sealed partial class CharStore
                 if (quantity != 1 || root.ContainsKey("sirocco_residue_box_bought")) return null;
                 root["sirocco_residue_box_bought"] = true;
             }
-            var next = WriteReceivedItems(row,root.ToJsonString(),bag);
+            var next = WriteReceivedItems(row,root.ToJsonString(),bag,newGrant:true);
             if (next == null || CrossedBagExpiry(row,started,bag)) return null;
             if (raid.Gold > 0)
                 next = WithGold(next,GetGold(row) - checked(raid.Gold * (int)quantity));
@@ -273,7 +273,7 @@ public sealed partial class CharStore
             : PlaceShopStacks(row,inv,item,quantity,out grant,out _,stackLimit:offer.Limit);
         if (!placed || grant.Count > offer.Limit || !petTab && LockedInBag(row,grant.Slot)) return null;
         reason="本次购买未保存，请重新打开商店后再试。";
-        string? state = WriteReceivedItems(row,grantState,inv);
+        string? state = WriteReceivedItems(row,grantState,inv,newGrant:true);
         if (state == null || CrossedBagExpiry(row,bagStarted,inv)) return null;
         var saved = CommitCharacterState(row,WithGold(state,wallet - (int)cost));
         // C21 embeds an inventory row, including copies already in a merged stack.
@@ -299,7 +299,7 @@ public sealed partial class CharStore
         if (IsPetTabItem(rule.Result) ? !PlaceGrant(row,ref root,inv,rule.Result,quantity,out grant)
             : !PlaceShopStacks(row,inv,rule.Result,quantity,out grant,out _)) return null;
         root["gold"]=gold;
-        var state = WriteReceivedItems(row,root.ToJsonString(),inv);
+        var state = WriteReceivedItems(row,root.ToJsonString(),inv,newGrant:true);
         var saved = state==null || CrossedBagExpiry(row,started,inv) ? null : CommitCharacterState(row,state);
         return saved==null ? null : new(saved,grant.Slot,rule.Result,grant.Count);
     }

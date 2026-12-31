@@ -187,7 +187,10 @@ internal static partial class TitleBook
         Rules.TryGetValue(id,out var goal) ? row.Level>=goal.MinLevel :
         History.TryGetValue(id,out var past) && row.Level>=past.Minimum;
 
-    internal static uint Remaining(CharRow row, uint id)
+    internal static uint Remaining(CharRow row, uint id) => ObservedRemaining(row,id,null);
+
+    private static uint ObservedRemaining(CharRow row,uint id,
+        List<(int Slot,long ItemId,long Count)>? inventory)
     {
         if (History.TryGetValue(id,out var original))
             return row.Level >= original.Minimum && CharStore.GetCompletedQuests(row).Contains(original.Prior) ? 0u : 1u;
@@ -217,7 +220,7 @@ internal static partial class TitleBook
         }
         if (goal.Items != null)
         {
-            var bag = CharStore.GetInventory(row);
+            var bag = inventory ?? CharStore.GetInventory(row);
             int absent = 0;
             for (int i = 0; i < goal.Items.Length; i += 2)
             {

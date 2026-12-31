@@ -46,6 +46,8 @@ public sealed partial class CharStore
         return raw["item"] is JsonValue i && i.TryGetValue(out item) && DungeonRewards.OrdinaryCardItem(item);
     }
 
+
+
     // Bag and mail use the same entry. Never remove a card for a different
     // character, dungeon visit, gold amount or equipment item.
     private static bool ConsumeStoryCard(JsonObject root,string key,long item,int gold,long count = 1)

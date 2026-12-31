@@ -50,7 +50,7 @@ public sealed partial class CharStore
             var slots = inventory.Where(i => i.ItemId == product.Item && !used.Contains(i.Slot))
                 .Select(i => i.Slot).ToArray();
             if (slots.Length != quantity) return null;
-            var state = WriteReceivedItems(row, row.StateJson, inventory);
+            var state = WriteReceivedItems(row, row.StateJson, inventory,newGrant:true);
             if (state == null || state == row.StateJson) return null;
             var root = JsonNode.Parse(state)!.AsObject();
             var expires = (root[AdventureExpiry] ??= new JsonObject()).AsObject();

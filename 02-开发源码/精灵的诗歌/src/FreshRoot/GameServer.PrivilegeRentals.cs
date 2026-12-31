@@ -75,7 +75,7 @@ public sealed partial class CharStore
             }
             slots[i]=receipt.Slot;
         }
-        string? inserted=WriteReceivedItems(cleared,state,bag);
+        string? inserted=WriteReceivedItems(cleared,state,bag,newGrant:true);
         if (inserted==null) return null;
         craft=GetCraftState(row with {StateJson=inserted});
         for (int i=0;i<12;i++)

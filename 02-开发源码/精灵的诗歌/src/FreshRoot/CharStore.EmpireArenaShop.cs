@@ -49,7 +49,7 @@ public sealed partial class CharStore
         // the character's own prior purchases and never creates extra quota.
         root[offer.Counter]=offer.Refund ? Math.Max(0,used-count) : used+count;
         if(!PlaceInBag(row,after,item,count,out var target) || LockedInBag(row,target.Slot)) return null;
-        string? state=WriteReceivedItems(row,root.ToJsonString(),after);
+        string? state=WriteReceivedItems(row,root.ToJsonString(),after,newGrant:true);
         if(state==null || !GetInventory(row with {StateJson=state}).OrderBy(e=>e.Slot)
             .SequenceEqual(after.OrderBy(e=>e.Slot))) return null;
         return CommitCharacterState(row,state) is {} saved

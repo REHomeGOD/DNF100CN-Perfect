@@ -76,7 +76,7 @@ public sealed partial class GameServer
         var before = s.Selected!;
         // The same pre-level-up draw is sent on N35 and survives a failed save.
         EnsureCardRound(s);
-        var saved = _store.CommitStoryClear(s,experience,basis,BladeSongOpen(),recommended);
+        var saved = _store.CommitStoryClear(s,experience,basis,BladeSongOpen(),recommended,WeddingTrialWon(s));
         if (saved == null)
         {
             // A different write may have advanced the same character. Keep the
@@ -105,7 +105,7 @@ public sealed partial class CharStore
     // Only the current entry can be settled. The most recent receipt is enough
     // because leaving the map discards the room and the next C16 sets a new time.
     internal StoryClear? CommitStoryClear(GameSession s, uint experience, uint basis, bool growthOpen,
-        RecommendedWin03? recommended)
+        RecommendedWin03? recommended,bool weddingTrial)
     {
         if (PostgresUp || !s.Authed || s.Phase != "Dungeon" || !s.SettlementStarted ||
             s.SettlementPublished || s.DungeonEnteredAt == default || s.SpecialRunKind != 0 ||
@@ -121,6 +121,8 @@ public sealed partial class CharStore
         if (level >= 100) experience = 0;
         if (experience > 0)
         {
+        // 普通迷宫与翻牌、经验、任务进度同一次提交。退场重发沿用同一入场时间。
+        if(weddingTrial)state=PlanWeddingClear(row,state,s.DungeonEnteredAt.UtcTicks);
             var gain = AddExpToState(state,experience);
             level = gain.Level;
             state = WithExpAndLevel(state,gain.TotalExp,level);

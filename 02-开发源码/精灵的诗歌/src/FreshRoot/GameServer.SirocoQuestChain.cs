@@ -1,6 +1,20 @@
 using System;using System.IO;using System.Linq;using System.Threading.Tasks;using System.Collections.Generic;
 namespace FreshRoot;
 public sealed partial class GameServer {
+
+ private byte[] StoryVisitPacket(GameSession s,byte[] packet)
+ {
+    var next=RoomVisitPacket(s,packet);
+    if (next.Length==16 && next[2]==0 && next[13]==0 && next[14]==0 && next[15]==byte.MaxValue &&
+        s.IsLoopback && s.Phase=="DungeonSelect" && s.DungeonEnteredAt!=default && s.DungeonId!=0 &&
+        s.MapId!=0 && s.PendingRoom==null && s.PendingStoryLayerDeath==null &&
+        !s.Closing && !s.ExitHandled && !s.PlayerDead && !s.SettlementStarted && !s.SettlementPublished &&
+        !s.Op31Sent && CurrentPlayer(s) && s.LoadedRooms.TryGetValue((next[0],next[1]),out uint loaded) &&
+        loaded==s.MapId)
+        s.Phase="Dungeon";
+    return next;
+ }
+
  // CN100 N29: 030453C9 reads a map and actors only in modes 1/2.
  // Mode 0 reuses the loaded cell. After byte 13 only the two shared fields
  // remain (03045AA2, 03045B6B). No new map script, actor or drop list.
@@ -370,6 +384,6 @@ public sealed partial class GameServer {
   if(EmpireArenaCN.Dungeon(layout.Dungeon) || layout.Dungeon==GatheringRun.Dungeon || layout.Quest!=0 || DarkDimensionCN.Selectable(layout.Dungeon) || StormLane.Is(layout.Dungeon) || PalaceAndMines.Is(layout.Dungeon) ||
      (layout.Dungeon==77 && Packets.ManualHellGrid(layout)!=null)){packet[0]=target.X;packet[1]=target.Y;}
   packet[2]=transition;
-  await SendAsync(stream,s,1,45,new byte[]{1},"siroco-chain-move45");await SendAsync(stream,s,0,29,RoomVisitPacket(s,packet),"siroco-chain-map29");return true;
+  await SendAsync(stream,s,1,45,new byte[]{1},"siroco-chain-move45");await SendAsync(stream,s,0,29,StoryVisitPacket(s,packet),"siroco-chain-map29");return true;
  }
 }

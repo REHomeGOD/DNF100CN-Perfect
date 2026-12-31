@@ -106,7 +106,9 @@ public sealed partial class GameServer
             _log.Write($"DIAG expert rejected char={before.Id} job={ExpertJobs.Current(before)} op={op} length={body.Length}");
             await SendAsync(stream,s,1,op,Packets.Fail(20),"expert-action-rejected");
             if (op==239 && body.Length==0)
-                await ActivityFeedbackAsync(stream,s,"放弃副职业失败。请检查金币是否足够、教学赠送的提取器是否已解锁。");
+                await ActivityFeedbackAsync(stream,s,CharStore.WearingExpertGear(before)
+                    ? "请先取下要求当前副职业的装备。"
+                    : "放弃副职业失败。请检查金币是否足够、教学赠送的提取器是否已解锁。");
             return;
         }
         ApplyTicketRow(s,saved);

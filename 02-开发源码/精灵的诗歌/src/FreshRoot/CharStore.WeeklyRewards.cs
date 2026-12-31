@@ -102,7 +102,7 @@ public sealed partial class CharStore
         var inventory = GetInventory(row);
         bool fits = rewards.All(r => PlaceInBag(row,inventory,r.Item,r.Count,out var receipt,
             gear:r.Kind == "equipment") && !LockedInBag(row,receipt.Slot));
-        string? player = fits ? WriteReceivedItems(row,row.StateJson,inventory) : null;
+        string? player = fits ? WriteReceivedItems(row,row.StateJson,inventory,newGrant:true) : null;
         if (player!=null && CrossedBagExpiry(row,started,inventory)) player=null;
         // Keep each settlement whole if even one line has no room.
         var root = JsonNode.Parse(player ?? row.StateJson)!.AsObject();

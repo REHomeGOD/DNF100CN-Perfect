@@ -5,6 +5,9 @@ public static partial class GiftCatalog
 {
     internal static ChoiceRule EquipmentChoice(long source) => source switch
     {
+        // 哈林、泰波尔斯五盒的每日 06:00 只收回未开的盒子。EQU 无期限，限制跟随新件。
+        490703921 or 490703922 or 490705070 or 490705071 => ChoiceRule.NoDisassembly,
+        490705072 => ChoiceRule.NoDisassembly | ChoiceRule.NoEpicExchange,
         // 整组、指定套装及单选共用逐格保存。领取后 30 天的装备在 ApplyNativeChoice 记录到期时间。
         490013849 or >=490014071 and <=490014073 or >=490704551 and <=490704553 =>
             ChoiceRule.NoDisassembly,
@@ -62,37 +65,63 @@ public static partial class GiftCatalog
             ChoiceRule.NoDisassembly | ChoiceRule.NoEpicExchange | ChoiceRule.NoAssault,
         490023274 or 490024777 =>
             ChoiceRule.NoDisassembly | ChoiceRule.NoEpicExchange | ChoiceRule.NoAssault | ChoiceRule.Attributes,
-        _ => ChoiceRule.None
+        // 两版 STK 的分解、交换、装备品级和每页强化锻造，另核简中说明中的合成限制。
+        10305828 or 10305829 => ChoiceRule.PerfectGrade,
+        // 旧时限表已移除绝对截止。奖励按原 EQU、原选项和实例限制发放，冷却从来源 STK 读。
+        10301538 or 10303201 or 490008545 or 490010554 or 490010741 or 490011408 or 490011512 or 490011513 or 490012144 or
+        490012746 or 490012763 or 490012764 or 490012865 or 490012866 or 490013051 =>
+            ChoiceRule.NoDisassembly,
+        490011389 or 490012857 => ChoiceRule.NoDisassembly | ChoiceRule.Artifact,
+        >=490011167 and <=490011175 or 490011179 or >=490011754 and <=490011762 or
+        490011413 or 490011766 or 490011783 or >=490011888 and <=490011896 or 490012465 =>
+            ChoiceRule.NoDisassembly | ChoiceRule.NoEpicExchange,
+        >=490013511 and <=490013513 or 490014068 or 490014108 or 490014178 or 490014193 or 490705283 =>
+            ChoiceRule.NoDisassembly | ChoiceRule.NoEpicExchange,
+        490014769 or 490014770 => ChoiceRule.NoDisassembly | ChoiceRule.NoSynthesis,
+        490015854 or 490016806 or 490016952 or 490017286 or 490018099 or 490018857 or 490020602 or
+        >=490708226 and <=490708228 or >=490708331 and <=490708333 or >=490708750 and <=490708752 or
+        >=490708888 and <=490708890 or >=490708929 and <=490708931 =>
+            ChoiceRule.NoDisassembly | ChoiceRule.Artifact,
+        >=490016205 and <=490016211 or 490016316 =>
+            ChoiceRule.NoDisassembly | ChoiceRule.NoEpicExchange | ChoiceRule.Artifact,
+        490016735 =>
+            ChoiceRule.NoDisassembly | ChoiceRule.NoSynthesis | ChoiceRule.PerfectGrade | ChoiceRule.Attributes,
+        490016737 or 490016738 =>
+            ChoiceRule.NoDisassembly | ChoiceRule.NoSynthesis | ChoiceRule.PerfectGrade,
+        490024775 or >=490709736 and <=490709738 or >=490709740 and <=490709742 or 490709746 or 490709758 or 490709771 =>
+            ChoiceRule.NoDisassembly | ChoiceRule.NoSynthesis | ChoiceRule.NoAssault,
+        490024776 or 490709745 or 490709757 or 490709770 =>
+            ChoiceRule.NoDisassembly | ChoiceRule.NoSynthesis | ChoiceRule.NoAssault | ChoiceRule.NoEpicExchange,
+        490024865 =>
+            ChoiceRule.NoDisassembly | ChoiceRule.NoSynthesis | ChoiceRule.NoEpicExchange | ChoiceRule.Attributes,
+        490709743 =>
+            ChoiceRule.NoDisassembly | ChoiceRule.NoSynthesis | ChoiceRule.NoAssault | ChoiceRule.Attributes,
+        490001321 or 490002312 => ChoiceRule.Artifact | ChoiceRule.Attributes | ChoiceRule.NoDisassembly,
+        490015982 => ChoiceRule.Attributes | ChoiceRule.NoDisassembly | ChoiceRule.NoSynthesis,
+        490708221 or 490708315 or 490708734 or 490708872 or 490708916 =>
+            ChoiceRule.Attributes | ChoiceRule.NoDisassembly,
+        490025188 => ChoiceRule.NoEpicExchange | ChoiceRule.NoAssault,
+        490017206 => ChoiceRule.NoDisassembly | ChoiceRule.Attributes,
+        490013832 => ChoiceRule.NoDisassembly | ChoiceRule.Artifact,
+        10314580 => ChoiceRule.Attributes,
+        // 同时核对每页的 [booster equipment grade]。5 是最上级区间，6 是固定满品。
+        10318934 or 10318937 or 10320046 or 490020575 or >=490021598 and <=490021600 or
+            490021605 or 490022002 or >=490022969 and <=490022971 =>
+            ChoiceRule.NoDisassembly | ChoiceRule.NoEpicExchange | ChoiceRule.TopGrade,
+        10318936 => ChoiceRule.NoDisassembly | ChoiceRule.NoEpicExchange | ChoiceRule.TopGrade | ChoiceRule.Attributes,
+        490026512 => ChoiceRule.NoDisassembly | ChoiceRule.NoEpicExchange,
+        >=10313965 and <=10313968 => ChoiceRule.NoDisassembly | ChoiceRule.Artifact,
+        10314782 => ChoiceRule.NoDisassembly | ChoiceRule.Artifact | ChoiceRule.Attributes,
+        >=10315832 and <=10315834 or 10317285 or 10319671 or 10319808 or 10320732 or
+            490014101 or 490024982 => ChoiceRule.NoDisassembly,
+        _ => ExtraEquipmentChoice(source)
     };
 
     private static string BlockedGearRule(long source) => source switch
     {
-        490024982 =>
-            "职业专用限制",
-        490014769 or 490014770 or 490016735 or 490016737 or 490016738 or 490024775 or 490024776 or 490024865 or
-        490709736 or 490709737 or 490709738 or 490709740 or 490709741 or 490709742 or 490709743 or 490709745 or
-        490709746 or 490709757 or 490709758 or 490709770 or 490709771 =>
-            "装备合成限制",
-        490014054 or 490014055 or 490014056 or 490014077 or 490014078 or 490014079 or 490014080 or 490014457 or
-        490014458 or 490014459 or 490014460 or 490016068 or 490016069 or 490016072 or 490017219 or 490017762 or
-        490017809 or 490017816 or 490017939 or 490020139 or 490020140 or 490020141 or 490020142 or 490020682 or
-        490020683 or 490020684 or 490020873 or 490020874 or 490020875 or 490021518 or 490021519 or 490021520 or
-        490021900 or 490021901 or 490021902 or 490705500 or 490705501 or 490705502 or 490705503 =>
+        490014457 or 490014458 or 490014459 or 490014460 =>
             "装备自身有效期",
-        490017206 or 490025188 =>
-            "装备自身特殊禁用条件",
         _ => null
-    };
-
-    internal static bool ChoiceJobAllowed(long source,int job,int grow,int category) => source switch
-    {
-        490019516 => job is 6,
-        490020079 => job is 8,
-        490022547 => job is 9 or 10,
-        490019512 => (job,grow,category) is (6,1,0) or (6,2,1) or (6,3,2) or (6,4,3),
-        490020075 => (job,grow,category) is (8,1,0) or (8,2,1) or (8,3,2) or (8,4,3) or (8,5,4),
-        490022543 => (job,grow,category) is (9,_,0) or (10,_,1),
-        _ => true
     };
 
     // Intrinsic EQU [impossible contents], independent of the source box.

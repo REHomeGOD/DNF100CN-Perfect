@@ -131,7 +131,7 @@ public sealed partial class CharStore
             }
             list.RemoveAt(index);
             SaveTrophies(root,week,list);
-            if (WriteReceivedItems(row,root.ToJsonString(),bag) is not {} state) return null;
+            if (WriteReceivedItems(row,root.ToJsonString(),bag,newGrant:true) is not {} state) return null;
             return CommitTeamAndCharacter(row,account with
                 {Materials=account.Materials with {Undying=account.Materials.Undying-wallet}},state,row.Level);
         }

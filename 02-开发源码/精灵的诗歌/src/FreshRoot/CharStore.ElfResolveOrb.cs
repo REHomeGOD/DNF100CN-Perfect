@@ -65,7 +65,7 @@ public sealed partial class CharStore
         if (gold<cost) return null;
         var bag=GetInventory(row);
         if (!PlaceInBag(row,bag,ElfResolveOrb.Ticket,quantity,out var grant,quickFirst:true)) return null;
-        var state=WriteReceivedItems(row,WithGold(row.StateJson,gold-cost),bag);
+        var state=WriteReceivedItems(row,WithGold(row.StateJson,gold-cost),bag,newGrant:true);
         if (state==null || GetGold(row with {StateJson=state})!=gold-cost) return null;
         var saved=CommitCharacterState(row,state);
         return saved==null ? null : new PurchasedItem(saved,grant.Slot,grant.Count,
@@ -144,7 +144,7 @@ public sealed partial class CharStore
         }
         long winner=ElfResolveOrb.Roll();
         if (!PlaceInBagCore(row,bag,winner,1,out var result,ref snapshot) || result.Count>ElfResolveOrb.Stack) return null;
-        var state=WriteReceivedItems(row,root.ToJsonString(),bag);
+        var state=WriteReceivedItems(row,root.ToJsonString(),bag,newGrant:true);
         if (state==null) return null;
         var saved=CommitCharacterState(row,state);
         if (saved==null) return null;
