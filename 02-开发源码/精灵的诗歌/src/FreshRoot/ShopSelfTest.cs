@@ -27,10 +27,20 @@ public static partial class GiftCatalog
             return rule.Options.Min();
         }
         int boxes=0,avatars=0,opened=0;
-        foreach(var sale in ShopCatalogCN.Sales)
+        // 外层固定礼包里的自选盒也要逐一开过。
+        static IEnumerable<(uint Id,long Item,int Job,long Period,bool Inner)> Entries()
         {
-            uint id=(uint)sale[0];long item=sale[1];int job=(int)sale[4];
-            if(sale[2]!=0)
+            foreach(var sale in ShopCatalogCN.Sales)
+            {
+                yield return ((uint)sale[0],sale[1],(int)sale[4],sale[2],false);
+                if(sale[2]!=0 || sale[1] is <490987000 or >490987999 || !Definitions.Value.TryGetValue(sale[1],out var outer))continue;
+                var data=Numbers(Section(outer,"package data"));
+                for(int i=0;i+1<data.Length;i+=2)yield return ((uint)sale[0],data[i],(int)sale[4],0,true);
+            }
+        }
+        foreach(var (id,item,job,period,inner) in Entries())
+        {
+            if(period!=0)
             {
                 avatars++;
                 if(!CashShopCatalog.TryGetAvatar(id,out var offer) || offer!.Item!=item || offer.Period!=3 || offer.Cera<=0)Fail("单件商品表",item.ToString());
@@ -39,7 +49,7 @@ public static partial class GiftCatalog
             }
             boxes++;
             string tag=item+"@"+job;
-            if(!CashShopCatalog.TryGet(id,out var gift) || gift!.Item!=item || gift.Cera<=0){Fail("礼盒商品表",tag);continue;}
+            if(!inner && (!CashShopCatalog.TryGet(id,out var gift) || gift!.Item!=item || gift.Cera<=0)){Fail("礼盒商品表",tag);continue;}
             if(!Definitions.Value.TryGetValue(item,out var text)){Fail("无开盒资料",tag);continue;}
             var row=new CharRow(1,"selftest",0,"test",100,job,
                 CharStore.NewState(job,100).Replace("\"inventory\":[]",$"\"inventory\":[[{slot},{item},1]]"));
