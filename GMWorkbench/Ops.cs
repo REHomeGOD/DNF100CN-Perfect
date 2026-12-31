@@ -1782,5 +1782,67 @@ namespace GMWorkbench
                 return ("events-update revision=" + (revision + 1) + " master=" + master, data);
             }, ParseActivities, "events-update", actor).Data;
         }
+
+        // ---- announcement -------------------------------------------------------------------
+
+        // 與遊戲服 GameServer.Announcement 相同的上限，超過直接拒絕，不默默截斷。
+        private const int AnnouncementMaxLines = 12, AnnouncementMaxLength = 120;
+
+        private string AnnouncementPath
+        {
+            get { return Path.Combine(StateDir, "announcement.txt"); }
+        }
+
+        private static object AnnouncementView(byte[] bytes)
+        {
+            string text = bytes == null ? "" : System.Text.Encoding.UTF8.GetString(bytes);
+            return new
+            {
+                exists = bytes != null,
+                revision = AnnouncementRevision(bytes),
+                lines = AnnouncementLines(text),
+            };
+        }
+
+        private static string AnnouncementRevision(byte[] bytes)
+        {
+            return bytes == null ? "none" : Convert.ToHexString(
+                System.Security.Cryptography.SHA256.HashData(bytes));
+        }
+
+        private static string[] AnnouncementLines(string text)
+        {
+            return text.TrimStart('\uFEFF').Split('\n').Select(l => l.Trim())
+                .Where(l => l.Length != 0).ToArray();
+        }
+
+        public object AnnouncementData()
+        {
+            return AnnouncementView(File.Exists(AnnouncementPath)
+                ? File.ReadAllBytes(AnnouncementPath) : null);
+        }
+
+        public object AnnouncementUpdateOp(JsonElement p, string actor)
+        {
+            string revision = PStr(p, "revision") ?? "";
+            if (!p.TryGetProperty("text", out JsonElement value) || value.ValueKind != JsonValueKind.String)
+                throw new InvalidDataException("缺少公告內容。");
+            string[] lines = AnnouncementLines(value.GetString());
+            if (lines.Length > AnnouncementMaxLines)
+                throw new InvalidDataException("公告最多 " + AnnouncementMaxLines + " 行，目前 " + lines.Length + " 行。");
+            int tooLong = Array.FindIndex(lines, l => l.Length > AnnouncementMaxLength);
+            if (tooLong >= 0)
+                throw new InvalidDataException("第 " + (tooLong + 1) + " 行有 " + lines[tooLong].Length
+                    + " 字，每行最多 " + AnnouncementMaxLength + " 字。");
+            byte[] bytes = System.Text.Encoding.UTF8.GetBytes(
+                string.Concat(lines.Select(l => l + "\n")));
+            WriteFileSafely(AnnouncementPath, original =>
+            {
+                if (AnnouncementRevision(original) != revision)
+                    throw new InvalidDataException("公告已被其他人修改，請重新讀取後再改。");
+                return bytes;
+            }, "announcement-update", "lines=" + lines.Length, actor);
+            return AnnouncementView(bytes);
+        }
     }
 }

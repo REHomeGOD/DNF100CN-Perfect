@@ -121,7 +121,6 @@ input:disabled,select:disabled{background:#f1f5f9;color:#94a3b8}
       <button class="tab" data-pane="pane-guild">滿級公會管理</button>
       <button class="tab" data-pane="pane-sys">活動、帳號與系統</button>
       <button class="tab" data-pane="pane-broadcast">拾取播報</button>
-      <button class="tab" data-pane="pane-companion">智能隊友</button>
     </nav>
 
     <section id="pane-items" class="pane active">
@@ -340,6 +339,12 @@ input:disabled,select:disabled{background:#f1f5f9;color:#94a3b8}
         <h3>伺服器活動開關 <button id="btn-ev-load" class="sm" type="button">讀取活動清單</button></h3>
         <div id="ev-box" class="scroll-box" style="max-height:260px;padding:8px">點擊「讀取活動清單」檢視目前活動設定。</div>
       </div>
+      <div class="card">
+        <h3>遊戲公告 <button id="btn-an-load" class="sm" type="button">讀取公告</button></h3>
+        <div class="hint" style="margin-bottom:8px">玩家進城時逐行顯示，也可在城鎮聊天輸入「公告」重看。一行一條，最多 12 行，每行最多 120 字；全部清空就不顯示公告。儲存後不需重啟，玩家下次進城或輸入「公告」時就是新內容。</div>
+        <textarea id="an-text" rows="8" style="width:100%;box-sizing:border-box" placeholder="點擊「讀取公告」載入目前內容。" disabled></textarea>
+        <div class="row" style="margin-top:8px"><span id="an-msg" class="hint"></span><button id="btn-an-save" class="pri" style="margin-left:auto" type="button" disabled>儲存公告</button></div>
+      </div>
     </section>
     <section id="pane-broadcast" class="pane">
       <div class="card">
@@ -371,40 +376,6 @@ input:disabled,select:disabled{background:#f1f5f9;color:#94a3b8}
             <thead><tr><th>時間</th><th>角色</th><th>物品</th><th>品級</th><th>副本</th><th>形式</th><th>送達</th><th>文案</th></tr></thead>
             <tbody id="bc-recent"><tr><td colspan="8" class="hint">點擊「重新整理」讀取最近播報。</td></tr></tbody>
           </table>
-        </div>
-      </div>
-    </section>
-    <section id="pane-companion" class="pane">
-      <div class="card">
-        <h3>智能隊友 <span><button id="btn-cp-refresh" class="sm" type="button">重新整理在線角色</button></span></h3>
-        <div class="hint" style="margin-bottom:10px">選擇目前在線的角色，設定智能隊友。只有角色在城鎮、且未加入真人隊伍時才能修改；修改後立即生效，不需重啟。遊戲內也可在城鎮聊天輸入「/ai」查看指令。</div>
-        <div id="cp-msg" class="hint" style="margin-bottom:10px"></div>
-        <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">
-          <label>在線角色：</label>
-          <select id="cp-online" style="min-width:320px"><option value="">（載入中）</option></select>
-          <span id="cp-state" class="hint"></span>
-        </div>
-        <hr>
-        <div class="row" style="gap:18px;flex-wrap:wrap;align-items:center">
-          <label><input id="cp-enabled" type="checkbox"> 啟用智能隊友</label>
-          <span id="cp-capacity" class="hint"></span>
-        </div>
-        <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center;margin-top:8px">
-          <label>第 1 位 <select id="cp-a" style="min-width:220px"></select></label>
-          <label>第 2 位 <select id="cp-b" style="min-width:220px"></select></label>
-          <label>第 3 位 <select id="cp-c" style="min-width:220px"></select></label>
-        </div>
-        <div class="row" style="gap:10px;margin-top:10px">
-          <button id="btn-cp-apply" class="pri" type="button">套用並組隊</button>
-          <button id="btn-cp-off" type="button">解散隊友</button>
-        </div>
-        <hr>
-        <h3>隊友改名</h3>
-        <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">
-          <label>隊友 <select id="cp-rename-id" style="min-width:220px"></select></label>
-          <input id="cp-rename-name" type="text" maxlength="12" placeholder="新名字（最多 12 字元）">
-          <button id="btn-cp-rename" type="button">保存名字</button>
-          <button id="btn-cp-reset" class="sm" type="button">恢復預設名字</button>
         </div>
       </div>
     </section>
@@ -451,7 +422,6 @@ document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{
   b.classList.add('active'); $(b.dataset.pane).classList.add('active');
   if(b.dataset.pane==='pane-guild') loadGuilds();
   if(b.dataset.pane==='pane-broadcast') loadBroadcast();
-  if(b.dataset.pane==='pane-companion') loadCompanions();
 });
 
 async function refreshAll(){
@@ -931,6 +901,28 @@ window.saveEvents = async () => {
     toast('活動設定已儲存');
   }catch(e){ toast(e.message,'err'); }
 };
+let anRevision=null;
+function anCount(){
+  const n=$('an-text').value.split('\n').filter(x=>x.trim()).length;
+  $('an-msg').textContent=n?'共 '+n+' 行':'目前是空的，儲存後不會顯示公告';
+}
+function anShow(d){
+  anRevision=d.revision;
+  $('an-text').value=(d.lines||[]).join('\n');
+  $('an-text').disabled=$('btn-an-save').disabled=false;
+  anCount();
+  if(!d.exists) $('an-msg').textContent='還沒有公告檔，目前遊戲用內建公告；儲存後改用這裡的內容';
+}
+$('an-text').oninput=anCount;
+$('btn-an-load').onclick=async()=>{
+  try{ anShow((await gm('announcement-status',{})).data); }catch(e){ toast(e.message,'err'); }
+};
+$('btn-an-save').onclick=async()=>{
+  try{
+    anShow((await gm('announcement-update',{revision:anRevision,text:$('an-text').value})).data);
+    toast('遊戲公告已儲存');
+  }catch(e){ toast(e.message,'err'); }
+};
 
 
 async function loadBroadcast(){
@@ -967,117 +959,6 @@ $('btn-bc-test').onclick=async()=>{
     loadBroadcast();
   }catch(e){ toast(e.message,'err'); }
 };
-
-
-// ---- GB-80 智能队友 ----
-let cpState=null;
-function cpMsg(text, bad){ const m=$('cp-msg'); m.textContent=text||''; m.style.color=bad?'#c0392b':''; }
-function cpOption(r){ return '<option value="'+r.id+'">'+r.id+'. '+esc(r.name)+'（'+esc(r.profession)+'，Lv.'+r.level+'）</option>'; }
-function cpFillSlots(){
-  if(!cpState) return;
-  const cap=cpState.capacity||0;
-  const roster=cpState.roster||[];
-  const ids=['cp-a','cp-b','cp-c'];
-  const chosen=ids.map(id=>parseInt($(id).value||'0',10)||0);
-  ids.forEach((id,idx)=>{
-    const sel=$(id);
-    const cur=chosen[idx];
-    let html='<option value="0">（空）</option>';
-    roster.forEach(r=>{
-      const dup=chosen.some((c,j)=>j!==idx && c===r.id);
-      html+='<option value="'+r.id+'"'+(dup?' disabled':'')+'>'+r.id+'. '+esc(r.name)+'（'+esc(r.profession)+'，Lv.'+r.level+'）</option>';
-    });
-    sel.innerHTML=html;
-    sel.value=String(cur);
-    sel.disabled = idx>=cap || !$('cp-enabled').checked;
-  });
-}
-function cpRender(d){
-  cpState=d;
-  const cap=d.capacity||0;
-  $('cp-capacity').textContent='等級 '+d.level+'，最多可帶 '+cap+' 位；目前'+(d.enabled?'已開啟':'已關閉')+(d.formed?'，已組隊':'，未組隊');
-  $('cp-enabled').checked=!!d.enabled;
-  const ids=['cp-a','cp-b','cp-c'];
-  ids.forEach(id=>{ $(id).innerHTML='<option value="0">（空）</option>'; $(id).value='0'; });
-  const slots=[d.a||0,d.b||0,d.c||0];
-  ids.forEach(id=>{
-    $(id).innerHTML='<option value="0">（空）</option>'+(d.roster||[]).map(cpOption).join('');
-  });
-  ids.forEach((id,i)=>{ $(id).value=String(slots[i]); });
-  cpFillSlots();
-  const rid=$('cp-rename-id');
-  const prev=rid.value;
-  rid.innerHTML=(d.roster||[]).map(cpOption).join('');
-  if(prev) rid.value=prev;
-  let st='角色 '+d.name+'（Lv.'+d.level+'）目前在'+d.phaseText+'；'+(d.editable?'可以編輯':'目前不可編輯');
-  if(!d.editable) st += d.phase==='Town' ? '（可能已加入真人隊伍或位於特殊頻道）' : '（請先回到城鎮）';
-  $('cp-state').textContent=st;
-}
-async function cpLoadState(){
-  const cid=parseInt($('cp-online').value||'0',10)||0;
-  if(!cid){ cpState=null; $('cp-state').textContent=''; return; }
-  try{
-    const r=await api('/api/companions/state',{cid});
-    cpRender(r.data);
-    cpMsg('');
-  }catch(e){ cpState=null; cpMsg(e.message,true); }
-}
-async function loadCompanions(){
-  try{
-    const keep=$('cp-online').value;
-    const r=await api('/api/companions/online');
-    const list=(r.data&&r.data.online)||[];
-    const sel=$('cp-online');
-    if(!list.length){
-      sel.innerHTML='<option value="">（目前沒有角色在線）</option>';
-      cpState=null; $('cp-state').textContent='';
-      cpMsg('目前沒有角色在線。請先登入遊戲並進入城鎮。');
-      return;
-    }
-    sel.innerHTML=list.map(o=>'<option value="'+o.cid+'">'+esc(o.name)+'（Lv.'+o.level+'，'+esc(o.phaseText)+'，'+(o.editable?'可編輯':'不可編輯')+'）</option>').join('');
-    if(keep && list.some(o=>String(o.cid)===keep)) sel.value=keep;
-    await cpLoadState();
-  }catch(e){ cpMsg(e.message,true); }
-}
-function cpSlots(){
-  const raw=['cp-a','cp-b','cp-c'].map(id=>parseInt($(id).value||'0',10)||0);
-  const out=[];
-  raw.forEach(v=>{ if(v>0) out.push(v); });
-  return out;
-}
-async function cpSave(enabled){
-  const cid=parseInt($('cp-online').value||'0',10)||0;
-  if(!cid){ cpMsg('請先選擇在線角色',true); return; }
-  const s=cpSlots();
-  if(new Set(s).size!==s.length){ cpMsg('不能重複選擇同一位隊友',true); return; }
-  if(enabled && cpState && s.length>cpState.capacity){ cpMsg('此角色目前等級最多可帶 '+cpState.capacity+' 位隊友',true); return; }
-  try{
-    const r=await api('/api/companions/save',{cid, enabled:enabled?1:0, a:s[0]||0, b:s[1]||0, c:s[2]||0});
-    cpRender(r.data);
-    cpMsg((r.data&&r.data.message)||'已保存');
-    toast((r.data&&r.data.message)||'已保存');
-  }catch(e){ cpMsg(e.message,true); toast(e.message,'err'); }
-}
-async function cpRename(reset){
-  const cid=parseInt($('cp-online').value||'0',10)||0;
-  if(!cid){ cpMsg('請先選擇在線角色',true); return; }
-  const id=parseInt($('cp-rename-id').value||'0',10)||0;
-  const name=($('cp-rename-name').value||'').trim();
-  if(!reset && !name){ cpMsg('請輸入新名字',true); return; }
-  try{
-    const r=await api('/api/companions/rename',{cid, id, name, reset:!!reset});
-    cpRender(r.data);
-    cpMsg((r.data&&r.data.message)||'已保存名字');
-  }catch(e){ cpMsg(e.message,true); }
-}
-$('btn-cp-refresh').onclick=loadCompanions;
-$('cp-online').onchange=cpLoadState;
-$('cp-enabled').onchange=cpFillSlots;
-['cp-a','cp-b','cp-c'].forEach(id=>{ $(id).onchange=cpFillSlots; });
-$('btn-cp-apply').onclick=()=>{ $('cp-enabled').checked=true; cpSave(true); };
-$('btn-cp-off').onclick=()=>cpSave(false);
-$('btn-cp-rename').onclick=()=>cpRename(false);
-$('btn-cp-reset').onclick=()=>cpRename(true);
 
 refreshAll();
 setTimeout(refreshAll, 2500);

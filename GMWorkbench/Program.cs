@@ -533,38 +533,6 @@ namespace GMWorkbench
                 WriteJson(ctx, 200, new { ok = true, data });
                 return;
             }
-            // GB-80: 智能队友面板代理（只经 127.0.0.1:18082 GM 通道）
-            if (path.StartsWith("/api/companions/", StringComparison.Ordinal))
-            {
-                string companionOp = (method == "GET" && path == "/api/companions/online") ? "companion-gm-online"
-                    : (method == "POST" && path == "/api/companions/state") ? "companion-gm-state"
-                    : (method == "POST" && path == "/api/companions/save") ? "companion-gm-save"
-                    : (method == "POST" && path == "/api/companions/rename") ? "companion-gm-rename"
-                    : null;
-                if (companionOp == null)
-                {
-                    WriteJson(ctx, 404, new { ok = false, error = "not found" });
-                    return;
-                }
-                JsonElement companionBody = default;
-                JsonDocument companionDoc = null;
-                try
-                {
-                    if (method == "POST")
-                    {
-                        companionDoc = ReadJsonBody(ctx);
-                        companionBody = companionDoc.RootElement;
-                    }
-                    if (!GmChannel.TryCall(companionOp, companionBody, out JsonElement companionData, out string companionErr))
-                    {
-                        WriteJson(ctx, 502, new { ok = false, error = companionErr ?? "GM 通道不可用" });
-                        return;
-                    }
-                    WriteJson(ctx, 200, new { ok = true, data = companionData });
-                }
-                finally { if (companionDoc != null) companionDoc.Dispose(); }
-                return;
-            }
             if (method == "POST")
             {
                 using (JsonDocument doc = ReadJsonBody(ctx))
@@ -650,6 +618,9 @@ namespace GMWorkbench
             if (op == "character-delete")
                 throw new InvalidDataException("請用「刪除角色」按鈕。");
             JsonElement payload = body.TryGetProperty("payload", out JsonElement p) ? p : body;
+            // 公告檔由遊戲服每次顯示時重讀，直接改檔即可，開著伺服器也不必停服。
+            if (op == "announcement-status") return _store.AnnouncementData();
+            if (op == "announcement-update") return _store.AnnouncementUpdateOp(payload, actor);
             // 熱更新優先：業務錯誤由 GmChannel 直接拋出（不回退停服）。
             if (GmChannel.TryCall(op, payload, out JsonElement hotData,
                                   out string hotError))

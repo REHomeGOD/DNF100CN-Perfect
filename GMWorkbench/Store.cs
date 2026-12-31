@@ -435,6 +435,39 @@ namespace GMWorkbench
             }
         }
 
+        // 純文字檔用的同一套安全寫入：鎖、備份、暫存檔換名、稽核。
+        private void WriteFileSafely(string path, Func<byte[], byte[]> change,
+            string auditAction, string detail, string actor)
+        {
+            lock (_gate)
+            {
+                Directory.CreateDirectory(StateDir);
+                using (AcquireFileLock(Path.Combine(StateDir, "gm-workbench.lock")))
+                {
+                    byte[] original = File.Exists(path) ? File.ReadAllBytes(path) : null;
+                    byte[] bytes = change(original);
+                    if (original != null) Backup(path, original);
+                    string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                    try
+                    {
+                        using (FileStream fs = new FileStream(temp, FileMode.CreateNew,
+                                   FileAccess.Write, FileShare.None))
+                        {
+                            fs.Write(bytes, 0, bytes.Length);
+                            fs.Flush(true);
+                        }
+                        File.Move(temp, path, true);
+                    }
+                    finally
+                    {
+                        try { if (File.Exists(temp)) File.Delete(temp); }
+                        catch { /* best effort */ }
+                    }
+                    Audit(actor, auditAction, detail);
+                }
+            }
+        }
+
         private static FileStream AcquireFileLock(string lockPath)
         {
             DateTime deadline = DateTime.UtcNow.AddSeconds(10);
