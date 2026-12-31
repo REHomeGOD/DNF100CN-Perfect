@@ -140,6 +140,7 @@ public static class Program
 				Console.WriteLine(AwakeningSp.SelfTest());
 				Console.WriteLine(CharStore.SkillResetSelfTest());
 				Console.WriteLine(AwakeningSp.ThirdPriceSelfTest());
+				Console.WriteLine(AwakeningSp.CareerPassiveSelfTest());
 				Console.WriteLine(TpTraining.SelfTest());
 				return 0;
 			case "announcement-selftest":

@@ -27,7 +27,7 @@ public sealed partial class CharStore
         return result;
     }
 
-    private static void WriteSkills(JsonObject root, IReadOnlyDictionary<int,(int Level,int Slot)> skills, long spent,
+    internal static void WriteSkills(JsonObject root, IReadOnlyDictionary<int,(int Level,int Slot)> skills, long spent,
         string key="skills", string spentKey="sp_spent")
     {
         var rows = new JsonArray();
@@ -148,7 +148,7 @@ public sealed partial class CharStore
     {
         byte grow = GetGrowType(row);
         if (!SkillBranches.HasBranch(row.Job,grow & 15)) return row;
-        string settled = AwakeningSp.SettleThirdPrice(row);
+        string settled = AwakeningSp.SettleThirdPrice(row with { StateJson = AwakeningSp.SettleCareerPassives(row) });
         if (settled != row.StateJson) row = CommitCharacterState(row,settled) ?? row;
         using var doc = JsonDocument.Parse(row.StateJson);
         var previous = StoredSkills(doc.RootElement);
