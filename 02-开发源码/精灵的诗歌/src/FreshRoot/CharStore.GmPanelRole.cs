@@ -29,6 +29,8 @@ public sealed partial class CharStore
         for(int branch=0;branch<=5;branch++)
         {
             if(row.Job is 9 or 10 ? branch!=0 : branch==0 || !SkillBranches.HasBranch(row.Job,branch))continue;
+            // 帝国骑士与守护者不能互转，工作台也只列各自能选的职业。
+            if(ImperialKnight.Role(row)!=ImperialKnight.Is(row.Job,branch))continue;
             yield return branch;
             for(int stage=1;stage<=3;stage++)
             {

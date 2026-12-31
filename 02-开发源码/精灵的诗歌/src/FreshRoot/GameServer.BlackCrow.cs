@@ -285,7 +285,7 @@ public sealed partial class GameServer
         foreach (var item in rewards)
         {
             uint key = (uint)(70000 + scene);
-            var drop = new DungeonGroundDrop(key, scene++, item.Item, item.Count, s.MapId);
+            var drop = new DungeonGroundDrop(key, scene++, ImperialLoot(s, item.Item, item.Count), item.Count, s.MapId);
             s.GroundDrops[key] = drop;
             drops.Add(drop);
         }

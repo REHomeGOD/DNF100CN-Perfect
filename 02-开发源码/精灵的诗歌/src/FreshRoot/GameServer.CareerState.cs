@@ -12,8 +12,9 @@ public sealed partial class GameServer
 {
     private static int _careerSerial;
 
+    // knight5 是 1.6 版 us100_careers.dll 新增的栏位，旧版会忽略。
     private static object CareerChanged(int gunner, int priest) =>
-        new { status = "changed", v = 1, captions = gunner | (priest << 1) };
+        new { status = "changed", v = 1, captions = gunner | (priest << 1), knight5 = ImperialKnight.Enabled ? 1 : 0 };
 
     private bool CareerOwner(GameSession s) =>
         s.Stream != null && !s.ExitHandled && !s.Closing && CurrentPlayer(s);
@@ -31,7 +32,7 @@ public sealed partial class GameServer
         s.DungeonId == CareerPreview.Dungeon && s.MapId == CareerPreview.Room && s.Phase == "Dungeon";
 
     private static bool CareerTrialLoading(GameSession s) =>
-        s.DungeonId == CareerPreview.Dungeon && s.Phase == "DungeonSelect" && s.Selected?.Job is 5 or 14;
+        s.DungeonId == CareerPreview.Dungeon && s.Phase == "DungeonSelect" && (s.Selected?.Job is 5 or 14 || ImperialKnight.Role(s.Selected));
 
     // 序号只在换角色、重新进城或进出试玩时更换。续期期间必须保持不变。
     private static uint CareerSelection(GameSession s, int cid, bool trial)
@@ -70,7 +71,8 @@ public sealed partial class GameServer
         uint visit = s.Phase is "DungeonSelect" or "Dungeon" && entered != default
             ? (uint)(entered.ToUnixTimeMilliseconds() & int.MaxValue) | 1u : 0u; // 留在有符号整数范围内
         bool ready = !dead && (trial || branch == 5) &&
-            (row.Job == 5 && gunner == 1 || row.Job == 14 && priest == 1);
+            (row.Job == 5 && gunner == 1 || row.Job == 14 && priest == 1 ||
+             ImperialKnight.Is(row.Job, branch) && ImperialKnight.Enabled && (!trial || solo));
         uint selection = ready ? CareerSelection(s, cid, trial) : 0;
         // 读取途中换了角色或场景时，不能把前后两个状态拼在一起。
         if (!CareerOwner(s) || s.Selected?.Id != cid || CareerTrial(s) != trial || CareerTrialLoading(s))
@@ -86,6 +88,7 @@ public sealed partial class GameServer
         return new
         {
             status = "careers", v = 1, cid, job = row.Job, branch, gunner5 = gunner, priest5 = priest,
+            knight5 = ImperialKnight.Enabled ? 1 : 0,
             trial = trial ? 1 : 0, solo = solo ? 1 : 0, visit, dead = dead ? 1 : 0, selection
         };
     }
@@ -93,7 +96,7 @@ public sealed partial class GameServer
     // 只为两职业留下施放记录，用来对照技能无效或闪退的时间点。
     private void LogCareerCast(GameSession s, CharRow row, int skill, int bytes, string result)
     {
-        if (!ModCareers.Supported(row.Job, CharStore.GetGrowType(row) & 15)) return;
+        if (!ModCareers.Supported(row.Job, CharStore.GetGrowType(row) & 15) && !ImperialKnight.Role(row)) return;
         _log.Write($"DIAG career-cast38 char={row.Id} job={row.Job} grow={CharStore.GetGrowType(row)} skill={skill} bytes={bytes} map={s.MapId} result={result}");
     }
 

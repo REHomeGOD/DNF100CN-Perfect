@@ -196,6 +196,7 @@ public sealed partial class CharStore
     {
         return (job, branch) switch
         {
+            (12, 5) => ImperialKnight.Enabled ? 118000103u : null, // 帝国骑士 船锚
             (0, 1) => 101040582u, // 剑魂 光剑 密制单刃光剑
             (0, 2) => 101000855u, // 鬼泣 短剑 密制灵魂劫取剑
             (0, 3) => 101030885u, // 狂战士 巨剑 密制覆边巨剑

@@ -130,12 +130,20 @@ public static class QuestRewards
             }
         }
 
+        // 帝国骑士的剧情装备另列，通用奖励仍由上面照发。
+        if (ImperialKnight.Is(job, branch) && ImperialKnight.Enabled &&
+            q.Fix?.Any(r => r.Length >= 4 && r[2] == job && r[3] == branch) == false)
+            foreach (uint gear in ImperialKnight.QuestGear(questId)) items.Add((gear, 1));
+
         if (questId == 6405 && items.Count == 0 && ModCareers.QuestTalisman(row) is > 0 and var careerBox)
             items.Add((careerBox, 1));
 
         if (q.Sel != null && q.Sel.Length > 0)
         {
-            var candidates = q.Sel.Where(Matches).ToArray();
+            // 来信任务对圣骑士通发四把守护者武器，帝国骑士只能领对应的船锚。
+            var choices = ImperialKnight.Is(job, branch) && ImperialKnight.LetterWeapon(questId) is > 0 and var letter
+                ? q.Sel.Where(r => r.Length < 4 || r[2] != job).Append([letter, 1, job, branch]).ToArray() : q.Sel;
+            var candidates = choices.Where(Matches).ToArray();
             if (candidates.Length == 0)
             {
                 // 6405 gives the fixed branch reward to a promoted
@@ -147,7 +155,8 @@ public static class QuestRewards
                 // Keep the existing zero-based filtered selection. A raw
                 // PVF index is usable only when eligible for this character.
                 var chosen = selection < candidates.Length ? candidates[selection]
-                    : selection < q.Sel.Length && Matches(q.Sel[selection]) ? q.Sel[selection] : null;
+                    : selection < q.Sel.Length && Matches(q.Sel[selection]) ? q.Sel[selection]
+                    : !ReferenceEquals(choices,q.Sel) ? candidates[^1] : null;
                 if (chosen == null || chosen[0] <= 0 || chosen[1] <= 0) return null;
                 items.Add((chosen[0], chosen[1]));
             }

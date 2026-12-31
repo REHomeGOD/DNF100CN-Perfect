@@ -119,6 +119,7 @@ public static partial class QuestCatalog
     private static bool NorthmyreEligible(CharRow row, Quest q, int branch, int stage, string job)
     {
         if (q.Grow >= 0 && q.Grow != branch || q.Job != "" && q.Job != job) return false;
+        if (q.Id == 3413 && ImperialKnight.Is(row.Job,branch)) return ImperialKnight.Enabled && stage is >=1 and <=3;
         if (q.Chain == 2)
         {
             // Keep the exact map objective already accepted before a ticket.

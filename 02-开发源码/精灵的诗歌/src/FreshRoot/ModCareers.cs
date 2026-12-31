@@ -50,6 +50,10 @@ internal static partial class ModCareers
     // 只对下列任务匹配目标转职，决不改写角色本身、其他转职或非觉醒任务。
     internal static int QuestBranch(int job,uint quest,int branch)
     {
+        // 帝国骑士的觉醒任务借用守护者第四转职的本版任务图。
+        if (ImperialKnight.Is(job,branch))
+            return ImperialKnight.Enabled && (AwakeningProfiles.Get(job,branch,1)?.Quests.Contains(quest)==true ||
+                AwakeningProfiles.Get(job,branch,2)?.Quests.Contains(quest)==true) ? 4 : branch;
         if (!Supported(job,branch) || !Available(job,branch)) return branch;
         // CN115 两系的三张任务奖励表最后两列相同。本版只为 1～4 提供现成支线。
         // 用同系第四列的本版任务作适配，通用北方避难所已觉醒对话也按这一列判断。

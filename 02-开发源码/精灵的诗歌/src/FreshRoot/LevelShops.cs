@@ -60,6 +60,7 @@ internal static partial class LevelShops
         if (row.Job < 0 || row.Job >= 16 ||
             !(InForestShop(npc,shop) ? GameServer.InnEventNpc(town,area,npc) : Located(npc,town,area))) return null;
         if (!Catalog.Value.TryGetValue((npc,shop,item),out var offer)) return null;
+        if (ImperialKnight.Role(row) && EquipmentMetadata.WornSlot(item) == 11 && !ImperialKnight.IsAnchor(item)) return null;
         return (offer.Jobs & (1 << row.Job)) != 0 ? offer : null;
     }
 }

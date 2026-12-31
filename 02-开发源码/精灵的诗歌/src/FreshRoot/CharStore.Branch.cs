@@ -38,7 +38,7 @@ public sealed partial class CharStore
     private const string GrowthJobMail = "level_acc_select_job_mail";
     internal CharRow SelectBranch(CharRow expected,byte grow,bool eventOpen)
     {
-        if(!SkillBranches.HasBranch(expected.Job, grow) || GetGrowType(expected) != 0 || grow == 0) return null;
+        if(ImperialKnight.Is(expected.Job,grow&15) || !SkillBranches.HasBranch(expected.Job, grow) || GetGrowType(expected) != 0 || grow == 0) return null;
         var state=JsonNode.Parse(expected.StateJson)!.AsObject();state["grow_type"]=grow;
         if (eventOpen && expected.Level is >=1 and <100 && expected.Id>0 &&
             GetBladeSong(expected.AccountId, expected.Id).CharId==expected.Id && (grow&15)!=0)

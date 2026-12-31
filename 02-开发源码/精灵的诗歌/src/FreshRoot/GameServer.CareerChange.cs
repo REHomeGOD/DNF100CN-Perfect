@@ -30,6 +30,8 @@ public sealed partial class CharStore
         if (row.Level is <1 or >69 || row.Job is 9 or 10 || (old&15)==0 ||
             (old>>4)>1 || !SkillBranches.HasBranch(row.Job,old&15)) return null;
 
+        reason=ImperialKnight.NoTransfer;
+        if (ImperialKnight.Role(row) || ImperialKnight.Is(row.Job,branch)) return null;
         reason="请选择当前角色系的其他转职。";
         if (branch is <1 or >5 || branch==(old&15) || !SkillBranches.HasBranch(row.Job,branch)) return null;
         byte target=(byte)((old&0xf0)|branch);

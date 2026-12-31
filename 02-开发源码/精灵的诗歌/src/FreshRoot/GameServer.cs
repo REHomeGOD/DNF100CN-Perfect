@@ -696,6 +696,7 @@ public sealed partial class GameServer
         foreach (var item in CharStore.GetWornAvatars(session.Selected))
             if (item.Slot >= 0 && item.Slot <= 11 && item.ItemId > 0 && item.ItemId < uint.MaxValue)
                 avatars[item.Slot] = (uint)item.ItemId;
+        ImperialKnight.FillSceneDefaults(session.Selected, avatars);
         for (int slot = 0; slot < 14; slot++)
             BitConverter.GetBytes(avatars.TryGetValue(slot, out uint item) ? item : uint.MaxValue)
                 .CopyTo(packet, rows + slot * 25 + 1);

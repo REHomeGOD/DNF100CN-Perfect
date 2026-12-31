@@ -79,8 +79,12 @@ internal static class ImperialKnight
         Data.Value.QuestGear.TryGetValue(quest,out var gear) ? gear : ReadOnlySpan<uint>.Empty;
     internal static long LetterWeapon(uint quest) => Data.Value.Letters.GetValueOrDefault(quest);
 
-    // 守护者装扮的骨架与帝国骑士不同，除光环与皮肤外一律不能穿。
-    internal static bool RejectAvatar(CharRow row,long item) => Role(row) && GiftCatalog.AvatarSlot(item) is not (9 or 11);
+    // 帝国骑士专用的夏日装扮，八个部位各一件。
+    internal static bool IsSummer(long item) => item is >=418500003 and <=418570003 && (item-418500003)%10000==0;
+
+    // 守护者装扮的骨架与帝国骑士不同，除光环与皮肤外一律不能穿。专用装扮也不给守护者穿。
+    internal static bool RejectAvatar(CharRow row,long item) =>
+        IsSummer(item) ? !Role(row) || !Enabled : Role(row) && GiftCatalog.AvatarSlot(item) is not (9 or 11);
 
     internal static IReadOnlyList<(int EquipSlot,uint ItemId)> WithLooks(CharRow row,IReadOnlyList<(int EquipSlot,uint ItemId)> gear)
     {
@@ -97,11 +101,11 @@ internal static class ImperialKnight
         return result;
     }
 
-    internal static void FillSceneDefaults(CharRow row,Span<uint> visual)
+    internal static void FillSceneDefaults(CharRow row,Dictionary<int,uint> visual)
     {
-        if(!Role(row) || !Enabled || visual.Length!=14)return;
+        if(!Role(row) || !Enabled)return;
         foreach(var (part,id) in Looks)
-            if(part!=10 && visual[part] is 0 or uint.MaxValue)visual[part]=id;
+            if(part!=10)visual.TryAdd(part,id);
     }
 
     // 职业定义、技能树、全部技能与船锚须由已启用的作品提供，缺一项就不开放。

@@ -10950,7 +10950,7 @@ public static partial class Packets
             PutU8(list, ModCareers.RosterGrow(charRow));
 			PutU8(list, (byte)charRow.Level);
 			PutZ(list, 2);
-			(byte, uint)[] array = (from e in CharStore.EquipmentForClient(charRow)
+			(byte, uint)[] array = (from e in ImperialKnight.WithLooks(charRow, CharStore.EquipmentForClient(charRow))
 				select ((byte)CharStore.ActorSlotForEquipSlot(e.EquipSlot), ItemId: e.ItemId) into e
 				orderby e.Item1
 				select e).ToArray();

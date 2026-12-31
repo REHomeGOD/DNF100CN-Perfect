@@ -22,6 +22,7 @@ public sealed partial class CharStore
         byte career=GetGrowType(row);
         if (row.Level is <1 or >100 || row.Job is <0 or 9 or 10 or >15)
             return "仅限 1～100 级，黑暗武士和缔造者无法使用。";
+        if (ImperialKnight.Role(row)) return ImperialKnight.NoTransfer;
         if ((career&15)==0 || (career>>4)>3 || !SkillBranches.HasBranch(row.Job,career&15))
             return "请先完成首次转职。";
         if (PendingGrowthJobMail(row))
@@ -87,6 +88,8 @@ public sealed partial class CharStore
         reason=CareerBookProblem(row,slot) ?? "";
         if (reason.Length>0) return null;
         byte old=GetGrowType(row);
+        reason=ImperialKnight.NoTransfer;
+        if (ImperialKnight.Is(row.Job,branch)) return null;
         reason="请选择同一角色系内的其他转职。";
         if (branch is <1 or >5 || branch==(old&15) || !SkillBranches.HasBranch(row.Job,branch)) return null;
         byte target=(byte)((old&0xf0)|branch);

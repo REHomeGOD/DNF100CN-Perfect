@@ -46,6 +46,7 @@ public sealed partial class CharStore
     internal CharRow? RentPcWeapon(CharRow row,int index,DateTimeOffset now,out string reason)
     {
         reason="请在网吧武器租赁中选择本职业的一把武器";
+        if(ImperialKnight.Role(row)){reason="本期网吧没有可租赁的船锚。";return null;}
         int item=PcRoomRental.Weapon(row.Job,index);
         if(item==0 || row.Level<1)return null;
         var root=JsonNode.Parse(row.StateJson)!.AsObject();

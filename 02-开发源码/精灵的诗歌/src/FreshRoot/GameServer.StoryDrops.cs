@@ -475,7 +475,7 @@ public sealed partial class GameServer
         {
             ushort scene = checked((ushort)(2000 + s.GroundDrops.Count));
             uint key = 200000u + scene;
-            var drop = new DungeonGroundDrop(key,scene,item,count,s.MapId);
+            var drop = new DungeonGroundDrop(key,scene,ImperialLoot(s,item,count),count,s.MapId);
             s.GroundDrops.Add(key,drop);
             drops.Add(drop);
         }

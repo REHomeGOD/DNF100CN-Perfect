@@ -54,7 +54,7 @@ public sealed partial class CharStore
             item==490710140 && !MonthlyMachineCurrent(row)) return null;
         byte grow=GetGrowType(row);
         bool choose=grow==0 && row.Job is not (9 or 10);
-        if(choose && (branch==0 || !SkillBranches.HasBranch(row.Job,(int)branch)) ||
+        if(choose && (branch==0 || ImperialKnight.Is(row.Job,(int)branch) || !SkillBranches.HasBranch(row.Job,(int)branch)) ||
            !choose && branch!=0) return null;
         ulong exp=TotalExpForLevel(rule.Target);
         if (GetExp(row)>=exp) return null;

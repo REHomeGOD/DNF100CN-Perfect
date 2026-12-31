@@ -325,6 +325,7 @@ public sealed partial class CharStore
         reason="购买未完成，请核对商品和角色状态。";
         if (quantity is < 1 or > 32 || offer.Cera <= 0 || offer.Cera > GetCera(row)/quantity) return null;
         if (offer.Item==WardrobeWindowTicket && AvatarWindowLimit(row,quantity) is {} full) { reason=full; return null; }
+        if (avatar && ImperialKnight.RejectAvatar(row,offer.Item)) { reason=ImperialKnight.WrongAvatar; return null; }
         string state = row.StateJson;
         (int Slot,long Count,bool IsNew) grant = (-1,0,false);
         bool refreshBag = false;
