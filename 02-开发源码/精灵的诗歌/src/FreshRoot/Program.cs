@@ -150,6 +150,7 @@ public static class Program
 				Console.WriteLine(CharStore.SkillResetSelfTest());
 				Console.WriteLine(AwakeningSp.ThirdPriceSelfTest());
 				Console.WriteLine(TpTraining.SelfTest());
+				Console.WriteLine(SirocoStory.SelfTest());
 				return 0;
 			case "announcement-selftest":
 				Console.WriteLine(GameServer.AnnouncementSelfTest());

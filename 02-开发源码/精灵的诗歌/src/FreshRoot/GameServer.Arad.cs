@@ -21,12 +21,15 @@ public sealed partial class GameServer
 
     private async Task HandleWeeklyDungeonsAsync(Stream stream, GameSession s, ushort op, byte[] body)
     {
-        if (!CurrentPlayer(s)) return;
+        // 返回选角后，客户端会在没有当前角色时重查角色卡次数。只放行 C781 / C782 读取。
+        bool listing = s.Authed && s.Selected == null && s.Phase == "CharacterList" && op is 781 or 782;
+        var actor = CurrentPlayer(s) ? s.Selected : listing ? _store.WeeklyRosterOwner(s.Account) : null;
+        if (actor == null) return;
         var data = op switch
         {
-            781 when body.Length == 1 => _store.WeeklyCharacters(s.Selected, body[0]),
-            782 => _store.WeeklyCounts(s.Selected, body),
-            783 when body.Length == 5 => _store.WeeklyDungeons(s.Selected, body),
+            781 when body.Length == 1 => _store.WeeklyCharacters(actor, body[0], !listing),
+            782 => _store.WeeklyCounts(actor, body),
+            783 when body.Length == 5 => _store.WeeklyDungeons(actor, body),
             _ => null
         };
         if (data == null)

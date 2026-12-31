@@ -9,7 +9,7 @@ public sealed partial class GameServer {
   if(s.DungeonId!=SirocoStory.Dungeon||s.MapId!=SirocoStory.Map)return false;
   // All other placements are team0 friends. They never grant combat loot/EXP
   // and must not gate the cinematic's dummy DESTROY terminal.
-  if(s.Phase!="Dungeon"||s.Selected==null||s.Account!=s.Selected.AccountId||!s.AcceptedQuests.Contains(SirocoStory.Quest)||!SirocoStory.TerminalReport(body)){
+  if(s.Phase!="Dungeon"||s.Selected==null||s.Account!=s.Selected.AccountId||!s.AcceptedQuests.Contains(SirocoStory.Quest)||!SirocoStory.Ends(body,s.Selected.Id)){
    _log.Write($"DIAG siroco-story-report-ignored char={s.Selected?.Id} bytes={body.Length}");return true;
   }
   if(s.Op31Sent||s.KilledByMap.TryGetValue(s.MapId,out var previous)&&previous.Contains(SirocoStory.Terminal))return true;
