@@ -54,7 +54,23 @@ internal sealed class CompanionDeployment(int owner,string account,uint dungeon,
     internal TimeSpan Active;
     internal int Kills;
     internal bool Settled, Invalid, Assisted;
-    internal readonly Dictionary<(uint Map,byte X,byte Y),CompanionRoom> Rooms=new();
+    // 客户端地图里的假人标为 follow，会跟着主人换房。这里记下仍在场的实例号与成员，
+    // 新房只补不在场的人，否则每过一间房就多出一组。
+    internal readonly Dictionary<ushort,int> Following=new();
+    internal int[] MissingSlots() => Enumerable.Range(0,Members.Length)
+        .Where(i=>!Following.ContainsValue(Members[i])).ToArray();
+    internal CompanionRoom Carry((uint Map,byte X,byte Y) key,int room,Dictionary<ushort,int>? joined=null)
+    {
+        var actors=new Dictionary<ushort,int>(Following);
+        if (joined!=null) foreach (var pair in joined) actors[pair.Key]=pair.Value;
+        return new CompanionRoom(key,room,actors);
+    }
+    // 只有 C37 确认载入的房间才算到场，未载入的布置可以重放。
+    internal void Arrived(CompanionRoom room)
+    {
+        Following.Clear();
+        foreach (var pair in room.Actors) Following[pair.Key]=pair.Value;
+    }
     internal readonly HashSet<ushort> UsedActors=new();
     internal readonly HashSet<int> Fallen=new();
     internal readonly HashSet<int> Fought=new();
@@ -292,9 +308,9 @@ public sealed partial class GameServer
         {
             if (plan.Placement is not {} room || room.Key.Map!=s.MapId || room.Room!=s.Room) return;
             plan.UnconfirmedRoom=null;
-            plan.Rooms[room.Key]=room;
         }
         if (plan.Map==s.MapId && plan.Room==s.Room) return;
+        if (plan.Placement is {} arrived && !plan.NativeElite) plan.Arrived(arrived);
         plan.Map=s.MapId;
         plan.Room=s.Room;
         plan.LastActivity=Stopwatch.GetTimestamp();

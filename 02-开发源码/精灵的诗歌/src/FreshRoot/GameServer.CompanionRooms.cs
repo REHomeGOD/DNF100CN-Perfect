@@ -72,8 +72,7 @@ public sealed partial class GameServer
         if (packet[13]==0)
         {
             // 模式 0 只有 16 字节。客户端保留原来的房间，不能重建队员或补写地图号。
-            if (packet.Length==16 && plan!=null && plan.Rooms.TryGetValue(key,out var kept))
-                plan.Placement=kept with {Room=s.Room};
+            if (packet.Length==16 && plan is {Following.Count:>0}) plan.Placement=plan.Carry(key,s.Room);
             return packet;
         }
         if (packet[13] is not (1 or 2) || packet.Length<23 ||
@@ -81,13 +80,13 @@ public sealed partial class GameServer
             packet.Length!=23+22*packet[18]) return packet;
         try
         {
+            // 在场的队友自己跟过来。先记到本房，以便计算战斗时间和接收阵亡报告。
+            if (plan is {Following.Count:>0}) plan.Placement=plan.Carry(key,s.Room);
             if (!CompanionMapAlias(s,s.MapId,out uint clientMap,out int firstSlot)) return packet;
             plan??=s.CompanionTrip?.Pending;
             if (plan==null || plan.NativeElite || !plan.Departure.Current(s)) return packet;
-            // 倒下的隊友只缺席當時那間房，布置下一間房時重新出場。
-            plan.Fallen.Clear();
-            var live=Enumerable.Range(0,plan.Members.Length)
-                .Where(i=>!plan.Fallen.Contains(plan.Members[i])).ToArray();
+            // 只補不在場的人：首次出場，或上一間倒下的。倒下的隊友只缺席當時那間房。
+            var live=plan.MissingSlots();
             if (live.Length==0 || packet[18]+live.Length>byte.MaxValue) return packet;
             // 三个独立概念。城镇角色号沿用原组，房间实例号防迟报，模板号决定职业。
             var occupied=new HashSet<int>(plan.UsedActors.Select(a=>(int)a)) {plan.Owner};
@@ -133,7 +132,8 @@ public sealed partial class GameServer
             }
             if (s.CompanionVisit==null && !RegisterCompanions(s,plan)) return packet;
             plan.UsedActors.UnionWith(actors.Keys);
-            plan.Placement=new CompanionRoom(key,s.Room,actors);
+            plan.Fallen.Clear();
+            plan.Placement=plan.Carry(key,s.Room,actors);
             plan.UnconfirmedRoom=((byte[])packet.Clone(),(byte[])result.Clone());
             return result;
         }
@@ -162,13 +162,9 @@ public sealed partial class GameServer
             !CombatDeathFrame.ActorFlag(body) ||
             plan.Placement is not {} room || !room.Actors.Remove(actor,out int id)) return true;
         // 原因 7 是离开当前房间。无论报告是否带主人，都不等同于本局阵亡。
-        if (body[68+14*body[30]]!=7)
-        {
-            plan.Fallen.Add(id);
-            foreach (var cached in plan.Rooms.Values)
-                foreach (ushort old in cached.Actors.Where(pair=>pair.Value==id).Select(pair=>pair.Key).ToArray())
-                    cached.Actors.Remove(old);
-        }
+        // 两种情况都已不在场，下一间新房重新布置。
+        plan.Following.Remove(actor);
+        if (body[68+14*body[30]]!=7) plan.Fallen.Add(id);
         await SendAsync(stream,s,0,38,Packets.GroundDeath(actor,0,[]),"companion-left38");
         return true;
     }
