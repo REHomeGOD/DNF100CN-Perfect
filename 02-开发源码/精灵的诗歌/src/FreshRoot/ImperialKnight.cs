@@ -82,6 +82,30 @@ internal static class ImperialKnight
     // 帝国骑士专用的夏日装扮，八个部位各一件。
     internal static bool IsSummer(long item) => item is >=418500003 and <=418570003 && (item-418500003)%10000==0;
 
+    // 1.6 的船锚自选盒与商城专属盒撞号，本版改用 490989700～490989707。
+    internal static long WeaponBox(CharRow row,long box) => !Role(row) || !Enabled ? box : box switch
+    {
+        10307464 => 490989704,
+        490012226 => 490989705,
+        10313658 => 490989706,
+        10316426 => 490989707,
+        _ => box
+    };
+
+    // 礼盒产出：武器盒换成带船锚的版本，随机抽中的同模板武器换成船锚，守护者装扮整盒拒开、保留原盒。
+    internal static void FitRewards(CharRow row,List<GiftCatalog.Reward> rewards,bool random)
+    {
+        if(rewards.Any(r=>IsSummer(r.Item)) && !Role(row))throw new System.IO.InvalidDataException("该装扮仅限帝国骑士使用。");
+        if(!Role(row) || !Enabled)return;
+        if(rewards.Any(r=>r.Kind=="avatar" && RejectAvatar(row,r.Item)))throw new System.IO.InvalidDataException(WrongAvatar);
+        for(int i=0;i<rewards.Count;i++)
+        {
+            long item=WeaponBox(row,rewards[i].Item);
+            if(random && item==rewards[i].Item && rewards[i].Kind=="equipment")item=Drop(row,item,rewards[i].Count);
+            if(item!=rewards[i].Item)rewards[i]=rewards[i] with { Item=item };
+        }
+    }
+
     // 守护者装扮的骨架与帝国骑士不同，除光环与皮肤外一律不能穿。专用装扮也不给守护者穿。
     internal static bool RejectAvatar(CharRow row,long item) =>
         IsSummer(item) ? !Role(row) || !Enabled : Role(row) && GiftCatalog.AvatarSlot(item) is not (9 or 11);

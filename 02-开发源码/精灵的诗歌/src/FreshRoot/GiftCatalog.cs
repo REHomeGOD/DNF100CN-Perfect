@@ -405,6 +405,7 @@ public static partial class GiftCatalog
                     rewards[i]=reward with{Kind="growth-medal"};
             }
         }
+        ImperialKnight.FitRewards(row,rewards,body.Length<=8);
         if(rewards.Count==0 || rewards.Count>4096 || rewards.Any(r=>r.Item<=0 || r.Item>=uint.MaxValue || r.Count<1 || r.Count>int.MaxValue))
             throw new InvalidDataException("Invalid gift reward identity or count");
         // Plan every row first. Failure leaves both the source and all rewards untouched.

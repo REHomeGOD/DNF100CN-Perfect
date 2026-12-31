@@ -924,7 +924,7 @@ public sealed partial class CharStore
 			duel_losses = 0,
 			fatigue = 156,
             fatigue_day = FatigueDay(DateTimeOffset.UtcNow),
-			tutorial_finished = false,
+			tutorial_finished = ImperialKnight.Is(job, growType & 15), // 帝国骑士没有自己的新手教程，直接进城
 			accepted_quests = Array.Empty<int>(),
 			completed_quests = Array.Empty<int>(),
 			skills = SkillBranches.Initial(growType,level,job),

@@ -7384,7 +7384,7 @@ public sealed partial class GameServer
                     // A letter from the previous build can still prove delivery.
                     bool legacy = st.Mails.Any(m => m.ToCharId == row.Id && m.ToAccount == row.AccountId &&
                         m.Sender == "赛丽亚" && m.Title == title &&
-                        m.Items.Any(a => a.ItemId == CharStore.HighestWeaponBox && a.Count == 1));
+                        m.Items.Any(a => (a.ItemId == CharStore.HighestWeaponBox || a.ItemId == ImperialKnight.WeaponBox(row,CharStore.HighestWeaponBox)) && a.Count == 1));
                     ulong nextId = st.NextId;
                     int count = st.Mails.Count;
                     bool saved = false;

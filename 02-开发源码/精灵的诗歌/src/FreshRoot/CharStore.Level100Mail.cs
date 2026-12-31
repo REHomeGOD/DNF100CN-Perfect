@@ -69,7 +69,7 @@ public sealed partial class CharStore
     {
         var items = new List<(uint ItemId, long Count)>();
         int branch = GetGrowType(row) & 15;
-        items.Add((HighestWeaponBox, 1));
+        items.Add(((uint)ImperialKnight.WeaponBox(row,HighestWeaponBox), 1));
         uint? armorBox = Level100HighestArmorBoxFor(row.Job, branch, row);
         if (armorBox != null) items.Add((armorBox.Value, 5));
         items.Add((HighestAccessoryBox, 3));
