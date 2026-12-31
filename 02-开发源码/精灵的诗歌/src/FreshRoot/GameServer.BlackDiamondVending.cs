@@ -10,9 +10,10 @@ namespace FreshRoot;
 
 // 黑钻售货机（普通 NPC 80、高级 NPC 112、徽章 NPC 81）。DNF.exe 0x43bdb90 投币时发 C215：
 // NPC 與機台編號寫死在客戶端 0x372ca2e：80→1、81/88→2、112→3。
+// 9051→4（寵物蛋）、9052→5（寵物寶珠）由登入器外掛 DnfVending 補上；沒有外掛時送出的編號無效，不扣幣。
 // [U32 机台编号][U32 次数，固定 1][U16 硬币所在格]，编号对应 etc/vendingmachine.lst。
 // ACK215（0x302f2c0）：[1][U16 硬币格][U32 剩余硬币][U32 奖品][U32 数量]
-// [U32 0][U32 0][U16 行数]{[U8 容器][153B row]}。各行数量是绝对值，客户端动画
+// [U32 0][U32 0][U16 行数]{[U8 容器][153B row]}，寵物蛋的容器是 7。各行数量是绝对值，客户端动画
 // 结束后才显示获得提示，因此紧接着发送 N14 校正背包不会重复入账。
 internal static partial class BlackDiamondVending
 {
@@ -39,8 +40,13 @@ internal static partial class BlackDiamondVending
         [3]=new("高级黑钻售货机",490985050,2,
             AmplifyTickets.Select(t=>new Prize(t.Item,t.Weight,1))
                 .Concat(BeadRows.Chunk(5).Select(b=>new Prize((uint)b[0],BeadWeights[b[4]],1))).ToArray()),
+        [4]=new("宠物蛋黑钻售货机",490985050,2,Weighted(PetEggRows)),
+        [5]=new("宠物宝珠黑钻售货机",490985050,2,Weighted(PetBeadRows)),
       };
     }
+
+    private static Prize[] Weighted(int[] rows)=>
+        rows.Chunk(2).Select(r=>new Prize((uint)r[0],r[1],1)).ToArray();
 
     private static IEnumerable<Prize> Emblems(uint first,uint last,int share)
     {
@@ -55,7 +61,7 @@ internal static partial class BlackDiamondVending
     internal static (int Start,int End)? BagTab(long item)
     {
         if(IsEmblem(item)) return (289,344);
-        if(Beads.ContainsKey(item)) return (65,120);
+        if(Beads.ContainsKey(item) || PetBeads.Rules.Value.ContainsKey(item)) return (65,120);
         if(item is <=0 or >uint.MaxValue || Array.IndexOf(GateMaterials,(uint)item)<0) return null;
         return QuestGates.Contains((uint)item) ? (177,232) : (121,176);
     }
@@ -81,7 +87,7 @@ internal static partial class BlackDiamondVending
 
     internal static int TotalWeight(Machine machine) => machine.Prizes.Sum(p=>p.Weight);
 
-    internal static byte[] Ack(ushort coinSlot,long left,Prize prize,int slot,long total)
+    internal static byte[] Ack(ushort coinSlot,long left,Prize prize,int slot,long total,PetItem? pet=null)
     {
         var ack=new List<byte>{1};
         Wire.PutU16(ack,coinSlot);
@@ -91,15 +97,15 @@ internal static partial class BlackDiamondVending
         Wire.PutU32(ack,0);
         Wire.PutU32(ack,0);
         Wire.PutU16(ack,1);
-        ack.Add(0);
-        ack.AddRange(Packets.UpdateItem14(slot,prize.Item,total).AsSpan(3).ToArray());
+        ack.Add(pet==null ? (byte)0 : (byte)7);
+        ack.AddRange(pet==null ? Packets.UpdateItem14(slot,prize.Item,total).AsSpan(3).ToArray() : PetInventory.Core(pet));
         return ack.ToArray();
     }
 }
 
 public sealed partial class CharStore
 {
-    internal sealed record VendingResult(CharRow Row,int Slot,long Total,long CoinLeft);
+    internal sealed record VendingResult(CharRow Row,int Slot,long Total,long CoinLeft,PetItem? Pet=null);
 
     // 扣硬币和放入奖品在同一次存档完成，任何一步失败都不扣币。
     internal VendingResult? DrawVending(CharRow row,BlackDiamondVending.Machine machine,ushort coinSlot,
@@ -121,6 +127,15 @@ public sealed partial class CharStore
         if(need!=0) return null;
         var root=PrepareBagRemoval(row,lines,out var bag);
         if(root==null) return null;
+        if(IsPetTabItem(prize.Item))
+        {
+            // 寵物蛋放進寵物欄，寵物欄滿了就整筆取消。
+            var planned=PlanPetTabItem(root.ToJsonString(),row,prize.Item,prize.Count,out var egg);
+            var paid=planned==null ? null : WriteReceivedItems(row,planned,bag,newGrant:true);
+            var saved=paid==null ? null : CommitCharacterState(row,paid);
+            return saved==null ? null : new(saved,egg.Slot,egg.Count,CoinIn(saved),
+                PetInventory.Read(saved).Single(p=>p.Slot==egg.Slot));
+        }
         bool gear=EquipmentMetadata.WornSlot(prize.Item)>=0;
         if(!PlaceInBag(row,bag,prize.Item,prize.Count,out var placed,gear:gear,
             emblem:BlackDiamondVending.IsEmblem(prize.Item))) return null;
@@ -133,8 +148,10 @@ public sealed partial class CharStore
             state=WithCraftState(state,craft);
         }
         var next=CommitCharacterState(row,state);
-        return next==null ? null : new(next,placed.Slot,placed.Count,
-            GetInventory(next).Where(i=>i.Slot==coinSlot && i.ItemId==machine.Coin).Sum(i=>i.Count));
+        return next==null ? null : new(next,placed.Slot,placed.Count,CoinIn(next));
+
+        long CoinIn(CharRow saved)=>
+            GetInventory(saved).Where(i=>i.Slot==coinSlot && i.ItemId==machine.Coin).Sum(i=>i.Count);
     }
 }
 
@@ -160,15 +177,16 @@ public sealed partial class GameServer
             await SendAsync(stream,s,1,215,Packets.Fail(20),"vending-rejected215");
             if(row!=null && CurrentPlayer(s))
                 await ActivityFeedbackAsync(stream,s,machine==null ? "这台售货机目前没有开放，硬币已保留。"
-                    : $"{machine.Name} · 请在城镇准备{machine.Cost}枚未锁定的典藏兑换币，并给背包留出空位，硬币已保留。");
+                    : $"{machine.Name} · 请在城镇准备{machine.Cost}枚未锁定的典藏兑换币，并给背包或宠物栏留出空位，硬币已保留。");
             _log.Write($"DIAG vending-rejected char={row?.Id} machine={number} slot={coinSlot} body={Convert.ToHexString(body)}");
             return;
         }
         GoodsReplay(s,result.Row.Id,215,body,true);
         ApplyTicketRow(s,result.Row);
         await SendAsync(stream,s,1,215,
-            BlackDiamondVending.Ack(coinSlot,result.CoinLeft,prize!,result.Slot,result.Total),"vending215");
+            BlackDiamondVending.Ack(coinSlot,result.CoinLeft,prize!,result.Slot,result.Total,result.Pet),"vending215");
         await SendQuestInventoryChangesAsync(stream,s,row!,result.Row);
+        if(result.Pet!=null) await SendPetsAsync(stream,s);
         _log.Write($"DIAG vending-ok char={row!.Id} machine={number} coin={coinSlot} left={result.CoinLeft} reward={result.Slot}:{prize!.Item}x{prize.Count}");
     }
 }

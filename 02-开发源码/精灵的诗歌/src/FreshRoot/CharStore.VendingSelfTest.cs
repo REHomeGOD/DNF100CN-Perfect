@@ -8,7 +8,7 @@ namespace FreshRoot;
 
 public sealed partial class CharStore
 {
-    // 三台售貨機：每一種獎品都實際抽一次，核對扣幣、分欄、機率高低，並試用寶珠與增幅券。
+    // 五台售貨機：每一種獎品都實際抽一次，核對扣幣、分欄、機率高低，並試用寶珠與增幅券。
     internal static string VendingSelfTest()
     {
         int checks=0;
@@ -23,7 +23,7 @@ public sealed partial class CharStore
             var row=store.CreateCharacter("one","vend",0,0)!;
             var now=DateTimeOffset.UtcNow;
             var machines=BlackDiamondVending.Machines;
-            Check(machines.Keys.Order().SequenceEqual(new uint[]{1,2,3}),"machine-ids");
+            Check(machines.Keys.Order().SequenceEqual(new uint[]{1,2,3,4,5}),"machine-ids");
             const uint Coin=490985050;
             int coinSlot=CategoryRange(Coin).Start;
             CharRow With(params (int Slot,long ItemId,long Count)[] bag)=>
@@ -40,6 +40,18 @@ public sealed partial class CharStore
                     var got=store.DrawVending(row,machine,(ushort)coinSlot,prize,now);
                     if(got==null) { bad++; continue; }
                     row=got.Row;
+                    if(id==4)
+                    {
+                        // 寵物蛋：進寵物欄、扣幣、真的孵得出來。
+                        var pets=PetInventory.Read(row);
+                        var ack=BlackDiamondVending.Ack((ushort)coinSlot,got.CoinLeft,prize,got.Slot,got.Total,got.Pet);
+                        if(got.CoinLeft!=10-machine.Cost || got.Pet is not {} egg || egg.Item!=prize.Item || !pets.Contains(egg) ||
+                           PetProgress.Definition(egg.Item) is not { Egg:true } || PetProgress.Hatch(egg)==null ||
+                           PetProgress.TermDays(egg.Item)!=0 || GetInventory(row).Count!=1 ||
+                           ack.Length!=1+2+4*5+2+1+153 || ack[25]!=7 || BitConverter.ToUInt32(ack,28)!=prize.Item) bad++;
+                        row=store.CommitCharacterState(row,PetInventory.Write(row.StateJson,[]))!;
+                        continue;
+                    }
                     var tab=CategoryRange(prize.Item);
                     var bag=GetInventory(row);
                     if(got.CoinLeft!=10-machine.Cost || got.Total!=prize.Count || got.Slot<tab.Start || got.Slot>tab.End ||
@@ -50,6 +62,16 @@ public sealed partial class CharStore
                 With((coinSlot,Coin,machine.Cost-1));
                 if(machine.Cost>1) Check(store.DrawVending(row,machine,(ushort)coinSlot,machine.Prizes[0],now)==null,$"short-{id}");
             }
+            // 寵物欄滿：不出貨也不扣幣。
+            With((coinSlot,Coin,10));
+            row=store.CommitCharacterState(row,PetInventory.Write(row.StateJson,
+                Enumerable.Range(0,160).Select(i=>PetProgress.New(i,machines[4].Prizes[0].Item,(uint)i+1)).ToList()))!;
+            Check(store.DrawVending(row,machines[4],(ushort)coinSlot,machines[4].Prizes[0],now)==null &&
+                GetInventory(row).Single().Count==10,"pet-full");
+            row=store.CommitCharacterState(row,PetInventory.Write(row.StateJson,[]))!;
+            Check(machines[5].Prizes.All(p=>PetBeads.Rules.Value.ContainsKey(p.Item)),"pet-bead-rule");
+            Check(machines[3].Prizes.All(p=>!PetBeads.Rules.Value.ContainsKey(p.Item)),"no-pet-bead-in-3");
+            Check(machines[4].Prizes.Select(p=>PetProgress.Definition(p.Item)?.Output).Distinct().Count()==machines[4].Prizes.Length,"pet-unique");
             // 機率：以固定刻度掃過整個權重範圍，邊界不可漏或重複。
             foreach(var (id,machine) in machines)
             {

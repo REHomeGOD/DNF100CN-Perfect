@@ -1,7 +1,7 @@
 #!/bin/bash
 # 編譯 DNF100 登入器（插件版，明文伺服器位址）。
 #   bash build.sh
-#     1. 用 plugins/ 內源碼重編 DnfIme.dll、DnfRapid.dll、DnfNoWeb.dll、DnfCompanion.dll、RapidInputHelper.exe
+#     1. 用 plugins/ 內源碼重編 DnfIme.dll、DnfRapid.dll、DnfNoWeb.dll、DnfVending.dll、DnfCompanion.dll、RapidInputHelper.exe
 #     2. dotnet publish 編譯登入器並嵌入這些插件
 #     3. 整理 out/DNF100-Launcher/（含 DnfDebug/ 與說明），壓成 out/DNF100-Launcher.zip
 #
@@ -22,9 +22,10 @@ FLAGS="--target=x86_64-w64-windows-gnu -isystem $G/include/c++ -isystem $G/inclu
 clang++ $FLAGS -shared -o DnfIme.dll plugins/DnfIme/DnfIme.cpp -limm32 -luser32
 clang++ $FLAGS -shared -o DnfRapid.dll plugins/DnfRapid/DnfRapid.cpp plugins/DnfRapid/RapidInputHelper.cpp -limm32 -luser32 -lgdi32
 clang++ $FLAGS -shared -o DnfNoWeb.dll plugins/DnfNoWeb/DnfNoWeb.cpp -luser32
+clang++ $FLAGS -shared -o DnfVending.dll plugins/DnfVending/DnfVending.cpp -luser32
 clang++ $FLAGS -o RapidInputHelper.exe plugins/DnfRapid/RapidInputHelper.cpp -luser32 -Wl,--subsystem,windows
 x86_64-w64-mingw32-g++ -shared -O2 -static -Wl,--image-base,0x202600000 -o DnfCompanion.dll plugins/DnfCompanion/DnfCompanion.cpp plugins/DnfCompanion/DnfCompanion.def
-echo "插件已重編：DnfIme.dll DnfRapid.dll DnfNoWeb.dll DnfCompanion.dll RapidInputHelper.exe"
+echo "插件已重編：DnfIme.dll DnfRapid.dll DnfNoWeb.dll DnfVending.dll DnfCompanion.dll RapidInputHelper.exe"
 
 mkdir -p out
 dotnet publish DNF100-Launcher.csproj -c Release -r win-x64 --self-contained true \
@@ -34,7 +35,7 @@ STAGE=out/DNF100-Launcher
 rm -rf "$STAGE" out/DNF100-Launcher.zip
 mkdir -p "$STAGE/DnfDebug"
 cp -f out/DNF100-Launcher.exe "$STAGE/DNF100-Launcher.exe"
-cp -f DnfIme.dll DnfRapid.dll DnfNoWeb.dll DnfCompanion.dll RapidInputHelper.exe "$STAGE/DnfDebug/"
+cp -f DnfIme.dll DnfRapid.dll DnfNoWeb.dll DnfVending.dll DnfCompanion.dll RapidInputHelper.exe "$STAGE/DnfDebug/"
 cp -f plugins/DnfRapid/dnfrapid.ini "$STAGE/DnfDebug/dnfrapid.ini"
 cp -f 使用說明.txt 插件說明.txt "$STAGE/"
 # 成品只保留資料夾與 zip，不在 out/ 留下散落檔案

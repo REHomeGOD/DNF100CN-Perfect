@@ -20,6 +20,7 @@
     <EmbeddedResource Include="DnfIme.dll" LogicalName="DnfIme.dll" />
     <EmbeddedResource Include="DnfRapid.dll" LogicalName="DnfRapid.dll" />
     <EmbeddedResource Include="DnfNoWeb.dll" LogicalName="DnfNoWeb.dll" />
+    <EmbeddedResource Include="DnfVending.dll" LogicalName="DnfVending.dll" />
     <EmbeddedResource Include="RapidInputHelper.exe" LogicalName="RapidInputHelper.exe" />
   </ItemGroup>
 </Project>

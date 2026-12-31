@@ -105,7 +105,7 @@ internal static class PluginLoader
     private static List<string> Prepare(string clientDir, string target, Action<string> diag)
     {
         // 1. 內嵌插件：客戶端沒有、或與內嵌版本不同時寫入。
-        foreach (var file in new[] { "DnfIme.dll", "DnfRapid.dll", "DnfNoWeb.dll", "RapidInputHelper.exe" })
+        foreach (var file in new[] { "DnfIme.dll", "DnfRapid.dll", "DnfNoWeb.dll", "DnfVending.dll", "RapidInputHelper.exe" })
         {
             try
             {
@@ -134,7 +134,7 @@ internal static class PluginLoader
         {
             foreach (var src in Directory.GetFiles(bundled))
             {
-                if (new[] { "DnfIme.dll", "DnfRapid.dll", "DnfNoWeb.dll", "RapidInputHelper.exe" }.Contains(Path.GetFileName(src), StringComparer.OrdinalIgnoreCase)) continue;
+                if (new[] { "DnfIme.dll", "DnfRapid.dll", "DnfNoWeb.dll", "DnfVending.dll", "RapidInputHelper.exe" }.Contains(Path.GetFileName(src), StringComparer.OrdinalIgnoreCase)) continue;
                 if (Path.GetExtension(src).Equals(".log", StringComparison.OrdinalIgnoreCase)) continue;
                 try
                 {
@@ -304,6 +304,9 @@ internal static class PluginLoader
             if (name.Equals("DnfNoWeb", StringComparison.OrdinalIgnoreCase))
                 return content.Contains("installed browser=1 browserEx=1 embedded=1")
                     ? "已安裝，官網頁面不再彈出" : "已載入，但部分網頁沒擋到（見 DnfDebug\\dnfnoweb 日誌）";
+            if (name.Equals("DnfVending", StringComparison.OrdinalIgnoreCase))
+                return content.Contains("installed vending=1")
+                    ? "已安裝，寵物蛋與寵物寶珠售貨機可用" : "已載入但未生效，兩台寵物售貨機不能用（見 DnfDebug\\dnfvending 日誌）";
             return "已載入（PID " + pid + "）";
         }
         finally
