@@ -13,7 +13,9 @@ public sealed partial class CharStore
     internal sealed record BlockedAccount(string Account,string Name,string Group,string Note,
         byte Job,byte Growth,byte Region,DateOnly Added);
     private sealed record SocialAccount(BlockedAccount[]? Blocks=null,Dictionary<int,int>? Standing=null,
-        Dictionary<int,int[]>? Friends=null);
+        Dictionary<int,int[]>? Friends=null,
+        AccountFriendContact[]? AccountFriends=null,AccountFriendGroup[]? FriendGroups=null,
+        int LastFriendChar=0,long LastFriendSeen=0);
 
     // Friend list (dof100service LocalFriendService): per character,
     // one-way, max 50. Stored in the account social record so old

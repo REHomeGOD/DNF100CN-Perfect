@@ -64,7 +64,8 @@ public sealed partial class ActivityControl
             new(2646, "圣域降临", false),
             new(MonsterMockBattleCN.Event, "阿拉德谋略战第二季", false),
             // 城镇底部的燃烧疲劳勾选框。
-            new(BurningFatigue.Event, "燃烧疲劳", false)
+            new(BurningFatigue.Event, "燃烧疲劳", false),
+            new(MileageCN.Event, "商城积分", false)
         })
             if (_state.Events.Length < 256 && !_state.Events.Any(e => e.Id == entry.Id))
                 _state = _state with { Events = _state.Events.Append(entry).ToArray() };

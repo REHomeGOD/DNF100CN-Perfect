@@ -140,11 +140,13 @@ public sealed partial class GameServer
         foreach(int owner in _store.FriendOwnersOf(row.Id))
             if(owner!=row.Id&&_online.TryGetValue(owner,out var peer)&&CurrentPlayer(peer))
                 await SendToSessionAsync(peer,0,274,body,"friend-presence274");
+        if(!online) await NotifyAccountFriendPresenceAsync(s,false);
     }
     private async Task FriendLoginAsync(Stream stream,GameSession s)
     {
         await SendFriendListAsync(stream,s);
         await NotifyFriendPresenceAsync(s,true);
+        await AccountFriendLoginAsync(stream,s);
     }
     private async Task EditFriendsAsync(Stream stream,GameSession s,ushort op,byte[] body)
     {
@@ -202,6 +204,7 @@ public sealed partial class GameServer
         w.Write((byte)0);w.Write(0);w.Write((byte)0);w.Write((byte)0);w.Write(0);
         var body=ms.ToArray();
         bool ok=body.Length==8+1+2+8+1+4+1+1+4+1+1+4;
-        return $"friend-selftest {(ok?"PASS":"FAIL")} len={body.Length}";
+        return $"friend-selftest {(ok?"PASS":"FAIL")} len={body.Length}\n"
+            +CharStore.AccountFriendSelfTest()+"\n"+AccountFriendPacketSelfTest();
     }
 }

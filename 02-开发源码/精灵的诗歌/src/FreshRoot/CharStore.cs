@@ -84,6 +84,7 @@ public sealed partial class CharStore
         [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public Dictionary<string,int[]>? SharedCollectBoxes { get; set; }
         public Dictionary<string,BattlePassState> BattlePass {get;set;} = new();
+        public Dictionary<string,MileageState> Mileage {get;set;} = new();
         public Dictionary<string,BladeSongState> BladeSong {get;set;} = new(); // 刃影之歌账号状态，旧存档缺此节=默认值
         public Dictionary<string,DevilService> DevilServices {get;set;} = new();
         [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

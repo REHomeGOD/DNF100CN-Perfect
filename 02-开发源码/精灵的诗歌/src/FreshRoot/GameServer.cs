@@ -2708,6 +2708,7 @@ public sealed partial class GameServer
         await PublishJourneyAsync(stream,s);
         await RecordFestivalTimeAsync(s);
         await PublishBattlePassAsync(stream,s);
+        await PublishMileageAsync(stream,s);
         await PublishAccelerationEntryAsync(stream,s,reopen:entering);
         await PublishBladeSongAsync(stream,s); // 成长加速作战进城 noti1589+2085（活动关着不发）
         // 客戶端建城鎮場景時重建鍵位/選項表，會清掉選角階段下發的設置；
@@ -2839,6 +2840,16 @@ public sealed partial class GameServer
              CharStore.GetGrowType(before) != CharStore.GetGrowType(s.Selected))) ||
             (before is { Level: < 100 } && s.Selected?.Level >= 100))
             await UpdateBladeSongTownMissionsAsync(stream,s,before,townHandIn ? (ushort)34 : op);
+        if(op==64)await MileageRebateAsync(stream,s,before,body);
+        if(before!=null&&s.Selected?.Id==before.Id&&CurrentPlayer(s)&&MileageOpen())
+        { long expGain=(long)CharStore.GetExp(s.Selected)-(long)CharStore.GetExp(before);
+          if(expGain>0)await MileageProgressAsync(stream,s,6,expGain); }
+        if(phaseBefore=="Dungeon"&&s.Phase=="Town"&&s.SettlementPublished&&CurrentPlayer(s))
+            await MileageProgressAsync(stream,s,2,1);
+        if(phaseBefore=="Dungeon"&&before!=null&&s.Selected?.Id==before.Id&&CurrentPlayer(s)&&MileageOpen())
+        { long stones=CharStore.GetInventory(s.Selected).Where(i=>i.ItemId==490020105).Sum(i=>i.Count)
+              -CharStore.GetInventory(before).Where(i=>i.ItemId==490020105).Sum(i=>i.Count);
+          if(stones>0)await MileageProgressAsync(stream,s,4,stones); }
         if(before==null||s.Selected?.Id!=before.Id||!CurrentPlayer(s)||!BattlePassOpen()||op is 1767 or 1768 or 1772)return;
         if(op is 34 or 507 || townHandIn)
         {
@@ -3884,6 +3895,7 @@ public sealed partial class GameServer
 		}
 		case 64:
 		{
+            if(await BuyMileageBasketAsync(stream,s,body))break;
             if(await HandleSewingBasketAsync(stream,s,body))break;
 			await EnsureBackpackInitAsync(stream, s);
             if (await BuyCollectionBasketAsync(stream,s,body)) break;
@@ -4172,8 +4184,11 @@ public sealed partial class GameServer
             await EditSocialBlocksAsync(stream,s,op,body);break;
         case 290: case 291:
             await EditFriendsAsync(stream,s,op,body);break;
+        case 1431: case 1432: case 1433: case 1434: case 1435: case 1675:
+            await EditAccountFriendsAsync(stream,s,op,body);break;
         case 1676:
-            await SendFriendListAsync(stream,s);break;
+            await SendFriendListAsync(stream,s);
+            await SendAccountFriendBookAsync(stream,s,groups:true);break;
         case 798:
             await FollowChannelAsync(stream,s,body);break;
         case 500: case 502:
@@ -4244,6 +4259,17 @@ public sealed partial class GameServer
             goto default;
         case 862:
             // 決鬥房建房後客戶端報告(1字節), 無ACK消費者, 吞掉不回。
+            break;
+        case 1554:
+            // 原生握手/密鑰確認: DNF.exe ACK 處理函式 0x2fef540 只看
+            // 成功字節並置旗標, 不讀正文; 原生回覆 01+15 個 0
+            // (dof100service LocalEntryModule 同格式)。不回客戶端會
+            // 在登入/進城反覆重送 (正式 log 289 次、朋友 log 190 次)。
+            if(body.Length==7)
+            {
+                var handshakeAck=new byte[16];handshakeAck[0]=1;
+                await SendAsync(stream,s,1,1554,handshakeAck,"handshake1554");
+            }
             break;
         case 53:
             // 自由房內C53是準備/開始; 大廳C53刷新房間列表回N41。
@@ -7312,7 +7338,11 @@ public sealed partial class GameServer
 			if (body[0] == 2){await SendAsync(stream,s,1,72,new byte[]{1,2,body[1]},"settle-preview72");break;}
 			await SendAsync(stream, s, 1, 72, new byte[] { 1, body[0], body[1] }, "settle-exit72");
 			goto case 42; // Native choice ACK followed by the existing town scene teardown.
+		case 1911:
+			await HandleMileageClaimAsync(stream,s,body);
+			break;
 		case 507:
+            if(await UseMileageBagAsync(stream,s,body)) break;
             if(body.Length==19 && BitConverter.ToUInt32(body,7)==136 && await UseExpeditionEssenceAsync(stream,s,body)) break;
             if(body.Length==19 && BitConverter.ToUInt32(body,7)==203 && await UseEmoteAsync(stream,s,body)) break;
 			if(body.Length==19&&BitConverter.ToUInt32(body,7)==230){await HandlePetSkinUnlockAsync(stream,s,body,true);break;}
@@ -7965,8 +7995,10 @@ public sealed partial class GameServer
         {
             // 冒险团旧远征队的在途记录，不是阿拉德冒险佣兵名册。原表地区 1..6。
             // 01C200E5 写 U8 数量和地区号；01C1DEF1 数量为 0 时直接刷新远征页。
+            // 客户端在副本内也会自动发 C433 查询（朋友 log 45 次被拒）；
+            // 格式合法就回空列表，不因阶段回 Fail(20) 弹错误框。
             bool expeditionQuery=s.Authed && !string.IsNullOrEmpty(s.Account) &&
-                (s.Phase=="CharacterList" && s.Selected==null || s.Phase=="Town" && CurrentPlayer(s)) &&
+                (s.Phase=="CharacterList" && s.Selected==null || CurrentPlayer(s)) &&
                 body.Length is >=2 and <=7 && body[0]==body.Length-1;
             int areas=0;
             for(int i=1;expeditionQuery && i<body.Length;i++)
