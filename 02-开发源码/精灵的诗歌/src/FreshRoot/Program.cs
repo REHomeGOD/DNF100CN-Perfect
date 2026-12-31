@@ -157,6 +157,7 @@ public static class Program
 				Console.WriteLine(AwakeningSp.ThirdPriceSelfTest());
 				Console.WriteLine(AwakeningSp.CareerPassiveSelfTest());
 				Console.WriteLine(TpTraining.SelfTest());
+				Console.WriteLine(SirocoStory.SelfTest());
 				return 0;
 			case "announcement-selftest":
 				Console.WriteLine(GameServer.AnnouncementSelfTest());

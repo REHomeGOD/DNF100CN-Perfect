@@ -34,6 +34,14 @@ public sealed partial class CharStore
         return true;
     }
 
+    // 选角画面还没有当前角色。只读查询用同账号任一角色核对归属，不写任何资料。
+    internal CharRow? WeeklyRosterOwner(string account)
+    {
+        if (PostgresUp || string.IsNullOrEmpty(account)) return null;
+        lock (_gate)
+            return _file.Characters.Where(c=>c.AccountId==account).OrderBy(c=>c.Slot).ThenBy(c=>c.Id).FirstOrDefault();
+    }
+
     // C783 and N708 share the same five-byte layout. Never persist a read,
     // including the first visit to a character with no saved selection.
     internal byte[]? WeeklyDungeons(CharRow expected,byte[]? selection=null)
@@ -71,7 +79,7 @@ public sealed partial class CharStore
 
     // C781 requests the account's character list for the selected region.
     // N705 also feeds the name list. Its weekly tab filters to Lv95+ itself.
-    internal byte[]? WeeklyCharacters(CharRow expected,byte region)
+    internal byte[]? WeeklyCharacters(CharRow expected,byte region,bool current=true)
     {
         CharRow[] roster;
         lock (_gate) roster=WeeklyRosterLocked(expected);
@@ -80,7 +88,7 @@ public sealed partial class CharStore
         foreach (var member in roster)
         {
             if (!PutWeeklyName(output,member.Name)) return null;
-            output.Add(member.Id==expected.Id ? (byte)1 : (byte)0);
+            output.Add(current && member.Id==expected.Id ? (byte)1 : (byte)0);
             Wire.PutU16(output,(ushort)Math.Clamp(member.Level,1,100));
             output.Add((byte)member.Job);
             output.Add((byte)AdventureRules.Branch(member));

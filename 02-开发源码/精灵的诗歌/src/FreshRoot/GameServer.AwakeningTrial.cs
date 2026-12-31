@@ -24,8 +24,7 @@ public sealed partial class GameServer {
   }
   // Room_For_Memory3.act destroys the dummy (107009972) on the
   // terminal layer. This is a scene end, never another opponent kill.
-  bool sceneEnd=SirocoStory.TerminalReport(body) ||
-      (actor==402 && owner==s.Selected.Id && reason==0 && body.Length==74);
+  bool sceneEnd=SirocoStory.Ends(body,s.Selected.Id);
   if(s.MapId!=AwakeningTrial.Layer||!sceneEnd||!AwakeningTrial.BattleEnded(s))return true;
   var row=_store.MarkAwakeningTrialComplete(s.Selected);if(row==null)return true;ApplyTicketRow(s,row);
   RecordTrialDeath(s,AwakeningTrial.Battle,402);RecordTrialDeath(s,AwakeningTrial.Layer,402);s.SettlementStarted=true;s.Op31Sent=true;
