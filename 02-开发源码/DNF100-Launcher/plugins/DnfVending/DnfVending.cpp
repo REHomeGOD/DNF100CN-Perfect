@@ -8,6 +8,8 @@
 // 6 號機的獎品清單只列目前職業能用的禮包（建清單的迴圈加一道判斷，不符就跳過）。
 // 另外修正商城閃退：點「內含自選盒」的禮包時，預覽視窗只有 10 格，自選項目超過 10 個會寫到格子外面，
 // 客戶端就當掉；改成放滿 10 格就停（InstallPreviewLimit）。購買與開盒不受影響。
+// 有 94 件下裝引用了 Skill/AbilityDatas.dat 裡沒有的技能加成編號（510、99510），客戶端一讀到就拋例外結束；
+// 改成查不到就當作沒有這項加成（InstallMissingCase）。
 // 客戶端自己判定資料越界而結束時不會留下錯誤位址，這裡補記呼叫位置到本插件日誌（InstallCrashNotes）。
 // 內容和預期不同（別的 DNF.exe 版本）就完全不動。
 #ifndef NOMINMAX
@@ -191,6 +193,15 @@ bool InstallPreviewLimit(uint8_t* base) {
         Write(base + kPreview, kPreviewNew, sizeof(kPreviewNew));
 }
 
+// 查技能加成表：jne／jl 原本跳到拋例外的 0x4CB92EC，改跳到正常返回的 0x4CB92DC。
+constexpr uint32_t kCase = 0x4CB92B3;
+const uint8_t kCaseOld[7] = {0x75, 0x37, 0x3B, 0x79, 0x20, 0x7C, 0x32};
+const uint8_t kCaseNew[7] = {0x75, 0x27, 0x3B, 0x79, 0x20, 0x7C, 0x22};
+
+bool InstallMissingCase(uint8_t* base) {
+    return memcmp(base + kCase, kCaseOld, sizeof(kCaseOld)) == 0 && Write(base + kCase, kCaseNew, sizeof(kCaseNew));
+}
+
 void LogStack(const char* title, uint32_t code, void* const* frames, int count) {
     char line[250];
     int n = snprintf(line, sizeof(line), "%s code=%08lX", title, static_cast<unsigned long>(code));
@@ -265,14 +276,16 @@ DWORD WINAPI Boot(void*) {
     __except (EXCEPTION_EXECUTE_HANDLER) { }
     Log(result);
     if (strncmp(result, "installed", 9) == 0) {
-        bool preview = false, notes = false;
+        bool preview = false, missing = false, notes = false;
         __try {
             uint8_t* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
             preview = InstallPreviewLimit(base);
+            missing = InstallMissingCase(base);
             notes = InstallCrashNotes(base);
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { }
         Log(preview ? "shop preview limit=1" : "shop preview limit=0");
+        Log(missing ? "avatar missing case=1" : "avatar missing case=0");
         Log(notes ? "crash notes=1" : "crash notes=0");
     }
     return 0;

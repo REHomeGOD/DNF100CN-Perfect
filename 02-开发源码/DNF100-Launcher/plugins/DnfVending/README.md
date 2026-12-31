@@ -22,5 +22,7 @@ DNF.exe 把「點哪一隻售貨機 NPC、開哪一個獎池」寫死在程式�
 
 - 商城點「內含自選盒」的禮包會開預覽視窗，視窗只有 10 格；自選項目超過 10 個時客戶端會寫到格子外面而閃退。
   插件讓它放滿 10 格就停，只影響預覽，購買與開盒照舊。日誌會多一行 `shop preview limit=1`。
+- 有 94 件下裝引用了 `Skill/AbilityDatas.dat` 裡沒有的技能加成編號，客戶端讀到就閃退（商城、背包、看到別人穿都會）。
+  插件讓它查不到就略過，下裝外觀與屬性照舊。日誌會多一行 `avatar missing case=1`。
 - 客戶端自行判定資料越界而結束時，`client.log` 不會有錯誤位址；插件把呼叫位置記在 `DnfDebug\dnfvending-<PID>.log`
   （`client invalid parameter`／`client exception` 開頭）。回報閃退時請一併附上。
