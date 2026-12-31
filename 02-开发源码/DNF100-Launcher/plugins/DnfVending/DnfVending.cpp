@@ -6,7 +6,10 @@
 // 所以把名單比對中的 5 個位元組改成跳到上面那段的空位，多認這三隻。
 // 6 號獎池在客戶端裡寫死成舊活動機台（換標題、換投幣提示、不開背包），把那 10 個比對值改掉，讓它和 4、5 號一樣。
 // 6 號機的獎品清單只列目前職業能用的禮包（建清單的迴圈加一道判斷，不符就跳過）。
-// 只改這四處；內容和預期不同（別的 DNF.exe 版本）就完全不動。
+// 另外修正商城閃退：點「內含自選盒」的禮包時，預覽視窗只有 10 格，自選項目超過 10 個會寫到格子外面，
+// 客戶端就當掉；改成放滿 10 格就停（InstallPreviewLimit）。購買與開盒不受影響。
+// 客戶端自己判定資料越界而結束時不會留下錯誤位址，這裡補記呼叫位置到本插件日誌（InstallCrashNotes）。
+// 內容和預期不同（別的 DNF.exe 版本）就完全不動。
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -98,6 +101,27 @@ bool AllowPrize(uint32_t item) {
     return (kGiftJobs[lo].jobs >> job & 1) != 0;
 }
 
+// 商城禮包預覽視窗：每放一項就換下一格，原本不檢查格數（視窗 +458h 起共 10 格，每格 10h）。
+// 換掉的 22 個位元組是重複的範圍檢查（同一輪迴圈開頭 0x1FFA96E 已經查過）。
+constexpr uint32_t kPreview = 0x1FFA9A6;
+const uint8_t kPreviewOld[22] = {
+    0x48, 0x85, 0xF6, 0x74, 0x05, 0x48, 0x8B, 0x06, 0xEB, 0x02, 0x33, 0xC0,
+    0x48, 0x3B, 0x78, 0x10, 0x0F, 0x83, 0xC0, 0x00, 0x00, 0x00,
+};
+const uint8_t kPreviewNew[22] = {
+    0x49, 0x8D, 0x84, 0x24, 0xF8, 0x04, 0x00, 0x00,        // lea rax,[r12+4F8h]（第 10 格之後）
+    0x4C, 0x3B, 0xF0,                                      // cmp r14,rax
+    0x73, 0x37,                                            // jae 0x1FFA9EA（迴圈正常出口）
+    0x0F, 0x1F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x90,  // nop
+};
+
+// 客戶端執行庫的「參數錯誤」入口：不會回來的版本，與會回來的版本。
+constexpr uint32_t kInvalidCore = 0x5A89E2C, kInvalidAbort = 0x5A89EFC, kInvalidWatson = 0x5A89F2C;
+const uint8_t kInvalidAbortOld[20] = {
+    0x48, 0x83, 0xEC, 0x38, 0x48, 0x83, 0x64, 0x24, 0x20, 0x00, 0x45, 0x33, 0xC9, 0x45, 0x33, 0xC0,
+    0x33, 0xD2, 0x33, 0xC9,
+};
+
 HMODULE g_module;
 HANDLE g_log = INVALID_HANDLE_VALUE;
 
@@ -162,6 +186,53 @@ bool InstallJobFilter(uint8_t* base) {
     return Write(base + kPrize, hook, sizeof(hook));
 }
 
+bool InstallPreviewLimit(uint8_t* base) {
+    return memcmp(base + kPreview, kPreviewOld, sizeof(kPreviewOld)) == 0 &&
+        Write(base + kPreview, kPreviewNew, sizeof(kPreviewNew));
+}
+
+void LogStack(const char* title, uint32_t code, void* const* frames, int count) {
+    char line[250];
+    int n = snprintf(line, sizeof(line), "%s code=%08lX", title, static_cast<unsigned long>(code));
+    for (int i = 0; i < count && n > 0 && n < 225; i++) {
+        uint64_t rva = static_cast<uint64_t>(static_cast<uint8_t*>(frames[i]) - g_base);
+        if (rva < 0x10000000) n += snprintf(line + n, sizeof(line) - n, " %llX", static_cast<unsigned long long>(rva));
+    }
+    Log(line);
+}
+
+// 取代客戶端的 _invalid_parameter_noinfo_noreturn：先記下是哪裡呼叫的，再照原本流程走。
+void InvalidAbort() {
+    void* frames[24];
+    LogStack("client invalid parameter", 0xC0000417, frames, CaptureStackBackTrace(1, 24, frames, nullptr));
+    reinterpret_cast<void (*)(void*, void*, void*, unsigned, uintptr_t)>(g_base + kInvalidCore)(nullptr, nullptr, nullptr, 0, 0);
+    reinterpret_cast<void (*)(void*, void*, void*, unsigned, uintptr_t)>(g_base + kInvalidWatson)(nullptr, nullptr, nullptr, 0, 0);
+}
+
+// 只記錄，不處理。存取違規已由客戶端核心記在 client.log。
+LONG CALLBACK NoteException(EXCEPTION_POINTERS* info) {
+    static LONG count;
+    const DWORD code = info->ExceptionRecord->ExceptionCode;
+    if (code != EXCEPTION_STACK_OVERFLOW && code != EXCEPTION_INT_DIVIDE_BY_ZERO && code != EXCEPTION_ILLEGAL_INSTRUCTION &&
+        code != 0xE06D7363 && code != 0xC0000374) return EXCEPTION_CONTINUE_SEARCH;
+    if (InterlockedIncrement(&count) > 40) return EXCEPTION_CONTINUE_SEARCH;
+    void* frames[24] = {info->ExceptionRecord->ExceptionAddress};
+    int n = 1;
+    if (code != EXCEPTION_STACK_OVERFLOW) n += CaptureStackBackTrace(1, 23, frames + 1, nullptr);
+    LogStack("client exception", code, frames, n);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+bool InstallCrashNotes(uint8_t* base) {
+    g_base = base;
+    AddVectoredExceptionHandler(0, NoteException);
+    if (memcmp(base + kInvalidAbort, kInvalidAbortOld, sizeof(kInvalidAbortOld)) != 0) return false;
+    uint8_t jump[14] = {0xFF, 0x25, 0, 0, 0, 0};
+    void (*target)() = &InvalidAbort;
+    memcpy(jump + 6, &target, 8);
+    return Write(base + kInvalidAbort, jump, sizeof(jump));
+}
+
 const char* Install(uint8_t* base) {
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
     if (dos->e_magic != IMAGE_DOS_SIGNATURE) return "unsupported DNF.exe build";
@@ -193,6 +264,17 @@ DWORD WINAPI Boot(void*) {
     __try { result = Install(reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr))); }
     __except (EXCEPTION_EXECUTE_HANDLER) { }
     Log(result);
+    if (strncmp(result, "installed", 9) == 0) {
+        bool preview = false, notes = false;
+        __try {
+            uint8_t* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
+            preview = InstallPreviewLimit(base);
+            notes = InstallCrashNotes(base);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { }
+        Log(preview ? "shop preview limit=1" : "shop preview limit=0");
+        Log(notes ? "crash notes=1" : "crash notes=0");
+    }
     return 0;
 }
 

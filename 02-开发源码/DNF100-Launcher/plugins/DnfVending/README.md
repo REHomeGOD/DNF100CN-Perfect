@@ -17,3 +17,10 @@ DNF.exe 把「點哪一隻售貨機 NPC、開哪一個獎池」寫死在程式�
 沒有本插件時點這三台，伺服器會拒絕並保留硬幣。
 
 日誌：`DnfDebug\dnfvending-<PID>.log`，成功時為 `installed vending=1 click=1 slot6=1 jobs=1`。
+
+## 商城閃退修正
+
+- 商城點「內含自選盒」的禮包會開預覽視窗，視窗只有 10 格；自選項目超過 10 個時客戶端會寫到格子外面而閃退。
+  插件讓它放滿 10 格就停，只影響預覽，購買與開盒照舊。日誌會多一行 `shop preview limit=1`。
+- 客戶端自行判定資料越界而結束時，`client.log` 不會有錯誤位址；插件把呼叫位置記在 `DnfDebug\dnfvending-<PID>.log`
+  （`client invalid parameter`／`client exception` 開頭）。回報閃退時請一併附上。
