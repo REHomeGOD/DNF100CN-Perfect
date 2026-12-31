@@ -105,9 +105,17 @@ public sealed partial class CharStore
         return material;
     }
 
-    private static int[] ManualHellPrice(CharRow row, uint dungeon, EpicQuests.Entry rule) =>
-        PassOrMaterial(row, rule.Cost, StoryEntry.ForSelection(row, dungeon) is { Gate: 39 or 49 }
-            ? TimeRiftHellPasses.Where(p => p != 10161613) : TimeRiftHellPasses);
+    private static int[] ManualHellPrice(CharRow row, uint dungeon, EpicQuests.Entry rule)
+    {
+        // 哈林星空裂縫（star 門圖）先認星空裂缝通行证（說明限定哈林星空），
+        // 沒有才用深淵票；普通深淵不認星空票（048 第2項）。
+        bool star = rule.Mazes.Length==1 && Packets.HarlemStarRoom(rule.Mazes[0]);
+        var passes = star
+            ? TimeRiftStarPasses.Concat(TimeRiftHellPasses.Where(p => p != 10161613))
+            : StoryEntry.ForSelection(row, dungeon) is { Gate: 39 or 49 }
+                ? TimeRiftHellPasses.Where(p => p != 10161613) : TimeRiftHellPasses;
+        return PassOrMaterial(row, rule.Cost, passes);
+    }
 }
 
 public sealed partial class GameServer

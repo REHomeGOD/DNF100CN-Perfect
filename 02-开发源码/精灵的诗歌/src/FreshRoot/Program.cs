@@ -207,6 +207,12 @@ public static class Program
 				Console.WriteLine(hellTest);
 				return hellTest.Contains(" PASS ") ? 0 : 1;
 			}
+			case "guidance-selftest":
+			{
+				string guidanceTest = CharStore.GuidanceSelfTest();
+				Console.WriteLine(guidanceTest);
+				return guidanceTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "rift-admission-selftest":
 			{
 				string riftTest = RiftAdmissionPolicy.SelfTest();

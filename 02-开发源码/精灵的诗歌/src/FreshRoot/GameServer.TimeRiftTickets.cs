@@ -1,5 +1,7 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
+using System.Linq;
 
 namespace FreshRoot;
 
@@ -68,10 +70,12 @@ public sealed partial class CharStore
 
     // CN100 freepassitem.etc. Keep script order inside each cost group.
     // 单次券只代替对应消耗；超·星空使用普通星空券仍需另付两枚灵石。
+    // freepassitem.etc [hell freepass item] 全 18 種，照總表順序（048 補
+    // 2749403/2749501/2749535 黄金之破魔石與 10002197）。
     private static readonly int[] TimeRiftHellPasses =
         [
         10161613,10307590,10300886,8272,8376,8247,10307420,490703079,490010242,
-        2682582,2749911,10002090,10002586,490000338
+        2749403,2749501,2682582,2749535,2749911,10002090,10002197,10002586,490000338
     ];
     private static readonly int[] TimeRiftCosmoPasses =
         [
@@ -80,15 +84,19 @@ public sealed partial class CharStore
         490013220,490014271,490705105,490014279,490014313,490014339,490014154,490013975,490705266,
         490705587,490013521,490013000,490704602,490013128,490013157,490014233,490013872
     ];
+    // [hell legend freepass item] 照總表順序；10307371 無名稱不認（048），
+    // 補 490703080（日刪）。
     private static readonly int[] TimeRiftStarPasses =
         [
-        10306033,10307652,490703917,490704392,490013701,490011478,490011805,490012999,490013127,
-        490703099
+        10306033,490703080,490703917,490704392,490013701,490011478,490011805,490012999,490013127,
+        490703099,10307652
     ];
+    // detectionstone.etc [detection stone list] 靈石 2 種可混扣，活動石先扣。
+    private static readonly int[] TimeRiftSpiritStones = [490013823,TimeRiftStone];
 
     private static bool TimeRiftDaily(long item) => item is
         10161613 or 10300886 or 490703079 or 490703919 or 490704394 or
-        490705058 or 490705255 or 490703917 or 490704392;
+        490705058 or 490705255 or 490703917 or 490704392 or 490703080;
 
     private static bool TimeRiftWeekly(long item) => item == 490013630;
 
@@ -96,7 +104,8 @@ public sealed partial class CharStore
         TimeRiftInvitation or TimeRiftStone or MetroRiftPass or
         10161613 or 10300886 or 8272 or 8376 or 10307420 or 490703079 or
         490703919 or 490704394 or 490705058 or 490705255 or 490013630 or 490013872 or
-        10306033 or 490703917 or 490704392 or 490703099;
+        10306033 or 490703917 or 490704392 or 490703099 or
+        2749403 or 2749501 or 2749535 or 10002197 or 490703080 or 490013823;
 
     private static bool TimeRiftQuestItems(long item) => item is
         8247 or 2682582 or 2749911 or 10002090 or 10002586 or 490000338 or
@@ -160,12 +169,28 @@ public sealed partial class CharStore
             ticket = TimeRiftInvitation;
             quantity = invitations;
         }
-        if (stones != 0 && !Available(TimeRiftStone, stones))
+        if (stones == 0)
+        {
+            cost = [ticket, quantity];
+            return true;
+        }
+        // 靈石兩種可混扣、全有全無（扣費端 ConsumeQuestItems 逐項驗證）。
+        var parts = new List<int> { ticket, quantity };
+        int leftStones = stones;
+        foreach (int stone in TimeRiftSpiritStones)
+        {
+            long held = bag.Where(p => p.ItemId == stone && p.Count > 0 && !LockedInBag(row,p.Slot))
+                .Sum(p => Math.Min(p.Count,leftStones));
+            int use = (int)Math.Min(held,leftStones);
+            if (use > 0) { parts.Add(stone); parts.Add(use); leftStones -= use; }
+            if (leftStones == 0) break;
+        }
+        if (leftStones != 0)
         {
             reason = $"本次进入超·星空裂缝还需配备 {stones} 个星空深渊灵石。请检查背包锁定。";
             return false;
         }
-        cost = stones == 0 ? [ticket, quantity] : [ticket, quantity, TimeRiftStone, stones];
+        cost = parts.ToArray();
         return true;
     }
 }

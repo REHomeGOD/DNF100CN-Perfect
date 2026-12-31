@@ -15,7 +15,7 @@ public sealed partial class CharStore
     private const string SpecialCargoWeek="special_item_cargo_week";
     internal static bool SpecialWeekly(long item) => BastetWeekly(item) || item==RevelationShop.Jar || DarkDimensionCN.Weekly(item) || item is >=490023455 and <=490023459 or 490708185
         or >=490019787 and <=490019789
-        or ElfRewards.WeeklyBox or ElfRewards.WeeklyPass
+        or ElfRewards.WeeklyBox or ElfRewards.WeeklyPass or 490706640 or 490707008 or 490709084
         or 490017521 or 490017512 or 490017513 or 490023466
         or 10310974 or 10311013 or 10311014
         or >=10311017 and <=10311027 or 10311029 or 10311612 or >=10312085 and <=10312101
@@ -36,7 +36,16 @@ public sealed partial class CharStore
         10310974 or >=10318001 and <=10318003 or 10319668 or 10319669 or
         10313049 or 10313050 or 10313950 or 10313951 or 10314965 or 10314966 or 10315110 or 10315111 or
         10311015 or 10311016 or 10311028 or 10312082 or 10312083 or 10312084 or
-        10312212 or 10318416 or 10318058 or 10318059 or 10318060 or 10318062;
+        10312212 or 10318416 or 10318058 or 10318059 or 10318060 or 10318062 or
+        // 048：[usable period] 票/盒 stack limit=1，逐格分開避免併堆吃掉期限；
+        // 無限票併堆 count>1 會整格不能用。490022683/週票同理。
+        490023670 or 490024918 or 490025194 or 490025380 or 490022683 or ElfRewards.WeeklyPass or
+        10002839 or 10002840 or 10002841 or 10101840 or 10101841 or
+        490002811 or 490002812 or 490003591 or 490003593 or 490005700 or 490005701 or
+        490006308 or 490006311 or 490006314 or 490008443 or 490013834 or 490013844 or 490013876 or
+        >=490014360 and <=490014364 or 490014517 or 490014518 or 490014519 or
+        490017615 or 490017630 or 490705652 or 490706811 or 490707439 or
+        490708122 or 490708573 or 490709069 or 490709285;
     private static bool PreviousThursday(string? stamp) =>
         DateTime.TryParseExact(stamp,"yyyyMMdd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var date) &&
         date.DayOfWeek==DayOfWeek.Thursday && string.CompareOrdinal(stamp,DungeonCountsWeek(DateTimeOffset.UtcNow))<0;

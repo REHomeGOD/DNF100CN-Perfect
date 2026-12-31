@@ -1,5 +1,6 @@
 #nullable enable annotations
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Nodes;
 
@@ -85,70 +86,147 @@ public sealed partial class CharStore
         490025331,490025461,490710940,490023038
     ];
 
+    // detectionstone.etc [guidance stone list] 依說明用途分組（048 盤點）：
+    // 三副本通用 78 種、僅智慧的引导 10 種；無名稱/無說明 16 種不在名單內。
+    private static readonly HashSet<long> ThreeUseStones = [
+        490018705,490710167,490024519,490709797,490023775,490024535,490023640,490024536,
+        490024537,490024538,490024539,490024540,490024541,490024542,490025793,490024543,
+        490024544,490024545,490025126,490710429,10319281,10312874,490014613,490014608,
+        490014609,490014610,490014611,490014612,490016304,490016305,490016306,490014778,
+        490016281,490016307,490016308,490016309,490016800,490016310,490016311,490016312,
+        490016313,490018540,490016315,490016542,490018946,490019981,490018947,490018532,
+        490018948,490018949,490018950,490020680,490018951,490018952,490020754,490021232,
+        490018953,490018954,490018955,490018956,490022032,490021740,490021774,490022559,
+        490022513,490021741,490022995,490709463,490023487,490709114,490023488,490023489,
+        490023434,490022159,490023490,490023491,490023492,490014577
+    ];
+    private static readonly HashSet<long> WisdomOnlyStones = [
+        490705561,490706640,490707008,490708185,490709084,490706031,490016314,490706292,
+        490021143,490705624
+    ];
+    // freepassitem.etc watcher 第三欄=1（不消耗）6 種；490025679 靠週刪，
+    // 其餘靠 VoucherDays 天數與本格到期記錄。
+    private static readonly long[] UnlimitedWatcherPasses = [
+        490023670,490024918,490025194,490025380,ElfRewards.WeeklyPass,490026291
+    ];
+    // 名稱無 [期限]、說明只限智慧的引导且不消失（總表外，048 第3項）。
+    private const long WisdomUnlimitedPass = 490022683;
+
+    private static bool ExpiryRecord(JsonObject state,int slot,long item,out long end)
+    {
+        end=0;
+        return state[AdventureExpiry] is JsonObject dates &&
+            dates[slot.ToString()] is JsonArray { Count:2 } saved &&
+            saved[0] is JsonValue number && number.TryGetValue<long>(out long id) && id==item &&
+            saved[1] is JsonValue date && date.TryGetValue<long>(out end);
+    }
     private static bool UnlimitedWatcher(JsonObject state,int slot,long item,long now)
     {
         if (item==ElfRewards.WeeklyPass) return true;
-        return item is 490023670 or 490025380 or 490026291 &&
-            state[AdventureExpiry] is JsonObject dates &&
-            dates[slot.ToString()] is JsonArray { Count:2 } saved &&
-            saved[0] is JsonValue number && number.TryGetValue<long>(out long id) && id==item &&
-            saved[1] is JsonValue date && date.TryGetValue<long>(out long end) && end>now;
+        return Array.IndexOf(UnlimitedWatcherPasses,item)>=0 &&
+            ExpiryRecord(state,slot,item,out long end) && end>now;
     }
     private static string? PlanGuideCost(CharRow row, uint dungeon, bool privilege=false, ActivityControl? activities=null, bool ringStone=false)
     {
         if (dungeon is not (WisdomDungeon or WatcherDungeon or EndDungeon)) return null;
         var started = DateTimeOffset.UtcNow;
+        long now = started.ToUnixTimeSeconds();
         var inv = GetInventory(row);
+        var originalBag = inv.ToList();
         var state = JsonNode.Parse(row.StateJson)!.AsObject();
         bool Usable(int slot, long count) => slot >= 3 && count > 0 && !LockedForCraft(state, slot);
         bool Ticket(int slot,long item,long count) =>
             Usable(slot,count) && AllowedBagPosition(row,item,slot) && inv.Count(i=>i.Slot==slot)==1;
-        bool unlimited = dungeon!=WisdomDungeon && inv.Any(i => i.Count==1 &&
-            UnlimitedWatcher(state,i.Slot,i.ItemId,started.ToUnixTimeSeconds()) &&
-            Ticket(i.Slot,i.ItemId,i.Count));
+
+        // 無限票優先且不消耗其他材料。帶無效/過期/上鎖的票只跳過該票，
+        // 改用單次票或引導石，不再整體擋住入場（048 原因2）。
+        bool unlimited = false, splitBag = false;
+        if (!GmPanelRates.FreeTickets)
+        {
+            if (dungeon == WisdomDungeon)
+                unlimited = inv.Any(i => i.ItemId == WisdomUnlimitedPass && Ticket(i.Slot,i.ItemId,i.Count));
+            else
+            {
+                unlimited = inv.Any(i => i.Count==1 &&
+                    UnlimitedWatcher(state,i.Slot,i.ItemId,now) && Ticket(i.Slot,i.ItemId,i.Count));
+                if (!unlimited)
+                {
+                    // 舊票補救：無到期記錄（或記錄不符）的無限票第一次進場時
+                    // 補寫當下+天數，與本次入場同筆提交；併堆 count>1 先拆格，
+                    // 每格同一起算日。拆不開（無空位）就跳過，改用其他材料。
+                    foreach (var cand in inv
+                        .Where(i => Array.IndexOf(UnlimitedWatcherPasses,i.ItemId)>=0 &&
+                            Ticket(i.Slot,i.ItemId,i.Count) &&
+                            !(ExpiryRecord(state,i.Slot,i.ItemId,out long savedEnd) && savedEnd>now))
+                        .OrderBy(i => i.Count==1 ? 0 : 1).ThenBy(i => i.Slot).ToArray())
+                    {
+                        int days = VoucherDays(cand.ItemId);
+                        if (cand.Count==1)
+                        {
+                            if (days<=0) continue;
+                            (state[AdventureExpiry] ??= new JsonObject()).AsObject()[cand.Slot.ToString()] =
+                                new JsonArray(cand.ItemId, now + 86400L*days);
+                            unlimited = true;
+                            break;
+                        }
+                        var range = BagRange(row,cand.ItemId);
+                        var used = inv.Select(i=>i.Slot).ToHashSet();
+                        var free = Enumerable.Range(range.Start,range.End-range.Start+1)
+                            .Concat(range.Start==65 ? Enumerable.Range(3,6) : Enumerable.Empty<int>())
+                            .Where(slot => !used.Contains(slot) && !LockedForCraft(state,slot) &&
+                                AllowedBagPosition(row,cand.ItemId,slot))
+                            .Take((int)Math.Min(cand.Count-1,int.MaxValue)).ToArray();
+                        if (free.Length < cand.Count-1) continue;
+                        inv.Remove(cand);
+                        inv.Add((cand.Slot,cand.ItemId,1));
+                        foreach (int slot in free) inv.Add((slot,cand.ItemId,1));
+                        if (days>0)
+                        {
+                            var records = (state[AdventureExpiry] ??= new JsonObject()).AsObject();
+                            foreach (int slot in free.Prepend(cand.Slot))
+                                records[slot.ToString()] = new JsonArray(cand.ItemId, now + 86400L*days);
+                        }
+                        splitBag = true;
+                        unlimited = true;
+                        break;
+                    }
+                }
+            }
+        }
         long ticket = unlimited ? 0L : Array.Find(
             dungeon==WisdomDungeon ? WisdomSinglePasses : WatcherSinglePasses,
             id=>inv.Any(i=>i.ItemId==id && Ticket(i.Slot,i.ItemId,i.Count)));
         bool pass=ticket!=0;
-        // 缺失票据时间不能按永久票放行，也不能误扣背包里的其他门票。
-        if (!unlimited && dungeon!=WisdomDungeon && !GmPanelRates.FreeTickets &&
-            inv.Any(i=>i.ItemId is 490023670 or 490025380 or 490026291 &&
-                i.Count==1 && Ticket(i.Slot,i.ItemId,i.Count))) return null;
         long left = pass ? 1 : dungeon == WisdomDungeon ? 18 : 27;
         // Season 8 [wisdom stone]. Tickets, gauge and fatigue are independent.
         if (!pass && privilege) left -= dungeon == WisdomDungeon ? 2 : 3;
         if (!pass && ringStone) --left;
-        // The flower and attendance scripts explicitly allow mixing
-        // with ordinary stones. Respect previously issued deadlines and never
-        // remove an entry item or advance the gauge on an unsuccessful plan.
-        var calendar=activities?.Read();
-        long EndOf(ushort eventId)
+        // 說明限定用途的石只進對應副本；可混用，先扣快到期的 [期限] 石：
+        // 有到期記錄者最早先扣，其次日刪、週刪、月刪、一般 [期限]/[活动] 石，
+        // 共用/命運石無檔期堆次之，普通時間引导石最後。
+        bool Stone(long item) => ThreeUseStones.Contains(item) ||
+            dungeon==WisdomDungeon && WisdomOnlyStones.Contains(item);
+        (int,long) Order(int slot,long item)
         {
-            if (calendar==null || !calendar.MasterEnabled ||
-                !calendar.Events.Any(e=>e.Id==eventId && e.Enabled)) return 0;
-            return long.MaxValue-1;
+            if (ExpiryRecord(state,slot,item,out long end) && end>now) return (0,end);
+            return item switch
+            {
+                490705561 => (1,0L),
+                490710167 or 490706640 or 490707008 or 490708185 or 490709084 => (2,0L),
+                490024519 => (3,0L),
+                SharedGuidanceStone => (5,0L),
+                DestinyStone => (6,0L),
+                10312874 => (7,0L),
+                _ => (4,0L)
+            };
         }
-        long weekly=EndOf(2208), flower=EndOf(2370), neo=EndOf(NeoDimensionCN.Event);
-        bool Stone(int slot,long item) => item switch
-        {
-            490022559 => weekly>0 && AllowedBagPosition(row,item,slot),
-            490025793 => flower>0 && AllowedBagPosition(row,item,slot),
-            490024541 => neo>0 && AllowedBagPosition(row,item,slot),
-            490708185 or 490024545 or 490022159 or 10312874 => true,
-            _ => false
-        };
-        long Order(int slot,long item) => item switch
-        {
-            SharedGuidanceStone or DestinyStone when StoneEnd(state,slot) is >0 and var end =>
-                DateTimeOffset.FromUnixTimeSeconds(end).UtcTicks,
-            490708185=>long.MaxValue-4, SharedGuidanceStone=>long.MaxValue-3, 490022159=>long.MaxValue-2,
-            490022559=>weekly, 490025793=>flower, 490024541=>neo, _=>long.MaxValue
-        };
-        var payable = inv.Where(i => Usable(i.Slot, i.Count) &&
-            (pass ? i.ItemId == ticket && Ticket(i.Slot,i.ItemId,i.Count)
-                      : Stone(i.Slot,i.ItemId)))
-            .OrderBy(i => Order(i.Slot,i.ItemId))
-            .ThenBy(i => i.Slot).ToArray();
+        var payable = unlimited || GmPanelRates.FreeTickets
+            ? Array.Empty<(int Slot,long ItemId,long Count)>()
+            : inv.Where(i => Usable(i.Slot, i.Count) &&
+                (pass ? i.ItemId == ticket && Ticket(i.Slot,i.ItemId,i.Count)
+                      : Stone(i.ItemId)))
+                .OrderBy(i => Order(i.Slot,i.ItemId))
+                .ThenBy(i => i.Slot).ToArray();
         // 裂縫的積分怪也要讀寫餘額。異常時在入場前拒絕，不能等扣票後才卡在擊殺環節。
         if (dungeon is WatcherDungeon or EndDungeon)
         {
@@ -161,9 +239,24 @@ public sealed partial class CharStore
             }
         }
         if (unlimited || GmPanelRates.FreeTickets)
-            return unlimited && !GmPanelRates.FreeTickets && CrossedBagExpiry(row,started,inv)
-                ? null : state.ToJsonString();
-        var originalBag=inv.ToList();
+        {
+            if (unlimited && CrossedBagExpiry(row,started,originalBag)) return null;
+            if (!splitBag) return state.ToJsonString();
+            // 拆格與啟用記錄同筆寫入；WithInventory 蓋章後再校正每格同一起算日。
+            string written = WithInventory(state.ToJsonString(), inv);
+            var root = JsonNode.Parse(written)!.AsObject();
+            var staged = JsonNode.Parse(state.ToJsonString())!.AsObject();
+            if (staged[AdventureExpiry] is JsonObject records)
+            {
+                var target = (root[AdventureExpiry] ??= new JsonObject()).AsObject();
+                foreach (var pair in records) target[pair.Key] = pair.Value?.DeepClone();
+            }
+            written = root.ToJsonString();
+            return GetInventory(row with {StateJson=written}).OrderBy(i=>i.Slot)
+                .SequenceEqual(inv.OrderBy(i=>i.Slot)) ? written : null;
+        }
+        // 數量不夠一個都不扣（plan 直接作廢，不落盤）。
+        if (payable.Sum(i => Math.Min(i.Count,left)) < left) return null;
         foreach (var item in payable)
         {
             if (inv.Count(i => i.Slot == item.Slot) != 1) return null;
@@ -185,7 +278,7 @@ public sealed partial class CharStore
     }
 
     internal static bool HasWisdomStones(CharRow row) =>
-        GetInventory(row).Where(i => i.ItemId is 490708185 or 490024545 or 490022159 or 10312874 &&
+        GetInventory(row).Where(i => (ThreeUseStones.Contains(i.ItemId) || WisdomOnlyStones.Contains(i.ItemId)) &&
             i.Slot >= 3 && i.Count > 0 && !LockedInBag(row, i.Slot))
             .Sum(i => Math.Min(i.Count, 18)) >= 18;
 
