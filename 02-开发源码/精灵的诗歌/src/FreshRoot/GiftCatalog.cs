@@ -510,7 +510,18 @@ public static partial class GiftCatalog
             {
                 var header=Regex.Match(block.Groups[1].Value,@"^\s*(\d+)\s+(\d+)\s+");
                 if(header.Success && int.Parse(header.Groups[1].Value)==job && int.Parse(header.Groups[2].Value)==branch)
-                {if(found!=null)throw new InvalidDataException("Ambiguous gift category");found=block.Groups[1].Value[header.Length..];}
+                {
+                    string next=block.Groups[1].Value[header.Length..];
+                    // 490709003 的 1/0 类写了两次，以客户端所选的首件确定是哪一组。
+                    if(found!=null && found!=next)
+                    {
+                        string first=BitConverter.ToUInt32(body,8).ToString();
+                        bool old=Regex.IsMatch(found,$@"\b{first}\b"),now=Regex.IsMatch(next,$@"\b{first}\b");
+                        if(old==now)throw new InvalidDataException("Ambiguous gift category");
+                        if(old)continue;
+                    }
+                    found=next;
+                }
             }
             return found;
         }
@@ -717,6 +728,8 @@ public static partial class GiftCatalog
                 ability=0;
             }
             if(ability==byte.MaxValue && ShopCatalogCN.Plain(id))ability=0;
+            // 没有任何属性资料的武器装扮和光环，客户端同样送 FF。
+            if(ability==byte.MaxValue && AvatarSlot(id) is 9 or 10 && !ShopCatalogCN.TryRule(id,out _))ability=0;
             if(!ids.Contains(id) || ability==255 || !abilities.TryAdd(id,ability) || products.Single(p=>p.Item==id).Kind!="avatar")
                 throw new InvalidDataException("Invalid gift avatar option");
         }
@@ -763,8 +776,8 @@ public static partial class GiftCatalog
                 for(int i=1;i<values.Length;i+=width)
                 {
                     cumulative+=values[i+1];if(ticket>=cumulative)continue;
-                    if(kind=="avatar" && (values[i+3]!=0 || values[i+4]<0 || values[i+4]>=255))throw new InvalidDataException("Unsupported random avatar period/ability");
-                    rewards.Add(new(values[i],values[i+2],kind=="cera"?(values[i]==1?"coin":PremiumContracts.Rules.ContainsKey(values[i])?"premium":Kind(values[i],"stackable")):Kind(values[i],kind),3,kind=="avatar"?(int)values[i+4]:0));break;
+                    if(kind=="avatar" && (values[i+3] is not (0 or 3) || values[i+4]<0 || values[i+4]>=255))throw new InvalidDataException("Unsupported random avatar period/ability");
+                    rewards.Add(new(values[i],values[i+2],kind=="cera"?(values[i]==1?"coin":PremiumContracts.Rules.ContainsKey(values[i])?"premium":Kind(values[i],"stackable")):Kind(values[i],kind),3,kind=="avatar"?AvatarOptionRules.Repair(values[i],(int)values[i+4]):0));break;
                 }
             }
         }

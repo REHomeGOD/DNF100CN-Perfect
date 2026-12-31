@@ -46,8 +46,18 @@ internal static class ShopCatalogCN
         foreach(var (id,text) in Source.Value.Gifts)gifts.TryAdd(id,text);
     }
 
-    // 固定礼包和自选礼盒的内容已由原版 .stk 补齐，不再按「资料无法核实」保留。随机奖池不在此列。
-    internal static bool Verified(long id)=>Source.Value.Gifts.TryGetValue(id,out var text) &&
+    // 商城、售货机礼包开出的随机盒。每一项奖品都已逐件对过本版索引，且没有赠品期限。
+    private static readonly HashSet<long> RandomBoxes=new()
+    {
+        10007316, 10007317, 10007318, 490700187, 490700188, 490700189, 490700782, 490700977,
+        490700978, 490701130, 490701132, 490701740, 490701764, 490701797, 490702010, 490702044,
+        490702175, 490702211, 490702317, 490702321, 490702326, 490702340, 490702361, 490702362,
+        490702363, 490702965, 490703362, 490703386, 490703539, 490703793, 490703797, 490703819,
+        490703957, 490703982, 490703983, 490704027, 490704044, 490704051, 490704064, 490704065,
+        490704066, 490704067, 490704069, 490704406,
+    };
+    // 固定礼包和自选礼盒的内容已由原版 .stk 补齐，不再按「资料无法核实」保留。随机奖池只认上表。
+    internal static bool Verified(long id)=>RandomBoxes.Contains(id) || Source.Value.Gifts.TryGetValue(id,out var text) &&
         !text.Contains("usable period",StringComparison.Ordinal) &&
         (text.Contains("`[usable cera package]`",StringComparison.Ordinal) ||
          text.Contains("`[booster selection]`",StringComparison.Ordinal));

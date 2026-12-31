@@ -122,6 +122,27 @@ public sealed partial class CharStore
             With((bagSlot,sword,1),(ticketSlot,2600298,1));
             var enchanted=store.ApplyJourneyBead(row,(ushort)ticketSlot,2600298,0,(ushort)bagSlot);
             Check(enchanted!=null && GetCraftState(enchanted)[bagSlot].EnchantCard==3604,"bead-enchant");
+            if(enchanted!=null)row=enchanted;
+            // 礼包宝珠：每颗都对本部位的装备实际附魔一次，含称号用的卡日蒂亚公主宝珠。
+            foreach(var (item,rule) in CashBeadsCN.Fixed)
+            {
+                long gear=0;
+                for(long id=20000;id<1000000 && gear==0;id++)
+                {
+                    int part=EquipmentMetadata.WornSlot(id);
+                    if(part is >=11 and <=23 && (rule.Parts&(1<<part))!=0 && WeaponCraftCN.AllowEnchant(id) &&
+                       EnchantCards.AllowedRarity(rule.Card,id) && EquipmentMetadata.Level(id)<=100)gear=id;
+                }
+                if(gear!=0)
+                {
+                    With((bagSlot,gear,1),(ticketSlot,item,1));
+                    row=store.CommitCharacterState(row,WithCraftState(row.StateJson,new Dictionary<int,CraftState>()))??row;
+                }
+                var done=gear==0 ? null : store.ApplyJourneyBead(row,(ushort)ticketSlot,item,0,(ushort)bagSlot);
+                Check(done!=null && DirectBeads.Active(item) && ModCatalog.ShowCard(rule.Card) &&
+                    GetCraftState(done)[bagSlot].EnchantCard==rule.Card,$"cash-bead-{item}@{gear}");
+                if(done!=null)row=done;
+            }
         }
         catch(Exception error) { failed.Add(error.ToString()); }
         finally { try { Directory.Delete(dir,true); } catch(IOException) { } }

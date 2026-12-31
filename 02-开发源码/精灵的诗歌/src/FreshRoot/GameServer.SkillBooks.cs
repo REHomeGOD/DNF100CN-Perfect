@@ -126,13 +126,26 @@ public sealed partial class CharStore
             var done = spent with { StateJson=after! };
             Check(AvailableTp(done)==AvailableTp(clean) && !GetSkills(done).ContainsKey(tp) && GetSpSpent(done)==123 && Left(done,reset)==0,$"reset-result {job}");
         }
+        Check(Convert.ToHexString(GameServer.SkillBookAck(30,3,0,0,1038))=="010300FF0000000000000000","ack30");
+        Check(GameServer.SkillBookAck(44,3,1,7,1038).Length==12,"ack44");
         return $"skill-book-selftest PASS cases={cases}";
     }
 }
 
 public sealed partial class GameServer
 {
-    private async Task<bool> UseSkillBookAsync(Stream stream,GameSession s,ushort slot,byte list,uint instance,long item)
+    // C30 成功读 2/1/4/2/2。类别 255 不套用属性或复活币，点数由随后的 N37／N19 更新。
+    internal static byte[] SkillBookAck(ushort command,ushort slot,byte list,uint instance,long item)
+    {
+        var ack = new List<byte> { 1 };
+        Wire.PutU16(ack,slot);
+        ack.Add(command==30 ? byte.MaxValue : list);
+        Wire.PutU32(ack,command==30 ? 0u : instance);
+        Wire.PutU32(ack,command==30 ? 0u : (uint)item);
+        return ack.ToArray();
+    }
+
+    private async Task<bool> UseSkillBookAsync(Stream stream,GameSession s,ushort slot,byte list,uint instance,long item,ushort command=44)
     {
         if (SkillBooks.Find(item) is not { } book) return false;
         var before = s.Selected!;
@@ -140,17 +153,12 @@ public sealed partial class GameServer
             ? _store.UseSkillBook(before,slot,item) : (null,"请回到城镇使用");
         if (after == null)
         {
-            await SendAsync(stream,s,1,44,Packets.Fail(20),"skill-book-rejected44");
+            await SendAsync(stream,s,1,command,Packets.Fail(20),"skill-book-rejected"+command);
             await ActivityFeedbackAsync(stream,s,$"技能书未使用：{reason}。书已保留。");
             return true;
         }
         ApplyTicketRow(s,after);
-        var ack = new List<byte> { 1 };
-        Wire.PutU16(ack,slot);
-        ack.Add(list);
-        Wire.PutU32(ack,instance);
-        Wire.PutU32(ack,(uint)item);
-        await SendAsync(stream,s,1,44,ack.ToArray(),"skill-book44");
+        await SendAsync(stream,s,1,command,SkillBookAck(command,slot,list,instance,item),"skill-book"+command);
         long left = CharStore.GetInventory(after).FirstOrDefault(i=>i.Slot==slot && i.ItemId==item).Count;
         await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,left>0 ? item : uint.MaxValue,left,
             CharStore.GetUnsealed(after),CharStore.GetDurability(after)),"skill-book14");

@@ -35,7 +35,7 @@ public static partial class GiftCatalog
             foreach(var sale in ShopCatalogCN.Sales)
             {
                 yield return ((uint)sale[0],sale[1],(int)sale[4],sale[2],false);
-                if(sale[2]!=0 || sale[1] is <490987000 or >490987999 || !Definitions.Value.TryGetValue(sale[1],out var outer))continue;
+                if(sale[2]!=0 || sale[1] is <490987000 or >490988419 || !Definitions.Value.TryGetValue(sale[1],out var outer))continue;
                 var data=Numbers(Section(outer,"package data"));
                 for(int i=0;i+1<data.Length;i+=2)yield return ((uint)sale[0],data[i],(int)sale[4],0,true);
             }
@@ -151,6 +151,7 @@ public static partial class GiftCatalog
         if(!string.IsNullOrEmpty(file))File.WriteAllLines(file,fails.SelectMany(f=>f.Value.Select(v=>f.Key+"\t"+v)));
         int bad=fails.Sum(f=>f.Value.Count);
         return $"shop-selftest {(bad==0?"PASS":"FAIL")} 单件 {avatars} 礼盒 {boxes} 开盒 {opened} 问题 {bad}"+
-            string.Concat(fails.Select(f=>$"\n  {f.Key}: {f.Value.Count} 例 {string.Join(' ',f.Value.Take(4))}"));
+            string.Concat(fails.Select(f=>$"\n  {f.Key}: {f.Value.Count} 例 {string.Join(' ',f.Value.Take(4))}"))+
+            "\n"+NestedSelfTest(Entries().Where(e=>e.Period==0 && Definitions.Value.ContainsKey(e.Item)).Select(e=>e.Item));
     }
 }

@@ -42,7 +42,7 @@ internal static class DirectBeads
     internal static bool Active(long id) => ArenaShopCN.BeadCard(id)!=0 || id is >=490015891 and <=490015894 ||
         PalaceCard(id)!=0 || JourneySupplies.Beads.ContainsKey(id) ||
         ForestCard(id)!=0 || TitleBeadsCN.Table(id)!=0 || DirectBeadsCN.Fixed.ContainsKey(id) ||
-        GiftBeadsCN.Fixed.ContainsKey(id) || RewardGapsCN.Beads.ContainsKey(id) || NeoDimensionCN.Beads.ContainsKey(id) || ModCatalog.Data.Beads.ContainsKey(id) ||
+        GiftBeadsCN.Fixed.ContainsKey(id) || RewardGapsCN.Beads.ContainsKey(id) || CashBeadsCN.Fixed.ContainsKey(id) || NeoDimensionCN.Beads.ContainsKey(id) || ModCatalog.Data.Beads.ContainsKey(id) ||
         BlackDiamondVending.Beads.ContainsKey(id);
 
     internal static CN100.Mods.ModRules.Bead? Find(long id)
@@ -62,6 +62,7 @@ internal static class DirectBeads
         if (DirectBeadsCN.Fixed.TryGetValue(id,out var fixedBead)) return fixedBead;
         if (GiftBeadsCN.Fixed.TryGetValue(id,out var giftBead)) return giftBead;
         if (RewardGapsCN.Beads.TryGetValue(id,out var rewardBead)) return rewardBead;
+        if (CashBeadsCN.Fixed.TryGetValue(id,out var cashBead)) return cashBead;
         // Random title beads select a table and sequence, never a card ID.
         if (TitleBeadsCN.Table(id)!=0) return new(0,1<<17,0,0);
         uint card=ForestCard(id);

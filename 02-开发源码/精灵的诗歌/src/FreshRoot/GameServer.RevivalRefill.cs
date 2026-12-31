@@ -42,6 +42,9 @@ public sealed partial class GameServer
             return;
         }
         ushort slot=BitConverter.ToUInt16(body);
+        // 本版 SP／TP 技能书右键也走 C30，同样只有格号。
+        long used=CharStore.GetInventory(before).FirstOrDefault(i=>i.Slot==slot).ItemId;
+        if (await UseSkillBookAsync(stream,s,slot,0,0,used,30)) return;
         var saved=_store.UseRevivalRefill(before,slot,out uint amount,out string reason);
         if (saved==null)
         {

@@ -18,6 +18,8 @@ public sealed partial class GameServer
         10000113 or 10000114 => 1_000,
         // The double-happiness firework has one image row, key 0, item 0.
         10002625 or 10002626 => 100,
+        // 春节欢庆爆竹。奖项 490701733 在本版没有名称资料，只燃放，不发放。
+        490701730 => 1_000,
         _ => 0
     };
 
