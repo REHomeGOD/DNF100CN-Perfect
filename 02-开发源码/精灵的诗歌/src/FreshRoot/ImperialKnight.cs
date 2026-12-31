@@ -12,7 +12,7 @@ internal static class ImperialKnight
 {
     internal const int Job=12, Branch=5;
     internal const uint Anchor=118000000, TrainingAnchor=118000142, SecondAnchor=118000143;
-    internal const int FirstSkill=305, LastSkill=340;
+    internal const int FirstSkill=305, LastSkill=358;
     internal const string NoTransfer="帝国骑士只能单独创建，不能与守护者相互转职。";
     internal const string WrongAvatar="帝国骑士无法穿戴守护者装扮。";
 
@@ -93,8 +93,10 @@ internal static class ImperialKnight
     };
 
     // 礼盒产出：武器盒换成带船锚的版本，随机抽中的同模板武器换成船锚，守护者装扮整盒拒开、保留原盒。
-    internal static void FitRewards(CharRow row,List<GiftCatalog.Reward> rewards,bool random)
+    internal static void FitRewards(CharRow row,long box,List<GiftCatalog.Reward> rewards,bool random)
     {
+        if(box is >=490989700 and <=490989707 && (!Role(row) || !Enabled))
+            throw new System.IO.InvalidDataException("该礼盒仅限帝国骑士使用，原盒已保留。");
         if(rewards.Any(r=>IsSummer(r.Item)) && !Role(row))throw new System.IO.InvalidDataException("该装扮仅限帝国骑士使用。");
         if(!Role(row) || !Enabled)return;
         if(rewards.Any(r=>r.Kind=="avatar" && RejectAvatar(row,r.Item)))throw new System.IO.InvalidDataException(WrongAvatar);

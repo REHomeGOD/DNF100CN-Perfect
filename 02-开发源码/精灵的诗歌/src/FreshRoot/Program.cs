@@ -139,6 +139,12 @@ public static class Program
 				Console.WriteLine(ozmaRewardTest);
 				return ozmaRewardTest.Contains(" PASS ") ? 0 : 1;
 			}
+			case "imperial-knight-selftest":
+			{
+				string knightTest = CharStore.ImperialKnightSelfTest();
+				Console.WriteLine(knightTest);
+				return knightTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "ruby-selftest":
 			{
 				string rubyTest = RubyFloor03.SelfTest();

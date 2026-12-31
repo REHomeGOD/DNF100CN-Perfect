@@ -67,6 +67,7 @@ internal static class TpTraining
         (12,2) => [235,236,237,238,239,240,241,242,243,244,245,247,248,249,250,251,252,275,276],
         (12,3) => [254,255,256,257,258,259,260,261,262,272,277,278],
         (12,4) => [263,264,265,266,267,268,269,270,271,279,280],
+        (12,5) => [341,342,343,344,345,346,347,348,349,350,351,352,353,354,355,356,357,358],
         (13,1) => [217,218,219,220,221,222,223,224,235,258,259],
         (13,2) => [226,227,228,230,231,232,234,260,261,280],
         (13,3) => [237,239,240,241,242,243,244,245,246,247,262,263],
@@ -86,12 +87,12 @@ internal static class TpTraining
     };
 
     // 两个新职业的 TP 由自制资料提供：核对本体、等级上限、点数和转职归属。
-    internal static string SelfTest() => ModCareers.WithSupportedCareers(() =>
+    internal static string SelfTest() => ModCareers.WithSupportedCareers(() => ImperialKnight.WithEnabled(() =>
     {
         void Check(bool ok,string name)
         { if(!ok)throw new System.InvalidOperationException("tp-training-selftest FAIL "+name); }
         int total=0;
-        foreach (int job in new[]{5,14})
+        foreach (int job in new[]{5,12,14})
         foreach (int id in Skills(job,5))
         {
             string name=$"job{job}skill{id}";
@@ -110,7 +111,7 @@ internal static class TpTraining
                 Check(SkillBranches.Get(job,id,(byte)(16|branch))==null,$"{name}branch{branch}");
             total++;
         }
-        Check(total==26,"count="+total);
+        Check(total==44,"count="+total);
         return $"tp-training-selftest PASS skills={total}";
-    });
+    }));
 }
