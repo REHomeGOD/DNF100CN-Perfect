@@ -2310,6 +2310,7 @@ public sealed partial class GameServer
                 $"升級券 · {beforeTicket.Name} Lv{beforeTicket.Level}→Lv{afterTicket.Level}。");
             return;
         }
+        if (await UseSkillBookAsync(stream, s, slot, list, instance, item.ItemId)) return;
         if (await UseQuestTicketAsync(stream, s, slot, item.ItemId, 44, instance, list)) return;
         if (await UseGrowthTicketAsync(stream, s, s.Selected, slot, item.ItemId, 44, instance)) return;
         if (await RefuseKeptTicketAsync(stream, s, slot, item.ItemId, 44, instance)) return;

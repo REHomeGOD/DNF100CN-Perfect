@@ -627,6 +627,9 @@ namespace GMWorkbench
                 return op == "gm-gear" ? EnrichGearNames(MarkHot(hotData)) : MarkHot(hotData);
             Console.WriteLine("[gm-hot] channel unavailable for " + op
                 + ": " + hotError + " (falling back)");
+            // 技能點只由遊戲服計算，離線無法代辦，也不為此停服。
+            if (op == "gm-panel" || op == "gm-panel-edit")
+                throw new InvalidDataException("GM 熱更新通道不可用，SP / TP 需遊戲服在線才能讀取與修改。");
             if (ReadOnlyOps.Contains(op))
             {
                 object read = DispatchGmOp(op, payload, actor);

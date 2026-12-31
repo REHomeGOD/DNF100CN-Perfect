@@ -166,6 +166,7 @@ public static class Program
 			case "awakening-selftest":
 				Console.WriteLine(AwakeningSp.SelfTest());
 				Console.WriteLine(CharStore.SkillResetSelfTest());
+				Console.WriteLine(CharStore.SkillBookSelfTest());
 				Console.WriteLine(AwakeningSp.ThirdPriceSelfTest());
 				Console.WriteLine(AwakeningSp.CareerPassiveSelfTest());
 				Console.WriteLine(TpTraining.SelfTest());

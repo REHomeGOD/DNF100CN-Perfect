@@ -245,6 +245,17 @@ input:disabled,select:disabled{background:#f1f5f9;color:#94a3b8}
           </div>
           <div class="hint" style="margin-top:8px">在線城鎮角色即時刷新決鬥等級與勝點；修改會記入修改記錄，可撤銷。</div>
         </div>
+        <div class="card">
+          <h3>技能點調整 (SP / TP)</h3>
+          <div class="hint" id="pt-now" style="margin-bottom:8px">選擇角色後自動讀取</div>
+          <div class="row">
+            <label class="field">剩餘 SP<input id="r-sp" type="number" min="0" max="50000" style="width:110px" disabled></label>
+            <label class="field">剩餘 TP<input id="r-tp" type="number" min="0" style="width:90px" disabled></label>
+            <button id="btn-pts" class="pri" type="button" disabled>保存 SP / TP</button>
+            <button id="btn-pts-read" type="button">重新讀取</button>
+          </div>
+          <div class="hint" style="margin-top:8px;color:var(--warn,#fb923c)">註：角色需先退出，停在角色選擇頁面再修改。修改會記入修改記錄，可撤銷。</div>
+        </div>
       </div>
     </section>
 
@@ -473,10 +484,33 @@ function renderChars(){
     $('r-duel-grade').value = String(cur.duelGrade??0);
     $('r-duel-winpoint').value = cur.duelWinPoint??0;
     $('r-duel-wins').value = cur.duelWins??0;
+    if(ptsFor!==selId) loadPoints();
   }else{
     $('f-name').textContent='請點擊下方角色'; $('f-acc').textContent='未選擇';
     $('f-dot').className='dot'; $('f-meta').innerHTML='';
   }
+}
+let ptsFor = 0, pts = null;
+async function readPoints(cid){
+  const d=(await gm('gm-panel',{characterId:cid, panel:'role'})).data;
+  return {...d.data, token:d.token};
+}
+async function loadPoints(){
+  const cid=selId; ptsFor=cid; pts=null;
+  ['r-sp','r-tp','btn-pts'].forEach(i=>$(i).disabled=true);
+  $('r-sp').value=''; $('r-tp').value='';
+  if(!cid) return;
+  $('pt-now').textContent='讀取中…';
+  try{
+    const p=await readPoints(cid);
+    if(cid!==selId) return;
+    pts=p;
+    const lv=(chars.find(c=>c.characterId===cid)||{}).level||0;
+    $('r-sp').value=p.sp; $('r-tp').value=p.tp;
+    $('r-tp').min=Math.max(0,p.tp-p.tpBonus); $('r-tp').max=p.tp-p.tpBonus+200;
+    $('r-sp').disabled=false; $('btn-pts').disabled=false; $('r-tp').disabled=lv<50;
+    $('pt-now').textContent='目前：SP 剩餘 '+fmt(p.sp)+'、已用 '+fmt(p.spent)+'；TP 剩餘 '+fmt(p.tp)+'（含額外加成 '+fmt(p.tpBonus)+'）'+(lv<50?'。TP 於 50 級開放':'');
+  }catch(e){ if(cid===selId) $('pt-now').textContent='讀取失敗：'+e.message; }
 }
 window.selectChar = id => { selId = id; renderChars(); };
 
@@ -592,6 +626,36 @@ $('btn-duel').onclick = async () => {
     toast('決鬥數據已保存：'+DUEL_GRADES[duelGrade]+' · 勝點'+fmt(duelWinPoint)+' · '+fmt(duelWins)+'勝');
     refreshAll();
   }catch(e){ toast(e.message,'err'); }
+};
+
+$('btn-pts-read').onclick = () => { try{ needChar(); loadPoints(); }catch(e){ toast(e.message,'err'); } };
+$('btn-pts').onclick = async () => {
+  let saved='';
+  try{
+    const cid=needChar();
+    if(!pts||ptsFor!==cid) throw new Error('請先讀取角色目前的 SP / TP');
+    const old=pts, sp=Number($('r-sp').value), tp=Number($('r-tp').value), bonus=old.tpBonus+tp-old.tp;
+    if($('r-sp').value===''||!Number.isInteger(sp)||sp<0||sp>50000) throw new Error('剩餘 SP 須為 0 至 50000 的整數');
+    if($('r-tp').value===''||!Number.isInteger(tp)||tp<0||(tp!==old.tp&&(bonus<0||bonus>200)))
+      throw new Error('剩餘 TP 須為 '+$('r-tp').min+' 至 '+$('r-tp').max+' 的整數');
+    if(sp===old.sp&&tp===old.tp) throw new Error('SP / TP 沒有變更');
+    const list=(await api('/api/characters')).data;
+    const now=(Array.isArray(list)?list:(list.characters||[])).find(c=>c.characterId===cid);
+    if(now&&now.online) throw new Error('角色還在遊戲中，請先退到角色選擇頁面再修改');
+    $('btn-pts').disabled=true;
+    let token=old.token;
+    if(sp!==old.sp){
+      await gm('gm-panel-edit',{characterId:cid, panel:'role', token, edit:{action:'sp', value:sp}});
+      saved='SP '+fmt(sp);
+      if(tp!==old.tp) token=(await readPoints(cid)).token;
+    }
+    if(tp!==old.tp){
+      await gm('gm-panel-edit',{characterId:cid, panel:'role', token, edit:{action:'tp', value:bonus}});
+      saved+=(saved?'、':'')+'TP '+fmt(tp);
+    }
+    toast('已保存：剩餘 '+saved);
+  }catch(e){ toast((saved?'已保存 '+saved+'，但其餘失敗：':'')+e.message,'err'); if(!saved){ $('btn-pts').disabled=!pts; return; } }
+  loadPoints();
 };
 
 $('btn-tut-one').onclick = async () => {
