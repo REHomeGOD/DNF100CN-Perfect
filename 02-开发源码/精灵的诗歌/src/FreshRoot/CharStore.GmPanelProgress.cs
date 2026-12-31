@@ -52,6 +52,7 @@ public sealed partial class CharStore
             }
             else if(action=="complete")
             {
+                if(ProtectedQuests.Reason(id) is {} kept)throw new InvalidDataException($"任务 #{id} 是{kept}，请在游戏内完成，整批未改。");
                 var children=EpicQuests.RequiredSubs(id);
                 var done=QuestCatalog.EffectiveCompleted(working).ToHashSet();
                 if(children.Length!=0&&(EpicQuests.NeedsAllSteps(id)?!children.All(done.Contains):!children.Any(done.Contains)))

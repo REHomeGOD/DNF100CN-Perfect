@@ -904,6 +904,10 @@ public sealed partial class CharStore
 		}
 	}
 
+	// 工作台按过「全部角色跳过教学」后，新建角色也直接进城。标记文件与存档放在同一目录。
+	private bool SkipNewTutorial => !string.IsNullOrEmpty(_filePath) &&
+		File.Exists(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(_filePath))!, "skip-new-tutorial"));
+
 	public static string NewState(int job, int level = 1, byte growType = 0)
 	{
 		return JsonSerializer.Serialize(new
@@ -3026,7 +3030,7 @@ public sealed partial class CharStore
             int freed = TakeFreedCharacterId(next);
             if (freed == 0 && (highest >= ushort.MaxValue || id > ushort.MaxValue)) return null;
             id = freed != 0 ? freed : Math.Max(id, highest + 1);
-            var charRow = new CharRow(id, accountId, slot, name, 1, job, NewState(job, growType: growType));
+            var charRow = new CharRow(id, accountId, slot, name, 1, job, SkipNewTutorial ? WithTutorialFinished(NewState(job, growType: growType)) : NewState(job, growType: growType));
             int wallet = _file.AccountCera.GetValueOrDefault(accountId);
             // 點卷是帳號級錢包（AccountCera，鏡像到每個角色）：每次創建
             // 新角色都把餘額補足至 100 萬，低於補到 100 萬、高於不扣；

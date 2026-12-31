@@ -63,7 +63,7 @@ public static partial class QuestCatalog
     }
     internal static uint[] TicketQuests(CharRow row,ActivityControl switches,QuestTicketsCN.Rule rule) =>
         Preview(row,switches,scope:q => (TicketKind(q)&rule.Types)!=0 &&
-            q.Min>=rule.QuestMin && q.Min<=rule.QuestMax && q.Event==0 && !q.EventOnly).Ids;
+            q.Min>=rule.QuestMin && q.Min<=rule.QuestMax && q.Event==0 && !q.EventOnly && ProtectedQuests.Reason(q.Id)==null).Ids;
 }
 
 public sealed partial class CharStore

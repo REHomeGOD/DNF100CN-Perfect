@@ -86,6 +86,7 @@ public sealed partial class CharStore
         Check(PanelCareers(knight).All(c=>(c&15)==5) && PanelCareers(knight).Any(),"panel-knight");
         Check(PanelCareers(elven).All(c=>(c&15)!=5) && PanelCareers(elven).Any(),"panel-guardian");
         Check(CareerBookProblem(knight,65)==ImperialKnight.NoTransfer,"career-book");
+        Check(new uint[]{677,676,2711,2702,11018,2617,156}.All(q=>ProtectedQuests.Reason(q)!=null) && new uint[]{3145,62,3413}.All(q=>ProtectedQuests.Reason(q)==null),"protected-quests");
         Check(IsTutorialFinished(knight) && !IsTutorialFinished(elven),"tutorial");
 
         // 六个船锚盒：帝国骑士能开出船锚或设计图，守护者打不开并保留原盒。

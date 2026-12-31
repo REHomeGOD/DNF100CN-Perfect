@@ -387,6 +387,8 @@ namespace GMWorkbench
                 }
                 if (charId > 0 && total == 0)
                     throw new InvalidDataException("找不到角色 ID=" + charId + "。");
+                // 全部角色略過時一併記住，之後新建的角色也不再進教學。
+                if (charId <= 0) File.WriteAllText(Path.Combine(Path.GetDirectoryName(StorePath), "skip-new-tutorial"), "1");
                 object data = new { characterId = charId, checkedCount = total, updatedCount = updated };
                 return ("tutorial-finish char=" + charId + " updated=" + updated, data);
             }, ParseStore, "tutorial-finish", actor).Data;
@@ -505,6 +507,10 @@ namespace GMWorkbench
             foreach (long id in ids)
                 if (id < 1 || id > 65535)
                     throw new InvalidDataException("任務編號超出範圍：" + id + "。");
+            List<long> blocked = ids.Where(id => ProtectedQuests.Reason(id) != null).ToList();
+            ids = ids.Except(blocked).ToList();
+            if (ids.Count == 0)
+                throw new InvalidDataException("任務 " + blocked[0] + " 是" + ProtectedQuests.Reason(blocked[0]) + "，直接標記完成會讓角色失去對應功能，未作改動。");
             return EditChar(charId, "手動完成任務", actor, (root, c, state) =>
             {
                 List<long> accepted = QuestIds(state, "accepted_quests");

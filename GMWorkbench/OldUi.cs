@@ -232,7 +232,7 @@ input:disabled,select:disabled{background:#f1f5f9;color:#94a3b8}
           </div>
           <div class="row" style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px">
             <button id="btn-tut-one" class="ok" type="button">標記此角色跳過新手教學</button>
-            <button id="btn-tut-all" type="button">全部角色跳過教學</button>
+            <button id="btn-tut-all" type="button">全部角色跳過教學（含之後新建）</button>
           </div>
         </div>
         <div class="card">
@@ -252,6 +252,7 @@ input:disabled,select:disabled{background:#f1f5f9;color:#94a3b8}
             <label class="field">剩餘 SP<input id="r-sp" type="number" min="0" max="50000" style="width:110px" disabled></label>
             <label class="field">剩餘 TP<input id="r-tp" type="number" min="0" style="width:90px" disabled></label>
             <button id="btn-pts" class="pri" type="button" disabled>保存 SP / TP</button>
+            <button id="btn-slots" class="ok" type="button">一鍵開啟輔助裝備、魔法石、耳環欄</button>
             <button id="btn-pts-read" type="button">重新讀取</button>
           </div>
           <div class="hint" style="margin-top:8px;color:var(--warn,#fb923c)">註：角色需先退出，停在角色選擇頁面再修改。修改會記入修改記錄，可撤銷。</div>
@@ -658,6 +659,17 @@ $('btn-pts').onclick = async () => {
   loadPoints();
 };
 
+$('btn-slots').onclick = async () => {
+  try{
+    const cid=needChar();
+    const list=(await api('/api/characters')).data;
+    const now=(Array.isArray(list)?list:(list.characters||[])).find(c=>c.characterId===cid);
+    if(now&&now.online) throw new Error('角色還在遊戲中，請先退到角色選擇頁面再開啟');
+    const token=(await readPoints(cid)).token;
+    await gm('gm-panel-edit',{characterId:cid, panel:'role', token, edit:{action:'extras'}});
+    toast('已開啟輔助裝備、魔法石、耳環三欄'); refreshAll();
+  }catch(e){ toast(e.message,'err'); }
+};
 $('btn-tut-one').onclick = async () => {
   try{ const cid=needChar(); await api('/api/tutorial/finish',{characterId:cid}); toast('已標記此角色完成新手教學'); refreshAll(); }catch(e){ toast(e.message,'err'); }
 };

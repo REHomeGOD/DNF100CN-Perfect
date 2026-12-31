@@ -713,6 +713,10 @@ public sealed class GmApplication
 				throw new InvalidDataException($"任务编号超出范围：{item2}。");
 			}
 		}
+		var blocked = list.Where(q => ProtectedQuests.Reason(q) != null).ToArray();
+		list = list.Except(blocked).ToList();
+		if (list.Count == 0)
+			throw new InvalidDataException($"任务 {blocked[0]} 是{ProtectedQuests.Reason(blocked[0])}，直接标记完成会让角色失去对应功能，未作改动。");
 		RequireEditable(charRow.Id);
 		(List<uint> Completed, List<uint> AlreadyCompleted, CharRow? Row) tuple = _store.CompleteQuests(charRow.AccountId, charRow.Id, list);
 		var (source, source2, _) = tuple;

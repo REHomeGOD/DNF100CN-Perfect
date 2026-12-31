@@ -19,7 +19,7 @@ namespace Dnf100Launcher;
 // 讓「協戰師」「藍拳使者」正常顯示名稱並能使用技能。
 // 兩職業的畫面與戰鬥表現在 100Plugins\us100_careers.dll 內，它每隔不到一秒會從本機管道
 // 詢問目前角色的狀態，4.5 秒得不到許可就停用。伺服器在遠端時沒有這條管道，由登入器代答：
-//   建角畫面：固定回覆 status=changed、captions=3，只顯示名稱。
+//   建角畫面：固定回覆 status=changed、captions=3、knight5=1（帝國騎士），只顯示名稱。
 //   進入遊戲後：拿登入時取得的查詢憑證向伺服器問這個帳號的角色狀態，原樣轉給 DLL。
 // 憑證只能讀取自己帳號在線角色的職業狀態，不含密碼，也不能修改任何資料。
 // 管道名稱寫在 100Plugins\us100_pipe.txt（DNF100-GM- 加 24 個大寫十六進位字元，無 BOM、無換行）。
@@ -30,7 +30,7 @@ internal static class CareerCaptions
     private const int MaxRequest = 65536;
     private const int MaxReply = 700;      // DLL 的接收緩衝為 768 位元組
     private const int Listeners = 8;
-    private const string CareerReply = "{\"success\":true,\"data\":{\"status\":\"changed\",\"v\":1,\"captions\":3},\"error\":null}";
+    private const string CareerReply = "{\"success\":true,\"data\":{\"status\":\"changed\",\"v\":1,\"captions\":3,\"knight5\":1},\"error\":null}";
     private const string BusyReply = "{\"success\":true,\"data\":{\"status\":\"busy\",\"v\":1},\"error\":null}";
     private const string OtherReply = "{\"success\":false,\"data\":null,\"error\":\"unsupported\"}";
 
