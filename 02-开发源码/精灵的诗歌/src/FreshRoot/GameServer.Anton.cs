@@ -684,19 +684,33 @@ public sealed partial class GameServer
                 throw new InvalidOperationException(
                     $"Missing Anton entry material {AntonRaidCatalog.TicketItemId} x{AntonRaidCatalog.TicketCount}");
         }
-        foreach (var member in members)
+        // 收票到開始之間不讓時鐘插進來；通知等開始後再送。
+        var charged = new List<GameSession>();
+        lock (raid.Gate)
         {
-            if (raid.TicketPaidMembers.Contains(member.Selected.Id)) continue;
-            var spent = GmPanelRates.FreeTickets ? member.Selected
-                : _store.SpendItem(member.Selected, AntonRaidCatalog.TicketItemId,
-                    AntonRaidCatalog.TicketCount);
-            if (spent == null)
-                throw new InvalidOperationException("Anton ticket consume lost the race");
-            member.Selected = spent;
-            int ri = member.Roster.FindIndex(c => c.Id == spent.Id);
-            if (ri >= 0) member.Roster[ri] = spent;
-            lock (raid.Gate) raid.TicketPaidMembers.Add(member.Selected.Id);
-            _log.Write($"DIAG anton-ticket char={member.Selected.Id} spent={AntonRaidCatalog.TicketItemId}x{(GmPanelRates.FreeTickets ? 0 : AntonRaidCatalog.TicketCount)} left={CharStore.GetAntonTicketCount(member.Selected)}");
+            if (raid.State is not (AntonState.Recruiting or AntonState.Intermission))
+                throw new InvalidOperationException("Raid is not ready to start");
+            foreach (var member in members)
+            {
+                if (raid.TicketPaidMembers.Contains(member.Selected.Id)) continue;
+                var spent = GmPanelRates.FreeTickets ? member.Selected
+                    : _store.SpendItem(member.Selected, AntonRaidCatalog.TicketItemId,
+                        AntonRaidCatalog.TicketCount);
+                if (spent == null)
+                    throw new InvalidOperationException("Anton ticket consume lost the race");
+                member.Selected = spent;
+                int ri = member.Roster.FindIndex(c => c.Id == spent.Id);
+                if (ri >= 0) member.Roster[ri] = spent;
+                raid.TicketPaidMembers.Add(member.Selected.Id);
+                charged.Add(member);
+                _log.Write($"DIAG anton-ticket char={member.Selected.Id} spent={AntonRaidCatalog.TicketItemId}x{(GmPanelRates.FreeTickets ? 0 : AntonRaidCatalog.TicketCount)} left={CharStore.GetAntonTicketCount(member.Selected)}");
+            }
+            raid.TicketConsumed = members.All(m => raid.TicketPaidMembers.Contains(m.Selected.Id));
+            raid.Prepare(now);
+        }
+        EnsureAntonClock(raid, s.GamePort);
+        foreach (var member in charged)
+        {
             uint gold = (uint)Math.Max(0, CharStore.GetGold(member.Selected));
             var inv = CharStore.GetInventory(member.Selected);
             await SendToSessionAsync(member, 0, 13, Packets.ItemMain13Town(gold, inv,
@@ -704,12 +718,6 @@ public sealed partial class GameServer
                 CharStore.GetUnsealed(member.Selected),
                 CharStore.GetDurability(member.Selected)), "anton-ticket13");
         }
-        lock (raid.Gate)
-        {
-            raid.TicketConsumed = members.All(m => raid.TicketPaidMembers.Contains(m.Selected.Id));
-            raid.Prepare(now);
-        }
-        EnsureAntonClock(raid, s.GamePort);
     }
 
     // op652: grant this member picked card loot, auto-grant their squad item
@@ -742,7 +750,7 @@ public sealed partial class GameServer
     {
         int charId = s.Selected.Id;
         lock (raid.Gate)
-            if (!raid.WeekRecordedMembers.Add(charId)) return;
+            if (raid.WeekRecordedMembers.Contains(charId)) return;
         {
             var recorded = _store.RecordAntonClear(s.Selected, DateTimeOffset.UtcNow, out bool granted);
             if (recorded != null)
@@ -750,6 +758,8 @@ public sealed partial class GameServer
                 s.Selected = recorded;
                 int ri = s.Roster.FindIndex(c => c.Id == recorded.Id);
                 if (ri >= 0) s.Roster[ri] = recorded;
+                // 存檔成功才算記過；失敗就留給下一次翻牌或歸隊再記。
+                lock (raid.Gate) raid.WeekRecordedMembers.Add(charId);
             }
             _log.Write($"DIAG anton-week-clear char={charId} granted={granted} clears={CharStore.GetAntonWeekClears(s.Selected, DateTimeOffset.UtcNow)}");
         }
@@ -760,8 +770,8 @@ public sealed partial class GameServer
         AntonRaid raid = s.Anton;
         AntonLoot loot = raid.PlanFor(s.Selected.Id, type);
         await AntonGrantLootAsync(stream, s, loot,
-            $"anton-songs:{raid.Instance:N}:{raid.Phase}:{s.Selected.Id}:{type}");
-        lock (raid.Gate) raid.RewardGranted(s.Selected.Id, type, card, loot);
+            $"anton-songs:{raid.Instance:N}:{raid.Phase}:{s.Selected.Id}:{type}",
+            () => { lock (raid.Gate) raid.RewardGranted(s.Selected.Id, type, card, loot); });
     }
 
     // Preserved unclaimed plans (leader forced next phase / raid finished
@@ -781,7 +791,8 @@ public sealed partial class GameServer
                 try
                 {
                     await AntonGrantLootAsync(stream, s, kv.Value,
-                        $"anton-songs:{raid.Instance:N}:{phase}:{s.Selected.Id}:{kv.Key}");
+                        $"anton-songs:{raid.Instance:N}:{phase}:{s.Selected.Id}:{kv.Key}",
+                        () => plan.Remove(kv.Key));
                 }
                 catch (InvalidOperationException ex)
                 {
@@ -789,7 +800,6 @@ public sealed partial class GameServer
                     _log.Write($"DIAG anton-unclaimed-kept char={s.Selected.Id} phase={phase} type={kv.Key} {ex.Message}");
                     return;
                 }
-                plan.Remove(kv.Key);
             }
             if (phase == 1) RecordAntonWeek(s, raid);
             list.Remove((phase, plan));
@@ -798,20 +808,20 @@ public sealed partial class GameServer
         if (list.Count == 0) raid.UnclaimedRewards.Remove(s.Selected.Id);
     }
 
-    private async Task AntonGrantLootAsync(Stream stream, GameSession s, AntonLoot loot, string receipt)
+    // saved 在存檔成功後、通知客戶端之前執行：斷線造成通知失敗時不會再發一次。
+    private async Task AntonGrantLootAsync(Stream stream, GameSession s, AntonLoot loot, string receipt, Action saved)
     {
-        if (loot.Count <= 0) return;
+        if (loot.Count <= 0) { saved(); return; }
         if (loot.ItemId == 0)
         {
             long gold = (long)CharStore.GetGold(s.Selected) + loot.Count;
             if (gold > uint.MaxValue) throw new InvalidOperationException("Gold wallet full");
             var row = _store.SetGold(s.Account, s.Selected.Id, (int)gold);
-            if (row != null)
-            {
-                s.Selected = row;
-                int ri = s.Roster.FindIndex(c => c.Id == row.Id);
-                if (ri >= 0) s.Roster[ri] = row;
-            }
+            if (row == null) throw new InvalidOperationException("Anton gold not persisted");
+            s.Selected = row;
+            int ri = s.Roster.FindIndex(c => c.Id == row.Id);
+            if (ri >= 0) s.Roster[ri] = row;
+            saved();
             await SendAsync(stream, s, 0, 14, Packets.GoldWallet14((uint)gold), "anton-gold14");
         }
         else if (loot.ItemId == CharStore.SongId && !_store.PostgresUp)
@@ -819,6 +829,7 @@ public sealed partial class GameServer
             var row = _store.GrantDungeonLoot(s.Selected, receipt, new() { (loot.ItemId, loot.Count) });
             if (row == null) throw new InvalidOperationException("Anton account reward not persisted");
             ApplyTicketRow(s, row);
+            saved();
             await SyncRaidSongsAsync(stream, s);
         }
         else
@@ -828,6 +839,7 @@ public sealed partial class GameServer
             s.Selected = grant.Row;
             int ri = s.Roster.FindIndex(c => c.Id == grant.Row.Id);
             if (ri >= 0) s.Roster[ri] = grant.Row;
+            saved();
             await SendAsync(stream, s, 0, 14,
                 Packets.UpdateItem14(grant.Slot, loot.ItemId, grant.NewCount), "anton-reward14");
         }
@@ -874,10 +886,23 @@ public sealed partial class GameServer
             return true;
         }
         // 同隊每名隊員各自送 C16：第一人開好的這一趟，其餘隊員直接跟進。
-        if (s.AntonVisitToken != Guid.Empty && raid.FindVisit(s.AntonVisitToken) is { } joined &&
-            joined.Dungeon == dungeon && joined.Members.Contains(s.Selected.Id) &&
-            !(s.Phase == "Dungeon" && s.DungeonId == (uint)dungeon))
+        // 斷線重連後連線上的記號是空的，所以用名單找自己那一趟。
+        AntonVisit joined;
+        lock (raid.Gate)
+            joined = raid.Visits.Values.FirstOrDefault(v => v.Dungeon == dungeon &&
+                v.Members.Contains(s.Selected.Id));
+        if (joined != null && !(s.Phase == "Dungeon" && s.DungeonId == (uint)dungeon))
         {
+            byte wanted = body.Length >= 5 ? body[4] : (byte)255;
+            var inside = RaidSessionsFor(raid, s.GamePort).FirstOrDefault(p => p != s && InsideAntonVisit(p, joined));
+            if (inside != null ? wanted != inside.DungeonDifficulty
+                    : wanted != 0 && !(wanted == 2 && dungeon is >= 221 and <= 224))
+            {
+                _log.Write($"DIAG anton-enter-reject char={s.Selected.Id} dungeon={dungeon} join-difficulty={wanted}");
+                await SendAsync(stream, s, 1, 16, new byte[] { 0, 4, 0, 0 }, "anton-enter-rejected16");
+                return true;
+            }
+            s.AntonVisitToken = joined.Token;
             _log.Write($"DIAG anton-enter-join char={s.Selected.Id} dungeon={dungeon} token={joined.Token}");
             return false;
         }
@@ -996,9 +1021,12 @@ public sealed partial class GameServer
     }
 
     private bool AntonVisitOccupied(AntonRaid raid, AntonVisit visit, int port, GameSession leaving = null) =>
-        RaidSessionsFor(raid, port).Any(p => p != leaving && visit.Members.Contains(p.Selected.Id) &&
-            p.AntonVisitToken == visit.Token && p.DungeonId == (uint)visit.Dungeon &&
-            p.Phase is ("DungeonSelect" or "Dungeon"));
+        RaidSessionsFor(raid, port).Any(p => p != leaving && InsideAntonVisit(p, visit));
+
+    private static bool InsideAntonVisit(GameSession p, AntonVisit visit) =>
+        p.Selected != null && visit.Members.Contains(p.Selected.Id) &&
+        p.AntonVisitToken == visit.Token && p.DungeonId == (uint)visit.Dungeon &&
+        p.Phase is ("DungeonSelect" or "Dungeon");
 
     // op42/72/132 hook: leaving a raid dungeon only removes this member
     // from their squad visit; other squads (and remaining teammates) keep
