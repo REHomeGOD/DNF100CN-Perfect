@@ -1736,6 +1736,9 @@ namespace GMWorkbench
 
         public object EventsUpdateOp(JsonElement p, string actor)
         {
+            // 活動清單由遊戲服建立，離線寫出空清單會讓預設活動消失。
+            if (!File.Exists(ActivitiesPath))
+                throw new InvalidDataException("還沒有活動設定，請先啟動遊戲伺服器，重新載入活動後再儲存。");
             long revision = PLong(p, "revision", -1);
             bool master = PBool(p, "masterEnabled");
             List<(long Id, string Name, bool Enabled)> changes =

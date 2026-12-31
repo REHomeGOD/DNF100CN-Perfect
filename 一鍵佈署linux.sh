@@ -206,7 +206,7 @@ CIDR="$(lan_cidr "$GM_IP")"
     echo "}"
 } > "$DIR/firewall.nft"
 
-unit() { # 檔名 說明 程式 目錄 之後啟動
+unit() { # 檔名 說明 程式 目錄 之後啟動 [其他環境變數]
     cat > "/etc/systemd/system/$1" <<U
 [Unit]
 Description=$2
@@ -218,7 +218,7 @@ Type=simple
 User=$RUN_USER
 Group=$RUN_USER
 WorkingDirectory=$4
-Environment=DOTNET_ROOT=$DOTNET_ROOT
+Environment=DOTNET_ROOT=$DOTNET_ROOT ${6:-}
 ExecStartPre=+$NFT -f $DIR/firewall.nft
 ExecStart=$DOTNET $3
 Restart=on-failure
@@ -233,7 +233,7 @@ WantedBy=multi-user.target
 U
 }
 unit "$SVC_GAME" "DNF100CN game server" "$SERVER_DIR/FreshRoot.dll run --root $SERVER_DIR" "$SERVER_DIR" ""
-unit "$SVC_GM" "DNF100CN GM workbench" "$GM_DIR/GMWorkbench.dll" "$GM_DIR" "$SVC_GAME"
+unit "$SVC_GM" "DNF100CN GM workbench" "$GM_DIR/GMWorkbench.dll" "$GM_DIR" "$SVC_GAME" GM_WORKBENCH_GAME_SERVICE=none   # 服務帳號不能停啟系統服務
 chown -R "$RUN_USER:$RUN_USER" "$SERVER_DIR" "$GM_DIR"
 chmod 600 "$SERVER_DIR/config.json"
 

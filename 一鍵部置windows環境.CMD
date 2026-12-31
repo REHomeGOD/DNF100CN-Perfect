@@ -275,7 +275,7 @@ try {
 
     $startCmd = Join-Path $Dir '啟動伺服器.cmd'
     $stopCmd = Join-Path $Dir '停止伺服器.cmd'
-    Write-Utf8 $startCmd (@('@echo off', "set `"DOTNET_ROOT=$env:DOTNET_ROOT`"",
+    Write-Utf8 $startCmd (@('@echo off', "set `"DOTNET_ROOT=$env:DOTNET_ROOT`"", 'set "DNF_GM_HTTP=1"',
         '"%~dp0server\FreshRoot.exe" start --root "%~dp0server"', 'if errorlevel 1 (echo Start failed, see server\log & pause & exit /b 1)',
         'powershell -NoProfile -Command "Start-Process -FilePath ''%~dp0gm\GMWorkbench.exe'' -WorkingDirectory ''%~dp0gm'' -WindowStyle Hidden"',
         'echo OK', 'timeout /t 3 >nul', '') -join "`r`n")
@@ -286,6 +286,8 @@ try {
 
     Set-Network $ServerIp $GmIp
 
+    # GM 工作台靠這個本機通道即時保存；Windows 版伺服器預設不開。
+    $env:DNF_GM_HTTP = '1'
     Write-Host '啟動伺服器...'
     if ((Invoke-Program $ServerExe "start --root `"$ServerDir`"") -ne 0) {
         throw "伺服器沒有正常啟動，請看 $(Join-Path $ServerDir 'log')。"

@@ -398,7 +398,14 @@ namespace GMWorkbench
             lock (_writeGate)
             {
                 string unit = GameServiceName();
-                bool wasRunning = unit.Length > 0 && _store.GameRunning();
+                bool wasRunning = _store.GameRunning();
+                // 無法代為停服時不能硬寫：遊戲服下次存檔會把改動蓋掉。
+                if (wasRunning && (unit.Length == 0 || OperatingSystem.IsWindows()))
+                    throw new InvalidDataException(
+                        "未保存：遊戲伺服器執行中，但工作台連不上它的 GM 熱更新通道。"
+                        + (OperatingSystem.IsWindows()
+                            ? "請用最新版「一鍵部置windows環境.CMD」重新部署；自行啟動伺服器時，要先設定環境變數 DNF_GM_HTTP=1。"
+                            : "請重啟遊戲伺服器後再試，或先停止伺服器再保存。"));
                 if (wasRunning)
                 {
                     Console.WriteLine("[gm-write] stopping " + unit + " for save edit");
