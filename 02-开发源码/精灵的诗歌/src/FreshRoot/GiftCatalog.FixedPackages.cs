@@ -46,7 +46,7 @@ internal static partial class FixedPackageAvatars
         item is >0 and <=int.MaxValue && Array.BinarySearch(rare ? RareDye : OrdinaryDye,(int)item)>=0 &&
         TryRule(item,out var rule) && AvatarOptionRules.MatchesJob(job,rule.Jobs);
 
-    internal static int Period(long item)=>Index.Value[item].Period;
+    internal static int Period(long item)=>Index.Value.TryGetValue(item,out var entry) ? entry.Period : 3;
     internal static bool SevenDays(long item)=>Index.Value.TryGetValue(item,out var entry) && entry.Period==1;
     internal static bool Missing(long source)=>source is >0 and <=int.MaxValue &&
         Array.BinarySearch(Incomplete,(int)source)>=0;
@@ -108,8 +108,15 @@ public static partial class GiftCatalog
             long item=values[i], count=values[i+1];
             string kind=Kind(item,"stackable");
             int ability=0;
-            if(kind=="avatar" && (count!=1 || !choices.Remove(item,out ability) ||
-               !FixedPackageAvatars.TryRule(item,out var rule) || !rule.Options.Contains(ability)))
+            if(kind=="avatar" && count==1 && ShopCatalogCN.Plain(item))
+            {
+                // 没有属性可选的装扮，客户端可能不列出，或列为 0、FF。
+                if(choices.Remove(item,out ability) && ability is not (0 or byte.MaxValue))
+                    throw new InvalidDataException("请为礼包中的每件装扮选择有效属性。");
+                ability=0;
+            }
+            else if(kind=="avatar" && (count!=1 || !choices.Remove(item,out ability) ||
+               !ShopCatalogCN.TryRule(item,out var rule) || !rule.Options.Contains(ability)))
                 throw new InvalidDataException("请为礼包中的每件装扮选择有效属性。");
             // 共用下装的技能行可限定其中一个职业，不能只查整件的选项并集。
             if(kind=="avatar" && !FixedPackageAvatars.SkillFits(row.Job,item,ability))

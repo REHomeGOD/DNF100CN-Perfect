@@ -1,0 +1,112 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+
+namespace FreshRoot;
+
+// 逐个商品按标示职业实际购买对应的礼盒并开一次，不写存档。
+public static partial class GiftCatalog
+{
+    internal static string ShopSelfTest()
+    {
+        const int slot=82;
+        var fails=new SortedDictionary<string,List<string>>();
+        void Fail(string why,string what)
+        {
+            if(!fails.TryGetValue(why,out var list))fails.Add(why,list=new());
+            list.Add(what);
+        }
+        static int Choice(long id,int job)
+        {
+            if(!ShopCatalogCN.TryRule(id,out var rule) || rule.Options.Length==0)return 255;
+            foreach(int option in rule.Options.OrderBy(x=>x))
+                if(FixedPackageAvatars.SkillFits(job,id,option))return option;
+            return rule.Options.Min();
+        }
+        int boxes=0,avatars=0,opened=0;
+        foreach(var sale in ShopCatalogCN.Sales)
+        {
+            uint id=(uint)sale[0];long item=sale[1];int job=(int)sale[4];
+            if(sale[2]!=0)
+            {
+                avatars++;
+                if(!CashShopCatalog.TryGetAvatar(id,out var offer) || offer!.Item!=item || offer.Period!=3 || offer.Cera<=0)Fail("单件商品表",item.ToString());
+                if(AvatarSlot(item)<0)Fail("单件无部位",item.ToString());
+                continue;
+            }
+            boxes++;
+            string tag=item+"@"+job;
+            if(!CashShopCatalog.TryGet(id,out var gift) || gift!.Item!=item || gift.Cera<=0){Fail("礼盒商品表",tag);continue;}
+            if(!Definitions.Value.TryGetValue(item,out var text)){Fail("无开盒资料",tag);continue;}
+            var row=new CharRow(1,"selftest",0,"test",100,job,
+                CharStore.NewState(job,100).Replace("\"inventory\":[]",$"\"inventory\":[[{slot},{item},1]]"));
+            string type=Section(text,"stackable type");
+            try
+            {
+                using var ms=new MemoryStream();using var w=new BinaryWriter(ms);
+                w.Write((ushort)slot);
+                List<byte[]> bodies=new();ushort opcode=160;
+                if(type.StartsWith("`[usable cera package]`"))
+                {
+                    opcode=510;
+                    var values=Numbers(Section(text,"package data"));
+                    var list=values.Where((_,i)=>i%2==0).Where(x=>AvatarSlot(x)>=0 && !ShopCatalogCN.Plain(x)).ToArray();
+                    w.Write((byte)list.Length);
+                    foreach(long x in list){w.Write((uint)x);int c=Choice(x,job);w.Write((byte)c);}
+                    bodies.Add(ms.ToArray());
+                }
+                else if(type.StartsWith("`[booster selection]`"))
+                {
+                    int want=int.TryParse(Section(text,"booster selection num"),out var n)?n:0;
+                    foreach(Match block in Categories(text))
+                    {
+                        var head=Regex.Match(block.Groups[1].Value,@"^\s*(\d+)\s+(\d+)\s+");
+                        if(!head.Success)continue;
+                        var all=new List<(long Id,bool Avatar)>();
+                        foreach(Match part in Regex.Matches(block.Groups[1].Value,@"(?ms)^\[([^/\]\r\n]+)\]\s*(.*?)^\[/\1\]"))
+                        {
+                            if(part.Groups[1].Value=="random probability")continue;
+                            var v=Numbers(part.Groups[2].Value);int width=part.Groups[1].Value=="avatar"?4:2;
+                            for(int i=0;i<v.Length;i+=width)all.Add((v[i],width==4));
+                        }
+                        if(all.Count==0)continue;
+                        // 只挑本职业能穿的类别。没有职业资料的旧装扮交给原规则。
+                        if(all.Any(x=>x.Avatar && ShopCatalogCN.TryRule(x.Id,out var r) && r.Jobs.Length!=0 && !AvatarOptionRules.MatchesJob(job,r.Jobs)))continue;
+                        var pick=want==0?all:all.Take(want).ToList();
+                        using var b=new MemoryStream();using var o=new BinaryWriter(b);
+                        o.Write((ushort)slot);o.Write(1u);o.Write(byte.Parse(head.Groups[1].Value));o.Write(byte.Parse(head.Groups[2].Value));
+                        foreach(var x in pick)o.Write((uint)x.Id);
+                        var av=pick.Where(x=>x.Avatar).ToList();o.Write((byte)av.Count);
+                        foreach(var x in av){o.Write((uint)x.Id);o.Write((byte)Choice(x.Id,job));}
+                        o.Write((byte)0);bodies.Add(b.ToArray());
+                    }
+                    if(bodies.Count==0){Fail("没有本职业可选的类别",tag);continue;}
+                }
+                else {w.Write(1u);bodies.Add(ms.ToArray());}
+                string? error=null;
+                foreach(var body in bodies)
+                {
+                    try
+                    {
+                        var plan=Build(row,body,opcode,0,0);opened++;
+                        if(plan.Rewards.Count==0)error="没有奖励";
+                        else if(plan.Avatars.Any(a=>a.Period!=3))error="含限时装扮";
+                        else if(plan.Rewards.Any(r=>r.Kind=="avatar" && !AvatarOptionRules.CanWear(row,r.Item,r.Ability)))error="开出本职业不能穿的装扮";
+                    }
+                    catch(Exception e) when(e is InvalidDataException or InvalidOperationException or KeyNotFoundException or OverflowException or FormatException){error=e.Message;}
+                    if(error!=null)break;
+                }
+                if(error!=null)Fail(error,tag);
+            }
+            catch(Exception e) when(e is InvalidDataException or InvalidOperationException or FormatException){Fail("解析 "+e.Message,tag);}
+        }
+        var file=Environment.GetEnvironmentVariable("SHOP_SELFTEST_OUT");
+        if(!string.IsNullOrEmpty(file))File.WriteAllLines(file,fails.SelectMany(f=>f.Value.Select(v=>f.Key+"\t"+v)));
+        int bad=fails.Sum(f=>f.Value.Count);
+        return $"shop-selftest {(bad==0?"PASS":"FAIL")} 单件 {avatars} 礼盒 {boxes} 开盒 {opened} 问题 {bad}"+
+            string.Concat(fails.Select(f=>$"\n  {f.Key}: {f.Value.Count} 例 {string.Join(' ',f.Value.Take(4))}"));
+    }
+}

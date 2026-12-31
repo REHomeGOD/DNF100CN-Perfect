@@ -41,6 +41,7 @@ public static partial class GiftCatalog
         if(name=="equipment-kinds")RestoredEquipmentCN.AddKinds(result);
         foreach(var entry in name=="equipment-kinds" ? ModCatalog.Data.Kinds : ModCatalog.Data.Gifts)
             result.TryAdd(entry.Key,entry.Value);
+        if(name=="gift-resources")ShopCatalogCN.AddGifts(result);
         if(name=="gift-resources")ModCareers.AddTalismanGifts(result);
         return result;
     }
@@ -224,7 +225,7 @@ public static partial class GiftCatalog
         ushort slot=BitConverter.ToUInt16(body,0);
         var inventory=CharStore.GetInventory(row).ToList();
         var source=inventory.SingleOrDefault(i=>i.Slot==slot);
-        if(RestoredNativeStacks.Holds(source.ItemId))throw new InvalidDataException("该礼盒的完整奖池或赠品期限无法核实，原礼盒已保留。");
+        if(RestoredNativeStacks.Holds(source.ItemId) && !ShopCatalogCN.Verified(source.ItemId))throw new InvalidDataException("该礼盒的完整奖池或赠品期限无法核实，原礼盒已保留。");
         if(source.ItemId<=0 || source.Count<1 || !Definitions.Value.TryGetValue(source.ItemId,out var text))
             throw new InvalidDataException("No gift definition for the item in this slot");
         // These two legacy boxes reference 54 IDs absent from both
@@ -707,6 +708,7 @@ public static partial class GiftCatalog
                     throw new InvalidDataException("该武器装扮或光环没有可选属性。");
                 ability=0;
             }
+            if(ability==byte.MaxValue && ShopCatalogCN.Plain(id))ability=0;
             if(!ids.Contains(id) || ability==255 || !abilities.TryAdd(id,ability) || products.Single(p=>p.Item==id).Kind!="avatar")
                 throw new InvalidDataException("Invalid gift avatar option");
         }

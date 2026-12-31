@@ -62,6 +62,12 @@ public static class Program
 				Console.WriteLine(partyDungeonTest);
 				return partyDungeonTest.Contains(" PASS ") ? 0 : 1;
 			}
+			case "shop-selftest":
+			{
+				string shopTest = GiftCatalog.ShopSelfTest();
+				Console.WriteLine(shopTest);
+				return shopTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "gift-selftest":
 			{
 				string giftTest = GiftCatalog.SelfTest();

@@ -57,6 +57,7 @@ public static class AvatarOptionRules {
  };
  internal static bool MatchesJob(int job,string[] allowed)=>
      job>=0 && job<Jobs.Length && (allowed.Contains("all") || allowed.Contains(Jobs[job]));
+ internal static bool TryFind(long item,out Rule rule)=>Rules.Value.TryGetValue(item,out rule);
  internal static bool HasGiftOptions(long item) =>
      Rules.Value.TryGetValue(item,out var rule) && rule.Options.Length!=0;
  // 保留原生旧衣未选择时的 0。新礼盒按调整箱里的同版技能、属性与职业核发。
