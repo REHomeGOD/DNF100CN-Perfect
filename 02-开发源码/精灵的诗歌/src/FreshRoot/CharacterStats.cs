@@ -15,6 +15,10 @@ public static partial class CharacterStats
         double Fire, double Water, double Dark, double Light);
     private sealed record Career(Initial Base, Growth[] Branches);
 
+    // 帝国骑士有自己的一级基础属性，成长列仍取圣骑士第六组。
+    private static readonly Initial ImperialInitial =
+        new(510,490,101,101,99,99,45000,50,600,0,0,0,0,1000,1050,800,440,50000);
+
     private const int BaseBonusHpTenths = 9800;
     private const int BaseBonusMpTenths = 10500;
 
@@ -67,7 +71,7 @@ public static partial class CharacterStats
         var career = Careers[job >= 0 && job < Careers.Length ? job : 0];
         int branch = growType & 15;
         var g = career.Branches[branch < career.Branches.Length ? branch : 0];
-        var b = career.Base;
+        var b = ImperialKnight.Is(job,branch) ? ImperialInitial : career.Base;
         var s = new BaseStats
         {
             HpMax = (uint)Math.Max(0, ToTenths(b.Hp + g.Hp * n) + BaseBonusHpTenths),

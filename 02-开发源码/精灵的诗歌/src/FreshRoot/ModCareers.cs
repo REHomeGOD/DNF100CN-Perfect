@@ -15,6 +15,7 @@ internal static partial class ModCareers
     internal static bool Supported(int job,int branch) => branch==5 && job is 5 or 14;
     internal static bool Available(int job,int branch)
     {
+        if (ImperialKnight.Is(job,branch)) return ImperialKnight.Enabled;
         if (!Supported(job,branch)) return true;
         _=ModCatalog.Data;
         return (enabled & (1<<job))!=0;
@@ -32,11 +33,12 @@ internal static partial class ModCareers
     internal static bool ExclusiveSkill(int job,int id) => job switch {
         5 => id is >=412 and <=444 or >=460 and <=469 or 486 or 495,
         14 => id is >=284 and <=319 or >=340 and <=357 or 486,
+        12 => ImperialKnight.OwnsSkill(job,id),
         _ => false
     };
 
     internal static bool CanEnter(CharRow row) =>
-        row.Job is not (5 or 14) || Available(row.Job,GetGrowType(row)&15);
+        row.Job is not (5 or 12 or 14) || Available(row.Job,GetGrowType(row)&15);
 
     internal static byte RosterGrow(CharRow row)
     {

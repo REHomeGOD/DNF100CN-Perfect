@@ -118,6 +118,7 @@ public static class AvatarOptionRules {
  }
  public static int Repair(long item,int option)=>option==0&&Rules.Value.TryGetValue(item,out var r)&&r.Options.Length>0&&!r.Options.Contains(0)?r.Options.Min():option;
  public static bool CanWear(CharRow row,long item,int option){
+  if(ImperialKnight.RejectAvatar(row,item))return false;
   // The original index lacked these rare sets. Do not normalize an older unselected
   // coat into a different skill on login. Newly opened sets always resolve a valid option.
   bool extra=!Rules.Value.TryGetValue(item,out var r);

@@ -9,6 +9,7 @@ internal static partial class SkillSwitchCN
         (0,3) => skill is 40,
         (0,4) => skill is 52,
         (0,5) => skill is 290,
+        (12,5) => skill is 315 && ImperialKnight.Enabled,
         (1,1) => skill is 30,
         (1,2) => skill is 37,
         (1,3) => skill is 38,

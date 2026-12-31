@@ -14,6 +14,7 @@ internal static partial class WeaponRules
 
     private static bool Matches(CharRow row,long item,bool leavingExpert)
     {
+        if(ImperialKnight.IsAnchor(item))return false;
         var data=NonWeaponEntries;
         int left=0, right=data.Length/6-1;
         while(left<=right)
@@ -22,6 +23,8 @@ internal static partial class WeaponRules
             var r=data.Slice(mid*6,6);
             if(item<r[0]) { right=mid-1; continue; }
             if(item>r[1]) { left=mid+1; continue; }
+            // 只限圣骑士等职业的装备是给守护者的，帝国骑士不能穿。
+            if(ImperialKnight.Role(row) && r[2] is not (0 or 65535))return false;
             if(!AllowsJob(row.Job,r[2]) || r[3]>=0 && RuneBook.Branch(row)!=r[3])return false;
             if(r[4]==0)return true;
             if(leavingExpert)return false;
@@ -41,6 +44,12 @@ internal static partial class WeaponRules
     // share a weapon family. Only check a skill if this particular .equ lists it.
     internal static bool CanWear(CharRow row, long item, int slot, out int minimum)
     {
+        if (ImperialKnight.IsAnchor(item) || slot is 11 or 25 && ImperialKnight.Role(row))
+        {
+            // 船锚只归帝国骑士，帝国骑士也只能拿船锚，没有副手武器。
+            minimum = ImperialKnight.Find(item)?.Level ?? 1;
+            return slot==11 && ImperialKnight.IsAnchor(item) && ImperialKnight.Role(row) && ImperialKnight.Enabled;
+        }
         minimum = EquipmentMetadata.Level(item);
         int bit = slot switch { 18 => 1, 19 => 2, 20 => 16, _ => 0 };
         if (bit != 0 && (CharStore.GetEquipSlotStat(row) & bit) == 0) return false;

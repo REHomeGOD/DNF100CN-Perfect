@@ -185,7 +185,7 @@ internal static class ModCatalog
         using var pvf=File.OpenRead(Path.Combine(client,"Script.pvf"));
         if(Convert.ToHexString(SHA256.HashData(pvf))!=expected)throw new InvalidDataException(message);
         _beasts=UniqueBeasts.Registered(home,root,result);
-        ModCareers.Register(root);
+        ImperialKnight.Register(root); ModCareers.Register(root);
         _stormWeek=StormWeekly.Included(root);
         var packs=root.GetProperty("Packs").EnumerateArray();
         _outfitTiers=packs.Any(p=>IsCollection(p,true));
@@ -286,7 +286,7 @@ internal static class ModCatalog
         _collectionEnabled = collectionPack || Flag("CollectionEnabled") || Flag("Collection");
         // Cloud standalone mode never walks the Windows client 清单.json path,
         // so register the 1.2 careers and index companion assets from this manifest.
-        ModCareers.Register(root);
+        ImperialKnight.Register(root); ModCareers.Register(root);
 #if CN100_SHORTCUTS
         if (_collectionEnabled && root.TryGetProperty("Packs", out var companionPacks) &&
             companionPacks.ValueKind == JsonValueKind.Array)

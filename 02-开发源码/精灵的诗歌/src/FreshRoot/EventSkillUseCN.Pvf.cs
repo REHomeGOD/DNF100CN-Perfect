@@ -113,6 +113,7 @@ internal static partial class EventSkillUseCN
     {
         if (ATInfighterSkills.Owns(job,skill)) return paid>0 && ATInfighterSkills.CubeCost(job,skill)==paid;
         if (ATParamedicSkills.Owns(job,skill)) return paid>0 && ATParamedicSkills.CubeCost(job,skill)==paid;
+        if (ImperialKnight.OwnsSkill(job,skill)) return paid>0 && ImperialKnight.CubeCost(job,skill)==paid;
         if(job<0 || job>=CubeSkills.Length || job>=CubeCosts.Length ||
             CubeSkills[job].Length!=CubeCosts[job].Length) return false;
         int index=System.Array.BinarySearch(CubeSkills[job],skill);

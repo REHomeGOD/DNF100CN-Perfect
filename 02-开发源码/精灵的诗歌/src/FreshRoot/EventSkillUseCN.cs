@@ -9,6 +9,7 @@ internal static partial class EventSkillUseCN
     internal static bool ConsumesCube(int job,int skill) =>
         ATInfighterSkills.CubeCost(job,skill)>0 ||
         ATParamedicSkills.CubeCost(job,skill)>0 ||
+        ImperialKnight.CubeCost(job,skill)>0 ||
         job>=0 && job<CubeSkills.Length && Array.BinarySearch(CubeSkills[job],skill)>=0;
 
     internal static int AwakeningMission(int job,byte grow,int id)

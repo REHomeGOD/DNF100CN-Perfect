@@ -40,6 +40,8 @@ public static class RepairCatalog
 
 	public static (int Price, int Grade, int Maximum)? Rule(int itemId)
 	{
+		if (ImperialKnight.Find(itemId) is { } anchor)
+			return ImperialKnight.Enabled ? (anchor.Repair, anchor.Grade, anchor.Durability) : null;
 		return Rules.TryGetValue(itemId, out var r) ? r : RestoredEquipmentCN.Repair(itemId);
 	}
 
