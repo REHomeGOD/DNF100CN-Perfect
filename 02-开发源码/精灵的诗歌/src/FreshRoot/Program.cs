@@ -368,7 +368,9 @@ public static class Program
 				Console.WriteLine(repairTest);
 				Console.WriteLine(qualityTest);
 				Console.WriteLine(plus15Test);
-				return repairTest.Contains(" PASS ") && qualityTest.Contains(" PASS ") && plus15Test.Contains(" PASS ") ? 0 : 1;
+				string graduationTest = CharStore.GraduationSelfTest();
+				Console.WriteLine(graduationTest);
+				return repairTest.Contains(" PASS ") && qualityTest.Contains(" PASS ") && plus15Test.Contains(" PASS ") && graduationTest.Contains(" PASS ") ? 0 : 1;
 			}
 			case "run":
 				return await RunAsync(root, appConfig, fileLog);

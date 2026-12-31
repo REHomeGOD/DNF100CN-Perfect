@@ -291,7 +291,7 @@ input:disabled,select:disabled{background:#f1f5f9;color:#94a3b8}
 
     <section id="pane-gear" class="pane">
       <div class="card">
-        <h3>裝備強化／增幅／鍛造 <span><button id="btn-gear-plus15" class="sm warn" type="button">一鍵 +15</button> <button id="btn-gear-load" class="sm pri" type="button">讀取角色裝備</button> <button id="btn-gear-quality-all" class="sm warn" type="button">全部裝備 100% 品級</button></span></h3>
+        <h3>裝備強化／增幅／鍛造 <span><button id="btn-gear-enchant" class="sm warn" type="button">一鍵畢業附魔</button> <button id="btn-gear-plus15" class="sm warn" type="button">一鍵 +15</button> <button id="btn-gear-load" class="sm pri" type="button">讀取角色裝備</button> <button id="btn-gear-quality-all" class="sm warn" type="button">全部裝備 100% 品級</button></span></h3>
         <div class="scroll-box">
           <table>
             <thead><tr><th>欄位</th><th>裝備名稱</th><th>物品 ID</th><th>品級</th><th>強化</th><th>增幅屬性</th><th>增幅</th><th>鍛造</th><th>調整操作</th></tr></thead>
@@ -863,6 +863,23 @@ $('btn-wipe').onclick = async () => {
     toast(r.data.message);
   }catch(e){ toast(e.message,'err'); }
   finally{ btn.disabled=false; btn.textContent='一鍵清檔'; }
+};
+$('btn-gear-enchant').onclick = async () => {
+  try{
+    const cid=needChar();
+    const mode=await gearModal('一鍵畢業附魔','將穿戴中的裝備全部換成畢業附魔（原附魔會被取代，背包裝備不動）。請選擇角色的傷害類型，只影響上衣與下裝。',[
+      {label:'物理百分比',value:1,cls:'pri'},
+      {label:'魔法百分比',value:2,cls:'pri'},
+      {label:'物理固傷',value:3,cls:'pri'},
+      {label:'魔法固傷',value:4,cls:'pri'},
+      {label:'取消',value:null},
+    ]);
+    if(!mode) return;
+    if(!confirm('確定將穿戴中的裝備全部換成畢業附魔？')) return;
+    const r=await gm('gm-gear-enchant',{characterId:cid, mode});
+    toast((r.data&&r.data.message)||'一鍵畢業附魔完成');
+    $('btn-gear-load').click();
+  }catch(e){ toast(e.message,'err'); }
 };
 $('btn-gear-plus15').onclick = async () => {
   try{
