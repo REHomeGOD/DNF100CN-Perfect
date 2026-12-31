@@ -4344,15 +4344,9 @@ public sealed partial class GameServer
             // 決鬥房建房後客戶端報告(1字節), 無ACK消費者, 吞掉不回。
             break;
         case 1554:
-            // 原生握手/密鑰確認: DNF.exe ACK 處理函式 0x2fef540 只看
-            // 成功字節並置旗標, 不讀正文; 原生回覆 01+15 個 0
-            // (dof100service LocalEntryModule 同格式)。不回客戶端會
-            // 在登入/進城反覆重送 (正式 log 289 次、朋友 log 190 次)。
-            if(body.Length==7)
-            {
-                var handshakeAck=new byte[16];handshakeAck[0]=1;
-                await SendAsync(stream,s,1,1554,handshakeAck,"handshake1554");
-            }
+            // 不可回覆：回了 1554，客戶端會在進城後重新送登入封包(C1)，
+            // 帳號對不上而被踢，畫面顯示「连接失败」(2026-12-31 實機)。
+            // 不回只是客戶端偶爾重送，先前 216 次進城都正常。
             break;
         case 53:
             // 自由房內C53是準備/開始; 大廳C53刷新房間列表回N41。
