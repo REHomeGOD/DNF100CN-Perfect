@@ -260,6 +260,12 @@ public static class Program
 				Console.WriteLine(result);
 				return result.Contains(" PASS ") ? 0 : 1;
 			}
+			case "anton-multi-selftest":
+			{
+				string result = AntonMultiSelfTest.Run();
+				Console.WriteLine(result);
+				return result.Contains(" PASS ") ? 0 : 1;
+			}
 			case "raid-trophy-selftest":
 			{
 				string result = CharStore.RaidTrophySelfTest();

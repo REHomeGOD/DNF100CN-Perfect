@@ -6203,6 +6203,7 @@ public sealed partial class GameServer
 #if CN100_SHORTCUTS
             if (s.CompanionTrip!=null && await HandleCompanionDeathAsync(stream,s,body)) break;
 #endif
+            if (await HandleAntonRaidQuakeReportAsync(stream,s,body)) break;
             if (s.MockBattle != null) { await MockBattleDeathAsync(stream, s, body); break; }
             if (s.DungeonId==WeddingCN.Dungeon)
             {
@@ -7573,7 +7574,7 @@ public sealed partial class GameServer
 			{
 				MarkTutorialFinished(s);
 			}
-			if (s.Anton != null && s.Anton.Visit != null && AntonRaidCatalog.IsAntonRaidDungeon((int)s.DungeonId))
+			if (s.Anton != null && s.AntonVisitToken != Guid.Empty && AntonRaidCatalog.IsAntonRaidDungeon((int)s.DungeonId))
 			{
 				await AntonAbortVisitAsync(stream, s);
 				s.PreDungeonTown = AntonRaidCatalog.WaitingTown;

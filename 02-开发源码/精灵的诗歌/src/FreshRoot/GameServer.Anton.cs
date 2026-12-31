@@ -88,38 +88,104 @@ public sealed partial class GameServer
             throw new InvalidOperationException("No Anton raid");
     }
 
-    // Lazy tick: FreshRoot has no 1s background clock, so the raid clock is
-    // evaluated on every Anton interaction. Sends the full project when the
-    // raid changed, plus noti 575 when a phase-0 reset kicks the player out
-    // of a dungeon mid-run.
+    // Advance the shared raid clock exactly once, then project the result
+    // to every member connection (each with its own wire state).
     private async Task AntonTickAsync(Stream stream, GameSession s)
     {
         AntonRaid raid = s.Anton;
-        if (raid == null) return;
-        AntonVisit visitBefore = raid.Visit;
-        if (!raid.Tick(AntonNow())) return;
-        _log.Write($"DIAG anton-tick char={s.Selected?.Id} state={raid.State} phase={raid.Phase} visit={(visitBefore == null ? 0 : visitBefore.Dungeon)}");
-        await AntonProjectAsync(stream, s);
-        if (visitBefore != null && raid.Visit == null && raid.State == AntonState.Fighting && s.Phase == "Dungeon")
-        {
-            var msg = new List<byte> { 0 };
-            AntonPackets.PutStr(msg, "攻坚状态已变化，请返回等待区域。");
-            await SendAsync(stream, s, 0, 575, msg.ToArray(), "anton-reset575");
-        }
+        if (raid == null || IsModernRaidChannel(s)) return;
+        bool changed;
+        lock (raid.Gate) changed = raid.Tick(AntonNow(), Random.Shared);
+        if (!changed) return;
+        _log.Write($"DIAG anton-tick char={s.Selected?.Id} state={raid.State} phase={raid.Phase}");
+        await BroadcastAntonAsync(raid, s.GamePort);
+        await NotifyAntonResetAsync(raid, s.GamePort);
     }
 
-    // ProjectAnton send order (S100): 578 Modify -> 574 State -> 570 Symbols
-    // -> 572 Dungeons -> 585 Cost -> (Preparing/Fighting/Intermission)
-    // 583 Timer(0,0,Deadline) + 584 Remain + per-timer 583 (kind != 4)
-    // -> (Reward) 588 Result + 587 Reward x3.
+    // 超時重開會移除進行中的副本，留在裡面的隊員要收到提示才知道該回去。
+    private async Task NotifyAntonResetAsync(AntonRaid raid, int port)
+    {
+        if (raid.State == AntonState.Fighting)
+            foreach (var peer in RaidSessionsFor(raid, port)
+                         .Where(p => p.Phase == "Dungeon" && p.AntonVisitToken != Guid.Empty
+                                     && raid.FindVisit(p.AntonVisitToken) == null
+                                     && !raid.CompletedVisits.Contains(p.AntonVisitToken)))
+            {
+                peer.AntonVisitToken = Guid.Empty;
+                var msg = new List<byte> { 0 };
+                AntonPackets.PutStr(msg, "攻坚状态已变化，请返回等待区域。");
+                await SendToSessionAsync(peer, 0, 575, msg.ToArray(), "anton-reset575");
+            }
+    }
+
+    private async Task BroadcastAntonAsync(AntonRaid raid, int port, bool create = false)
+    {
+        foreach (var peer in RaidSessionsFor(raid, port))
+            await AntonProjectAsync(peer.Stream, peer, create);
+    }
+
+    // Server clock: one 1s loop per raid (same pattern as RunFiendFieldAsync),
+    // so timers/deadlines advance and push to all connections even when no
+    // member is interacting. RaidDeadline.cs has no loop to reuse.
+    private void EnsureAntonClock(AntonRaid raid, int port)
+    {
+        lock (raid.Gate)
+        {
+            if (raid.ClockRunning) return;
+            raid.ClockRunning = true;
+        }
+        _ = Task.Run(async () =>
+        {
+            long emptySince = 0;
+            try
+            {
+                while (true)
+                {
+                    await Task.Delay(1000);
+                    var members = RaidSessionsFor(raid, port);
+                    long now = AntonNow();
+                    if (members.Length == 0)
+                    {
+                        if (emptySince == 0) emptySince = now;
+                        else if (now - emptySince > AntonRaidCatalog.ReconnectSeconds + 30) return;
+                    }
+                    else emptySince = 0;
+                    bool changed;
+                    lock (raid.Gate) changed = raid.Tick(now, Random.Shared);
+                    if (changed)
+                    {
+                        await BroadcastAntonAsync(raid, port);
+                        await NotifyAntonResetAsync(raid, port);
+                    }
+                    if (raid.State is AntonState.Finished or AntonState.Failed)
+                        return;
+                    if (raid.State == AntonState.Recruiting && members.Length == 0) return;
+                }
+            }
+            catch (Exception ex)
+            {
+                _log.Write($"DIAG anton-clock-stopped raid={raid.Id} {ex.GetType().Name}: {ex.Message}");
+            }
+            finally { lock (raid.Gate) raid.ClockRunning = false; }
+        });
+    }
+
+    // Per-connection projection. Modern raids keep their original send
+    // sequence byte for byte. Anton sends only what changed for THIS
+    // connection: 578/574 on state change, 570 changed symbols + pulse
+    // entries in order, 572 changed dungeon rows, 585 on ticket change,
+    // 583/584 on timer change, 588/587 once per phase/member. A fresh
+    // connection (create/reconnect) gets a full snapshot; pulse symbols
+    // are never replayed (126/127 state symbols are restored).
     private async Task AntonProjectAsync(Stream stream, GameSession s, bool create = false)
     {
         AntonRaid raid = s.Anton;
         if (raid == null || s.Selected == null) return;
         long now = AntonNow();
-        await SendAsync(stream, s, 0, 578, AntonPackets.Modify(raid, _online.TryGetValue(raid.CharacterId,out var raidLeader)?raidLeader.Selected:s.Selected, create ? 0 : 2, RaidRoster(s)), "anton-modify578");
-        await SendAsync(stream, s, 0, 574, AntonPackets.State(raid), "anton-state574");
-        if(IsModernRaidChannel(s)){
+        if (IsModernRaidChannel(s))
+        {
+            await SendAsync(stream, s, 0, 578, AntonPackets.Modify(raid, _online.TryGetValue(raid.CharacterId,out var raidLeader)?raidLeader.Selected:s.Selected, create ? 0 : 2, RaidRoster(s)), "anton-modify578");
+            await SendAsync(stream, s, 0, 574, AntonPackets.State(raid), "anton-state574");
             await SendAsync(stream,s,0,585,ModernRaidEntryCosts(s),"raid-entry-costs585");
             if(raid.State==AntonState.Fighting){
                 var (timer,remaining)=RaidTimerFor(s);
@@ -130,33 +196,145 @@ public sealed partial class GameServer
             }
             return; // 現代團符號/地下城狀態由各團看板 N571/N621 同步，不發安徒恩佔位 570/572。
         }
-
-        await SendAsync(stream, s, 0, 570, AntonPackets.Symbols(raid), "anton-symbols570");
-        await SendAsync(stream, s, 0, 572, AntonPackets.Dungeons(raid), "anton-dungeons572");
-        await SendAsync(stream, s, 0, 585, AntonPackets.EntryCost(s.Selected.Id, raid.TicketConsumed, CharStore.GetAntonTicketCount(s.Selected)), "anton-cost585");
-        if (raid.State is AntonState.Preparing or AntonState.Fighting or AntonState.Intermission)
-        {
-            await SendAsync(stream, s, 0, 583, AntonPackets.Timer(new AntonTimer(0, 0, raid.Deadline, ""), now), "anton-timer583");
-            await SendAsync(stream, s, 0, 584, AntonPackets.Remaining(0, (int)Math.Max(0, raid.Deadline - now)), "anton-remain584");
-            foreach (AntonTimer t in raid.Timers.Where(t => t.Kind != 4))
-                await SendAsync(stream, s, 0, 583, AntonPackets.Timer(t, now), "anton-timer583");
-        }
-        if (raid.State == AntonState.Reward)
-            await AntonProjectRewardsAsync(stream, s);
+        var wire = s.AntonWire;
+        await wire.Turn.WaitAsync();
+        try { await ProjectAntonWireAsync(stream, s, raid, wire, create, now); }
+        finally { wire.Turn.Release(); }
+        EnsureAntonClock(raid, s.GamePort);
     }
 
-    // Reward block only: 588 Result, then 587 for types 0 and 1 (granted
-    // loot, or empty before the card is picked), then 587 for type 3 with
-    // card 1 once the squad item was auto-granted.
+    private async Task ProjectAntonWireAsync(Stream stream, GameSession s, AntonRaid raid,
+        AntonWireState wire, bool create, long now)
+    {
+        (long Seq, int Key, int Value)[] pulses;
+        KeyValuePair<int, int>[] symbols, dungeons;
+        AntonTimer[] raidTimers;
+        int infected;
+        // 只在鎖內複製，送包在鎖外；時鐘同時推進時不會改到正在列舉的資料。
+        lock (raid.Gate)
+        {
+            if (wire.RaidInstance != raid.Instance)
+                wire.Reset(raid.Instance, raid.PulseSeq);
+            pulses = raid.PulseLog.Where(p => p.Seq > wire.LastPulseSeq).ToArray();
+            symbols = raid.Symbols.OrderBy(kv => kv.Key).ToArray();
+            dungeons = raid.DungeonStates.OrderBy(kv => kv.Key).ToArray();
+            raidTimers = raid.Timers.Where(t => t.Kind != 4).ToArray();
+            infected = raid.GetSymbol(7) > 0 ? raid.GetSymbol(8) : 0;
+        }
+        bool full = create || !wire.Initialized;
+        int charId = s.Selected.Id;
+        if (full || wire.LastState != (int)raid.State || wire.LastPhase != raid.Phase)
+        {
+            await SendAsync(stream, s, 0, 578, AntonPackets.Modify(raid,
+                _online.TryGetValue(raid.CharacterId, out var leader) ? leader.Selected : s.Selected,
+                full ? 0 : 2, RaidRoster(s)), "anton-modify578");
+            await SendAsync(stream, s, 0, 574, AntonPackets.State(raid), "anton-state574");
+            wire.LastState = (int)raid.State;
+            wire.LastPhase = raid.Phase;
+        }
+        // 570: pulse entries first (in sequence order), then changed symbols.
+        var symbolEntries = new List<KeyValuePair<int, int>>();
+        foreach (var pulse in pulses)
+        {
+            symbolEntries.Add(new(pulse.Key, pulse.Value));
+            wire.LastPulseSeq = pulse.Seq;
+            wire.SentSymbols[pulse.Key] = pulse.Value;
+        }
+        foreach (var kv in symbols)
+        {
+            if (AntonRaid.PulseSymbolKeys.Contains(kv.Key)) continue;
+            if (full || !wire.SentSymbols.TryGetValue(kv.Key, out int sent) || sent != kv.Value)
+            {
+                symbolEntries.Add(kv);
+                wire.SentSymbols[kv.Key] = kv.Value;
+            }
+        }
+        if (symbolEntries.Count > 0)
+            await SendAsync(stream, s, 0, 570, AntonPackets.Symbols(symbolEntries), "anton-symbols570");
+        // 572: only changed dungeon rows (full snapshot on connect).
+        var dungeonEntries = dungeons
+            .Where(kv => full || !wire.SentDungeons.TryGetValue(kv.Key, out int sent) || sent != kv.Value)
+            .ToArray();
+        if (full || dungeonEntries.Length > 0 || wire.SentInfected != infected)
+        {
+            await SendAsync(stream, s, 0, 572, AntonPackets.Dungeons(dungeonEntries, infected), "anton-dungeons572");
+            foreach (var kv in dungeonEntries) wire.SentDungeons[kv.Key] = kv.Value;
+            wire.SentInfected = infected;
+        }
+        int ticketCount = CharStore.GetAntonTicketCount(s.Selected);
+        bool ticketPaid = raid.TicketPaidMembers.Contains(charId);
+        if (full || wire.LastTicketCount != ticketCount || wire.LastTicketPaid != ticketPaid)
+        {
+            await SendAsync(stream, s, 0, 585, AntonPackets.EntryCost(charId, ticketPaid, ticketCount), "anton-cost585");
+            wire.LastTicketCount = ticketCount;
+            wire.LastTicketPaid = ticketPaid;
+        }
+        if (raid.State is AntonState.Preparing or AntonState.Fighting or AntonState.Intermission)
+        {
+            var timers = new List<AntonTimer> { new(0, 0, raid.Deadline, "") };
+            timers.AddRange(raidTimers);
+            bool timerChanged = false;
+            foreach (AntonTimer t in timers)
+            {
+                var key = (t.Kind, t.Dungeon);
+                if (full || !wire.SentTimers.TryGetValue(key, out long due) || due != t.Due)
+                {
+                    await SendAsync(stream, s, 0, 583, AntonPackets.Timer(t, now), "anton-timer583");
+                    wire.SentTimers[key] = t.Due;
+                    timerChanged = true;
+                }
+            }
+            foreach (var key in wire.SentTimers.Keys
+                         .Where(k => !timers.Any(t => t.Kind == k.Kind && t.Dungeon == k.Dungeon)).ToArray())
+                wire.SentTimers.Remove(key);
+            if (full || timerChanged)
+                await SendAsync(stream, s, 0, 584,
+                    AntonPackets.Remaining(0, (int)Math.Max(0, raid.Deadline - now)), "anton-remain584");
+        }
+        if (raid.State == AntonState.Reward)
+            await ProjectAntonRewardsAsync(stream, s, raid, wire);
+        wire.Initialized = true;
+    }
+
+    // Reward block for this member only: 588 once per phase, then 587 for
+    // types 0/1, and type 3 once the squad item was auto-granted. Sent only
+    // after this member acknowledged the movie; a reconnect resends it so
+    // an unclaimed reward can still be claimed exactly once.
     private async Task AntonProjectRewardsAsync(Stream stream, GameSession s)
     {
         AntonRaid raid = s.Anton;
-        if (raid == null || s.Selected == null || raid.State != AntonState.Reward || !raid.MovieAcknowledged) return;
-        await SendAsync(stream, s, 0, 588, AntonPackets.Result(raid), "anton-result588");
-        foreach (int type in new[] { 0, 1 })
-            await SendAsync(stream, s, 0, 587, AntonPackets.Reward(raid, type, s.Selected), "anton-reward587");
-        if (raid.Rewards.ContainsKey(3))
-            await SendAsync(stream, s, 0, 587, AntonPackets.Reward(raid, 3, s.Selected), "anton-reward587");
+        if (raid == null || s.Selected == null || raid.State != AntonState.Reward
+            || !raid.MovieAcked.Contains(s.Selected.Id)) return;
+        var wire = s.AntonWire;
+        await wire.Turn.WaitAsync();
+        try { await ProjectAntonRewardsAsync(stream, s, raid, wire); }
+        finally { wire.Turn.Release(); }
+    }
+
+    private async Task ProjectAntonRewardsAsync(Stream stream, GameSession s, AntonRaid raid, AntonWireState wire)
+    {
+        if (!raid.MovieAcked.Contains(s.Selected.Id)) return;
+        if (wire.ResultPhase != raid.Phase)
+        {
+            await SendAsync(stream, s, 0, 588, AntonPackets.Result(raid), "anton-result588");
+            wire.ResultPhase = raid.Phase;
+        }
+        foreach (int type in new[] { 0, 1, 3 })
+        {
+            bool granted = raid.MemberRewards.TryGetValue(s.Selected.Id, out var got)
+                           && got.ContainsKey(type);
+            if (type == 3 && !granted) continue;
+            int key = raid.Phase * 10 + type;
+            // Resend when the grant state changed since last send.
+            int stateKey = key * 2 + (granted ? 1 : 0);
+            if (wire.RewardSent.Contains(stateKey)) continue;
+            AntonLoot loot = granted ? got[type] : new AntonLoot(0, 0, 0);
+            int card = raid.MemberSelectedCards.TryGetValue(s.Selected.Id, out var cards)
+                       && cards.TryGetValue(type, out int c) ? c : 0;
+            await SendAsync(stream, s, 0, 587,
+                AntonPackets.Reward(type, s.Selected, loot, card), "anton-reward587");
+            wire.RewardSent.Add(stateKey);
+        }
     }
 
     private async Task AntonFailAsync(Stream stream, GameSession s, ushort op, int code, string why)
@@ -198,7 +376,7 @@ public sealed partial class GameServer
                         await SendAsync(stream,s,1,651,Packets.Ack(),"raid-movie651");
                         break;
                     }
-                    s.Anton.MovieDone();
+                    lock (s.Anton.Gate) s.Anton.MovieDone(s.Selected.Id);
                     await SendAsync(stream, s, 1, 651, Packets.Ack(), "anton-ack651");
                     await AntonProjectRewardsAsync(stream, s);
                     break;
@@ -212,12 +390,15 @@ public sealed partial class GameServer
                     await AntonSelectCardAsync(stream, s, body[0], body[1], now);
                     await SendAsync(stream, s, 1, 652, Packets.Ack(), "anton-ack652");
                     await AntonProjectRewardsAsync(stream, s);
-                    if (s.Anton != null && s.Anton.RewardsComplete)
+                    if (s.Anton != null && s.Anton.RewardsCompleteFor(s.Selected.Id))
                         await SendAsync(stream, s, 0, 31, new byte[] { 1 }, "anton-enable-clear31");
+                    if (s.Anton != null) await BroadcastAntonAsync(s.Anton, s.GamePort);
                     break;
                 case 653: // RAID_DO_BEHAVIOR: U32+U16 (echoed as noti 569)
                     if (body.Length < 6) throw new InvalidDataException("Anton behavior");
-                    if (s.Phase != "Dungeon" || s.AntonVisitToken == Guid.Empty || s.Anton == null || s.Anton.Visit == null || s.Anton.Visit.Token != s.AntonVisitToken)
+                    if (s.Phase != "Dungeon" || s.AntonVisitToken == Guid.Empty || s.Anton == null
+                        || s.Anton.FindVisit(s.AntonVisitToken) is not { } behaviorVisit
+                        || !behaviorVisit.Members.Contains(s.Selected.Id))
                         throw new InvalidOperationException("Raid behavior outside owned dungeon");
                     await SendAsync(stream, s, 1, 653, Packets.Ack(), "anton-ack653");
                     foreach(var peer in RaidSessionsFor(s.Anton,s.GamePort))
@@ -231,11 +412,24 @@ public sealed partial class GameServer
                     }
                     if (body.Length < 9) throw new InvalidDataException("Anton symbol");
                     if (BitConverter.ToUInt32(body, 0) != 110) throw new InvalidDataException("Anton symbol key");
-                    if (s.Phase != "Dungeon" || s.AntonVisitToken == Guid.Empty || s.Anton == null || s.Anton.Visit == null || s.Anton.Visit.Token != s.AntonVisitToken)
+                    if (s.Phase != "Dungeon" || s.AntonVisitToken == Guid.Empty || s.Anton == null
+                        || s.Anton.FindVisit(s.AntonVisitToken) is not { } shieldVisit
+                        || !shieldVisit.Members.Contains(s.Selected.Id))
                         throw new InvalidOperationException("Stale raid script event");
-                    s.Anton.ChangeBarrier((int)BitConverter.ToUInt32(body, 4), body[8], now);
+                    bool shieldApplied = false;
+                    try
+                    {
+                        lock (s.Anton.Gate)
+                            shieldApplied = s.Anton.ChangeBarrier(
+                                (int)BitConverter.ToUInt32(body, 4), body[8], now,
+                                s.AntonVisitToken, s.MapId, s.Selected.Id);
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        _log.Write($"DIAG anton-shield-reject char={s.Selected.Id} {ex.Message}");
+                    }
                     await SendAsync(stream, s, 1, 654, Packets.Ack(), "anton-ack654");
-                    await SendAsync(stream, s, 0, 570, AntonPackets.Symbols(s.Anton), "anton-symbols570");
+                    if (shieldApplied) await BroadcastAntonAsync(s.Anton, s.GamePort);
                     break;
                 case 655: // RAID_MESSAGE: U8+text(<=255)+U8 (noti 575 = body minus last byte)
                     if (body.Length < 2) throw new InvalidDataException("Anton message");
@@ -247,6 +441,8 @@ public sealed partial class GameServer
                     break;
                 case 656: // CREATE_RAID: U8(raidType)+U32 len+title+4B
                     if (s.Phase != "Town") throw new InvalidOperationException("Create raid outside town");
+                    if (!IsModernRaidChannel(s) && s.Selected.Level < AntonRaidCatalog.MinimumLevel)
+                        throw new InvalidOperationException("Anton raid requires level 85");
                     {
                         int off = 0;
                         if (body.Length < 5) throw new InvalidDataException("Anton create");
@@ -351,11 +547,15 @@ public sealed partial class GameServer
                     }
                     else
                     {
+                        AntonRequire(s);
+                        if (s.Anton.CharacterId != s.Selected.Id)
+                            throw new InvalidOperationException("Only the raid leader can start");
                         await AntonPrepareAsync(stream, s, now);
                     }
                     await SendAsync(stream, s, 1, 658, Packets.Ack(), "anton-ack658");
-                    await AntonProjectAsync(stream, s);
-                    await SendAsync(stream, s, 0, 581, Array.Empty<byte>(), "anton-prepare581");
+                    await BroadcastAntonAsync(s.Anton, s.GamePort);
+                    foreach (var peer in RaidSessionsFor(s.Anton, s.GamePort))
+                        await SendToSessionAsync(peer, 0, 581, Array.Empty<byte>(), "anton-prepare581");
                     break;
                 case 659: // SET_RAID_WAITING: 2B (<=1, ==0)
                     if (body.Length < 2 || body[0] > 1 || body[1] != 0) throw new InvalidDataException("Anton waiting");
@@ -383,6 +583,7 @@ public sealed partial class GameServer
                     _log.Write($"DIAG anton-rejoin char={s.Selected.Id} raid={s.Anton.Id}");
                     await SendAsync(stream, s, 1, 660, Packets.Ack(), "anton-ack660");
                     await AntonProjectAsync(stream, s, create: true);
+                    if (!IsModernRaidChannel(s)) await AntonGrantUnclaimedAsync(stream, s);
                     if(IsModernRaidChannel(s) && s.Anton.State==AntonState.Fighting && ActiveAdmission(s)!=null)
                     {
                         var clock=DateTimeOffset.UtcNow;
@@ -441,53 +642,108 @@ public sealed partial class GameServer
         _log.Write($"DIAG anton-command char={s.Selected.Id} op={op} state={s.Anton?.State} phase={s.Anton?.Phase}");
     }
 
-    // START_RAID: weekly clear check + ticket consume (S100 Prepare), then
-    // the 3s preparing window. The ticket is consumed once per raid, not
-    // per dungeon; a phase-0 reward does not consume a weekly clear.
+    // START_RAID: every member must be level 85+, under the weekly clear
+    // limit, and pays their own entry ticket exactly once (a member who
+    // already paid is never charged again on retry/rejoin). One member is
+    // enough to start. The ticket is consumed once per raid, not per dungeon.
     private async Task AntonPrepareAsync(Stream stream, GameSession s, long now)
     {
         AntonRaid raid = s.Anton;
         if (raid == null) throw new InvalidOperationException("No Anton raid");
-        if (raid.State == AntonState.Reward)
-            raid.FinishRewards(now);
-        if (!raid.TicketConsumed)
+        // 先看狀態再收票，免得開打後重按「開始」白扣新隊員的門票。
+        if (raid.State is not (AntonState.Recruiting or AntonState.Reward or AntonState.Intermission))
+            throw new InvalidOperationException("Raid is not ready to start");
+        await NormalizeRaidSquadsAsync(s);
+        var members = RaidSessionsFor(raid, s.GamePort);
+        if (members.Length < AntonRaidCatalog.StartMinimumMember)
+            throw new InvalidOperationException("Anton raid needs at least one member");
+        lock (raid.Gate)
         {
-            if (CharStore.GetAntonWeekClears(s.Selected, DateTimeOffset.UtcNow) >= AntonRaidCatalog.WeeklyClearLimit)
-                throw new InvalidOperationException("Anton weekly clear limit reached");
-            int tickets = CharStore.GetAntonTicketCount(s.Selected);
-            if (!GmPanelRates.FreeTickets && tickets < AntonRaidCatalog.TicketCount)
-                throw new InvalidOperationException($"Missing Anton entry material {AntonRaidCatalog.TicketItemId} x{AntonRaidCatalog.TicketCount}");
-            var spent = GmPanelRates.FreeTickets ? s.Selected : _store.SpendItem(s.Selected, AntonRaidCatalog.TicketItemId, AntonRaidCatalog.TicketCount);
-            if (spent == null) throw new InvalidOperationException("Anton ticket consume lost the race");
-            s.Selected = spent;
-            int ri = s.Roster.FindIndex(c => c.Id == spent.Id);
-            if (ri >= 0) s.Roster[ri] = spent;
-            raid.TicketConsumed = true;
-            _log.Write($"DIAG anton-ticket char={s.Selected.Id} spent={AntonRaidCatalog.TicketItemId}x{(GmPanelRates.FreeTickets?0:AntonRaidCatalog.TicketCount)} left={CharStore.GetAntonTicketCount(s.Selected)}");
+            if (raid.State == AntonState.Reward)
+            {
+                // Leader may force the next phase only once every online
+                // roster member has claimed; offline plans are preserved.
+                var onlineIds = members.Select(m => m.Selected.Id).ToHashSet();
+                if (raid.RewardRoster.Any(c => onlineIds.Contains(c)
+                                                && !raid.RewardsCompleteFor(c)))
+                    throw new InvalidOperationException("Raid rewards not collected");
+                raid.FinishRewards(now, force: true);
+            }
         }
-        raid.Prepare(now);
-        // Inventory changed (ticket consumed): resend it like S100 does.
-        uint gold = (uint)Math.Max(0, CharStore.GetGold(s.Selected));
-        var inv = CharStore.GetInventory(s.Selected);
-        await SendAsync(stream, s, 0, 13, Packets.ItemMain13Town(gold, inv, (ushort)CharStore.GetExpansionExtraSlots(s.Selected), CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected)), "anton-ticket13");
+        foreach (var member in members)
+        {
+            if (member.Selected.Level < AntonRaidCatalog.MinimumLevel)
+                throw new InvalidOperationException(
+                    $"Anton raid requires level {AntonRaidCatalog.MinimumLevel}");
+            if (raid.TicketPaidMembers.Contains(member.Selected.Id)) continue;
+            if (CharStore.GetAntonWeekClears(member.Selected, DateTimeOffset.UtcNow)
+                >= AntonRaidCatalog.WeeklyClearLimit)
+                throw new InvalidOperationException("Anton weekly clear limit reached");
+            int tickets = CharStore.GetAntonTicketCount(member.Selected);
+            if (!GmPanelRates.FreeTickets && tickets < AntonRaidCatalog.TicketCount)
+                throw new InvalidOperationException(
+                    $"Missing Anton entry material {AntonRaidCatalog.TicketItemId} x{AntonRaidCatalog.TicketCount}");
+        }
+        foreach (var member in members)
+        {
+            if (raid.TicketPaidMembers.Contains(member.Selected.Id)) continue;
+            var spent = GmPanelRates.FreeTickets ? member.Selected
+                : _store.SpendItem(member.Selected, AntonRaidCatalog.TicketItemId,
+                    AntonRaidCatalog.TicketCount);
+            if (spent == null)
+                throw new InvalidOperationException("Anton ticket consume lost the race");
+            member.Selected = spent;
+            int ri = member.Roster.FindIndex(c => c.Id == spent.Id);
+            if (ri >= 0) member.Roster[ri] = spent;
+            lock (raid.Gate) raid.TicketPaidMembers.Add(member.Selected.Id);
+            _log.Write($"DIAG anton-ticket char={member.Selected.Id} spent={AntonRaidCatalog.TicketItemId}x{(GmPanelRates.FreeTickets ? 0 : AntonRaidCatalog.TicketCount)} left={CharStore.GetAntonTicketCount(member.Selected)}");
+            uint gold = (uint)Math.Max(0, CharStore.GetGold(member.Selected));
+            var inv = CharStore.GetInventory(member.Selected);
+            await SendToSessionAsync(member, 0, 13, Packets.ItemMain13Town(gold, inv,
+                (ushort)CharStore.GetExpansionExtraSlots(member.Selected),
+                CharStore.GetUnsealed(member.Selected),
+                CharStore.GetDurability(member.Selected)), "anton-ticket13");
+        }
+        lock (raid.Gate)
+        {
+            raid.TicketConsumed = members.All(m => raid.TicketPaidMembers.Contains(m.Selected.Id));
+            raid.Prepare(now);
+        }
+        EnsureAntonClock(raid, s.GamePort);
     }
 
-    // op652: grant the picked card's loot, auto-grant the squad item once
-    // both cards are picked, and record the weekly clear on a full phase-1
-    // completion. Idempotent: an already-granted type is a no-op.
+    // op652: grant this member picked card loot, auto-grant their squad item
+    // once both of their cards are picked, and record their own weekly clear
+    // on a full phase-1 completion. Idempotent per member and type.
     private async Task AntonSelectCardAsync(Stream stream, GameSession s, int type, int card, long now)
     {
         AntonRaid raid = s.Anton;
         if (raid == null) throw new InvalidOperationException("No Anton raid");
-        if (raid.Rewards.ContainsKey(type)) return;
-        if (raid.State != AntonState.Reward || !raid.MovieAcknowledged)
+        int charId = s.Selected.Id;
+        if (raid.MemberRewards.TryGetValue(charId, out var got) && got.ContainsKey(type)) return;
+        if (raid.State != AntonState.Reward || !raid.MovieAcked.Contains(charId)
+            || !raid.RewardRoster.Contains(charId))
             throw new InvalidOperationException("Anton card selection before result acknowledgement");
         await AntonGrantRewardAsync(stream, s, type, card);
-        if (raid.Rewards.ContainsKey(0) && raid.Rewards.ContainsKey(1) && !raid.Rewards.ContainsKey(3))
+        got = raid.MemberRewards[charId];
+        if (got.ContainsKey(0) && got.ContainsKey(1) && !got.ContainsKey(3))
             await AntonGrantRewardAsync(stream, s, 3, 1);
-        if (raid.Phase == 1 && raid.Rewards.ContainsKey(0) && raid.Rewards.ContainsKey(1) && !raid.WeekClearRecorded)
+        if (raid.Phase == 1 && got.ContainsKey(0) && got.ContainsKey(1))
+            RecordAntonWeek(s, raid);
+        lock (raid.Gate)
         {
-            raid.WeekClearRecorded = true;
+            if (raid.AllRewardsComplete) raid.FinishRewards(now);
+        }
+        _log.Write($"DIAG anton-reward char={charId} phase={raid.Phase} type={type} card={card} committed={got.Count}");
+    }
+
+    // 每人每場只記一次本週通關；當場翻牌和歸隊補領共用。
+    private void RecordAntonWeek(GameSession s, AntonRaid raid)
+    {
+        int charId = s.Selected.Id;
+        lock (raid.Gate)
+            if (!raid.WeekRecordedMembers.Add(charId)) return;
+        {
             var recorded = _store.RecordAntonClear(s.Selected, DateTimeOffset.UtcNow, out bool granted);
             if (recorded != null)
             {
@@ -495,51 +751,86 @@ public sealed partial class GameServer
                 int ri = s.Roster.FindIndex(c => c.Id == recorded.Id);
                 if (ri >= 0) s.Roster[ri] = recorded;
             }
-            _log.Write($"DIAG anton-week-clear char={s.Selected.Id} granted={granted} clears={CharStore.GetAntonWeekClears(s.Selected, DateTimeOffset.UtcNow)}");
+            _log.Write($"DIAG anton-week-clear char={charId} granted={granted} clears={CharStore.GetAntonWeekClears(s.Selected, DateTimeOffset.UtcNow)}");
         }
-        if (raid.RewardsComplete)
-            raid.FinishRewards(now);
-        _log.Write($"DIAG anton-reward char={s.Selected.Id} phase={raid.Phase} type={type} card={card} committed={raid.Rewards.Count} assets={string.Join(',', raid.Rewards.Select(kv => $"{kv.Key}:{kv.Value.ItemId}x{kv.Value.Count}"))}");
     }
 
     private async Task AntonGrantRewardAsync(Stream stream, GameSession s, int type, int card)
     {
         AntonRaid raid = s.Anton;
-        AntonLoot loot = raid.RewardPlan.TryGetValue(type, out var planned) ? planned : new AntonLoot(0, 0, 0);
-        if (loot.Count > 0)
+        AntonLoot loot = raid.PlanFor(s.Selected.Id, type);
+        await AntonGrantLootAsync(stream, s, loot,
+            $"anton-songs:{raid.Instance:N}:{raid.Phase}:{s.Selected.Id}:{type}");
+        lock (raid.Gate) raid.RewardGranted(s.Selected.Id, type, card, loot);
+    }
+
+    // Preserved unclaimed plans (leader forced next phase / raid finished
+    // while this member was offline) are granted once on rejoin.
+    private async Task AntonGrantUnclaimedAsync(Stream stream, GameSession s)
+    {
+        AntonRaid raid = s.Anton;
+        if (raid == null || s.Selected == null) return;
+        if (!raid.UnclaimedRewards.TryGetValue(s.Selected.Id, out var list)
+            || list.Count == 0) return;
+        foreach (var (phase, plan) in list.ToArray())
         {
-            if (loot.ItemId == 0)
+            int types = plan.Count;
+            // 發一件銷一件。中途背包滿了，下次歸隊只補剩下的。
+            foreach (var kv in plan.OrderBy(kv => kv.Key).ToArray())
             {
-                long gold = (long)CharStore.GetGold(s.Selected) + loot.Count;
-                if (gold > uint.MaxValue) throw new InvalidOperationException("Gold wallet full");
-                var row = _store.SetGold(s.Account, s.Selected.Id, (int)gold);
-                if (row != null)
+                try
                 {
-                    s.Selected = row;
-                    int ri = s.Roster.FindIndex(c => c.Id == row.Id);
-                    if (ri >= 0) s.Roster[ri] = row;
+                    await AntonGrantLootAsync(stream, s, kv.Value,
+                        $"anton-songs:{raid.Instance:N}:{phase}:{s.Selected.Id}:{kv.Key}");
                 }
-                await SendAsync(stream, s, 0, 14, Packets.GoldWallet14((uint)gold), "anton-gold14");
+                catch (InvalidOperationException ex)
+                {
+                    // 歸隊本身已成功，補領不了只留著下次再領。
+                    _log.Write($"DIAG anton-unclaimed-kept char={s.Selected.Id} phase={phase} type={kv.Key} {ex.Message}");
+                    return;
+                }
+                plan.Remove(kv.Key);
             }
-            else if (loot.ItemId==CharStore.SongId && !_store.PostgresUp)
-            {
-                string receipt=$"anton-songs:{raid.Instance:N}:{raid.Phase}:{type}";
-                var row=_store.GrantDungeonLoot(s.Selected,receipt,new(){(loot.ItemId,loot.Count)});
-                if (row==null) throw new InvalidOperationException("Anton account reward not persisted");
-                ApplyTicketRow(s,row);
-                await SyncRaidSongsAsync(stream,s);
-            }
-            else
-            {
-                var grant = _store.AddInventoryItem(s.Account, s.Selected.Id, loot.ItemId, loot.Count);
-                if (grant.Row == null) throw new InvalidOperationException("Anton reward grant failed");
-                s.Selected = grant.Row;
-                int ri = s.Roster.FindIndex(c => c.Id == grant.Row.Id);
-                if (ri >= 0) s.Roster[ri] = grant.Row;
-                await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(grant.Slot, loot.ItemId, grant.NewCount), "anton-reward14");
-            }
+            if (phase == 1) RecordAntonWeek(s, raid);
+            list.Remove((phase, plan));
+            _log.Write($"DIAG anton-unclaimed-granted char={s.Selected.Id} phase={phase} types={types}");
         }
-        raid.RewardGranted(type, card, loot);
+        if (list.Count == 0) raid.UnclaimedRewards.Remove(s.Selected.Id);
+    }
+
+    private async Task AntonGrantLootAsync(Stream stream, GameSession s, AntonLoot loot, string receipt)
+    {
+        if (loot.Count <= 0) return;
+        if (loot.ItemId == 0)
+        {
+            long gold = (long)CharStore.GetGold(s.Selected) + loot.Count;
+            if (gold > uint.MaxValue) throw new InvalidOperationException("Gold wallet full");
+            var row = _store.SetGold(s.Account, s.Selected.Id, (int)gold);
+            if (row != null)
+            {
+                s.Selected = row;
+                int ri = s.Roster.FindIndex(c => c.Id == row.Id);
+                if (ri >= 0) s.Roster[ri] = row;
+            }
+            await SendAsync(stream, s, 0, 14, Packets.GoldWallet14((uint)gold), "anton-gold14");
+        }
+        else if (loot.ItemId == CharStore.SongId && !_store.PostgresUp)
+        {
+            var row = _store.GrantDungeonLoot(s.Selected, receipt, new() { (loot.ItemId, loot.Count) });
+            if (row == null) throw new InvalidOperationException("Anton account reward not persisted");
+            ApplyTicketRow(s, row);
+            await SyncRaidSongsAsync(stream, s);
+        }
+        else
+        {
+            var grant = _store.AddInventoryItem(s.Account, s.Selected.Id, loot.ItemId, loot.Count);
+            if (grant.Row == null) throw new InvalidOperationException("Anton reward grant failed");
+            s.Selected = grant.Row;
+            int ri = s.Roster.FindIndex(c => c.Id == grant.Row.Id);
+            if (ri >= 0) s.Roster[ri] = grant.Row;
+            await SendAsync(stream, s, 0, 14,
+                Packets.UpdateItem14(grant.Slot, loot.ItemId, grant.NewCount), "anton-reward14");
+        }
     }
 
     // op15 raid path: the client enters the dungeon selector from the raid
@@ -565,30 +856,66 @@ public sealed partial class GameServer
         return true;
     }
 
-    // op16 raid path: validates difficulty 0 + body[16..20]==0 (S100), then
-    // creates the RaidVisit and lets the generic op16 flow enter the dungeon.
-    // Returns false when this is not a raid entry (generic flow continues),
-    // true when handled (either entered or rejected).
+    // op16 raid path: validates difficulty and creates this squad visit,
+    // then lets the generic op16 flow enter the dungeon. Returns false when
+    // this is not a raid entry (generic flow continues), true when handled.
+    // Difficulty 2 from a 218 corner room teleports the whole squad to the
+    // matching hatchery when that hatchery is open.
     private async Task<bool> HandleAntonEnterAsync(Stream stream, GameSession s, byte[] body)
     {
         int dungeon = (int)BitConverter.ToUInt32(body, 0);
         if (!AntonRaidCatalog.IsAntonRaidDungeon(dungeon)) return false;
         AntonRaid raid = s.Anton;
-        if (!IsAntonChannel(s) || raid == null || raid.State != AntonState.Fighting)
+        if (!IsAntonChannel(s) || raid == null || raid.State != AntonState.Fighting
+            || s.Selected == null)
         {
             _log.Write($"DIAG anton-enter-reject char={s.Selected?.Id} dungeon={dungeon} no-raid");
             await SendAsync(stream, s, 1, 16, new byte[] { 0, 4, 0, 0 }, "anton-enter-rejected16");
             return true;
         }
-        if (body.Length < 5 || body[4] != 0 || (body.Length >= 20 && BitConverter.ToUInt32(body, 16) != 0))
+        // 同隊每名隊員各自送 C16：第一人開好的這一趟，其餘隊員直接跟進。
+        if (s.AntonVisitToken != Guid.Empty && raid.FindVisit(s.AntonVisitToken) is { } joined &&
+            joined.Dungeon == dungeon && joined.Members.Contains(s.Selected.Id) &&
+            !(s.Phase == "Dungeon" && s.DungeonId == (uint)dungeon))
         {
-            _log.Write($"DIAG anton-enter-reject char={s.Selected?.Id} dungeon={dungeon} difficulty={body[4]}");
+            _log.Write($"DIAG anton-enter-join char={s.Selected.Id} dungeon={dungeon} token={joined.Token}");
+            return false;
+        }
+        byte difficulty = body.Length >= 5 ? body[4] : (byte)255;
+        bool transfer = difficulty == 2 && dungeon is >= 221 and <= 224
+            && s.Phase == "Dungeon" && s.DungeonId == 218
+            && s.AntonVisitToken != Guid.Empty
+            && raid.FindVisit(s.AntonVisitToken) is { Dungeon: 218 } fromVisit
+            && fromVisit.Members.Contains(s.Selected.Id)
+            && AntonRaidCatalog.HatcheryTransferRooms.TryGetValue(s.MapId, out int target)
+            && target == dungeon
+            && raid.GetDungeonState(dungeon) == 0;
+        if (!transfer && (difficulty != 0
+            || (body.Length >= 20 && BitConverter.ToUInt32(body, 16) != 0)))
+        {
+            _log.Write($"DIAG anton-enter-reject char={s.Selected?.Id} dungeon={dungeon} difficulty={difficulty}");
             await SendAsync(stream, s, 1, 16, new byte[] { 0, 4, 0, 0 }, "anton-enter-rejected16");
             return true;
         }
+        EnsureRaidSeat(s);
+        byte squad = raid.Squads.TryGetValue(s.Selected.Id, out byte sq) ? sq : (byte)0;
+        var squadMembers = RaidSessionsFor(raid, s.GamePort)
+            .Where(p => (raid.Squads.TryGetValue(p.Selected.Id, out byte q) ? q : (byte)0) == squad)
+            .ToArray();
+        if (squadMembers.Length == 0) squadMembers = new[] { s };
+        AntonVisit visit;
         try
         {
-            s.AntonVisitToken = raid.Enter(dungeon).Token;
+            lock (raid.Gate)
+            {
+                if (transfer) raid.AbortVisit(s.AntonVisitToken);
+                // 斷線等情況留下的空副本不可一直佔住這一小隊。
+                else if (raid.Visits.TryGetValue(squad, out var stale) &&
+                         AntonNow() - stale.StartedAt >= 15 && !AntonVisitOccupied(raid, stale, s.GamePort))
+                    raid.AbortVisit(stale.Token);
+                visit = raid.Enter(dungeon, squad,
+                    squadMembers.Select(p => p.Selected.Id).ToArray(), AntonNow());
+            }
         }
         catch (InvalidOperationException ex)
         {
@@ -596,7 +923,15 @@ public sealed partial class GameServer
             await SendAsync(stream, s, 1, 16, new byte[] { 0, 4, 0, 0 }, "anton-enter-rejected16");
             return true;
         }
-        _log.Write($"DIAG anton-enter char={s.Selected?.Id} dungeon={dungeon} token={s.AntonVisitToken}");
+        foreach (var peer in squadMembers) peer.AntonVisitToken = visit.Token;
+        _log.Write($"DIAG anton-enter char={s.Selected.Id} dungeon={dungeon} squad={squad} members={squadMembers.Length} transfer={transfer} token={visit.Token}");
+        foreach (var peer in RaidSessionsFor(raid, s.GamePort))
+        {
+            await SendToSessionAsync(peer, 0, 571,
+                AntonPackets.Participation(dungeon, (byte)1, visit.Members),
+                "anton-participation571");
+            await AntonProjectAsync(peer.Stream, peer);
+        }
         return false;
     }
 
@@ -609,51 +944,92 @@ public sealed partial class GameServer
         if (s.Anton != null && IsModernRaidChannel(s) && s.SpecialRunKind is 8 or 9 or 10 or 12)
             await PublishRaidBoardAsync(s.Anton, s.GamePort);
         AntonRaid raid = s.Anton;
-        if (raid == null || raid.Visit == null || s.Selected == null) return;
-        await SendAsync(stream, s, 0, 571, AntonPackets.Participation(raid.Visit.Dungeon, true, s.Selected.Id), "anton-participation571");
-        await SendAsync(stream, s, 0, 570, AntonPackets.Symbols(raid), "anton-symbols570");
-        _log.Write($"DIAG anton-loaded char={s.Selected.Id} dungeon={raid.Visit.Dungeon}");
+        if (raid == null || s.Selected == null || s.AntonVisitToken == Guid.Empty) return;
+        AntonVisit visit = raid.FindVisit(s.AntonVisitToken);
+        if (visit == null || !visit.Members.Contains(s.Selected.Id)) return;
+        await SendAsync(stream, s, 0, 571,
+            AntonPackets.Participation(visit.Dungeon, (byte)1, visit.Members),
+            "anton-participation571");
+        await AntonProjectAsync(stream, s);
+        _log.Write($"DIAG anton-loaded char={s.Selected.Id} dungeon={visit.Dungeon}");
     }
 
     // op46 hook: the raid clear. Runs before the generic settlement; the
-    // generic settlement (exp/cards) still follows for the dungeon itself.
-    // Returns false when this is not a raid clear (generic flow continues).
+    // generic settlement still follows. Only the first squad member to
+    // report advances the raid; teammates reporting the same visit are
+    // accepted without advancing it again.
     private async Task<bool> HandleAntonClearAsync(Stream stream, GameSession s)
     {
         AntonRaid raid = s.Anton;
-        if (raid == null || raid.Visit == null || s.AntonVisitToken == Guid.Empty || raid.Visit.Token != s.AntonVisitToken) return false;
+        if (raid == null || s.AntonVisitToken == Guid.Empty) return false;
+        if (raid.CompletedVisits.Contains(s.AntonVisitToken))
+        {
+            s.AntonVisitToken = Guid.Empty;
+            return true;
+        }
+        AntonVisit visit = raid.FindVisit(s.AntonVisitToken);
+        if (visit == null || s.Selected == null || !visit.Members.Contains(s.Selected.Id))
+            return false;
         long now = AntonNow();
         bool changed;
         try
         {
-            changed = raid.Clear(s.AntonVisitToken, now, Random.Shared);
+            lock (raid.Gate)
+                changed = raid.Clear(s.AntonVisitToken, now, Random.Shared,
+                    RaidRoster(s).Select(r => r.Id).ToArray());
         }
         catch (InvalidOperationException ex)
         {
-            _log.Write($"DIAG anton-clear-reject char={s.Selected?.Id} dungeon={raid.Visit.Dungeon} {ex.Message}");
+            _log.Write($"DIAG anton-clear-reject char={s.Selected?.Id} dungeon={visit.Dungeon} {ex.Message}");
             return false;
         }
         s.AntonVisitToken = Guid.Empty;
-        _log.Write($"DIAG anton-clear char={s.Selected?.Id} phase={raid.Phase} state={raid.State} clears={raid.PhaseClears}");
+        _log.Write($"DIAG anton-clear char={s.Selected.Id} dungeon={visit.Dungeon} phase={raid.Phase} state={raid.State} clears={raid.PhaseClears}");
         foreach (var peer in RaidSessionsFor(raid, s.GamePort))
+        {
+            await SendToSessionAsync(peer, 0, 571,
+                AntonPackets.Participation(visit.Dungeon, (byte)4, visit.Members),
+                "anton-participation571");
             await AntonProjectAsync(peer.Stream, peer);
+        }
         return changed;
     }
 
-    // op42/72/132 hook: leaving a raid dungeon aborts the visit only (the
-    // raid keeps running); the player returns to the waiting town.
+    private bool AntonVisitOccupied(AntonRaid raid, AntonVisit visit, int port, GameSession leaving = null) =>
+        RaidSessionsFor(raid, port).Any(p => p != leaving && visit.Members.Contains(p.Selected.Id) &&
+            p.AntonVisitToken == visit.Token && p.DungeonId == (uint)visit.Dungeon &&
+            p.Phase is ("DungeonSelect" or "Dungeon"));
+
+    // op42/72/132 hook: leaving a raid dungeon only removes this member
+    // from their squad visit; other squads (and remaining teammates) keep
+    // fighting. The player returns to the waiting town.
     private async Task AntonAbortVisitAsync(Stream stream, GameSession s)
     {
         AntonRaid raid = s.Anton;
-        if (raid == null || raid.Visit == null) return;
-        int dungeon = raid.Visit.Dungeon;
-        raid.Abort();
+        if (raid == null || s.Selected == null) return;
+        AntonVisit visit = s.AntonVisitToken == Guid.Empty
+            ? null : raid.FindVisit(s.AntonVisitToken);
+        int dungeon = visit?.Dungeon ?? (int)s.DungeonId;
+        lock (raid.Gate)
+        {
+            raid.RemoveFromVisits(s.Selected.Id);
+            // 還留在城裡沒跟進的隊員不算在副本內；裡面沒人就收掉，小隊才能再進。
+            if (visit != null && raid.FindVisit(visit.Token) is { } rest &&
+                !AntonVisitOccupied(raid, rest, s.GamePort, s))
+                raid.AbortVisit(rest.Token);
+        }
         s.AntonVisitToken = Guid.Empty;
         s.Town = AntonRaidCatalog.WaitingTown;
         s.Area = AntonRaidCatalog.WaitingArea;
         s.X = AntonRaidCatalog.WaitingX;
         s.Y = AntonRaidCatalog.WaitingY;
-        _log.Write($"DIAG anton-abort char={s.Selected?.Id} dungeon={dungeon} -> town 19/2");
-        await AntonProjectAsync(stream, s);
+        _log.Write($"DIAG anton-abort char={s.Selected.Id} dungeon={dungeon} -> town 19/2");
+        foreach (var peer in RaidSessionsFor(raid, s.GamePort))
+        {
+            await SendToSessionAsync(peer, 0, 571,
+                AntonPackets.Participation(dungeon, (byte)0, new[] { s.Selected.Id }),
+                "anton-participation571");
+            await AntonProjectAsync(peer.Stream, peer);
+        }
     }
 }

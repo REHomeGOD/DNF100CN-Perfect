@@ -116,7 +116,7 @@ public sealed class ChannelTable
         text = WithRaidChannel(text,108,69,"云上长安","miang",
             MiangCatalog.Current.Dungeons.Dungeons.Keys.Order(),"Lv.100~100");
         text = WithRaidChannel(text,112,23,"安徒恩攻坚战","anton",
-            Enumerable.Range(210,7).Concat(Enumerable.Range(218,7)),"Lv.100~100");
+            Enumerable.Range(210,7).Concat(Enumerable.Range(218,7)),"Lv.85~100");
         // 00CFF670 按频道类型取精锐组。普通攻坚 67/76 不进入小队组 2。
         // 只给已存在的团本补独立入口，不改本机脚本或占用用户已定义的频道号。
         text = WithSquadChannel(text,113,67,68,"希洛克小队","siroco_squad",100000447,30);

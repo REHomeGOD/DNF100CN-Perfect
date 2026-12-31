@@ -54,12 +54,12 @@ public sealed partial class GameServer {
    }
   }finally{_partyGate.Release();}
  }
- private int RaidCapacity(GameSession s)=>IsSpecialChannel(s,115)?8:IsSpecialChannel(s,113)?16:12;
+ private int RaidCapacity(GameSession s)=>IsSpecialChannel(s,115)?8:IsSpecialChannel(s,113)?16:IsAntonChannel(s)?AntonRaidCatalog.MemberMax:12;
  private async Task HandleRaidInviteAsync(GameSession from,byte[] body){
   // 0301FE89 与 03024626 均在失败后读取菜单类型，攻坚邀请为 10。
   Task Deny()=>SendAsync(from.Stream,from,1,10,[..Packets.Fail(18),10],"raid-invite-unavailable10");
   await _partyGate.WaitAsync();try{
-   if(body.Length!=13||body[2]!=10||!CurrentPlayer(from)||from.Phase!="Town"||!IsModernRaidChannel(from)||!_online.TryGetValue(BitConverter.ToUInt16(body,0),out var to)||!CurrentPlayer(to)||from==to||!SharesTown(from,to)||from.Account==to.Account){await Deny();return;}
+   if(body.Length!=13||body[2]!=10||!CurrentPlayer(from)||from.Phase!="Town"||!IsAnyRaidChannel(from)||!_online.TryGetValue(BitConverter.ToUInt16(body,0),out var to)||!CurrentPlayer(to)||from==to||!SharesTown(from,to)||from.Account==to.Account){await Deny();return;}
    bool application=from.Anton==null&&to.Anton!=null;
    var raid=application?to.Anton:from.Anton;
    if(raid==null||raid.State!=AntonState.Recruiting){await Deny();return;}

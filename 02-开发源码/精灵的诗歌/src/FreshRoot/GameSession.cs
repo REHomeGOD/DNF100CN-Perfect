@@ -357,6 +357,8 @@ public sealed class GameSession
 	public PreyRun? Prey;
 	public AntonRaid? Anton;
 	public Guid AntonVisitToken;
+	// 安徒恩每連線已送狀態（共用 raid 物件上不可放，否則只有第一人收到更新）。
+	public AntonWireState AntonWire = new AntonWireState();
 	public ExileRun? Exile;
 	public BlackCrowRun? BlackCrow;
 	public SiroccoChallengeRun? SiroccoChallenge;

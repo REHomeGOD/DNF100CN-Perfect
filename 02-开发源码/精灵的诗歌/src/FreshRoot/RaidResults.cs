@@ -66,6 +66,15 @@ public sealed partial class GameServer
 
     private void RecordRaidDeath(GameSession s)
     {
+        if (s.SpecialRunKind==0 && !s.PlayerDead && CurrentPlayer(s) && IsAntonChannel(s) &&
+            s.Anton is { State: AntonState.Fighting } anton &&
+            s.AntonVisitToken != Guid.Empty && anton.FindVisit(s.AntonVisitToken) != null &&
+            AntonRaidCatalog.IsAntonRaidDungeon((int)s.DungeonId))
+        {
+            anton.Deaths++;
+            anton.Version++;
+            return;
+        }
         if (s.PlayerDead || !CurrentPlayer(s) || ActiveAdmission(s) is not {Paid:>0} ticket ||
             !ticket.Members.Contains((s.Selected.Id,s.Account)) || !ticket.Allows(s.DungeonId)) return;
         ticket.RecordDeath(RaidPhase(s));

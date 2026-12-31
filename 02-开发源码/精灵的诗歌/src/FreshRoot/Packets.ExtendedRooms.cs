@@ -44,6 +44,7 @@ public static partial class Packets {
   if(map.TryGetValue(76384,out var elevator))
    map[76384]=elevator with { Monsters=[..elevator.Monsters,new long[]{424,56716,49,0,1,0}],
     Enemies=[424],Teams=new Dictionary<int,uint>{{424,100}} };
+  foreach(uint id in AntonRaidDungeons.AllMapIds.Value)map.Remove(id);
   return map;
  });
  private static void LoadExtendedQuestRooms(){foreach(var r in ExtendedQuestRooms.Value.Values)StartMapRooms[r.Id]=(r.X,r.Y,r.Monsters.Select(m=>((ushort)m[0],(uint)m[1],(byte)m[2],(byte)m[3],(byte)m[4],(byte)m[5])).ToArray());}

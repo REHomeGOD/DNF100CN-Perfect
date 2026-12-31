@@ -12026,7 +12026,7 @@ public static partial class Packets
 		PutU8(list, 0);
 		PutU8(list, 0);
 		PutZ(list, 6);
-		var info=list.ToArray();if(dungeonId==100000151u){info[8]=1;info[9]=0;info[10]=1;info[11]=0;info[12]=0;}return info;
+		var info=list.ToArray();if(dungeonId==100000151u){info[8]=1;info[9]=0;info[10]=1;info[11]=0;info[12]=0;}return AntonRaidDungeons.WithRandomizedMinimapIcons(dungeonId,info);
 	}
 
 	public static byte[] StartMap(uint mapId, uint seed) => StartMap(mapId, seed, null);
@@ -12127,6 +12127,7 @@ public static partial class Packets
 	{
         if(dungeonId!=7115 && TutorialCatalog.Find(dungeonId) is {} tutorial)return tutorial.Rooms.Select(r=>r.Id).ToArray();
         var special=SpecialDungeons.Find(dungeonId);if(special!=null)return special.Rooms.OrderBy(r=>r.Id==special.First?0:1).Select(r=>r.Id).ToArray();
+        if(AntonRaidDungeons.OrderedRooms(dungeonId) is {} antonRooms)return antonRooms;
         if (RiftRoomCatalog.GetDungeon(dungeonId) is not null) return RiftRoomCatalog.MapIds(dungeonId).ToArray();
 		return dungeonId switch
 		{

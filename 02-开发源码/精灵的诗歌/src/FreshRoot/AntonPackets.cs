@@ -166,48 +166,68 @@ public static class AntonPackets
     public static byte[] State(AntonRaid raid)
         => new byte[] { (byte)raid.State, (byte)raid.Phase };
 
-    // noti 570 RAID_SET_SYMBOL: U8 count + sorted (U32 key, U32 value).
+    // noti 570 RAID_SET_SYMBOL: U8 count + (U32 key, U32 value)*.
+    // DNF.exe handler 0x2a56c90 dispatches every entry with no dedup, so
+    // callers send only changed symbols plus pulse entries in order.
     public static byte[] Symbols(AntonRaid raid)
+        => Symbols(raid.Symbols.OrderBy(kv => kv.Key).ToArray());
+
+    public static byte[] Symbols(IReadOnlyList<KeyValuePair<int, int>> entries)
     {
-        List<byte> w = new();
-        var entries = raid.Symbols.OrderBy(kv => kv.Key).ToArray();
-        w.Add((byte)entries.Length);
+        List<byte> w = new(1 + entries.Count * 8) { checked((byte)entries.Count) };
         foreach (var kv in entries)
         {
-            Wire.PutU32(w, (uint)kv.Key);
-            Wire.PutU32(w, (uint)kv.Value);
+            Wire.PutU32(w, unchecked((uint)kv.Key));
+            Wire.PutU32(w, unchecked((uint)kv.Value));
         }
         return w.ToArray();
     }
 
-    // noti 572 RAID_DUNGEON_STATE: U8(0) + U8 count + sorted
-    // (U32 dungeon, U8 state) + U32 hatchery (Symbols[8] if Symbols[7] > 0).
+    // noti 572 RAID_DUNGEON_STATE: U8(0) + U8 count +
+    // (U32 dungeon, U8 state)* + U32 infected hatchery. DNF.exe handler
+    // 0x2a51d70 stores the trailing U32 and sets symbol 8 to it (symbol 7=1
+    // when nonzero). SetDungeonState has no dedup, so incremental sends
+    // carry only changed rows; a full send is used on (re)connect.
     public static byte[] Dungeons(AntonRaid raid)
+        => Dungeons(raid.DungeonStates.OrderBy(kv => kv.Key).ToArray(),
+            raid.GetSymbol(7) > 0 ? raid.GetSymbol(8) : 0);
+
+    public static byte[] Dungeons(IReadOnlyList<KeyValuePair<int, int>> entries, int infected)
     {
-        List<byte> w = new();
-        w.Add(0);
-        var entries = raid.DungeonStates.OrderBy(kv => kv.Key).ToArray();
-        w.Add((byte)entries.Length);
+        List<byte> w = new(6 + entries.Count * 5) { 0, checked((byte)entries.Count) };
         foreach (var kv in entries)
         {
             Wire.PutU32(w, (uint)kv.Key);
-            w.Add((byte)kv.Value);
+            w.Add(checked((byte)kv.Value));
         }
-        uint hatchery = raid.GetSymbol(7) > 0 ? (uint)raid.GetSymbol(8) : 0u;
-        Wire.PutU32(w, hatchery);
+        Wire.PutU32(w, (uint)Math.Max(0, infected));
         return w.ToArray();
     }
 
-    // noti 571 RAID_DUNGEON_PARTICIPATION_INFO:
-    // U8(1) U32 dungeon U8(entered) U8(1) U16 charId.
-    public static byte[] Participation(int dungeon, bool entered, int charId)
+    // noti 573 RAID_SET_DUNGEON_STATE: U32 dungeon + U8(0) + U8 state
+    // (DNF.exe handler 0x2a50dd0).
+    public static byte[] DungeonState(int dungeon, int state)
     {
-        List<byte> w = new();
-        w.Add(1);
+        List<byte> w = new(6);
         Wire.PutU32(w, (uint)dungeon);
-        w.Add((byte)(entered ? 1 : 0));
-        w.Add(1);
-        Wire.PutU16(w, (ushort)charId);
+        w.Add(0);
+        w.Add(checked((byte)state));
+        return w.ToArray();
+    }
+
+    // noti 571 RAID_DUNGEON_PARTICIPATION_INFO (DNF.exe 0x2a510d0):
+    // U8 groups + (U32 dungeon, U8 action, U8 count, U16 actor*)*.
+    // action: 0 = remove, 1 = enter, 2 = silent enter, 3 = retreat, 4 = cleared.
+    public static byte[] Participation(int dungeon, bool entered, int charId)
+        => Participation(dungeon, (byte)(entered ? 1 : 0), new[] { charId });
+
+    public static byte[] Participation(int dungeon, byte action, IReadOnlyList<int> charIds)
+    {
+        List<byte> w = new(8 + charIds.Count * 2) { 1 };
+        Wire.PutU32(w, (uint)dungeon);
+        w.Add(action);
+        w.Add(checked((byte)charIds.Count));
+        foreach (int charId in charIds) Wire.PutU16(w, checked((ushort)charId));
         return w.ToArray();
     }
 
@@ -259,12 +279,11 @@ public static class AntonPackets
     // noti 587 RAID_REWARD_LIST: U8 type(0/1/3) U8 rowcount(0/1) +
     // [U16 charId U8 card Str name U8 job U8 itemcount(0/1) +
     //  (U8 flags U32 itemId U16 count U8(0) U32(0) U32(0))].
-    public static byte[] Reward(AntonRaid raid, int type, CharRow row)
+    public static byte[] Reward(int type, CharRow row, AntonLoot loot, int card)
     {
         List<byte> w = new();
         w.Add((byte)type);
-        AntonLoot loot = raid.Rewards.TryGetValue(type, out var l) ? l : new AntonLoot(0, 0, 0);
-        int card = raid.SelectedCards.TryGetValue(type, out int c) ? c : 0;
+        card = Math.Clamp(card, 0, 3);
         w.Add(1);
         Wire.PutU16(w, (ushort)row.Id);
         w.Add((byte)card);

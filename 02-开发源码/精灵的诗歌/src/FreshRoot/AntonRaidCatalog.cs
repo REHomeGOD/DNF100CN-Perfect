@@ -19,15 +19,40 @@ public static class AntonRaidCatalog
     public const int WeeklyClearLimit = 2;
     public const int StartDelaySeconds = 3;
     public const int ReconnectSeconds = 300;
-    public const int MinimumLevel = 100;
+    public const int MinimumLevel = 85;
     public const int MemberMax = 20;
-    public const int StartMinimumMember = 15;
+    public const int StartMinimumMember = 1;
 
     public static readonly int[] PhaseSeconds = { 2400, 2400 };
     public const int PhaseBreakSeconds = 600;
     public static readonly int[] ShieldChargeRates = { 17, 34 };
     public static readonly int[] HatcheryDungeonIds = { 221, 222, 223, 224 };
     public const int HatcheryOpenCount = 3;
+    public static readonly int[] AllDungeonIds =
+        { 210, 211, 212, 213, 214, 215, 216, 218, 219, 220, 221, 222, 223, 224 };
+    // Shield device deductions (PVF transmission_{s,l}_last.act,
+    // constructor/action/last*.act): small 100, large 3000, hatchery 1000,
+    // infected hatchery +500.
+    public const int ShieldSmallDevice = 100;
+    public const int ShieldLargeDevice = 3000;
+    public const int ShieldHatcheryDevice = 1000;
+    public const int ShieldInfectedBonus = 500;
+    // Hatchery fail symbol repeats every 45s after the first 120s; named
+    // monster creation first at 120s, then every 50s (anton.etc).
+    public const int HatcheryFailRepeatSeconds = 45;
+    public const int HatcheryNamedFirstSeconds = 120;
+    public const int HatcheryNamedRepeatSeconds = 50;
+    // 218 corner rooms teleport straight to a hatchery (difficulty byte 2):
+    // map id -> hatchery dungeon. Rooms verified in our PVF map list
+    // (map/218_energycut/19100(0,0)n, 19103(3,0)n, 19116(0,4)n, 19119(3,4)n).
+    public static readonly IReadOnlyDictionary<uint, int> HatcheryTransferRooms =
+        new Dictionary<uint, int>
+        {
+            [19103] = 221, [19119] = 222, [19116] = 223, [19100] = 224,
+        };
+
+    // [PARTY MAX] in anton.etc: concurrent squads allowed per dungeon.
+    public static int PartyMax(int dungeon) => dungeon == 216 ? 1 : 5;
 
     // Dungeon id -> required clears ([N DGN HP] in anton.etc).
     public static readonly IReadOnlyDictionary<int, int> RequiredClears =
@@ -62,8 +87,8 @@ public static class AntonRaidCatalog
     public static readonly IReadOnlyDictionary<(int Phase, int Dungeon, int Kind), int> TimerSeconds =
         new Dictionary<(int, int, int), int>
         {
-            [(0, 211, 2)] = 300, [(0, 211, 1)] = 480,
-            [(0, 216, 2)] = 150, [(0, 216, 1)] = 360,
+            [(0, 211, 2)] = 300, [(0, 211, 1)] = 480, [(0, 211, 3)] = 240,
+            [(0, 216, 2)] = 150, [(0, 216, 1)] = 360, [(0, 216, 3)] = 120,
             [(0, 212, 1)] = 300, [(0, 212, 2)] = 150,
             [(0, 214, 1)] = 300, [(0, 214, 2)] = 150,
             [(0, 216, 5)] = 20,

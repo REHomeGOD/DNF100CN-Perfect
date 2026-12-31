@@ -21,7 +21,7 @@
     <DefineConstants>$(DefineConstants);CN100_SHORTCUTS</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(CN100Shortcuts)' == 'true'">
-    <EmbeddedResource Include="shortcut-rules.json" />
+    <EmbeddedResource Include="shortcut-rules.json" /><EmbeddedResource Include="anton-raid-layouts.json" /><EmbeddedResource Include="anton-raid-rooms.json" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Npgsql" Version="9.0.3" />

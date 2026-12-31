@@ -57,7 +57,7 @@ public sealed partial class GameServer
     {
         // 與 RaidCapacity(GameSession) 同表：漩渦 8、希洛克 16、普雷/奧茲瑪 12。
         bool Is(uint group) => _table?.Endpoints.Any(e => e.Port == port && e.Def.Group == group) == true;
-        return Is(115) ? 8 : Is(113) ? 16 : 12;
+        return Is(115) ? 8 : Is(113) ? 16 : Is(112) ? AntonRaidCatalog.MemberMax : 12;
     }
 
     // 登記席位並分配小隊：同 PartyHub 小隊的人同編號，否則進第一個未滿小隊。
@@ -207,6 +207,7 @@ public sealed partial class GameServer
         var admission = ActiveAdmission(member);
         if (admission is { Paid: 0 }) admission.RemoveMember(charId, member.Account);
         _retainedRaidSeats.Remove(charId);
+        raid.DetachRewardMember(charId);
         raid.MemberOrder.Remove(charId);
         raid.Squads.Remove(charId);
         foreach (var key in _raidInvites.Where(x => x.Value.Raid == raid &&
@@ -645,7 +646,7 @@ public sealed partial class GameServer
     private async Task HandleRaidSearchAsync(GameSession s, byte[] body)
     {
         if (body.Length >= 1 && body[0] == 1) return;
-        if (!CurrentPlayer(s) || !IsModernRaidChannel(s) || body.Length < 17 || body[0] != 0 || body[9] > 7)
+        if (!CurrentPlayer(s) || !IsAnyRaidChannel(s) || body.Length < 17 || body[0] != 0 || body[9] > 7)
         {
             await SendAsync(s.Stream, s, 1, 825, Packets.Fail(20), "raid-search-rejected825");
             return;
@@ -680,7 +681,7 @@ public sealed partial class GameServer
     private async Task HandleRaidApplyAsync(GameSession s, byte[] body)
     {
         async Task Deny() => await SendAsync(s.Stream, s, 1, 814, Packets.Fail(20), "raid-apply-rejected814");
-        if (!CurrentPlayer(s) || s.Phase != "Town" || !IsModernRaidChannel(s) || s.Anton != null ||
+        if (!CurrentPlayer(s) || s.Phase != "Town" || !IsAnyRaidChannel(s) || s.Anton != null ||
             _retainedRaidSeats.ContainsKey(s.Selected.Id) ||
             body.Length < 1 || body[0] is < 1 or > 20)
         { await Deny(); return; }

@@ -225,6 +225,11 @@ public sealed partial class GameServer
         {
             uint npc=body.Length==4 ? BitConverter.ToUInt32(body) : 0;
             _terraniumWindows.Remove(s);
+            if(op==707 && npc is 326u or 328u && IsAntonChannel(s) && s.Phase=="Town" && s.Town==19 && CurrentPlayer(s))
+            {
+                await SendAsync(stream,s,1,op,TerraniumLimits(default),"anton-shop-limits707");
+                return true;
+            }
             if(npc is not (609 or 476 or 100000270))
             {
                 // C885 是 tradingsystem 價格表，只有時空石 NPC 會發；其餘不冒充。
