@@ -262,6 +262,8 @@ public sealed class GameSession
     internal DateTimeOffset SpecialRewardEntry;
     internal byte[] LastActivityDisplay=Array.Empty<byte>();
     internal GameServer.FestivalSample? FestivalSample;
+    // 水果礼盒寄出后再补一次邮箱提醒的时刻与收件角色。
+    internal (long Tick,int Character) FruitReminder;
     internal (int Character,int Week,long Revision)? WeeklyView;
     internal (int Character,long Day,long Revision)? BattlePassView;
     internal GameServer.Ring? ElfRing;

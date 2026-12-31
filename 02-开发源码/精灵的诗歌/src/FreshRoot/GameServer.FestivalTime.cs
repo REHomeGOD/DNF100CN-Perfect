@@ -73,7 +73,7 @@ public sealed partial class GameServer
         }
         long from=Math.Max(prior.At,next.At-(tick-prior.Tick));
         var state=await EnsureAuctionStateAsync();
-        bool delivered=false;
+        string[] fruitBoxes=[];
         await _auctionLock.WaitAsync();
         try
         {
@@ -112,11 +112,37 @@ public sealed partial class GameServer
                     int goal=DanjinJourneyTable.Tasks[6].Goals[taken[6]];
                     if (JourneyValue(old,6)<goal && JourneyValue(updated,6)>=goal) MarkJourneyChange(s,row.Id);
                 }
-                delivered=sent;
+                if (sent)
+                {
+                    var after=change.Added.Festivals[row.AccountId].FruitTime03;
+                    fruitBoxes=OnlineWelfare03.Arrived(old.FruitTime03.Day,old.FruitTime03.Sent,after.Day,after.Sent);
+                }
                 break;
             }
         }
         finally { _auctionLock.Release(); }
-        if (delivered) await AlarmMailboxAsync(row.Id);
+        if (fruitBoxes.Length==0) return;
+        await AlarmMailboxAsync(row.Id);
+        s.FruitReminder=(Environment.TickCount64+3_000,row.Id);
+        _log.Write($"DIAG fruit-mail char={row.Id} phase={s.Phase} boxes={fruitBoxes.Length}");
+        // 决斗场景收到活动文字会弹英文断言，只留邮箱提醒。
+        if (s.Stream is {} stream && CurrentPlayer(s) && s.Selected?.Id==row.Id && !DuelChannel(s))
+            await ActivityFeedbackAsync(stream,s,"在线福利 · "+string.Join("、",fruitBoxes)+" 已寄到邮箱，请点右下角邮件图标收取。");
+    }
+
+    // 玩家反映水果信单独寄到时右下角没有图标，再来一封信才显示。
+    // 下一次心跳补发一次相同的未读数，已读完则不发。
+    private async Task RepeatFruitReminderAsync(GameSession s)
+    {
+        var (tick,character)=s.FruitReminder;
+        if (tick==0 || Environment.TickCount64<tick) return;
+        s.FruitReminder=default;
+        if (s.Selected?.Id!=character || !CurrentPlayer(s)) return;
+        var state=await EnsureAuctionStateAsync();
+        await _auctionLock.WaitAsync();
+        bool unread;
+        try { unread=UnreadMailCount(state,character,s.Account??"",AuctionNow())>0; }
+        finally { _auctionLock.Release(); }
+        if (unread) await AlarmMailboxAsync(character);
     }
 }

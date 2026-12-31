@@ -144,6 +144,8 @@ public static partial class GiftCatalog
             if(!plan.Rewards.Any(r=>r.Item==415500048 && r.Ability==92))Fail("实机礼包","上衣属性不符");
         }
         catch(InvalidDataException e){Fail("实机礼包",e.Message);}
+        if(string.Join(",",OnlineWelfare03.Arrived(5,1,5,3))!="金苹果礼盒,甜瓜礼盒" || OnlineWelfare03.Arrived(5,4,6,1) is not ["突变草莓礼盒"] ||
+           OnlineWelfare03.Arrived(5,3,6,0) is not ["水果礼盒"])Fail("水果信提示","档位名称");
         opened+=coats;
         var file=Environment.GetEnvironmentVariable("SHOP_SELFTEST_OUT");
         if(!string.IsNullOrEmpty(file))File.WriteAllLines(file,fails.SelectMany(f=>f.Value.Select(v=>f.Key+"\t"+v)));

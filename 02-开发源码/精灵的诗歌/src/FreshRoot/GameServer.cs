@@ -7910,6 +7910,7 @@ public sealed partial class GameServer
                 if (s.SpecialRunKind==9) await PublishFlightAsync(s);
                 if (s.FestivalSample==null || Environment.TickCount64-s.FestivalSample.Tick>=60_000)
                     await RecordFestivalTimeAsync(s);
+                await RepeatFruitReminderAsync(s);
                 if (!DuelChannel(s) && CurrentPlayer(s) && s.Phase is "Town" or "Dungeon" or "DungeonSelect")
                 {
                     await PublishActivityDisplayAsync(stream,s,"changed-activities108",changedOnly:true);

@@ -33,6 +33,13 @@ internal static class OnlineWelfare03
         return true;
     }
 
+    // 本次结算新寄出的档位。跨六点时新的一天从第一档算起。
+    internal static string[] Arrived(int oldDay,int oldSent,int day,int sent)
+    {
+        int first=day==oldDay ? oldSent : 0;
+        return sent>first ? Names[first..sent] : ["水果礼盒"];
+    }
+
 
 }
 
