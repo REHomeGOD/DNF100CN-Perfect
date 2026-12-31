@@ -139,6 +139,12 @@ public static class Program
 				Console.WriteLine(ozmaRewardTest);
 				return ozmaRewardTest.Contains(" PASS ") ? 0 : 1;
 			}
+			case "ruby-selftest":
+			{
+				string rubyTest = RubyFloor03.SelfTest();
+				Console.WriteLine(rubyTest);
+				return rubyTest.Contains(" PASS ") ? 0 : 1;
+			}
 			case "vending-selftest":
 			{
 				string vendingTest = CharStore.VendingSelfTest();

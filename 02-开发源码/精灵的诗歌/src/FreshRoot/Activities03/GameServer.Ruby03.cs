@@ -113,13 +113,13 @@ public sealed partial class GameServer
         await PublishRubyWindowAsync(stream,s,progress:true);
         if (run!=null && RubyMayEnterTomb(s,run,run.Portal))
         {
-            await SendRubyLayerAsync(stream,s,run.Portal,run.Floor);
-            await ActivityFeedbackAsync(stream,s,"红玉的诅咒 · 发现伪墓，可选择进入，消耗 3 点疲劳值");
+            await SendRubyLayerAsync(stream,s,run.Portal);
+            await ActivityFeedbackAsync(stream,s,"红玉的诅咒 · 发现伪墓，走进房间里新挖出的第二个洞口即可进入，消耗 3 点疲劳值");
             more=true;
         }
         else if (run is { IsTomb:true } && run.Week==CharStore.DungeonCountsWeek(DateTimeOffset.UtcNow))
         {
-            await SendRubyLayerAsync(stream,s,0,run.Floor);
+            await SendRubyLayerAsync(stream,s,0);
             string boxes=string.Join("、",Array.ConvertAll(run.TombBoxes,RubyBoxName));
             await ActivityFeedbackAsync(stream,s,$"伪墓 · {boxes}已放入红玉匣，本次可合成一次");
         }

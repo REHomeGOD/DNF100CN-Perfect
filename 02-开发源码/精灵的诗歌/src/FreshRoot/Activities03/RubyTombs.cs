@@ -10,6 +10,42 @@ namespace FreshRoot;
 internal static partial class RubyFloor03
 {
     internal const int TombCost=3;
+
+    // 1737：城镇门标记、地下城、跳层目标。原客户端把非零的末字节当作“直接跳层”，
+    // 普通下一层由 1736 的已通关层数加一得出。跳层未开放，末字节固定为零，
+    // 否则伪墓会与跳层洞同时出现，伪墓洞口切到不存在的动作。
+    internal static byte[] LayerBody(uint dungeon)
+    {
+        var body=new byte[6];
+        BitConverter.GetBytes(dungeon).CopyTo(body,1);
+        return body;
+    }
+
+    // 存档按万分率累计，原客户端的守护骑士距离满值是 100000（33000、66000 换图）。
+    internal static int AppearWire(int value) => Math.Clamp(value,0,10000)*10;
+
+    internal static string SelfTest()
+    {
+        var bad=new List<string>();
+        int checks=0;
+        void Check(string name,bool ok) { checks++; if(!ok) bad.Add(name); }
+        for(uint id=100000640;id<=100000650;id++)
+            Check($"layer-{id}",LayerBody(id) is { Length:6 } b && b[0]==0 && b[5]==0 &&
+                BitConverter.ToUInt32(b,1)==id && Hidden(id));
+        Check("layer-none",LayerBody(0).All(b=>b==0));
+        Check("appear",AppearWire(-1)==0 && AppearWire(3300)==33000 && AppearWire(6600)==66000 && AppearWire(99999)==100000);
+        Check("early",Enumerable.Range(1,5).All(f=>OfferTomb(f,0,0,10000).Portal==0));
+        Check("last",OfferTomb(60,0,0,10000).Portal!=0 && OfferTomb(8,7,0,10000).Portal==0);
+        for(int floor=6;floor<=60;floor++)
+        {
+            var offer=OfferTomb(floor,0,0,10000);
+            Check($"offer-{floor}",Hidden(offer.Portal) && offer.Value==0 && (floor>=11 || offer.Portal!=100000650));
+            int step=OfferTomb(floor,floor-1,2,1234).Value;
+            Check($"rest-{floor}",step==1234);
+        }
+        return bad.Count==0 ? $"ruby-selftest PASS checks={checks}" : $"ruby-selftest FAIL {bad.Count}/{checks}: {string.Join(", ",bad)}";
+    }
+
     internal static bool Managed(uint dungeon) => Regular(dungeon) || Hidden(dungeon);
 
     // [hidden dungeon info] 五组普通 / 强化精英，最后一组只有领主。

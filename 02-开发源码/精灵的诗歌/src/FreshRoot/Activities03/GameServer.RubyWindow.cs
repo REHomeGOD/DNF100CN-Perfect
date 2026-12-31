@@ -71,7 +71,7 @@ public sealed partial class GameServer
         for(int i=0;i<shown;i++) Wire.PutI32(body,offer.Taken[i].Item);
         body.Add(0); // guide
         body.Add((byte)Math.Clamp(offer.Kind,0,5));
-        Wire.PutI32(body,Math.Clamp(offer.Appear,0,10000));
+        Wire.PutI32(body,RubyFloor03.AppearWire(offer.Appear));
         await SendAsync(stream,s,0,1738,body.ToArray(),"ruby-inventory1738");
         window.Sources=sources;
         window.MixingReceipt=receipt;
@@ -84,16 +84,11 @@ public sealed partial class GameServer
     private async Task PublishRubyFloorAsync(Stream stream,GameSession s,RubyFloor03.Run run)
     {
         _rubyWindows.GetOrCreateValue(s).InTown=false;
-        await SendRubyLayerAsync(stream,s,run.IsTomb ? 0u : run.Route.Dungeon,run.IsTomb ? run.Floor : run.Floor-1);
+        await SendRubyLayerAsync(stream,s,run.IsTomb ? 0u : run.Route.Dungeon);
     }
 
-    private async Task SendRubyLayerAsync(Stream stream,GameSession s,uint dungeon,int cleared)
-    {
-        var floor=new List<byte>(6){0};
-        Wire.PutU32(floor,dungeon);
-        floor.Add(checked((byte)cleared));
-        await SendAsync(stream,s,0,1737,floor.ToArray(),"ruby-floor1737");
-    }
+    private Task SendRubyLayerAsync(Stream stream,GameSession s,uint dungeon) =>
+        SendAsync(stream,s,0,1737,RubyFloor03.LayerBody(dungeon),"ruby-floor1737");
 
     private async Task SelectRubyBoxesAsync(Stream stream,GameSession s,byte[] body)
     {
