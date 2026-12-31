@@ -10,15 +10,27 @@ namespace FreshRoot;
 
 // 黑钻售货机（普通 NPC 80、高级 NPC 112、徽章 NPC 81）。DNF.exe 0x43bdb90 投币时发 C215：
 // NPC 與機台編號寫死在客戶端 0x372ca2e：80→1、81/88→2、112→3。
-// 9051→4（寵物蛋）、9052→5（寵物寶珠）由登入器外掛 DnfVending 補上；沒有外掛時送出的編號無效，不扣幣。
+// 9051→4（寵物蛋）、9052→5（寵物寶珠）、9053→6（下架禮包）由登入器外掛 DnfVending 補上；沒有外掛時送出的編號無效，不扣幣。
 // [U32 机台编号][U32 次数，固定 1][U16 硬币所在格]，编号对应 etc/vendingmachine.lst。
 // ACK215（0x302f2c0）：[1][U16 硬币格][U32 剩余硬币][U32 奖品][U32 数量]
 // [U32 0][U32 0][U16 行数]{[U8 容器][153B row]}，寵物蛋的容器是 7。各行数量是绝对值，客户端动画
 // 结束后才显示获得提示，因此紧接着发送 N14 校正背包不会重复入账。
 internal static partial class BlackDiamondVending
 {
-    internal sealed record Prize(uint Item,int Weight,int Count,int Days=0);
-    internal sealed record Machine(string Name,uint Coin,int Cost,Prize[] Prizes);
+    internal sealed record Prize(uint Item,int Weight,int Count,int Days=0,int Tier=0,int Jobs=0);
+    internal sealed record Machine(string Name,uint Coin,int Cost,Prize[] Prizes)
+    {
+        // 禮包機只抽目前職業能用的；各級別總機率固定，不受該職業有幾種禮包影響。
+        internal Machine For(int job)
+        {
+            if(Prizes[0].Jobs==0) return this;
+            var fit=Prizes.Where(p=>(p.Jobs>>job&1)!=0).ToArray();
+            var count=fit.GroupBy(p=>p.Tier).ToDictionary(g=>g.Key,g=>g.Count());
+            return this with { Prizes=fit.Select(p=>p with { Weight=GiftTierWeights[p.Tier]/count[p.Tier] }).ToArray() };
+        }
+    }
+    // 普通 70%、稀有 25%、神器 5%。
+    internal static readonly int[] GiftTierWeights=[70_000_000,25_000_000,5_000_000];
 
     internal static readonly Dictionary<uint,Machine> Machines;
     private static readonly HashSet<uint> PlatinumSet;
@@ -42,6 +54,8 @@ internal static partial class BlackDiamondVending
                 .Concat(BeadRows.Chunk(5).Select(b=>new Prize((uint)b[0],BeadWeights[b[4]],1))).ToArray()),
         [4]=new("宠物蛋黑钻售货机",490985050,2,Weighted(PetEggRows)),
         [5]=new("宠物宝珠黑钻售货机",490985050,2,Weighted(PetBeadRows)),
+        [6]=new("典藏礼包黑钻售货机",490985050,100,
+            GiftRows.Chunk(3).Select(r=>new Prize((uint)r[0],1,1,0,r[1],r[2])).ToArray()),
       };
     }
 
@@ -167,7 +181,8 @@ public sealed partial class GameServer
             !GoodsReplay(s,row.Id,215,body);
         BlackDiamondVending.Prize? prize=null;
         CharStore.VendingResult? result=null;
-        if(ready)
+        if(ready) machine=machine!.For(row!.Job);
+        if(ready && machine!.Prizes.Length>0)
         {
             prize=BlackDiamondVending.Pick(machine!,RandomNumberGenerator.GetInt32(BlackDiamondVending.TotalWeight(machine!)));
             result=_store.DrawVending(row!,machine!,coinSlot,prize,DateTimeOffset.UtcNow);

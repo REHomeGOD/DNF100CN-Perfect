@@ -37,6 +37,10 @@ public static partial class GiftCatalog
                 var data=Numbers(Section(outer,"package data"));
                 for(int i=0;i+1<data.Length;i+=2)yield return ((uint)sale[0],data[i],(int)sale[4],0,true);
             }
+            // 售货机抽出的礼包也要每个可用职业都开得了。
+            foreach(var prize in BlackDiamondVending.Machines[6].Prizes)
+                for(int job=0;job<16;job++)
+                    if((prize.Jobs>>job&1)!=0)yield return (0,prize.Item,job,0,true);
         }
         foreach(var (id,item,job,period,inner) in Entries())
         {

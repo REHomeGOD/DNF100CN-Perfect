@@ -8,7 +8,7 @@ namespace FreshRoot;
 
 public sealed partial class CharStore
 {
-    // 五台售貨機：每一種獎品都實際抽一次，核對扣幣、分欄、機率高低，並試用寶珠與增幅券。
+    // 六台售貨機：每一種獎品都實際抽一次，核對扣幣、分欄、機率高低，並試用寶珠與增幅券。
     internal static string VendingSelfTest()
     {
         int checks=0;
@@ -23,20 +23,20 @@ public sealed partial class CharStore
             var row=store.CreateCharacter("one","vend",0,0)!;
             var now=DateTimeOffset.UtcNow;
             var machines=BlackDiamondVending.Machines;
-            Check(machines.Keys.Order().SequenceEqual(new uint[]{1,2,3,4,5}),"machine-ids");
+            Check(machines.Keys.Order().SequenceEqual(new uint[]{1,2,3,4,5,6}),"machine-ids");
             const uint Coin=490985050;
             int coinSlot=CategoryRange(Coin).Start;
             CharRow With(params (int Slot,long ItemId,long Count)[] bag)=>
                 row=store.CommitCharacterState(row,WithInventory(row.StateJson,[..bag]))!;
             foreach(var (id,machine) in machines)
             {
-                Check(machine.Coin==Coin && machine.Cost==(id==1 ? 1 : 2),$"cost-{id}");
+                Check(machine.Coin==Coin && machine.Cost==(id==1 ? 1 : id==6 ? 100 : 2),$"cost-{id}");
                 Check(machine.Prizes.All(p=>p.Weight>0) && machine.Prizes.Sum(p=>(long)p.Weight)<int.MaxValue,$"weights-{id}");
                 Check(machine.Prizes.Select(p=>(p.Item,p.Count)).Distinct().Count()==machine.Prizes.Length,$"unique-stops-{id}");
                 int bad=0;
                 foreach(var prize in machine.Prizes)
                 {
-                    With((coinSlot,Coin,10));
+                    With((coinSlot,Coin,machine.Cost+8));
                     var got=store.DrawVending(row,machine,(ushort)coinSlot,prize,now);
                     if(got==null) { bad++; continue; }
                     row=got.Row;
@@ -45,7 +45,7 @@ public sealed partial class CharStore
                         // 寵物蛋：進寵物欄、扣幣、真的孵得出來。
                         var pets=PetInventory.Read(row);
                         var ack=BlackDiamondVending.Ack((ushort)coinSlot,got.CoinLeft,prize,got.Slot,got.Total,got.Pet);
-                        if(got.CoinLeft!=10-machine.Cost || got.Pet is not {} egg || egg.Item!=prize.Item || !pets.Contains(egg) ||
+                        if(got.CoinLeft!=8 || got.Pet is not {} egg || egg.Item!=prize.Item || !pets.Contains(egg) ||
                            PetProgress.Definition(egg.Item) is not { Egg:true } || PetProgress.Hatch(egg)==null ||
                            PetProgress.TermDays(egg.Item)!=0 || GetInventory(row).Count!=1 ||
                            ack.Length!=1+2+4*5+2+1+153 || ack[25]!=7 || BitConverter.ToUInt32(ack,28)!=prize.Item) bad++;
@@ -54,13 +54,22 @@ public sealed partial class CharStore
                     }
                     var tab=CategoryRange(prize.Item);
                     var bag=GetInventory(row);
-                    if(got.CoinLeft!=10-machine.Cost || got.Total!=prize.Count || got.Slot<tab.Start || got.Slot>tab.End ||
+                    if(got.CoinLeft!=8 || got.Total!=prize.Count || got.Slot<tab.Start || got.Slot>tab.End ||
                        !AllowedBagPosition(row,prize.Item,got.Slot) || bag.Count!=2 ||
                        BlackDiamondVending.BagTab(prize.Item) is {} want && want!=tab) bad++;
                 }
                 Check(bad==0,$"draw-{id}-bad{bad}");
                 With((coinSlot,Coin,machine.Cost-1));
                 if(machine.Cost>1) Check(store.DrawVending(row,machine,(ushort)coinSlot,machine.Prizes[0],now)==null,$"short-{id}");
+            }
+            // 禮包機：每個職業都有三種級別，總機率固定 70／25／5，且只抽得到自己能用的。
+            foreach(int job in new[]{0,1,2,3,4,5,6,7,8,11,12,13,14,15})
+            {
+                var mine=machines[6].For(job);
+                double all=BlackDiamondVending.TotalWeight(mine);
+                double Tier(int t)=>mine.Prizes.Where(p=>p.Tier==t).Sum(p=>(double)p.Weight)/all;
+                Check(mine.Prizes.All(p=>(p.Jobs>>job&1)!=0) && Math.Abs(Tier(0)-0.70)<0.001 &&
+                    Math.Abs(Tier(1)-0.25)<0.001 && Math.Abs(Tier(2)-0.05)<0.001,$"gift-job-{job}");
             }
             // 寵物欄滿：不出貨也不扣幣。
             With((coinSlot,Coin,10));
