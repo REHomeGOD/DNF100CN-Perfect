@@ -19,7 +19,7 @@ namespace Dnf100Launcher;
 // 讓「協戰師」「藍拳使者」正常顯示名稱並能使用技能。
 // 兩職業的畫面與戰鬥表現在 100Plugins\us100_careers.dll 內，它每隔不到一秒會從本機管道
 // 詢問目前角色的狀態，4.5 秒得不到許可就停用。伺服器在遠端時沒有這條管道，由登入器代答：
-//   建角畫面：固定回覆 status=changed、captions=3、knight5=1（帝國騎士），只顯示名稱。
+//   建角畫面：回覆 status=careers，開放帝國騎士；DLL 是舊版或角色已在線時只顯示名稱。
 //   進入遊戲後：拿登入時取得的查詢憑證向伺服器問這個帳號的角色狀態，原樣轉給 DLL。
 // 憑證只能讀取自己帳號在線角色的職業狀態，不含密碼，也不能修改任何資料。
 // 管道名稱寫在 100Plugins\us100_pipe.txt（DNF100-GM- 加 24 個大寫十六進位字元，無 BOM、無換行）。
@@ -31,6 +31,8 @@ internal static class CareerCaptions
     private const int MaxReply = 700;      // DLL 的接收緩衝為 768 位元組
     private const int Listeners = 8;
     private const string CareerReply = "{\"success\":true,\"data\":{\"status\":\"changed\",\"v\":1,\"captions\":3,\"knight5\":1},\"error\":null}";
+    // 建角畫面：1.6 版 DLL 只在 status=careers 時讀取 knight5，「帝国骑士」按鈕才會出現。
+    private const string CreationReply = "{\"success\":true,\"data\":{\"status\":\"careers\",\"v\":1,\"cid\":0,\"gunner5\":1,\"priest5\":1,\"knight5\":1,\"trial\":1,\"solo\":1},\"error\":null}";
     private const string BusyReply = "{\"success\":true,\"data\":{\"status\":\"busy\",\"v\":1},\"error\":null}";
     private const string OtherReply = "{\"success\":false,\"data\":null,\"error\":\"unsupported\"}";
 
@@ -232,7 +234,7 @@ internal static class CareerCaptions
         var (operation, cid) = Request(body);
         string text = operation switch
         {
-            "career-state" when cid == 0 => CareerReply,
+            "career-state" when cid == 0 => await CreationAsync(Find(ClientProcess(pipe)), clientDir, limit),
             "career-state" => await StateAsync(Find(ClientProcess(pipe)), cid, clientDir, limit),
             "client-current" => await CurrentAsync(Find(ClientProcess(pipe)), clientDir, limit),
             _ => OtherReply
@@ -245,6 +247,39 @@ internal static class CareerCaptions
         if (operation == "career-state" && Interlocked.Exchange(ref answered, 1) == 0) Log(clientDir, "已回覆職業狀態查詢");
         // 等對方讀完並關閉，再釋放管道。
         try { await pipe.ReadAsync(head.AsMemory(0, 1), limit); } catch (IOException) { }
+    }
+
+    // 還在選角或建角時開放帝國騎士；角色已在線、查不到帳號或 DLL 是舊版時，維持只顯示名稱。
+    private static async Task<string> CreationAsync(Game? game, string clientDir, CancellationToken limit)
+    {
+        if (game == null || !KnightDll(clientDir)) return CareerReply;
+        var (reached, data) = await AskAsync(game.Key, "client-current", 0, clientDir, limit);
+        if (!reached || data is not { } d || !d.TryGetProperty("cid", out var c) || !c.TryGetInt32(out int cid) || cid != 0) return CareerReply;
+        if (Interlocked.Exchange(ref creation, 1) == 0) Log(clientDir, "建角畫面已開放帝國騎士");
+        return CreationReply;
+    }
+
+    private static int creation;
+    private static string knightFile = "";
+    private static bool knightDll;
+
+    private static bool KnightDll(string clientDir)
+    {
+        try
+        {
+            string file = Path.Combine(clientDir, "100Plugins", "us100_careers.dll");
+            string stamp = file + "|" + File.GetLastWriteTimeUtc(file).Ticks;
+            lock (Gate)
+            {
+                if (knightFile != stamp)
+                {
+                    knightDll = File.ReadAllBytes(file).AsSpan().IndexOf(Encoding.ASCII.GetBytes("\"knight5\":")) >= 0;
+                    knightFile = stamp;
+                }
+                return knightDll;
+            }
+        }
+        catch { return false; }
     }
 
     private static string Current(int cid) => "{\"success\":true,\"data\":{\"cid\":" + cid + "},\"error\":null}";
