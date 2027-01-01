@@ -29,7 +29,7 @@ internal static class GuildCompoundTableCN
     // 职业勋章为传说品级，客户端按品级归入同一档。
     internal const int CareerGrade = 6;
     internal static bool CareerMedal(long item) =>
-        item is >= 260923001 and <= 260923329 && ModCatalog.Flag(item) is { Rarity: CareerGrade };
+        item is >= 260923001 and <= 260923335 && ModCatalog.Flag(item) is { Rarity: CareerGrade };
 
     internal static bool TryRule(int op, int grade, int count, out Rule rule)
     {

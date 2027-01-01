@@ -150,6 +150,8 @@ public sealed class GmApplication
 				}
 				catch (InvalidDataException) when (cid == 0) { /* 副本中跳過 */ }
 			}
+			// 全部角色略過時一併記住，之後新建的角色也不再進教學。
+			if (cid <= 0) File.WriteAllText(Path.Combine(_store.StateDir, "skip-new-tutorial"), "1");
 			return new { characterId = cid, checkedCount = targets.Length, updatedCount = updated };
 		}
 		case "character-delete":

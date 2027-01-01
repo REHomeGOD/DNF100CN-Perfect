@@ -32,7 +32,15 @@ internal static partial class ModCareers
             490019755 or 490025860 or 490026169 => FirstStone+30,
             _ => 0
         };
-        if (first==0 || !FifthBranch(row) || !TalismanReady(row.Job)) return null;
+        if (first==0) return null;
+        if (ImperialKnight.Role(row))
+        {
+            if (!ImperialKnight.Enabled) return null;
+            int[] knight=first==FirstStone ? [400400848,400400849,400400850,400400851,400400852]
+                : [400400865,400400866,400400867,400400868,400400869];
+            return "[equipment]\n"+string.Join(" ",knight.Select(id=>id+" 1"))+"\n[/equipment]\n";
+        }
+        if (!FifthBranch(row) || !TalismanReady(row.Job)) return null;
         if (row.Job==14) first+=5;
         return "[equipment]\n"+string.Join(" ",Enumerable.Range(first,5).Select(id=>id+" 1"))+"\n[/equipment]\n";
     }

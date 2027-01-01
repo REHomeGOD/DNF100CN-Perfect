@@ -131,7 +131,7 @@ internal static class ModCatalog
         Data.Flags!=null && Data.Flags.TryGetValue(id,out var flag) &&
         Data.Kinds.TryGetValue(id,out var kind) && kind=="[flag]" ? flag : null;
     internal static bool HiddenFlag(long id) =>
-        id is >=260923001 and <=260923329 && Flag(id)==null;
+        id is >=260923001 and <=260923335 && Flag(id)==null;
 
     internal static void LoadForSession(FileLog fileLog)
     {

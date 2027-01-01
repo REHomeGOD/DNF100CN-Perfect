@@ -15,12 +15,12 @@ internal static partial class ModCareers
 {
     private const int FirstStone=400400800,FirstRune=490986000;
     internal const int GunnerBox=490986201,PriestBox=490986202;
-    private const string TalismanDigest="A7D05EFC5B70E2AB3A4A20C2499841C7281A1B676FFAD51463F8137BC4C0EF81";
+    private const string TalismanDigest="4380F6F422BCCD4E5DF89D69CA5E4E49E1B7AFC39EA7A72930E4338008C956C9";
     private static readonly int[] StoneSkills=[424,427,428,432,433,302,304,305,308,309];
     private static bool talismanFiles;
 
     // 云端只有清单、没有作品原档，因此核对清单记录的散列。
-    // 244 个脚本必须来自同一个启用作品并与 1.3 完全一致，本版原有的护石脚本不能被改动。
+    // 894 个脚本必须来自同一个启用作品并与发布版完全一致，本版原有的护石脚本不能被改动。
     internal static bool ReadTalismans(JsonElement root)
     {
         if (!root.TryGetProperty("Packs",out var packs) || packs.ValueKind!=JsonValueKind.Array) return false;
@@ -55,6 +55,9 @@ internal static partial class ModCareers
 
     private static bool TalismanScript(string path) =>
         path.StartsWith("pvf/stackable/rune/m21/",StringComparison.Ordinal) ||
+        path.StartsWith("pvf/stackable/rune/m053/",StringComparison.Ordinal) ||
+        path.StartsWith("pvf/equipment/character/common/talisman/m053/",StringComparison.Ordinal) ||
+        path.StartsWith("pvf/stackable/m053/",StringComparison.Ordinal) ||
         path.StartsWith("pvf/equipment/character/common/talisman/m21/",StringComparison.Ordinal) ||
         path is "pvf/stackable/m21/490986201.stk" or "pvf/stackable/m21/490986202.stk" or "pvf/etc/runebook.etc" or
             "pvf/n_quest/quest_renewal/side_quest/evildomwar/talisman_01.qst";
@@ -88,9 +91,9 @@ internal static partial class ModCareers
 
     private static int TalismanJob(long item) => item switch {GunnerBox=>5,PriestBox=>14,_=>-1};
 
-    internal static bool CareerStoneId(long id) => id is >=FirstStone and <FirstStone+40 or >=FirstRune and <FirstRune+200;
+    internal static bool CareerStoneId(long id) => id is >=FirstStone and <FirstStone+40 or >=FirstRune and <FirstRune+200 || Career053Id(id);
 
-    private static int CareerItemJob(long item) => item switch
+    private static int CareerItemJob(long item) => Career053Job(item) is >0 and var job053 ? job053 : item switch
     {
         >=FirstStone and <FirstStone+40 => (item-FirstStone)%10<5 ? 5 : 14,
         >=FirstRune and <FirstRune+100 => 5,
@@ -103,10 +106,12 @@ internal static partial class ModCareers
     internal static string? CareerBoxBinding(long item) => TalismanBoxReserved(item) ? "[trade]" : null;
 
     internal static bool MayOpenTalisman(CharRow row,int job) =>
-        row.Job==job && row.Level>=95 && Supported(job,GetGrowType(row)&15) && TalismanReady(job);
+        row.Job==job && row.Level>=95 && (Supported(job,GetGrowType(row)&15) && TalismanReady(job) ||
+            ImperialKnight.Is(job,GetGrowType(row)&15) && ImperialKnight.Enabled && talismanFiles);
 
     internal static RuneBook.Entry? TalismanEntry(long item)
     {
+        if (Entry053(item) is {} entry053) return entry053;
         if (!CareerStoneId(item) || CareerItemJob(item) is var job && !TalismanReady(job)) return null;
         if (item<FirstRune)
         {
@@ -118,19 +123,8 @@ internal static partial class ModCareers
         return new((uint)item,0,rarity,job,5,StoneSkills[place/20],rarity==3 ? 100 : 95,n<15 ? 1+n/3 : n-14);
     }
 
-    internal static RuneBook.Entry? DrawCareerItem(int job,int family,int rarity,Random random)
-    {
-        if (!TalismanReady(job)) return null;
-        int first=job==5 ? 0 : 5;
-        return (family,rarity) switch
-        {
-            (1,2 or 3) => TalismanEntry(FirstStone+(rarity==2 ? 10 : 0)+first+random.Next(5)),
-            (2,2 or 3) => TalismanEntry(FirstStone+(rarity==2 ? 20 : 30)+first+random.Next(5)),
-            (0,>=0 and <=2) => TalismanEntry(FirstRune+20*(first+random.Next(5))+3*random.Next(5)+rarity),
-            (0,3) => TalismanEntry(FirstRune+20*(first+random.Next(5))+15+random.Next(5)),
-            _ => null
-        };
-    }
+    internal static RuneBook.Entry? DrawCareerItem(int job,int family,int rarity,Random random) =>
+        Draw053(job,family,rarity,random);
 
     internal static int DrawQuestStone(int job) => FirstStone+(job==5 ? 0 : 5)+RandomNumberGenerator.GetInt32(5);
 
@@ -141,6 +135,7 @@ internal static partial class ModCareers
     // 95 级护石升 100 级同技能护石，稀有符文升同派系的史诗符文。
     internal static RuneBook.Entry? NextCareerItem(RuneBook.Entry source)
     {
+        if (Next053(source) is {} next053) return next053;
         if (!CareerStoneId(source.Item) || TalismanEntry(source.Item)!=source) return null;
         if (QuestStoneFor(source.Job,source)) return TalismanEntry(source.Item+30L);
         return source is {Family:0,Rarity:2}

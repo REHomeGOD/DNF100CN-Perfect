@@ -145,6 +145,12 @@ public static class Program
 				Console.WriteLine(knightTest);
 				return knightTest.Contains(" PASS ") ? 0 : 1;
 			}
+			case "talismans053-selftest":
+			{
+				string t053Test = ModCareers.Talismans053SelfTest();
+				Console.WriteLine(t053Test);
+				return t053Test.Contains(" PASS ") ? 0 : 1;
+			}
 			case "ruby-selftest":
 			{
 				string rubyTest = RubyFloor03.SelfTest();
