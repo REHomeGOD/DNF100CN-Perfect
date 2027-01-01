@@ -1,0 +1,36 @@
+name: 同步到 GitLab
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-gitlab
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'REHomeGOD/DNF100CN-Perfect'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 推送 main
+        env:
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+        run: |
+          if [ -z "$GITLAB_TOKEN" ]; then
+            echo "::error::未设置 GITLAB_TOKEN"
+            exit 1
+          fi
+          # 只做快进推送；GitLab 若被直接改过会失败，不会覆盖。
+          git -c credential.helper='!f() { echo username=oauth2; echo "password=$GITLAB_TOKEN"; }; f' \
+            push https://gitlab.com/rehomegod-group/DNF100CN-Perfect.git HEAD:refs/heads/main
